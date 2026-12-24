@@ -23,6 +23,15 @@ pub struct MachineValues {
     observation_tail: Arc<Vec<ValueRow>>, // Storage observations and any late derived values appended afterward.
 }
 
+impl std::hash::Hash for MachineValues {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.len().hash(state);
+        for row in self.values() {
+            row.hash(state);
+        }
+    }
+}
+
 impl Default for MachineValues {
     fn default() -> Self {
         let empty = empty_value_rows();

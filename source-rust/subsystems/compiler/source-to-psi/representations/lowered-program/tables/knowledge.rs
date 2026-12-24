@@ -16,6 +16,15 @@ pub struct MachineKnowledge {
     phase: Vec<KnowledgeRow>, // Mutable facts before `share_body`, or contract/join facts appended afterward.
 }
 
+impl std::hash::Hash for MachineKnowledge {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.len().hash(state);
+        for row in self.values() {
+            row.hash(state);
+        }
+    }
+}
+
 impl MachineKnowledge {
     fn body(&self) -> &[KnowledgeRow] {
         self.body.as_deref().map(Vec::as_slice).unwrap_or_default()

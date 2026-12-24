@@ -364,7 +364,7 @@ fn checked_row<T>(value: Option<&T>, machine: MachineId, concerns: Construct) ->
 /// The term a record or case literal supplies for one erased scalar field.
 /// Terminal Psi omits the field from runtime construction, so the checker
 /// reads its value from here.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ErasedFieldTerm {
     pub operation: semantic_vocabulary::OperationId,
     pub field: semantic_vocabulary::StructuralFieldId,
@@ -376,7 +376,7 @@ pub struct ErasedFieldTerm {
 /// may prove the Identity from a proof of the relation by the quotient's
 /// soundness (wiki/spec/proofs/quotients.md, "Set-quotient foundation":
 /// `sound`), an assumption its receipt counts.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct QuotientSoundness {
     pub classes: semantic_vocabulary::ClauseIdentity,
     pub related: semantic_vocabulary::ClauseIdentity,
@@ -389,7 +389,7 @@ pub struct QuotientSoundness {
 /// "Repeated admitted pure comparisons with the same selected operation and
 /// exact unchanged arguments have the same Boolean denotation"). This defines
 /// the operation's meaning, not a guarantee the callee body must prove.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AppliedOperation {
     pub callee: semantic_vocabulary::MachineId,
     /// When `Some(site)`, applies only to that exact call site (e.g. a
@@ -405,7 +405,7 @@ pub struct AppliedOperation {
 /// of that member", "through checked contracts"). The member's conformance
 /// proof verifies it; external callers still see only the requirement contract
 /// ("Private strengthening does not become a public guarantee").
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RealizedGuarantee {
     pub callee: semantic_vocabulary::MachineId,
     /// Position of the clause among the member's own `ensures`.
@@ -416,7 +416,7 @@ pub struct RealizedGuarantee {
 /// Static operands of a record index equality. A generic form names scalar inputs
 /// by their binders. Its specialization binds those same binders to literals and
 /// each abstract requirement to the operation selected by the supplied record.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Hash)]
 pub struct IndexArguments {
     pub scalars: Vec<(symbols::SymbolHandle, semantic_vocabulary::ScalarTerm)>,
     pub operations: Vec<(
@@ -442,6 +442,12 @@ pub struct CrashSummaryTable {
         Vec<terminal_psi::CrashRouteBucket>,
     )>,
     slots: Option<Box<[Option<usize>]>>, // `None` while `entries.len() <= 16`; power-of-two open-addressed index into `entries` once promoted.
+}
+
+impl std::hash::Hash for CrashSummaryTable {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.entries.hash(state);
+    }
 }
 
 impl CrashSummaryTable {
@@ -606,6 +612,71 @@ pub struct MachineTables {
     /// by call site: `(site, callee binder, caller binder)`. A call's clauses
     /// read with the callee binder renamed to the caller's.
     pub forwarded_suppliers: Vec<(semantic_vocabulary::InvocationSite, (u32, u32), (u32, u32))>,
+}
+
+impl std::hash::Hash for MachineTables {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let Self {
+            cpu_obligations,
+            has_body_law_contract,
+            values,
+            knowledge,
+            propositions,
+            places,
+            roots,
+            obligations,
+            edges,
+            invocations,
+            collection_contracts,
+            erased_field_terms,
+            mutable_omission_constructions,
+            mutable_omission_stores,
+            omitted_field_initializations,
+            omission_scope_exits,
+            quotient_soundness,
+            applied_operations,
+            restated_ensures,
+            realized_guarantees,
+            record_index_equalities,
+            index_arguments,
+            crash_summaries,
+            forwarded_suppliers,
+        } = self;
+        cpu_obligations.len().hash(state);
+        for (op, feature, policy) in cpu_obligations {
+            op.hash(state);
+            feature.hash(state);
+            let policy_tag: u8 = match policy {
+                language_core::cpu_features::CpuFeaturePolicy::Runtime => 0,
+                language_core::cpu_features::CpuFeaturePolicy::Guaranteed => 1,
+                language_core::cpu_features::CpuFeaturePolicy::Disabled => 2,
+            };
+            policy_tag.hash(state);
+        }
+        has_body_law_contract.hash(state);
+        values.hash(state);
+        knowledge.hash(state);
+        propositions.hash(state);
+        places.hash(state);
+        roots.hash(state);
+        obligations.hash(state);
+        edges.hash(state);
+        invocations.hash(state);
+        collection_contracts.hash(state);
+        erased_field_terms.hash(state);
+        mutable_omission_constructions.hash(state);
+        mutable_omission_stores.hash(state);
+        omitted_field_initializations.hash(state);
+        omission_scope_exits.hash(state);
+        quotient_soundness.hash(state);
+        applied_operations.hash(state);
+        restated_ensures.hash(state);
+        realized_guarantees.hash(state);
+        record_index_equalities.hash(state);
+        index_arguments.hash(state);
+        crash_summaries.hash(state);
+        forwarded_suppliers.hash(state);
+    }
 }
 
 impl MachineTables {

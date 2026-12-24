@@ -11,14 +11,14 @@ use crate::ExactPlaceId;
 /// Per `wiki/spec/terminal-psi/control_flow.md`: "An edge performs only its
 /// authored transfers and discards. Closing a cycle does not itself dispose
 /// anything."
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EdgeRow {
     pub source: BlockId,
     pub destination: Destination,
     pub dispositions: Vec<Disposition>, // Every live conserved obligation on `source` appears exactly once.
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Destination {
     /// Successor block (jump, conditional, or case arm).
     Block(BlockId),
@@ -34,13 +34,13 @@ pub enum Destination {
 ///
 /// Invariant (enforced by the checker): every live resource on `source` appears
 /// exactly once (`wiki/spec/terminal-psi/ownership.md`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Disposition {
     pub obligation: ObligationId,
     pub fate: Fate,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Fate {
     /// Same resource continues under a destination place (ownership.md:
     /// binding continues an arriving resource rather than creating a new claim).
@@ -58,7 +58,7 @@ pub enum Fate {
 
 /// One call entry (`wiki/spec/language/state_contracts.md`: ordinary and
 /// terminal calls invoke the selected machine with explicit parameters).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InvocationRow {
     /// Where the lowered form performs the call.
     pub site: InvocationSite,
@@ -73,7 +73,7 @@ pub struct InvocationRow {
     pub requirements: Vec<ObligationId>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Callee {
     /// Direct call to a machine or boundary declaration (a boundary call never
     /// resolves to a machine body here).
@@ -83,7 +83,7 @@ pub enum Callee {
     Selected { callable: ValueId },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Actual {
     Value(ValueId),
     Place(ExactPlaceId),

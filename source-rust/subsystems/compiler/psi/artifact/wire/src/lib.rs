@@ -49,6 +49,7 @@ pub(crate) use codecs::{
     wire_fields,
 };
 pub use loading::{DEFAULT_LOAD_WORK_UNITS, LoadAccount, PsiLoadLimits};
+pub use module_wire::encode_module_declarations_for_digest;
 pub use psi_declaration_encoding::invocations::{
     decode_callable_invocations, encode_callable_invocations,
 };

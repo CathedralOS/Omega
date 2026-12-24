@@ -25,7 +25,7 @@ enum Math {
     Remainder(u32, u32),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Hash)]
 pub(super) struct Mathematics(Rows<Math>);
 
 impl Mathematics {
@@ -215,7 +215,7 @@ pub(super) struct Identity {
     right: u32,   // Index into `values` for the right-hand side of the identity.
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Hash)]
 pub(super) struct Identities {
     inputs: Rows<StructuralCaseSubject>,
     projected_inputs: Rows<ProjectedClauseInput>,

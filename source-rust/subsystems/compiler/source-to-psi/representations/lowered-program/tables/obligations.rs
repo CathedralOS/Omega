@@ -14,13 +14,13 @@ use crate::{CollectionContractId, ExactPlaceId, InvocationId, ProgramPoint};
 
 /// One requirement or tracked resource, indexed by `ObligationId`.
 /// Elaboration allocates an `ObligationId` for each entry of either kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ObligationRow {
     pub kind: ObligationKind,
     pub created_at: ProgramPoint, // Occurrence point where this resource or proof question is minted.
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ObligationKind {
     // Conserved resources.
     /// Owned claim (`wiki/spec/terminal-psi/ownership.md`: "Structural
@@ -208,7 +208,7 @@ pub type CrashSite = ExecutionSite;
 /// For a loop reborrow of its own previous iteration's result, this field names
 /// the initial arrival's source; the checker reconstructs the recurrence from
 /// the operation and its flow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lender {
     /// Raw-address loan; the checker still resolves any known backing and
     /// checks conflicts over its lifetime.
@@ -231,7 +231,7 @@ pub enum Lender {
     Provider,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MembershipSubject {
     Scalar {
         value: ValueId,
