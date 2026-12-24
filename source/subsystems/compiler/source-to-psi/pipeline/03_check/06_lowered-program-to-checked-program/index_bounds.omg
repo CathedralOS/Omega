@@ -124,7 +124,7 @@ machine observed_length(
         @workspace.branches[..],
         @workspace.dominators[block_local_slot].positive,
         @workspace.dominators[block_local_slot].negative,
-        workspace.collection_lengths[collection_slot]
+        |check_workspace|::collection_length_at(workspace, collection_slot)
     );
     tighten_collection_length(program, facts, machine_idx, (collection_slot + 1) as u32, states, base)
 }

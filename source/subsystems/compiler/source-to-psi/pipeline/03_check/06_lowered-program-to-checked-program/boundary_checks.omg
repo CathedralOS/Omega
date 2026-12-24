@@ -253,7 +253,7 @@ machine check_boundary_preconditions(
                         match slot < |lpir|::MAX_LOWERED_INSTS {
                             false -> false,
                             true -> {
-                                let iv: |cverdict|::Interval = workspace.collection_lengths[slot];
+                                let iv: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, slot);
                                 iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
                                     || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))
                             }

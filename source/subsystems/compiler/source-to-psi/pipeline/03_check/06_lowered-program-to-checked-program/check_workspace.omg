@@ -134,7 +134,9 @@ public data MachineCheckWorkspace {
     val_projection_writable: [bool8; |lpir|::MAX_LOWERED_INSTS];
     val_origin_has_field: [bool8; |lpir|::MAX_LOWERED_INSTS];
     val_origin_field_offset: [u64; |lpir|::MAX_LOWERED_INSTS];
-    collection_lengths: [|cverdict|::Interval; |lpir|::MAX_LOWERED_INSTS];
+    collection_length_known: [bool8; |lpir|::MAX_LOWERED_INSTS];
+    collection_length_min: [u64; |lpir|::MAX_LOWERED_INSTS];
+    collection_length_max: [u64; |lpir|::MAX_LOWERED_INSTS];
     loans: [ActiveLoan; |lpir|::MAX_LOWERED_INSTS];
     local_loan_head: [u32; |lpir|::MAX_LOWERED_LOCALS];
     loan_count: u64;
@@ -302,7 +304,7 @@ machine reset_machine_workspace(
                         workspace.val_opaque_owner[value_slot] = 0;
                         workspace.val_origin_has_field[value_slot] = false;
                         workspace.val_origin_field_offset[value_slot] = 0u64;
-                        workspace.collection_lengths[value_slot] = |cverdict|::Interval { .. };
+                        workspace.collection_length_known[value_slot] = false;
                         clear_values(workspace, remaining - 1, clear_retired)
                     },
                     false -> false
@@ -351,6 +353,65 @@ data Dominators [copy] {
     negative: |branch_bounds|::BlockSet;
     effect: u32;
     correlated: bool8;
+}
+
+public machine collection_length_known_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    slot < workspace.collection_length_known.length && workspace.collection_length_known[slot]
+}
+
+public machine collection_length_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |cverdict|::Interval {
+    transition slot < workspace.collection_length_known.length && workspace.collection_length_known[slot] {
+        true -> |cverdict|::unsigned_interval(workspace.collection_length_min[slot], workspace.collection_length_max[slot]),
+        false -> |cverdict|::Interval { .. }
+    }
+}
+
+public machine set_collection_length(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    iv: |cverdict|::Interval
+) {
+    transition slot < workspace.collection_length_known.length {
+        false -> {},
+        true ->
+            match iv.known && iv.minimum >= 0i128 && iv.maximum >= iv.minimum && iv.maximum <= 18446744073709551615i128 {
+                true -> {
+                    workspace.collection_length_known[slot] = true;
+                    workspace.collection_length_min[slot] = iv.minimum as u64;
+                    workspace.collection_length_max[slot] = iv.maximum as u64;
+                },
+                false -> {
+                    workspace.collection_length_known[slot] = false;
+                }
+            }
+    }
+}
+
+public machine copy_collection_length(
+    workspace: @mutable MachineCheckWorkspace,
+    dest_slot: u64,
+    src_slot: u64
+) {
+    transition dest_slot < workspace.collection_length_known.length && src_slot < workspace.collection_length_known.length {
+        false -> {},
+        true ->
+            match workspace.collection_length_known[src_slot] {
+                true -> {
+                    workspace.collection_length_known[dest_slot] = true;
+                    workspace.collection_length_min[dest_slot] = workspace.collection_length_min[src_slot];
+                    workspace.collection_length_max[dest_slot] = workspace.collection_length_max[src_slot];
+                },
+                false -> {
+                    workspace.collection_length_known[dest_slot] = false;
+                }
+            }
+    }
 }
 
 machine record_discharged_obligation(

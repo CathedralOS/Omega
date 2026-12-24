@@ -587,7 +587,12 @@ machine check_preconditions(
                         );
                         let param_is_collection: bool8 = param_kind == |lowered_types|::TY_KIND_SLICE || param_kind == |lowered_types|::TY_KIND_ARRAY;
                         let proved: bool8 = match param_is_collection {
-                            true -> slot < |lpir|::MAX_LOWERED_INSTS && |integer_bounds|::within(workspace.collection_lengths[slot], minimum, maximum),
+                            true ->
+                                slot < |lpir|::MAX_LOWERED_INSTS && |integer_bounds|::within(
+                                    |check_workspace|::collection_length_at(workspace, slot),
+                                    minimum,
+                                    maximum
+                                ),
                             false -> slot < |cverdict|::MAX_CHECKED_VALUES && |integer_bounds|::within(verdict.ranges[slot], minimum, maximum)
                         };
                         match proved {
@@ -1363,7 +1368,9 @@ machine comparison_holds_direct(
                 program,
                 facts,
                 verdict,
-                @workspace.collection_lengths[..],
+                @workspace.collection_length_known[..],
+                @workspace.collection_length_min[..],
+                @workspace.collection_length_max[..],
                 caller_machine_idx,
                 carrier,
                 add_a,
@@ -1393,11 +1400,11 @@ machine comparison_holds_direct(
                     ),
                 false -> |difference|::DifferenceBound { .. }
             };
-            let right_bound: |cverdict|::Interval = match b > 0u64 && b <= workspace.collection_lengths.length && b <= verdict.ranges.length {
+            let right_bound: |cverdict|::Interval = match b > 0u64 && b <= workspace.collection_length_known.length && b <= verdict.ranges.length {
                 false -> |cverdict|::Interval { .. },
                 true ->
                     match eff_right_length {
-                        true -> workspace.collection_lengths[b - 1u64],
+                        true -> |check_workspace|::collection_length_at(workspace, b - 1u64),
                         false -> verdict.ranges[b - 1u64]
                     }
             };
@@ -1522,7 +1529,7 @@ machine comparison_holds_direct(
         sum_le_right || sub_le_right || mod_lt_right -> true,
         // Passing the field instead of its record preserves the very same
         // ordered pair. Match the original receiver and the actual upper argument.
-        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && a_init > 0 && a_init <= (program.inst_count as u64) && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_FIELD_READ && program.insts[a_init - 1].imm_u64 == 0 && program.insts[a_init - 1].type_id == carrier && program.insts[a_init - 1].arg_b < 4294967295 && |record_limits|::proves(program, facts, verdict, @workspace.collection_lengths[..], caller_machine_idx, program.insts[a_init - 1].arg_a, program.insts[a_init - 1].arg_b + 1, 0, eff_right, eff_right_length, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
+        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && a_init > 0 && a_init <= (program.inst_count as u64) && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_FIELD_READ && program.insts[a_init - 1].imm_u64 == 0 && program.insts[a_init - 1].type_id == carrier && program.insts[a_init - 1].arg_b < 4294967295 && |record_limits|::proves(program, facts, verdict, match eff_right_length && eff_right > 0u32 { true -> |check_workspace|::collection_length_at(workspace, (eff_right as u64) - 1u64), false -> |cverdict|::Interval { .. } }, caller_machine_idx, program.insts[a_init - 1].arg_a, program.insts[a_init - 1].arg_b + 1, 0, eff_right, eff_right_length, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
             true,
         carrier == |lowered_types|::TYPE_U64 && !eff_left_length && !eff_right_length && relation in |lpir|::ParameterRelation::LessOrEqual && |argument_order|::at_most(program, facts, @workspace.val_def_block[..], @workspace.pred_offsets[..], @workspace.pred_sources[..], verdict, caller_machine_idx, a_init, b_init) ->
             true,
@@ -1543,11 +1550,11 @@ machine comparison_holds_direct(
             true,
         _ -> {
             let first: |cverdict|::Interval = match eff_left_length {
-                true -> workspace.collection_lengths[a - 1],
+                true -> |check_workspace|::collection_length_at(workspace, a - 1),
                 false -> verdict.ranges[a - 1]
             };
             let second: |cverdict|::Interval = match eff_right_length {
-                true -> workspace.collection_lengths[b - 1],
+                true -> |check_workspace|::collection_length_at(workspace, b - 1),
                 false -> verdict.ranges[b - 1]
             };
             let unsigned_right: bool8 = eff_right_length || (|lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT
