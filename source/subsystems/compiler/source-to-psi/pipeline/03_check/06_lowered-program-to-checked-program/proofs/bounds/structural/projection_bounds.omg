@@ -1712,7 +1712,8 @@ public machine guarded_field_length(
     machine candidate(
         op: u8
     ) -> bool8 {
-        op == |ir|::OP_FIELD_READ || op == |ir|::OP_ADD || op == |ir|::OP_SUB || op == |ir|::OP_MUL || op == |ir|::OP_DIV || op == |ir|::OP_MOD
+        op == |ir|::OP_FIELD_READ || op == |ir|::OP_CAST || op == |ir|::OP_ADD || op == |ir|::OP_SUB || op == |ir|::OP_MUL || op == |ir|::OP_DIV
+            || op == |ir|::OP_MOD
     }
 
     // Each operand of a repeated calculation must denote the same
@@ -1766,6 +1767,8 @@ public machine guarded_field_length(
                             |ir|::MAX_LOWERED_INSTS
                         )))
                     },
+                    a.op == |ir|::OP_CAST && a.imm_u64 == 0u64 && a.arg_b == 0u32 && b.arg_b == 0u32 && a.selection == b.selection ->
+                        same_calculation(program, facts, history, a.arg_a, b.arg_a, remaining - 1u64),
                     a.type_id != |types|::TYPE_U64 || !candidate(a.op) -> false,
                     same_index(program, a.arg_b, b.arg_b) -> same_calculation(program, facts, history, a.arg_a, b.arg_a, remaining - 1),
                     same_index(program, a.arg_a, b.arg_a) -> same_calculation(program, facts, history, a.arg_b, b.arg_b, remaining - 1),
