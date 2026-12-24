@@ -171,7 +171,7 @@ machine proof_application(
                             check_identity(tables, resolved, handle, value, symbol, stack, typed);
                             true
                         },
-                        |predicates|::is_strict_predicate(resolved, typed, symbol) -> {
+                        |predicates|::is_strict_predicate(resolved, typed, symbol) || |predicates|::is_type_predicate(resolved, typed, symbol) -> {
                             check_premise(tables, resolved, handle, value, symbol, stack, typed);
                             true
                         },

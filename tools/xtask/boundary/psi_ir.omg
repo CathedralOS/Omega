@@ -1837,7 +1837,7 @@ public machine violations(
                                                 length: prefix_span.length +| tail_span.length
                                             }
                                         ) {
-                                        |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                        |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                             |dependencies|::ViolationListOutcome::Failed {
                                                 list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
                                             },
@@ -2299,7 +2299,7 @@ public machine violations(
                                     |runtime|::TextArenaPushOutcome::Ok { arena as final_arena, span as _ } -> {
                                         let total_length: u64 = final_arena.storage.length -| head_mark.offset;
                                         match |runtime|::span_list_push(move entries, |runtime|::TextSpan { offset: head_mark.offset, length: total_length }) {
-                                            |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                            |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                                 |dependencies|::ViolationListOutcome::Failed {
                                                     list: |dependencies|::ViolationList { arena: move final_arena, entries: move failed_entries }
                                                 },
@@ -2346,7 +2346,7 @@ public machine violations(
                             |runtime|::TextArenaPushOutcome::Ok { arena as final_arena, span as _ } -> {
                                 let total_length: u64 = final_arena.storage.length -| head_mark.offset;
                                 match |runtime|::span_list_push(move entries, |runtime|::TextSpan { offset: head_mark.offset, length: total_length }) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move final_arena, entries: move failed_entries }
                                         },
@@ -2660,7 +2660,7 @@ public machine violations(
                             |runtime|::TextArenaPushOutcome::Ok { arena as final_arena, span as _ } -> {
                                 let entry_length: u64 = final_arena.storage.length -| head_mark.offset;
                                 match |runtime|::span_list_push(move entries, |runtime|::TextSpan { offset: head_mark.offset, length: entry_length }) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move final_arena, entries: move failed_entries }
                                         },
@@ -2708,7 +2708,7 @@ public machine violations(
                             |runtime|::TextArenaPushOutcome::Ok { arena as final_arena, span as _ } -> {
                                 let total_length: u64 = final_arena.storage.length -| head_mark.offset;
                                 match |runtime|::span_list_push(move entries, |runtime|::TextSpan { offset: head_mark.offset, length: total_length }) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move final_arena, entries: move failed_entries }
                                         },

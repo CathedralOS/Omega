@@ -57,6 +57,25 @@ public machine is_core_sort(
     ) as u64) == (resolved.first_fixed_core as u64) +| target.ordinal && |side|::type_data_b(@typed.pool, sort) == 0 && |side|::type_data_c(@typed.pool, sort) == 0
 }
 
+public machine is_type_predicate(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|side|::TypedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    let sort_decl: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_TYPE);
+    let id: u64 = symbol as u64;
+    transition {
+        !sort_decl.found || resolved.first_fixed_core == 0 || id == 0 || symbol > resolved.symbol_count || id > typed.sym_types.length || id > resolved.symbol_kind.length ->
+            false,
+        resolved.symbol_kind[id - 1] != |symbols|::KIND_MATHEMATICAL_DEFINITION -> false,
+        _ -> {
+            let sort: u32 = typed.sym_types[id - 1];
+            |side|::type_kind(@typed.pool, sort) == |side|::TY_KIND_MATHEMATICAL_SORT && (|side|::type_data_a(@typed.pool, sort) as u64) == (resolved.first_fixed_core as u64) +| sort_decl.ordinal
+                && |side|::type_data_b(@typed.pool, sort) == 0 && |side|::type_data_c(@typed.pool, sort) == 0
+        }
+    }
+}
+
 public machine is_strict_sort(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|side|::TypedSyntaxSideTable,

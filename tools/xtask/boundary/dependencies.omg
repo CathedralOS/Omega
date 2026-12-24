@@ -75,7 +75,7 @@ public machine violations_push(
             },
         |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } ->
             match |runtime|::span_list_push(move entries, span) {
-                |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                     ViolationListOutcome::Failed {
                         list: ViolationList { arena: move next_arena, entries: move failed_entries }
                     },
@@ -103,7 +103,7 @@ public machine violations_push_joined2(
             },
         |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } ->
             match |runtime|::span_list_push(move entries, span) {
-                |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                     ViolationListOutcome::Failed {
                         list: ViolationList { arena: move next_arena, entries: move failed_entries }
                     },
@@ -132,7 +132,7 @@ public machine violations_push_joined3(
             },
         |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } ->
             match |runtime|::span_list_push(move entries, span) {
-                |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                     ViolationListOutcome::Failed {
                         list: ViolationList { arena: move next_arena, entries: move failed_entries }
                     },
@@ -600,7 +600,7 @@ public machine metadata_add_package(
                             },
                         |runtime|::TextArenaPushOutcome::Ok { arena as with_relative, span as directory_rel_span } ->
                             match |runtime|::record_list_push_zeroed(move packages) {
-                                |runtime|::RecordListPushOutcome::Failed { list as failed_packages, index as _ } ->
+                                |runtime|::RecordListPushOutcome::Failed { list as failed_packages } ->
                                     PackageInsertOutcome::Failed {
                                         metadata: CargoMetadata {
                                             arena: move with_relative,
@@ -881,7 +881,7 @@ public machine metadata_add_dependency(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         transition |runtime|::record_list_push_zeroed(move dependencies) {
-            |runtime|::RecordListPushOutcome::Failed { list as failed_dependencies, index as _ } ->
+            |runtime|::RecordListPushOutcome::Failed { list as failed_dependencies } ->
                 CargoMetadataUpdateOutcome::Failed {
                     metadata: CargoMetadata {
                         arena: move arena,

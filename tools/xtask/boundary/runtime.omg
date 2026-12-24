@@ -807,7 +807,7 @@ public machine span_list_sort_and_dedup(
                 RecordListCreateOutcome::Failed -> false,
                 RecordListCreateOutcome::Ok { list as scratch_init } ->
                     match record_list_reserve_slots(move scratch_init, list.count) {
-                        RecordListPushOutcome::Failed { list as failed_scratch, index as _ } -> {
+                        RecordListPushOutcome::Failed { list as failed_scratch } -> {
                             record_list_release(move failed_scratch);
                             false
                         },
@@ -2957,7 +2957,7 @@ public machine collect_files_with_ext(
                                 },
                                 TextArenaPushOutcome::Ok { arena as stack_with_root, span as root_span } ->
                                     match span_list_push(move stack_directories_init, root_span) {
-                                        RecordListPushOutcome::Failed { list as directories_failed, index as _ } -> {
+                                        RecordListPushOutcome::Failed { list as directories_failed } -> {
                                             arena_release(move stack_with_root);
                                             record_list_release(move directories_failed);
                                             CollectFilesOutcome::Failed {
@@ -3555,7 +3555,7 @@ public machine collect_files_with_ext(
                         ),
                     false ->
                         match span_list_push(move subdirectories, span) {
-                            RecordListPushOutcome::Failed { list as failed_subdirs, index as _ } -> {
+                            RecordListPushOutcome::Failed { list as failed_subdirs } -> {
                                 _ = blocks? |filesystem|::Filesystem::close_dir(move working_directory_handle);
                                 arena_release(move next_local);
                                 record_list_release(move failed_subdirs);
@@ -3604,7 +3604,7 @@ public machine collect_files_with_ext(
                         ),
                     true ->
                         match span_list_push(move local_files, span) {
-                            RecordListPushOutcome::Failed { list as failed_files, index as _ } -> {
+                            RecordListPushOutcome::Failed { list as failed_files } -> {
                                 _ = blocks? |filesystem|::Filesystem::close_dir(move working_directory_handle);
                                 arena_release(move next_local);
                                 record_list_release(move subdirectories);
@@ -3792,7 +3792,7 @@ public machine collect_files_with_ext(
                     TextArenaPushOutcome::Failed { arena as failed_arena } -> TextArenaListOutcome::Failed { arena: move failed_arena, list: move target_list },
                     TextArenaPushOutcome::Ok { arena as next_arena, span } ->
                         match span_list_push(move target_list, span) {
-                            RecordListPushOutcome::Failed { list as failed_list, index as _ } ->
+                            RecordListPushOutcome::Failed { list as failed_list } ->
                                 TextArenaListOutcome::Failed { arena: move next_arena, list: move failed_list },
                             RecordListPushOutcome::Ok { list as next_list, index as _ } ->
                                 push_subdirs_reversed(source_arena, source_list, move next_arena, move next_list, index)
@@ -3820,7 +3820,7 @@ public machine collect_files_with_ext(
                     TextArenaPushOutcome::Failed { arena as failed_arena } -> TextArenaListOutcome::Failed { arena: move failed_arena, list: move target_list },
                     TextArenaPushOutcome::Ok { arena as next_arena, span } ->
                         match span_list_push(move target_list, span) {
-                            RecordListPushOutcome::Failed { list as failed_list, index as _ } ->
+                            RecordListPushOutcome::Failed { list as failed_list } ->
                                 TextArenaListOutcome::Failed { arena: move next_arena, list: move failed_list },
                             RecordListPushOutcome::Ok { list as next_list, index as _ } ->
                                 append_all_spans(source_arena, source_list, move next_arena, move next_list, index + 1u64)

@@ -1349,6 +1349,14 @@ machine value_argument_carrier_ok(
             value_carrier_matches(@typed.pool, parameter, carrier)
         },
         kind == |tside|::TY_KIND_CONST_INTEGER -> |tside|::is_int_type(@typed.pool, parameter),
+        kind == |tside|::TY_KIND_CONST_IMPLEMENTATION -> {
+            let param_kind: u8 = |tside|::type_kind(@typed.pool, parameter);
+            let requirement: u32 = |tside|::type_data_b(@typed.pool, argument);
+            requirement != 0u32 && (param_kind == |tside|::TY_KIND_GENERIC_INSTANCE || param_kind == |tside|::TY_KIND_DATA) && |tside|::type_data_a(
+                @typed.pool,
+                parameter
+            ) == requirement
+        },
         kind == |tside|::TY_KIND_UNIT -> true,
         _ -> value_carrier_matches(@typed.pool, parameter, argument)
     }

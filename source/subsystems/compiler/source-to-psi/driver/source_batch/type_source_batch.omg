@@ -210,15 +210,14 @@ machine seed_alias_constants(
                             let node: |references|::TypeReferenceNode = roots.tables.type_references.nodes[reference];
                             let annotation: u32 = resolved.type_syms[reference];
                             match node in |references|::TypeReferenceNode::Named {
-                                true ->
-                                    |type_declarations|::seed_constant_index(
-                                        @roots.tables,
-                                        resolved,
-                                        initializer,
-                                        symbol,
-                                        |type_declarations|::get_sym_type(typed, annotation),
-                                        typed
-                                    ),
+                                true -> {
+                                    let ann_ty: u32 = |type_declarations|::get_sym_type(typed, annotation);
+                                    match ann_ty != |tside|::TYPE_NONE && |tside|::type_kind(@typed.pool, ann_ty) == |tside|::TY_KIND_INT {
+                                        true -> |type_declarations|::set_sym_type(typed, symbol, ann_ty),
+                                        false -> {}
+                                    };
+                                    |type_declarations|::seed_constant_index(@roots.tables, resolved, initializer, symbol, ann_ty, typed)
+                                },
                                 false -> false
                             }
                         },

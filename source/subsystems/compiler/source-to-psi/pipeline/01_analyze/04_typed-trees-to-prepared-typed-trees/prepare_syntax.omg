@@ -4102,12 +4102,15 @@ machine finish_prep_expr(
                             let entry: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[int_slot as u64];
                             let value: |numbers|::IntegerLiteral = entry.value;
                             let digits: |rel|::SyntaxSpan = entry.digits;
+                            let expr_ty: u32 = typed.expr_types[expr_slot];
+                            let unsuffixed_u128_target: bool8 = !value.has_landing && !value.negative && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_INT
+                                && |tside|::type_data_a(@typed.pool, expr_ty) == 0 && |tside|::type_data_b(@typed.pool, expr_ty) == 128;
                             match {
                                 // Keep a runtime 128-bit literal in its source-backed form until
                                 // Stage 05 can read both words; fold const declarations with the
                                 // same exact 128-bit validator so cross-module constants preserve
                                 // all 128 bits without enlarging ConstValue.
-                                !(context in ExpressionUse::IndexedPredicate) && |numbers|::needs_integer128(value) && value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && value.landing.landed_type.carrier.width == 128 ->
+                                !(context in ExpressionUse::IndexedPredicate) && |numbers|::needs_integer128(value) && (unsuffixed_u128_target || (value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && value.landing.landed_type.carrier.width == 128)) ->
                                     eval_integer128_const(tables, expr_slot, value, digits, require_const, prepared),
                                 value.is_large || (value.has_landing && !fits_integer_suffix(value)) -> {
                                     |pside|::record_refusal(

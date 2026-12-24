@@ -2249,6 +2249,14 @@ public machine resolve_named_path(
                     },
                     role in PathRole::Constructor || role in PathRole::ValuePattern ->
                         qualified(resolved, scope, source_id, spelling, role, selected, pos + 2, pos + 2),
+                    role in PathRole::StaticValue -> {
+                        let leaf: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[pos + 2..]);
+                        let value_sym: u32 = visible_symbol(resolved, selected, leaf, |rside|::NS_VALUE);
+                        match value_sym != |rside|::SYMBOL_NONE {
+                            true -> value_sym,
+                            false -> visible_symbol(resolved, selected, leaf, |rside|::NS_CONSTANT)
+                        }
+                    },
                     _ -> visible_symbol(resolved, selected, |rside|::lookup_name_id(@resolved.names, @spelling[pos + 2..]), path_namespace(role))
                 }
             },

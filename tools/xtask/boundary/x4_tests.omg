@@ -146,7 +146,7 @@ machine check_arena_roundtrip(
                         },
                         |runtime|::RecordListCreateOutcome::Ok { list as list_initial } ->
                             match |runtime|::span_list_push(move list_initial, span) {
-                                |runtime|::RecordListPushOutcome::Failed { list as failed_list, index as _ } -> {
+                                |runtime|::RecordListPushOutcome::Failed { list as failed_list } -> {
                                     |runtime|::record_list_release(move failed_list);
                                     |runtime|::arena_release(move arena_pushed);
                                     4u64
