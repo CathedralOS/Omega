@@ -334,6 +334,16 @@ public data EntryGuard [copy] {
 
 public const MAX_ENTRY_GUARDS: u64 = 16384u64;
 
+// Conditional Boolean postcondition (`ensures !result || <predicate>`):
+// proved on non-false returns and assumed at call sites where the call
+// result is known to be `true` along a dominating branch.
+public const MAX_RESULT_BOOL_GUARDS: u64 = 1024u64;
+public data ResultBoolGuard [copy] {
+    owner: u64;
+    carrier: u32;
+    predicate: ScalarGuard;
+}
+
 // A Boolean value parameter can be constrained on normal returns.
 // This is a proof obligation, never an assumption at machine entry.
 public data TruthOnReturn [copy] {
@@ -951,6 +961,8 @@ public data LoweredProgram {
     result_upper_param_is_length: [bool8; MAX_LOWERED_MACHINES];
     result_upper_bounds: [ResultUpperBound; MAX_RESULT_UPPER_BOUNDS];
     result_upper_bound_count: u64;
+    result_bool_guards: [ResultBoolGuard; MAX_RESULT_BOOL_GUARDS];
+    result_bool_guard_count: u64;
     result_lower_bounds: [ResultLowerBound; MAX_RESULT_LOWER_BOUNDS];
     result_lower_bound_count: u64;
     deref_ensures: [DerefPostcondition; MAX_LOWERED_MACHINES];
@@ -1517,6 +1529,24 @@ machine clear_result_upper_param(
     program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
     program.result_upper_param_is_length = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
     program.result_upper_bound_count = 0u64;
+    program.result_bool_guard_count = 0u64;
+}
+
+public machine append_result_bool_guard(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    carrier: u32,
+    predicate: ScalarGuard
+) -> bool8 {
+    transition owner >= MAX_LOWERED_MACHINES || program.result_bool_guard_count >= MAX_RESULT_BOOL_GUARDS {
+        true -> false,
+        false -> {
+            let slot: u64 = program.result_bool_guard_count;
+            program.result_bool_guards[slot] = ResultBoolGuard { owner: owner, carrier: carrier, predicate: predicate };
+            program.result_bool_guard_count = slot + 1u64;
+            true
+        }
+    }
 }
 
 public machine append_result_upper_bound(
@@ -2001,6 +2031,7 @@ machine init_lowered_program_with_extents(
     program.boundary_result_range_count = 0u64;
     program.result_field_identity_count = 0u64;
     program.result_upper_bound_count = 0u64;
+    program.result_bool_guard_count = 0u64;
     program.result_lower_bound_count = 0u64;
     program.boundary_result_range_indexed_count = 0u64;
     program.field_bound_count = 0;

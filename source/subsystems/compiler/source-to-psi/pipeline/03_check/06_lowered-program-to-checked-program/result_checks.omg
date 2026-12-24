@@ -705,7 +705,8 @@ machine proves_result(
                     )
             };
             let upper_list_ok: bool8 = proves_all_result_upper_bounds(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, verdict);
-            range_ok && upper_param_ok && upper_list_ok && proves_result_lower_bound(program, facts, states, owner - 1u64, value_id, verdict)
+            let bool_guards_ok: bool8 = proves_all_result_bool_guards(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, verdict);
+            range_ok && upper_param_ok && upper_list_ok && bool_guards_ok && proves_result_lower_bound(program, facts, states, owner - 1u64, value_id, verdict)
         }
     }
 }
@@ -922,6 +923,262 @@ machine proves_all_result_upper_bounds(
                 transition ok {
                     false -> false,
                     true -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, value_id, verdict, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Discharge `program.result_bool_guards` (`ensures !result || <guard>`) at
+// normal return: a provably `false` result discharges trivially; otherwise
+// every guard conjunct must follow from dominating branches or entry facts.
+machine proves_all_result_bool_guards(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_id: u32,
+    block_id: u32,
+    block_local_slot: u64,
+    value_id: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let owner: u64 = (machine_id as u64) -| 1u64;
+    let limit: u64 = match program.result_bool_guard_count <= |lpir|::MAX_RESULT_BOOL_GUARDS {
+        true -> program.result_bool_guard_count,
+        false -> |lpir|::MAX_RESULT_BOOL_GUARDS
+    };
+    let val_slot: u64 = (value_id as u64) -| 1u64;
+    let is_false: bool8 = value_id > 0u32 && val_slot < verdict.ranges.length && verdict.ranges[val_slot].known && verdict.ranges[val_slot].minimum == 0i128
+        && verdict.ranges[val_slot].maximum == 0i128;
+    transition {
+        machine_id == 0u32 || limit == 0u64 || is_false -> true,
+        block_local_slot >= workspace.dominators.length -> false,
+        _ -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, verdict, 0u64, limit)
+    }
+
+    machine matches_subject(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        val_id: u32,
+        subj: |lpir|::GuardSubject
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val_id);
+        let id: u64 = match unwrapped != 0u32 {
+            true -> unwrapped as u64,
+            false -> val_id as u64
+        };
+        transition {
+            subj.local == 0u32 || val_id == 0u32 || id == 0u64 || id > program.insts.length -> false,
+            subj.is_length ->
+                program.insts[id - 1u64].op == |lpir|::OP_COLLECTION_LENGTH && |branch_bounds|::stable_collection_local(
+                    program,
+                    facts,
+                    program.insts[id - 1u64].arg_a
+                ) == subj.local,
+            subj.field == 0u32 -> stable_or_param_local(program, val_id) == subj.local,
+            _ -> {
+                let row: |lpir|::LoweredInst = program.insts[id - 1u64];
+                row.op == |lpir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b < 4294967295u32 && row.arg_b + 1u32 == subj.field && stable_or_param_local(
+                    program,
+                    row.arg_a
+                ) == subj.local
+            }
+        }
+    }
+
+    machine branch_proves_ordered(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block_local_slot: u64,
+        lower: |lpir|::GuardSubject,
+        upper: |lpir|::GuardSubject,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length && slot <= limit && limit <= workspace.branches.length
+        terminates by limit - slot {
+        transition slot >= limit {
+            true -> false,
+            false -> {
+                let guard: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
+                let yes: bool8 = |branch_bounds|::has_block(@guard.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@guard.negative, slot);
+                let br: |branch_bounds|::Branch = workspace.branches[slot];
+                let ord: |branch_bounds|::Order = |branch_bounds|::order(br.op, yes, true);
+                let fwd_le: bool8 = yes != no && !ord.greater && (ord.less || ord.equal) && matches_subject(program, facts, br.left_value, lower)
+                    && matches_subject(program, facts, br.right_value, upper);
+                let rev_le: bool8 = yes != no && !ord.less && (ord.greater || ord.equal) && matches_subject(program, facts, br.right_value, lower)
+                    && matches_subject(program, facts, br.left_value, upper);
+                transition fwd_le || rev_le {
+                    true -> true,
+                    false -> branch_proves_ordered(program, facts, workspace, block_local_slot, lower, upper, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine branch_proves_diff(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block_local_slot: u64,
+        value: |lpir|::GuardSubject,
+        lower: |lpir|::GuardSubject,
+        upper: |lpir|::GuardSubject,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length && slot <= limit && limit <= workspace.branches.length
+        terminates by limit - slot {
+        transition slot >= limit {
+            true -> false,
+            false -> {
+                let guard: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
+                let yes: bool8 = |branch_bounds|::has_block(@guard.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@guard.negative, slot);
+                let br: |branch_bounds|::Branch = workspace.branches[slot];
+                let ord: |branch_bounds|::Order = |branch_bounds|::order(br.op, yes, true);
+                let fwd_ok: bool8 = yes != no && !ord.greater && (ord.less || ord.equal) && matches_diff_pair(
+                    program,
+                    facts,
+                    verdict,
+                    br.left_value,
+                    br.right_value,
+                    value,
+                    lower,
+                    upper
+                );
+                let rev_ok: bool8 = yes != no && !ord.less && (ord.greater || ord.equal) && matches_diff_pair(
+                    program,
+                    facts,
+                    verdict,
+                    br.right_value,
+                    br.left_value,
+                    value,
+                    lower,
+                    upper
+                );
+                transition fwd_ok || rev_ok {
+                    true -> true,
+                    false -> branch_proves_diff(program, facts, workspace, verdict, block_local_slot, value, lower, upper, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine matches_diff_pair(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val_id: u32,
+        sub_id: u32,
+        value: |lpir|::GuardSubject,
+        lower: |lpir|::GuardSubject,
+        upper: |lpir|::GuardSubject
+    ) -> bool8 {
+        let sub_idx: u64 = |branch_bounds|::unwrap_exact_sub(program, facts, verdict, sub_id, 4u64);
+        transition !matches_subject(program, facts, val_id, value) || sub_idx == 0u64 || sub_idx > program.insts.length {
+            true -> false,
+            false -> {
+                let sub: |lpir|::LoweredInst = program.insts[sub_idx - 1u64];
+                matches_subject(program, facts, sub.arg_a, upper) && matches_subject(program, facts, sub.arg_b, lower)
+            }
+        }
+    }
+
+    machine proves_plain_ordered(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        block_id: u32,
+        block_local_slot: u64,
+        carrier: u32,
+        lower: |lpir|::GuardSubject,
+        upper: |lpir|::GuardSubject,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        let low_inst: u32 = |call_preconditions|::find_entry_param_inst(program, machine_id, lower.local);
+        let high_inst: u32 = |call_preconditions|::find_entry_param_inst(program, machine_id, upper.local);
+        low_inst != 0u32 && high_inst != 0u32 && |call_preconditions|::comparison_holds(
+            program,
+            facts,
+            workspace,
+            machine_id,
+            block_id,
+            block_local_slot,
+            carrier,
+            |lpir|::ParameterRelation::LessOrEqual,
+            low_inst,
+            lower.is_length,
+            high_inst,
+            upper.is_length,
+            verdict
+        )
+    }
+
+    machine check_rows(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        owner: u64,
+        block_id: u32,
+        block_local_slot: u64,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length && index <= limit && limit <= |lpir|::MAX_RESULT_BOOL_GUARDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let row: |lpir|::ResultBoolGuard = program.result_bool_guards[index];
+                let guard_dom: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
+                let raw_br: u64 = match guard_dom.positive.limit > guard_dom.negative.limit {
+                    true -> guard_dom.positive.limit,
+                    false -> guard_dom.negative.limit
+                };
+                let br_limit: u64 = match raw_br <= workspace.branches.length {
+                    true -> raw_br,
+                    false -> workspace.branches.length
+                };
+                let ok: bool8 = match row.owner == owner {
+                    false -> true,
+                    true ->
+                        match row.predicate {
+                            |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                                upper_prefix == 0u32 && (branch_proves_ordered(program, facts, workspace, block_local_slot, lower, upper, 0u64, br_limit)
+                                    || (lower.field == 0u32 && upper.field == 0u32 && proves_plain_ordered(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_id,
+                                    block_id,
+                                    block_local_slot,
+                                    row.carrier,
+                                    lower,
+                                    upper,
+                                    verdict
+                                ))),
+                            |lpir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                                branch_proves_diff(program, facts, workspace, verdict, block_local_slot, value, lower, upper, 0u64, br_limit),
+                            |lpir|::ScalarGuard::Alternative { .. } -> false,
+                            |lpir|::ScalarGuard::Affine { .. } -> false,
+                            |lpir|::ScalarGuard::EmbeddedSum { .. } -> false,
+                            |lpir|::ScalarGuard::LengthBound { .. } -> false,
+                            |lpir|::ScalarGuard::Window { .. } -> false,
+                            |lpir|::ScalarGuard::NotEqual { .. } -> false,
+                            |lpir|::ScalarGuard::NoWrap { .. } -> false,
+                            |lpir|::ScalarGuard::LinearRelation { .. } -> false
+                        }
+                };
+                transition ok {
+                    false -> false,
+                    true -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, verdict, index + 1u64, limit)
                 }
             }
         }
