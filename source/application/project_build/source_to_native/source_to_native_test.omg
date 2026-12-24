@@ -1076,7 +1076,8 @@ public machine test_checked_local_store_reaches_native_publication(
     ) in |application|::Outcome::Ready);
     let immutable: @[u8] = "machine main() crashes? Trap { let value: u64 = 7u64; value = value +% 35u64; transition value == 42u64 { true -> {}, false -> { crash Trap; } } }";
     match |frontend|::parse_through_check_text(immutable, @mutable buffers.frontend) {
-        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> require_ok(refusal.kind == |frontend|::STAGE06_REFUSAL_IMMUTABLE_STORE),
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
+            require_ok(|frontend|::check_refusal_kind(refusal) == |frontend|::STAGE06_REFUSAL_IMMUTABLE_STORE),
         _ -> require_ok(false)
     };
 }
