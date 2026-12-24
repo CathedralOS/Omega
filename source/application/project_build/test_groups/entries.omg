@@ -23,6 +23,7 @@ use {compiler_facade}/test_discovery.omg;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -75,6 +76,7 @@ public machine collect_candidates<'a>(
     page: @|typing|::TypedPage,
     input: |product_pages|::Input<'a>,
     indices: @[u64],
+    parsed_scratch: @mutable [|syntax|::ParsedText],
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     crashes? Trap {
@@ -96,7 +98,8 @@ public machine collect_candidates<'a>(
         page,
         @mutable rows[..],
         input,
-        indices
+        indices,
+        parsed_scratch
     );
     let start: u64 = file.source.start;
     let len: u64 = file.source.len;
@@ -106,7 +109,7 @@ public machine collect_candidates<'a>(
             DiscoveryOutcome::DiscoveryFailed,
         _ -> {
             let source: @[u8] = @product_pool[start..start + len];
-            transition |registered_sources|::discover(input, source, binding, product, @mutable discovered[..]) {
+            transition |registered_sources|::discover(input, source, binding, product, parsed_scratch, @mutable discovered[..]) {
                 |test_discovery|::Discovery::Refused -> DiscoveryOutcome::DiscoveryFailed,
                 |test_discovery|::Discovery::Discovered { count as entry_count } -> {
                     transition {
@@ -140,6 +143,7 @@ public machine execute_plan<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
+    parsed_scratch: @mutable [|syntax|::ParsedText],
     binding: @|resolution|::ResolvedPage,
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -163,6 +167,7 @@ public machine execute_plan<'a>(
         input,
         source,
         product,
+        parsed_scratch,
         binding,
         target,
         publication,
@@ -186,6 +191,7 @@ machine run_roster<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
+    parsed_scratch: @mutable [|syntax|::ParsedText],
     binding: @|resolution|::ResolvedPage,
     target: u8,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -223,6 +229,7 @@ machine run_roster<'a>(
                         adapter,
                         target,
                         product,
+                        parsed_scratch,
                         publication,
                         output
                     );
@@ -260,6 +267,7 @@ machine run_roster<'a>(
                         input,
                         source,
                         product,
+                        parsed_scratch,
                         binding,
                         target,
                         publication,

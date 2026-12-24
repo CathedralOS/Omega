@@ -5299,7 +5299,8 @@ machine prepare_test_run<'a>(
     children: @mutable |bundled|::Workspace,
     child: @mutable ChildWorkspace,
     slabs: @mutable |slab_views|::ProjectSlabs,
-    product: @mutable |bound|::Workspace
+    product: @mutable |bound|::Workspace,
+    parsed_scratch: @mutable [|syntax|::ParsedText]
 ) -> TestStart
     reaches |process|::ProcessArguments + |auth|::DirectoryEnumeration + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
@@ -5383,11 +5384,12 @@ machine prepare_test_run<'a>(
                                 @slabs.query.additional[..],
                                 @slabs.query.additional_bindings[..],
                                 @slabs.query.typed_pages[..],
-                                @slabs.query.prepared_pages[..]
+                                @slabs.query.prepared_pages[..],
+                                parsed_scratch
                             );
                             let ready: |test_entries|::DiscoveryOutcome = match {
                                 !(discovery in |test_entries|::DiscoveryOutcome::Ready) -> discovery,
-                                !prepare_adapters(roster, @mutable child.query.inputs, @mutable slabs.query, product) ->
+                                !prepare_adapters(roster, @mutable child.query.inputs, @mutable slabs.query, product, parsed_scratch) ->
                                     |test_entries|::DiscoveryOutcome::AdapterRefused,
                                 _ -> |registered_plan|::report(roster, route, build.target, execution, product)
                             };
@@ -5413,7 +5415,8 @@ machine prepare_adapters(
     plan: @|roster|::Plan,
     pages: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
-    product: @mutable |bound|::Workspace
+    product: @mutable |bound|::Workspace,
+    parsed_scratch: @mutable [|syntax|::ParsedText]
 ) -> bool8
     reaches |vm|::OsPageMemory
     terminates?
@@ -5449,6 +5452,7 @@ machine prepare_adapters(
                                 @pages.pool[..length],
                                 @pages.entry_binding,
                                 @product.checked,
+                                parsed_scratch,
                                 0
                             )
                     }
@@ -5477,42 +5481,61 @@ public machine run_registered_test_groups<'a>(
     crashes? Trap
     crashes? Abort {
     mutable roster: |roster|::Plan;
-    transition blocks? prepare_test_run(
-            @mutable roster,
-            |preflight|::Route::Psi,
-            build,
-            inputs,
-            build_workspace,
-            inventory,
-            execution,
-            children,
-            child,
-            slabs,
-            product
-        ) {
-        TestStart::Complete { result } -> result,
-        TestStart::Ready -> {
-            mutable report: |outcomes|::Report;
-            let result_run: |test_entries|::GroupRunResult = |psi_tests|::execute(
-                @mutable report,
-                @roster,
-                |registered_plan|::sources(
-                    @child.query.inputs,
+    transition |vm_pages|::allocate_zeroed::<|syntax|::ParsedText>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> TestGroupOutcome::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable parsed_storage: |vm_pages|::PageBuffer<|syntax|::ParsedText> = move owned;
+            let parsed_scratch: @mutable [|syntax|::ParsedText] = |vm_pages|::as_mut_slice::<|syntax|::ParsedText>(@mutable parsed_storage);
+            let outcome: TestGroupOutcome = match blocks? prepare_test_run(
+                    @mutable roster,
+                    |preflight|::Route::Psi,
+                    build,
+                    inputs,
+                    build_workspace,
+                    inventory,
+                    execution,
+                    children,
+                    child,
+                    slabs,
                     product,
-                    @slabs.query.additional[..],
-                    @slabs.query.additional_bindings[..],
-                    @slabs.query.typed_pages[..],
-                    @slabs.query.prepared_pages[..]
-                ),
-                @child.query.inputs,
-                product,
-                build.target,
-                publication,
-                artifact,
-                build.work_budget,
-                execution
-            );
-            |test_report|::finish(@report, build.command, build.display_path, @execution.dependencies.groups, @product.checked, build.target, result_run)
+                    parsed_scratch
+                ) {
+                TestStart::Complete { result } -> result,
+                TestStart::Ready -> {
+                    mutable report: |outcomes|::Report;
+                    let result_run: |test_entries|::GroupRunResult = |psi_tests|::execute(
+                        @mutable report,
+                        @roster,
+                        |registered_plan|::sources(
+                            @child.query.inputs,
+                            product,
+                            @slabs.query.additional[..],
+                            @slabs.query.additional_bindings[..],
+                            @slabs.query.typed_pages[..],
+                            @slabs.query.prepared_pages[..]
+                        ),
+                        @child.query.inputs,
+                        product,
+                        parsed_scratch,
+                        build.target,
+                        publication,
+                        artifact,
+                        build.work_budget,
+                        execution
+                    );
+                    |test_report|::finish(
+                        @report,
+                        build.command,
+                        build.display_path,
+                        @execution.dependencies.groups,
+                        @product.checked,
+                        build.target,
+                        result_run
+                    )
+                }
+            };
+            |vm_pages|::release_plain::<|syntax|::ParsedText>(move parsed_storage);
+            outcome
         }
     }
 }
@@ -5539,43 +5562,54 @@ machine build_registered_test_groups<'a>(
     crashes? Trap
     crashes? Abort {
     mutable roster: |roster|::Plan;
-    transition blocks? prepare_test_run(
-            @mutable roster,
-            |preflight|::Route::Build { host: |hosted|::HostTarget::profile(), compare: compare },
-            build,
-            inputs,
-            build_workspace,
-            inventory,
-            execution,
-            children,
-            child,
-            slabs,
-            product
-        ) {
-        TestStart::Complete { result } -> result,
-        TestStart::Ready -> {
-            mutable report: |outcomes|::Report;
-            let suite: |test_entries|::GroupRunResult = blocks? |build_tests|::execute(
-                @mutable report,
-                compare,
-                @roster,
-                |registered_plan|::sources(
-                    @child.query.inputs,
+    transition |vm_pages|::allocate_zeroed::<|syntax|::ParsedText>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> TestGroupOutcome::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable parsed_storage: |vm_pages|::PageBuffer<|syntax|::ParsedText> = move owned;
+            let parsed_scratch: @mutable [|syntax|::ParsedText] = |vm_pages|::as_mut_slice::<|syntax|::ParsedText>(@mutable parsed_storage);
+            let outcome: TestGroupOutcome = match blocks? prepare_test_run(
+                    @mutable roster,
+                    |preflight|::Route::Build { host: |hosted|::HostTarget::profile(), compare: compare },
+                    build,
+                    inputs,
+                    build_workspace,
+                    inventory,
+                    execution,
+                    children,
+                    child,
+                    slabs,
                     product,
-                    @slabs.query.additional[..],
-                    @slabs.query.additional_bindings[..],
-                    @slabs.query.typed_pages[..],
-                    @slabs.query.prepared_pages[..]
-                ),
-                @child.query.inputs,
-                product,
-                directory,
-                build.target,
-                emission,
-                build.work_budget,
-                execution
-            );
-            |test_report|::finish(@report, build.command, build.display_path, @execution.dependencies.groups, @product.checked, build.target, suite)
+                    parsed_scratch
+                ) {
+                TestStart::Complete { result } -> result,
+                TestStart::Ready -> {
+                    mutable report: |outcomes|::Report;
+                    let suite: |test_entries|::GroupRunResult = blocks? |build_tests|::execute(
+                        @mutable report,
+                        compare,
+                        @roster,
+                        |registered_plan|::sources(
+                            @child.query.inputs,
+                            product,
+                            @slabs.query.additional[..],
+                            @slabs.query.additional_bindings[..],
+                            @slabs.query.typed_pages[..],
+                            @slabs.query.prepared_pages[..]
+                        ),
+                        @child.query.inputs,
+                        product,
+                        parsed_scratch,
+                        directory,
+                        build.target,
+                        emission,
+                        build.work_budget,
+                        execution
+                    );
+                    |test_report|::finish(@report, build.command, build.display_path, @execution.dependencies.groups, @product.checked, build.target, suite)
+                }
+            };
+            |vm_pages|::release_plain::<|syntax|::ParsedText>(move parsed_storage);
+            outcome
         }
     }
 }

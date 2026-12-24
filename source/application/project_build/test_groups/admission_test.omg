@@ -355,6 +355,7 @@ machine check_selection(
     report.count = 1;
     mutable plan: |roster|::Plan;
     let indices: [u64; 0] = [];
+    mutable empty_parsed: [|syntax|::ParsedText; 0] = [];
     let discovery: |entries|::DiscoveryOutcome = |entries|::collect_candidates(
         selected,
         2,
@@ -372,6 +373,7 @@ machine check_selection(
         @product.page[0],
         |product_pages|::Input::Single,
         @indices[..],
+        @mutable empty_parsed[..],
         @mutable plan
     );
     check(discovery in |entries|::DiscoveryOutcome::Ready);
@@ -385,6 +387,7 @@ machine check_selection(
         |product_pages|::Input::Single,
         @pool[start..start + length],
         @product.workspace,
+        @mutable empty_parsed[..],
         @product.binding,
         2,
         workspace,

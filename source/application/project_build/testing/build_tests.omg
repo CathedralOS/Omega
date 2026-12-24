@@ -21,6 +21,7 @@ use {backend_target}/target_profile.omg as targets;
 use {build_planning}/observations.omg as limits;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
@@ -37,6 +38,7 @@ public machine execute<'a>(
     input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
     product: @|bound|::Workspace,
+    parsed_scratch: @mutable [|syntax|::ParsedText],
     directory: @|output|::Directory,
     target: u8,
     emission: @mutable |executable|::Workspace,
@@ -61,6 +63,7 @@ public machine execute<'a>(
                 input,
                 @pages.pool[start..start + len],
                 @product.checked,
+                parsed_scratch,
                 @pages.entry_binding,
                 directory,
                 target,
@@ -85,6 +88,7 @@ machine allocate_and_run<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
+    parsed_scratch: @mutable [|syntax|::ParsedText],
     binding: @|resolution|::ResolvedPage,
     directory: @|output|::Directory,
     target: u8,
@@ -109,6 +113,7 @@ machine allocate_and_run<'a>(
                 input,
                 source,
                 product,
+                parsed_scratch,
                 binding,
                 directory,
                 target,
@@ -131,6 +136,7 @@ machine run_roster<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
+    parsed_scratch: @mutable [|syntax|::ParsedText],
     binding: @|resolution|::ResolvedPage,
     directory: @|output|::Directory,
     target: u8,
@@ -168,6 +174,7 @@ machine run_roster<'a>(
                                 input,
                                 source,
                                 product,
+                                parsed_scratch,
                                 binding,
                                 requirement,
                                 symbol,
@@ -193,6 +200,7 @@ machine run_roster<'a>(
                                 input,
                                 source,
                                 product,
+                                parsed_scratch,
                                 binding,
                                 directory,
                                 target,
@@ -216,6 +224,7 @@ machine run_single_entry<'a>(
     input: |product_pages|::Input<'a>,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
+    parsed_scratch: @mutable [|syntax|::ParsedText],
     binding: @|resolution|::ResolvedPage,
     requirement: u32,
     symbol: u32,
@@ -245,6 +254,7 @@ machine run_single_entry<'a>(
         adapter,
         target,
         product,
+        parsed_scratch,
         @mutable emission.publication,
         @mutable emission.artifact[..]
     );
