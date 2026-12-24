@@ -70,10 +70,31 @@ fn trace_spans(fragment: &FunctionFragment, stage: &str) {
 }
 
 #[derive(Default)]
+struct LivenessScratch {
+    succ_offsets: Vec<u32>,
+    succ_targets: Vec<u32>,
+    succ_seen_stamp: Vec<u32>,
+    exit_live: Vec<u32>,
+    block_transfer: Vec<(u32, u32)>,
+    pred_offsets: Vec<u32>,
+    pred_targets: Vec<u32>,
+    pred_cursors: Vec<u32>,
+    worklist: Vec<u32>,
+    in_worklist: Vec<bool>,
+    live_in: Vec<u32>,
+    live_out: Vec<u32>,
+    row_transfers: Vec<(u32, u32)>,
+    row_transfer_offsets: Vec<u32>,
+    has_row_transfers: bool,
+}
+
+#[derive(Default)]
 pub(crate) struct PostAllocScratch {
     foreign_sites: ForeignSiteSet,
     live_after_row: Vec<u32>,
     aarch64_words: Vec<Option<u32>>,
+    forward_reload: spill_reload::ForwardReloadScratch,
+    liveness: LivenessScratch,
 }
 
 pub(crate) struct PlacementContext<'a, 'controls> {
@@ -202,8 +223,15 @@ pub(crate) fn optimize_function_fragment_with_scratch(
     } else {
         (u32::MAX, u32::MAX)
     };
-    let mut changed =
-        spill_reload::forward_reloads(fragment, architecture, frame_layout, &successors);
+    let escape = spill_reload::StackEscapeInfo::build(fragment, architecture, frame_layout);
+    let mut changed = spill_reload::forward_reloads_with_escape(
+        fragment,
+        architecture,
+        &successors,
+        &escape,
+        &mut scratch.foreign_sites,
+        &mut scratch.forward_reload,
+    );
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "forwarded");
     if architecture == Architecture::Aarch64 {
@@ -219,23 +247,43 @@ pub(crate) fn optimize_function_fragment_with_scratch(
             entry_avx_proven,
         );
     }
-    let (live_in, mut live_out) = if architecture == Architecture::X86_64 {
+    scratch.liveness.has_row_transfers = false;
+    if architecture == Architecture::X86_64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
-        compute_x86_64_live_in_out(fragment, contracts)
+        compute_x86_64_live_in_out_into(fragment, contracts, &mut scratch.liveness);
     } else {
-        (Vec::new(), Vec::new())
-    };
+        scratch.liveness.live_in.clear();
+        scratch.liveness.live_out.clear();
+    }
+    let mut rebuilt_escape = None;
     if architecture == Architecture::X86_64
-        && spill_reload::promote_loop_invariant_reloads(
-            fragment,
-            frame_layout,
+        && (2..=512).contains(&fragment.blocks.len())
+        && scratch.liveness.live_in.len() == fragment.blocks.len()
+        && spill_reload::has_any_cycle(
+            fragment.blocks.len(),
             &successors,
-            &live_in,
+            &mut scratch.forward_reload.dfs_state,
         )
     {
-        changed = true;
-        let contracts = placement.as_ref().and_then(|context| context.contracts);
-        live_out = compute_x86_64_live_in_out(fragment, contracts).1;
+        let escape_ref = if changed {
+            rebuilt_escape.insert(spill_reload::StackEscapeInfo::build(
+                fragment,
+                Architecture::X86_64,
+                frame_layout,
+            ))
+        } else {
+            &escape
+        };
+        if spill_reload::promote_loop_invariant_reloads_with_escape(
+            fragment,
+            &successors,
+            &scratch.liveness.live_in,
+            escape_ref,
+        ) {
+            changed = true;
+            let contracts = placement.as_ref().and_then(|context| context.contracts);
+            compute_x86_64_live_in_out_into(fragment, contracts, &mut scratch.liveness);
+        }
     }
     let deployment = placement
         .as_ref()
@@ -244,10 +292,19 @@ pub(crate) fn optimize_function_fragment_with_scratch(
             contracts.x86_deployment_features()
         });
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
-        let block_live_out = live_out
+        let block_live_out = scratch
+            .liveness
+            .live_out
             .get(block_idx)
             .copied()
             .unwrap_or(0xffff | LIVE_FLAGS_BIT);
+        let row_transfers = if scratch.liveness.has_row_transfers {
+            let start = scratch.liveness.row_transfer_offsets[block_idx] as usize;
+            let end = scratch.liveness.row_transfer_offsets[block_idx + 1] as usize;
+            Some(&scratch.liveness.row_transfers[start..end])
+        } else {
+            None
+        };
         changed |= optimize_block(
             &mut block.instructions,
             architecture,
@@ -256,6 +313,7 @@ pub(crate) fn optimize_function_fragment_with_scratch(
             &mut scratch.foreign_sites,
             &mut scratch.live_after_row,
             &mut scratch.aarch64_words,
+            row_transfers,
         );
     }
     changed |= elide_fallthrough_jumps(fragment);
@@ -360,14 +418,21 @@ const LIVE_ALL_MASK: u32 = 0xffff | LIVE_FLAGS_BIT;
 
 /// Backward dataflow analysis computing conservative live-out bitmasks (`u32`)
 /// for each block in an x86-64 `FunctionFragment`: bits `0..15` are GPRs and
-/// bit `16` (`LIVE_FLAGS_BIT`) is `RFLAGS`.
-fn compute_x86_64_live_in_out(
+/// bit `16` (`LIVE_FLAGS_BIT`) is `RFLAGS`. Reuses `scratch` buffers and saves
+/// per-row `(keep, use_mask)` transfer pairs for `optimize_block`.
+fn compute_x86_64_live_in_out_into(
     fragment: &FunctionFragment,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
-) -> (Vec<u32>, Vec<u32>) {
+    scratch: &mut LivenessScratch,
+) {
+    scratch.live_in.clear();
+    scratch.live_out.clear();
+    scratch.row_transfers.clear();
+    scratch.row_transfer_offsets.clear();
+    scratch.has_row_transfers = false;
     let n = fragment.blocks.len();
     if n == 0 {
-        return (Vec::new(), Vec::new());
+        return;
     }
     if n == 1 {
         let block = &fragment.blocks[0];
@@ -419,11 +484,15 @@ fn compute_x86_64_live_in_out(
             if !terminated {
                 exit_mask = LIVE_ALL_MASK;
             }
-            return (vec![LIVE_ALL_MASK], vec![exit_mask]);
+            scratch.live_in.push(LIVE_ALL_MASK);
+            scratch.live_out.push(exit_mask);
+            return;
         }
     }
     if n >= u32::MAX as usize {
-        return (vec![LIVE_ALL_MASK; n], vec![LIVE_ALL_MASK; n]);
+        scratch.live_in.resize(n, LIVE_ALL_MASK);
+        scratch.live_out.resize(n, LIVE_ALL_MASK);
+        return;
     }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
     let id_to_idx: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
@@ -463,14 +532,18 @@ fn compute_x86_64_live_in_out(
 
     // Flat CSR successor storage avoids N per-block Vec allocations, and
     // per-block affine `(pass, gen)` summaries decode each instruction once
-    // instead of once per fixpoint iteration.
-    let mut succ_offsets: Vec<u32> = Vec::with_capacity(n + 1);
-    let mut succ_targets: Vec<u32> = Vec::with_capacity(n.saturating_mul(2));
-    let mut succ_seen_stamp: Vec<u32> = vec![0; n];
+    // instead of once per fixpoint iteration or again inside `optimize_block`.
+    scratch.succ_offsets.clear();
+    scratch.succ_targets.clear();
+    scratch.succ_seen_stamp.clear();
+    scratch.succ_seen_stamp.resize(n, 0);
     let mut succ_stamp: u32 = 0;
-    let mut exit_live: Vec<u32> = vec![0; n];
-    let mut block_transfer: Vec<(u32, u32)> = Vec::with_capacity(n);
-    succ_offsets.push(0);
+    scratch.exit_live.clear();
+    scratch.exit_live.resize(n, 0);
+    scratch.block_transfer.clear();
+    scratch.row_transfer_offsets.push(0);
+    scratch.succ_offsets.push(0);
+    let mut transfers_ok = true;
     for (src, block) in fragment.blocks.iter().enumerate() {
         succ_stamp += 1;
         let mut terminated = false;
@@ -480,33 +553,33 @@ fn compute_x86_64_live_in_out(
                     FunctionFragmentBranchEvidence::Jump(jump) => {
                         if let Some(dst) = index_of(jump.target_block) {
                             let dst_idx = dst as usize;
-                            if succ_seen_stamp[dst_idx] != succ_stamp {
-                                succ_seen_stamp[dst_idx] = succ_stamp;
-                                succ_targets.push(dst);
+                            if scratch.succ_seen_stamp[dst_idx] != succ_stamp {
+                                scratch.succ_seen_stamp[dst_idx] = succ_stamp;
+                                scratch.succ_targets.push(dst);
                             }
                         } else {
-                            exit_live[src] = LIVE_ALL_MASK;
+                            scratch.exit_live[src] = LIVE_ALL_MASK;
                         }
                         terminated = true;
                     }
                     FunctionFragmentBranchEvidence::Conditional(cond) => {
                         if let Some(t) = index_of(cond.when_taken_block) {
                             let t_idx = t as usize;
-                            if succ_seen_stamp[t_idx] != succ_stamp {
-                                succ_seen_stamp[t_idx] = succ_stamp;
-                                succ_targets.push(t);
+                            if scratch.succ_seen_stamp[t_idx] != succ_stamp {
+                                scratch.succ_seen_stamp[t_idx] = succ_stamp;
+                                scratch.succ_targets.push(t);
                             }
                         } else {
-                            exit_live[src] = LIVE_ALL_MASK;
+                            scratch.exit_live[src] = LIVE_ALL_MASK;
                         }
                         if let Some(f) = index_of(cond.when_fallthrough_block) {
                             let f_idx = f as usize;
-                            if succ_seen_stamp[f_idx] != succ_stamp {
-                                succ_seen_stamp[f_idx] = succ_stamp;
-                                succ_targets.push(f);
+                            if scratch.succ_seen_stamp[f_idx] != succ_stamp {
+                                scratch.succ_seen_stamp[f_idx] = succ_stamp;
+                                scratch.succ_targets.push(f);
                             }
                         } else {
-                            exit_live[src] = LIVE_ALL_MASK;
+                            scratch.exit_live[src] = LIVE_ALL_MASK;
                         }
                         terminated = true;
                     }
@@ -516,9 +589,7 @@ fn compute_x86_64_live_in_out(
                 row.control,
                 FunctionFragmentControlProvenance::Return { .. }
             ) {
-                // x86-64 ABIs (System V and Win64) return integer values only in rax/rdx;
-                // keep callee-saved GPRs conservatively live, mark other caller-saved GPRs dead.
-                exit_live[src] |= (1u32 << 0)
+                scratch.exit_live[src] |= (1u32 << 0)
                     | (1u32 << 2)
                     | (1u32 << 3)
                     | (1u32 << 4)
@@ -534,8 +605,7 @@ fn compute_x86_64_live_in_out(
                     | FunctionFragmentControlProvenance::OperationTrap { .. }
                     | FunctionFragmentControlProvenance::Crash { .. }
             ) {
-                // Non-returning traps/crashes do not observe caller-saved GPRs.
-                exit_live[src] |= (1u32 << 3)
+                scratch.exit_live[src] |= (1u32 << 3)
                     | (1u32 << 4)
                     | (1u32 << 5)
                     | (1u32 << 12)
@@ -553,39 +623,74 @@ fn compute_x86_64_live_in_out(
                         ..
                     }
             ) {
-                // Function exits/traps never read RFLAGS, but conservatively keep GPRs live.
-                exit_live[src] |= 0xffff;
+                scratch.exit_live[src] |= 0xffff;
                 terminated = true;
             }
         }
         if !terminated {
             if src + 1 < n {
-                if succ_seen_stamp[src + 1] != succ_stamp {
-                    succ_seen_stamp[src + 1] = succ_stamp;
-                    succ_targets.push((src + 1) as u32);
+                if scratch.succ_seen_stamp[src + 1] != succ_stamp {
+                    scratch.succ_seen_stamp[src + 1] = succ_stamp;
+                    scratch.succ_targets.push((src + 1) as u32);
                 }
             } else {
-                exit_live[src] = LIVE_ALL_MASK;
+                scratch.exit_live[src] = LIVE_ALL_MASK;
             }
         }
-        let Ok(edge_end) = u32::try_from(succ_targets.len()) else {
-            return (vec![LIVE_ALL_MASK; n], vec![LIVE_ALL_MASK; n]);
+        let Ok(edge_end) = u32::try_from(scratch.succ_targets.len()) else {
+            scratch.live_in.resize(n, LIVE_ALL_MASK);
+            scratch.live_out.resize(n, LIVE_ALL_MASK);
+            return;
         };
-        succ_offsets.push(edge_end);
+        scratch.succ_offsets.push(edge_end);
 
         let mut pass = u32::MAX;
         let mut gen_mask = 0u32;
-        for row in block.instructions.iter().rev() {
+        let block_row_start = scratch.row_transfers.len();
+        if transfers_ok {
+            scratch
+                .row_transfers
+                .resize(block_row_start + block.instructions.len(), (u32::MAX, 0));
+        }
+        for (rev_offset, row) in block.instructions.iter().rev().enumerate() {
             let (keep, use_mask) = x86_64_row_liveness_transfer(row, contracts);
             pass &= keep;
             gen_mask = (gen_mask & keep) | use_mask;
+            if transfers_ok {
+                // `step_backward_x86_64_liveness` passes `contracts = None` for calls;
+                // store the exact `optimize_block` pair for non-call rows and the
+                // conservative call pair when `row.control` is `InternalCall`.
+                let row_pair = if !row.bytes.is_empty()
+                    && matches!(
+                        row.control,
+                        FunctionFragmentControlProvenance::InternalCall {
+                            target: selected_instructions::SelectedCallTarget::Machine(_),
+                            ..
+                        }
+                    ) {
+                    (0, 0xffff)
+                } else {
+                    (keep, use_mask)
+                };
+                let dst = block_row_start + (block.instructions.len() - 1 - rev_offset);
+                scratch.row_transfers[dst] = row_pair;
+            }
         }
-        block_transfer.push((pass, gen_mask));
+        if transfers_ok {
+            if let Ok(end) = u32::try_from(scratch.row_transfers.len()) {
+                scratch.row_transfer_offsets.push(end);
+            } else {
+                transfers_ok = false;
+            }
+        }
+        scratch.block_transfer.push((pass, gen_mask));
     }
+    scratch.has_row_transfers = transfers_ok;
 
-    solve_x86_64_liveness_worklist(n, &succ_offsets, &succ_targets, &exit_live, &block_transfer)
+    solve_x86_64_liveness_worklist_into(n, scratch);
 }
 
+#[cfg(test)]
 fn solve_x86_64_liveness_worklist(
     n: usize,
     succ_offsets: &[u32],
@@ -593,61 +698,80 @@ fn solve_x86_64_liveness_worklist(
     exit_live: &[u32],
     block_transfer: &[(u32, u32)],
 ) -> (Vec<u32>, Vec<u32>) {
+    let mut scratch = LivenessScratch {
+        succ_offsets: succ_offsets.to_vec(),
+        succ_targets: succ_targets.to_vec(),
+        exit_live: exit_live.to_vec(),
+        block_transfer: block_transfer.to_vec(),
+        ..LivenessScratch::default()
+    };
+    solve_x86_64_liveness_worklist_into(n, &mut scratch);
+    (scratch.live_in, scratch.live_out)
+}
+
+fn solve_x86_64_liveness_worklist_into(n: usize, scratch: &mut LivenessScratch) {
     if n == 0 {
-        return (Vec::new(), Vec::new());
+        return;
     }
-    let mut pred_offsets = vec![0u32; n + 1];
-    for &dst in succ_targets {
-        pred_offsets[dst as usize + 1] += 1;
+    scratch.pred_offsets.clear();
+    scratch.pred_offsets.resize(n + 1, 0);
+    for &dst in &scratch.succ_targets {
+        scratch.pred_offsets[dst as usize + 1] += 1;
     }
     for block_index in 0..n {
-        pred_offsets[block_index + 1] += pred_offsets[block_index];
+        scratch.pred_offsets[block_index + 1] += scratch.pred_offsets[block_index];
     }
-    let mut pred_targets = vec![0u32; succ_targets.len()];
-    let mut pred_cursors = pred_offsets[..n].to_vec();
+    scratch.pred_targets.clear();
+    scratch.pred_targets.resize(scratch.succ_targets.len(), 0);
+    scratch.pred_cursors.clear();
+    scratch
+        .pred_cursors
+        .extend_from_slice(&scratch.pred_offsets[..n]);
     for src in 0..n {
         let src_u32 = src as u32;
-        let start = succ_offsets[src] as usize;
-        let end = succ_offsets[src + 1] as usize;
-        for &dst in &succ_targets[start..end] {
+        let start = scratch.succ_offsets[src] as usize;
+        let end = scratch.succ_offsets[src + 1] as usize;
+        for &dst in &scratch.succ_targets[start..end] {
             let dst_idx = dst as usize;
-            let slot = pred_cursors[dst_idx] as usize;
-            pred_targets[slot] = src_u32;
-            pred_cursors[dst_idx] += 1;
+            let slot = scratch.pred_cursors[dst_idx] as usize;
+            scratch.pred_targets[slot] = src_u32;
+            scratch.pred_cursors[dst_idx] += 1;
         }
     }
 
-    let mut live_in = vec![0u32; n];
-    let mut live_out = vec![0u32; n];
-    // Seed LIFO stack `0..n` so blocks pop in reverse order `n-1..0` (1-pass on DAGs).
-    let mut worklist: Vec<u32> = (0..n as u32).collect();
-    let mut in_worklist = vec![true; n];
-    while let Some(b_u32) = worklist.pop() {
+    scratch.live_in.clear();
+    scratch.live_in.resize(n, 0);
+    scratch.live_out.clear();
+    scratch.live_out.resize(n, 0);
+    scratch.worklist.clear();
+    scratch.worklist.extend(0..n as u32);
+    scratch.in_worklist.clear();
+    scratch.in_worklist.resize(n, true);
+    while let Some(b_u32) = scratch.worklist.pop() {
         let b = b_u32 as usize;
-        in_worklist[b] = false;
-        let mut out = exit_live[b];
-        let succ_start = succ_offsets[b] as usize;
-        let succ_end = succ_offsets[b + 1] as usize;
-        for &s in &succ_targets[succ_start..succ_end] {
-            out |= live_in[s as usize];
+        scratch.in_worklist[b] = false;
+        let mut out = scratch.exit_live[b];
+        let succ_start = scratch.succ_offsets[b] as usize;
+        let succ_end = scratch.succ_offsets[b + 1] as usize;
+        for &s in &scratch.succ_targets[succ_start..succ_end] {
+            out |= scratch.live_in[s as usize];
         }
-        live_out[b] = out;
-        let (pass, gen_mask) = block_transfer[b];
+        scratch.live_out[b] = out;
+        let (pass, gen_mask) = scratch.block_transfer[b];
         let live = (out & pass) | gen_mask;
-        if live != live_in[b] {
-            live_in[b] = live;
-            let pred_start = pred_offsets[b] as usize;
-            let pred_end = pred_offsets[b + 1] as usize;
-            for &pred_u32 in &pred_targets[pred_start..pred_end] {
+        if live != scratch.live_in[b] {
+            scratch.live_in[b] = live;
+            let pred_start = scratch.pred_offsets[b] as usize;
+            let pred_end = scratch.pred_offsets[b + 1] as usize;
+            for &pred_u32 in &scratch.pred_targets[pred_start..pred_end] {
                 let pred = pred_u32 as usize;
-                if !in_worklist[pred] {
-                    in_worklist[pred] = true;
-                    worklist.push(pred_u32);
+                if !scratch.in_worklist[pred] {
+                    scratch.in_worklist[pred] = true;
+                    scratch.worklist.push(pred_u32);
                 }
             }
         }
     }
-    (live_in, live_out)
 }
 
 /// Returns the affine backward liveness transfer `(keep, use_mask)` for one
@@ -956,6 +1080,7 @@ fn optimize_block(
     foreign_sites: &mut ForeignSiteSet,
     live_after_row: &mut Vec<u32>,
     aarch64_words: &mut Vec<Option<u32>>,
+    row_transfers: Option<&[(u32, u32)]>,
 ) -> bool {
     if rows.is_empty() {
         return false;
@@ -971,9 +1096,19 @@ fn optimize_block(
     if architecture == Architecture::X86_64 {
         live_after_row.resize(rows.len(), LIVE_ALL_MASK);
         let mut live = block_live_out;
-        for idx in (0..rows.len()).rev() {
-            live_after_row[idx] = live;
-            step_backward_x86_64_liveness(&rows[idx], &mut live);
+        if let Some(transfers) = row_transfers
+            && transfers.len() == rows.len()
+        {
+            for idx in (0..rows.len()).rev() {
+                live_after_row[idx] = live;
+                let (keep, use_mask) = transfers[idx];
+                live = (live & keep) | use_mask;
+            }
+        } else {
+            for idx in (0..rows.len()).rev() {
+                live_after_row[idx] = live;
+                step_backward_x86_64_liveness(&rows[idx], &mut live);
+            }
         }
     }
     let mut changed = false;

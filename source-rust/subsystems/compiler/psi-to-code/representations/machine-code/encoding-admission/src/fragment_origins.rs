@@ -34,10 +34,30 @@ enum CallsOrder {
     Unsorted,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitControl {
+    None,
+    Return {
+        psi_return_edge: semantic_vocabulary::EdgeId,
+    },
+    EliminateEmpty,
+    OperationTrap,
+    Crash {
+        psi_edge: semantic_vocabulary::EdgeId,
+        cause: semantic_vocabulary::CrashCause,
+    },
+    HostedExitProcess {
+        completion_edge: semantic_vocabulary::EdgeId,
+    },
+    Other,
+}
+
 #[derive(Clone, Copy)]
 pub struct FunctionOriginCursor {
     calls_order: CallsOrder,
     call_cursor: usize,
+    has_calls: bool,
+    has_foreign: bool,
 }
 
 impl FunctionOriginCursor {
@@ -45,9 +65,12 @@ impl FunctionOriginCursor {
         Self {
             calls_order: classify_calls_order(function),
             call_cursor: 0,
+            has_calls: !function.calls.is_empty(),
+            has_foreign: !function.normalized_foreign_calls.is_empty(),
         }
     }
 
+    #[inline]
     pub fn control_for(
         &mut self,
         function: &selected_instructions::SelectedFunctionContracts,
@@ -55,7 +78,35 @@ impl FunctionOriginCursor {
         terminal_id: selected_instructions::SelectedInstructionId,
         instruction: &SelectedInstruction,
     ) -> Result<FunctionFragmentControlProvenance, ResolvedFragmentEmissionError> {
+        if !self.has_calls && !self.has_foreign && terminal_id != instruction.id {
+            return Ok(FunctionFragmentControlProvenance::None);
+        }
         control_provenance(
+            function,
+            self.calls_order,
+            &mut self.call_cursor,
+            block,
+            terminal_id,
+            instruction,
+        )
+    }
+
+    /// Allocation-free control summary for exit-contract checking: validates
+    /// call rows and terminator invariants identically to `control_for` without
+    /// allocating `Box<FunctionFragmentSuccessorProvenance>` or `bindings`/`work`
+    /// vectors for `Jump` and `ConditionalBranch` terminators.
+    #[inline]
+    pub fn exit_control_for(
+        &mut self,
+        function: &selected_instructions::SelectedFunctionContracts,
+        block: &SelectedBlock,
+        terminal_id: selected_instructions::SelectedInstructionId,
+        instruction: &SelectedInstruction,
+    ) -> Result<ExitControl, ResolvedFragmentEmissionError> {
+        if !self.has_calls && !self.has_foreign && terminal_id != instruction.id {
+            return Ok(ExitControl::None);
+        }
+        exit_control_provenance(
             function,
             self.calls_order,
             &mut self.call_cursor,
@@ -476,6 +527,239 @@ fn control_provenance(
         SelectedTerminator::Return {
             psi_return_edge, ..
         } => FunctionFragmentControlProvenance::Return {
+            psi_return_edge: *psi_return_edge,
+        },
+    })
+}
+
+fn exit_control_provenance(
+    function: &selected_instructions::SelectedFunctionContracts,
+    calls_order: CallsOrder,
+    call_cursor: &mut usize,
+    block: &SelectedBlock,
+    terminal_id: selected_instructions::SelectedInstructionId,
+    instruction: &SelectedInstruction,
+) -> Result<ExitControl, ResolvedFragmentEmissionError> {
+    if let selected_instructions::selected_call_pattern!(target, ..) = instruction.kind {
+        let row = match calls_order {
+            CallsOrder::StrictlySorted => {
+                if let Some(row) = function.calls.get(*call_cursor)
+                    && row.instruction == instruction.id
+                {
+                    *call_cursor += 1;
+                    row
+                } else {
+                    let pos = function
+                        .calls
+                        .binary_search_by_key(&instruction.id, |row| row.instruction)
+                        .map_err(|_| ResolvedFragmentEmissionError::ArtifactMismatch)?;
+                    *call_cursor = pos + 1;
+                    &function.calls[pos]
+                }
+            }
+            CallsOrder::SortedWithDuplicates => {
+                let pos = function
+                    .calls
+                    .binary_search_by_key(&instruction.id, |row| row.instruction)
+                    .map_err(|_| ResolvedFragmentEmissionError::ArtifactMismatch)?;
+                let has_dup = (pos > 0 && function.calls[pos - 1].instruction == instruction.id)
+                    || (pos + 1 < function.calls.len()
+                        && function.calls[pos + 1].instruction == instruction.id);
+                if has_dup {
+                    return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+                }
+                &function.calls[pos]
+            }
+            CallsOrder::Unsorted => {
+                let mut rows = function
+                    .calls
+                    .iter()
+                    .filter(|row| row.instruction == instruction.id);
+                let row = rows
+                    .next()
+                    .ok_or(ResolvedFragmentEmissionError::ArtifactMismatch)?;
+                if rows.next().is_some() {
+                    return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+                }
+                row
+            }
+        };
+        if selected_instructions::SelectedCallTarget::from_native(row.call.target) != target {
+            return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+        }
+        if matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }) {
+            let SelectedTerminator::TailCall {
+                instruction: terminal,
+                ..
+            } = &block.terminator
+            else {
+                return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+            };
+            if terminal.id != instruction.id
+                || !matches!(row.owner, target_vocabulary::CallSiteOwner::Operation(_))
+            {
+                return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+            }
+            return Ok(ExitControl::Other);
+        }
+        if matches!(
+            instruction.kind,
+            SelectedInstructionKind::InvokeNoNormal { .. }
+        ) {
+            let (terminal, owner) = match &block.terminator {
+                SelectedTerminator::InvokeNoNormal {
+                    instruction,
+                    psi_edge,
+                } => (
+                    instruction,
+                    target_vocabulary::CallSiteOwner::InvokeNoNormal(*psi_edge),
+                ),
+                SelectedTerminator::OperationInvokeNoNormal {
+                    instruction,
+                    operation,
+                } => (
+                    instruction,
+                    target_vocabulary::CallSiteOwner::Installation {
+                        operation: *operation,
+                        role: target_vocabulary::InstallationCallRole::Work,
+                    },
+                ),
+                SelectedTerminator::EliminateEmpty { .. }
+                | SelectedTerminator::OperationTrap { .. }
+                | SelectedTerminator::Crash { .. }
+                | SelectedTerminator::PrivilegeExit { .. }
+                | SelectedTerminator::HostedExitProcess { .. }
+                | SelectedTerminator::Jump { .. }
+                | SelectedTerminator::ConditionalBranch { .. }
+                | SelectedTerminator::ConditionalBranchZero { .. }
+                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                | SelectedTerminator::Return { .. }
+                | SelectedTerminator::TailCall { .. } => {
+                    return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+                }
+            };
+            if terminal.id != instruction.id || row.owner != owner {
+                return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+            }
+        } else if matches!(
+            row.owner,
+            target_vocabulary::CallSiteOwner::InvokeNoNormal(_)
+                | target_vocabulary::CallSiteOwner::Installation {
+                    role: target_vocabulary::InstallationCallRole::Work,
+                    ..
+                }
+        ) {
+            return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+        }
+        return Ok(ExitControl::Other);
+    }
+    if let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } = instruction.kind {
+        let row = function
+            .normalized_foreign_calls
+            .get(ordinal as usize)
+            .ok_or(ResolvedFragmentEmissionError::ArtifactMismatch)?;
+        if row.instruction != instruction.id || row.call.boundary != boundary {
+            return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+        }
+        return Ok(ExitControl::Other);
+    }
+    if terminal_id != instruction.id {
+        return Ok(ExitControl::None);
+    }
+    let check_successor = |successor: &SelectedSuccessor| {
+        require(
+            successor.role == selected_instructions::SelectedSuccessorRole::Semantic
+                || successor.work.is_empty(),
+        )
+    };
+    Ok(match &block.terminator {
+        SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::TailCall { .. } => {
+            return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+        }
+        SelectedTerminator::EliminateEmpty { .. } => ExitControl::EliminateEmpty,
+        SelectedTerminator::OperationTrap { .. } => ExitControl::OperationTrap,
+        SelectedTerminator::Crash {
+            psi_edge, cause, ..
+        } => ExitControl::Crash {
+            psi_edge: *psi_edge,
+            cause: *cause,
+        },
+        SelectedTerminator::PrivilegeExit { .. } => ExitControl::Other,
+        SelectedTerminator::Jump { successor, .. } => {
+            check_successor(successor)?;
+            ExitControl::Other
+        }
+        SelectedTerminator::ConditionalBranch {
+            when_nonzero,
+            when_zero,
+            ..
+        } => {
+            check_successor(when_nonzero)?;
+            check_successor(when_zero)?;
+            ExitControl::Other
+        }
+        SelectedTerminator::ConditionalBranchZero {
+            when_zero,
+            when_nonzero,
+            ..
+        } => {
+            check_successor(when_zero)?;
+            check_successor(when_nonzero)?;
+            ExitControl::Other
+        }
+        SelectedTerminator::ConditionalBranchU64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchI64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            when_not_less,
+            when_less,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+            when_not_less,
+            when_less,
+            ..
+        } => {
+            check_successor(when_less)?;
+            check_successor(when_not_less)?;
+            ExitControl::Other
+        }
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            when_less_or_equal,
+            when_greater,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_greater,
+            when_less_or_equal,
+            ..
+        } => {
+            check_successor(when_less_or_equal)?;
+            check_successor(when_greater)?;
+            ExitControl::Other
+        }
+        SelectedTerminator::HostedExitProcess {
+            completion_edge, ..
+        } => ExitControl::HostedExitProcess {
+            completion_edge: *completion_edge,
+        },
+        SelectedTerminator::Return {
+            psi_return_edge, ..
+        } => ExitControl::Return {
             psi_return_edge: *psi_return_edge,
         },
     })
