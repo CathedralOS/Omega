@@ -84,14 +84,14 @@ fn plan_with_calling_applications(count: usize) -> ProviderPlan {
                 requirement: plan.schema.declaration.methods[0].requirement_identity,
                 abi: CallingAbiIdentity {
                     requirement_identity: "Boundary::consume(opaque)".into(),
-                    declaring_application: format!("Boundary<application-{index}>"),
+                    declaring_application: format!("Boundary<application-{index}>").into(),
                     operands: kinds
                         .iter()
                         .enumerate()
                         .map(|(ordinal, kind)| CallingStaticOperand {
                             ordinal: ordinal as u32 * 2 + 1,
                             kind: *kind,
-                            identity: format!("static-operand-{ordinal}"),
+                            identity: format!("static-operand-{ordinal}").into(),
                         })
                         .collect(),
                 },
@@ -169,16 +169,13 @@ fn calling_application_keys_reject_foreign_or_incomplete_coordinates() {
     let mut changed = original.clone();
     changed.schema.calling_applications[0]
         .abi
-        .declaring_application
-        .clear();
+        .declaring_application = "".into();
     assert_eq!(
         read(&changed.identity_preimage()).unwrap_err(),
         "provider plan identity is empty"
     );
     let mut changed = original.clone();
-    changed.schema.calling_applications[0].abi.operands[0]
-        .identity
-        .clear();
+    changed.schema.calling_applications[0].abi.operands[0].identity = "".into();
     assert_eq!(
         read(&changed.identity_preimage()).unwrap_err(),
         "provider plan identity is empty"

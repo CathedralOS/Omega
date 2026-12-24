@@ -1697,7 +1697,7 @@ machine main() -> u64 { exported_add(41u64) }
                 semantic_vocabulary::dependency_reach::DependencyServiceEdge {
                     requester: Some(root_pkg),
                     package: dep_pkg,
-                    alias: "dep".to_owned(),
+                    alias: Arc::from("dep"),
                     max_reach: Default::default(),
                 },
             ],

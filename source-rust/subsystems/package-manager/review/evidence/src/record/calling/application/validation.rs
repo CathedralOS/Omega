@@ -40,7 +40,7 @@ impl PackagePolicyCallingPlan {
     }
 
     pub(crate) fn validate_canonical_structure(&self) -> Result<(), &'static str> {
-        if self.abi.requirement_identity != self.requirement.path
+        if self.abi.requirement_identity.as_ref() != self.requirement.path
             && !self
                 .requirement
                 .matches_callable_declaration(&self.abi.requirement_identity)
@@ -55,7 +55,7 @@ impl PackagePolicyCallingPlan {
         method: &PackagePolicyServiceMethod,
     ) -> Result<(), &'static str> {
         // Earlier policy records have only the declaration path in the key.
-        if self.abi.requirement_identity == self.requirement.path {
+        if self.abi.requirement_identity.as_ref() == self.requirement.path {
             return self.validate_canonical_structure();
         }
         self.validate_structure()?;

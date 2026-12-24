@@ -64,7 +64,7 @@ impl<'request> NativeScalarApplications<'request> {
             };
             let expected = target::TargetSemantics::close_address_model(profile)
                 .ok_or("scalar closure requires an unavailable address model")?;
-            if model.target != profile.target_name()
+            if model.target.as_ref() != profile.target_name()
                 || model.carrier != expected.carrier()
                 || model.semantics_version != expected.semantics_version()
                 || model.commitment != expected.commitment()

@@ -89,11 +89,12 @@ fn declaration_abi(
     use semantic_vocabulary::{CallingAbiIdentity, CallingOperandKind, CallingStaticOperand};
     let coordinate = reader.u64()?;
     let abi = CallingAbiIdentity {
-        requirement_identity: reader.string()?, declaring_application: reader.string()?,
+        requirement_identity: reader.string()?.into(),
+        declaring_application: reader.string()?.into(),
         operands: reader.sequence(13, |reader| Ok(CallingStaticOperand {
             ordinal: reader.u32()?,
             kind: super::tag!(reader => { 0 => CallingOperandKind::Type, 1 => CallingOperandKind::Const, 2 => CallingOperandKind::Value, 3 => CallingOperandKind::Machine, 4 => CallingOperandKind::Implementation, 5 => CallingOperandKind::Proposition, 6 => CallingOperandKind::Proof }),
-            identity: reader.string()?,
+            identity: reader.string()?.into(),
         }))?,
     };
     // Recompute the canonical ABI coordinate from the decoded identity so tampered or stale coordinates fail closed.

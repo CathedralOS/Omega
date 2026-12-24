@@ -27,6 +27,7 @@
 
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// Explicit sentinel for an unassigned `u64` semantic or site coordinate.
 /// Rejecting this sentinel on required barrier, witness, subject, or scope
@@ -647,7 +648,7 @@ pub struct FactBoundaryLedger {
     /// Flat arena of transformation steps backing `TrackedSemanticFact::transform_history`.
     pub transform_steps: Vec<FactTransformStep>,
     /// Interned transformation rule names indexed by `FactTransformStep::rule_identifier`.
-    pub rule_names: Vec<String>,
+    pub rule_names: Vec<Arc<str>>,
     /// Downstream consumer receipts verified against barriers, subjects, scopes, and evidence.
     pub consumer_uses: Vec<FactConsumerUse>,
     /// Count of avoidable semantic rediscovery sites observed at this boundary.
@@ -681,12 +682,16 @@ impl FactBoundaryLedger {
 
     /// Interns a rule name into `rule_names` via linear scan (zero map allocation).
     pub fn intern_rule_name(&mut self, rule_name: &str) -> u32 {
-        if let Some(existing_index) = self.rule_names.iter().position(|entry| entry == rule_name) {
+        if let Some(existing_index) = self
+            .rule_names
+            .iter()
+            .position(|entry| entry.as_ref() == rule_name)
+        {
             return existing_index as u32;
         }
         let next_index = u32::try_from(self.rule_names.len())
             .expect("interned fact transport rule table exceeds u32 capacity");
-        self.rule_names.push(rule_name.to_owned());
+        self.rule_names.push(Arc::from(rule_name));
         next_index
     }
 
@@ -927,7 +932,7 @@ pub struct FactBoundaryAccountingReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FactReportParseError {
     InvalidPrefix {
-        found: String,
+        found: Arc<str>,
     },
     UnexpectedTokenCount {
         expected: usize,
@@ -935,18 +940,18 @@ pub enum FactReportParseError {
     },
     UnexpectedFieldKey {
         expected: &'static str,
-        found: String,
+        found: Arc<str>,
     },
     MalformedField {
-        token: String,
+        token: Arc<str>,
     },
     InvalidEnumValue {
         field: &'static str,
-        value: String,
+        value: Arc<str>,
     },
     InvalidIntegerValue {
         field: &'static str,
-        value: String,
+        value: Arc<str>,
     },
     InconsistentFamilyMask {
         inventoried_mask: u16,

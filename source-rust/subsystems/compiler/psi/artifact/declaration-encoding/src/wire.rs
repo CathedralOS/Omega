@@ -263,15 +263,20 @@ impl Writer {
         Ok(())
     }
 
-    pub fn strings(&mut self, label: &'static str, values: &[String]) -> Result<(), CodecError> {
+    pub fn strings<S: AsRef<str>>(
+        &mut self,
+        label: &'static str,
+        values: &[S],
+    ) -> Result<(), CodecError> {
         let payload_bytes = values.iter().fold(4usize, |total, value| {
             total
                 .saturating_add(4)
-                .saturating_add(value.len().min(MAX_CONTENT_IDENTITY_BYTES))
+                .saturating_add(value.as_ref().len().min(MAX_CONTENT_IDENTITY_BYTES))
         });
         self.reserve(payload_bytes);
         self.len(label, values.len())?;
         for value in values {
+            let value = value.as_ref();
             if value.len() > MAX_CONTENT_IDENTITY_BYTES {
                 return Err(CodecError::StringTooLong(label));
             }

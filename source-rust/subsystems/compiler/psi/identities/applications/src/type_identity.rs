@@ -203,7 +203,7 @@ pub fn closed_requirement_matches_calling_abi(
                                     CallingOperandKind::Proposition => kind == "proposition",
                                     CallingOperandKind::Proof => kind == "proof",
                                 };
-                                Ok((kind_matches && identity == operand.identity, false))
+                                Ok((kind_matches && identity == operand.identity.as_ref(), false))
                             } else {
                                 // Native callback binders share one target-closed calling ABI
                                 // and are intentionally omitted from `abi.operands`.
@@ -226,7 +226,9 @@ pub fn closed_requirement_matches_calling_abi(
                 ))
             })?;
         Ok((
-            actual_template == template && owner == abi.declaring_application && operands_match,
+            actual_template == template
+                && owner == abi.declaring_application.as_ref()
+                && operands_match,
             omitted_callbacks,
         ))
     })?;
@@ -465,7 +467,7 @@ fn closed_callable_matches<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
                 if let Some(operand) = abi.operands.get(abi_index)
                     && usize::try_from(operand.ordinal).ok() == Some(ordinal)
                 {
-                    matched &= identity == operand.identity;
+                    matched &= identity == operand.identity.as_ref();
                     abi_index = abi_index
                         .checked_add(1)
                         .ok_or(Error::ResourceLimitExceeded)?;
@@ -481,8 +483,8 @@ fn closed_callable_matches<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
         // Skip runtime parameter types here; declaration and ABI checks verify them.
         reader.opaque(CoordinateTag::Parameters, syntax)?;
         Ok(path == template_path
-            && template == abi.requirement_identity
-            && owner == abi.declaring_application
+            && template == abi.requirement_identity.as_ref()
+            && owner == abi.declaring_application.as_ref()
             && operands_match)
     })?;
     reader.finish()?;

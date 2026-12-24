@@ -152,7 +152,7 @@ pub(super) mod scalar_completion {
             let address_model =
                 target::TargetSemantics::close_address_model(profile).map(|model| {
                     ScalarAddressModel {
-                        target: scope.clone(),
+                        target: std::sync::Arc::from(scope.as_str()),
                         carrier: model.carrier(),
                         semantics_version: model.semantics_version(),
                         commitment: model.commitment(),

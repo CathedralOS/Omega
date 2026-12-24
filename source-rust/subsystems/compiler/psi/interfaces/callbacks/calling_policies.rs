@@ -34,7 +34,7 @@ impl CallingAbiDeclaration {
             identities
                 .text(identity)
                 .filter(|text| !text.is_empty())
-                .map(str::to_owned)
+                .map(std::sync::Arc::from)
                 .ok_or_else(|| "declaration ABI lost a portable identity".to_owned())
         };
         let requirement_identity = text(self.requirement_identity)?;

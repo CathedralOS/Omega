@@ -380,7 +380,7 @@ pub fn populate_side_table_proof_scope(
             .and_then(|(roots, _)| *roots.machine_sources.get(machine.id)?)
             .map_or(policy_custody, source_custody);
         let evaluation = Ok(CompilerEvaluationDeclaration {
-            name,
+            name: name.into(),
             custody,
             effects: CompilerEvaluationEffects {
                 services: Vec::new(),
@@ -442,7 +442,7 @@ pub fn populate_side_table_proof_scope(
             .and_then(|(roots, _)| roots.boundary_source(boundary.id))
             .map_or(policy_custody, source_custody);
         let evaluation = Ok(CompilerEvaluationDeclaration {
-            name,
+            name: name.into(),
             custody: boundary_custody,
             effects: CompilerEvaluationEffects {
                 services: Vec::new(),
@@ -900,8 +900,8 @@ pub fn attach_side_table_program_entry_contracts(
                     .ok_or("program entry lost its declared requirement identity")?
                     .owner;
                 let id = semantic_vocabulary::CallingAbiIdentity {
-                    requirement_identity: requirement.to_owned(),
-                    declaring_application: declaring_owner.to_owned(),
+                    requirement_identity: requirement.into(),
+                    declaring_application: declaring_owner.into(),
                     operands: Vec::new(),
                 }
                 .id();

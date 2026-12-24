@@ -73,13 +73,8 @@
 3 source-rust/subsystems/compiler/build/publication/output.rs
 13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/build/settings/optimizations/rollback/request.rs
-6 source-rust/subsystems/compiler/foundation/semantic-records/src/declaration_contracts/dependency_reach.rs
 2 source-rust/subsystems/compiler/foundation/semantic-records/src/declaration_contracts/synchronous_invocation.rs
-6 source-rust/subsystems/compiler/foundation/semantic-records/src/fact_transport.rs
-3 source-rust/subsystems/compiler/foundation/semantic-records/src/identity/identity.rs
 9 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/proof_terms.rs
-1 source-rust/subsystems/compiler/foundation/semantic-records/src/scalars/address_model.rs
-5 source-rust/subsystems/compiler/foundation/semantic-records/src/source/compiler_evaluation.rs
 8 source-rust/subsystems/compiler/foundation/semantic-records/src/source/source_selections/source_selections.rs
 6 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 5 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/boundary_application.rs

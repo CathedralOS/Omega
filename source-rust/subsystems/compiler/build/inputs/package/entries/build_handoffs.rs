@@ -335,7 +335,7 @@ impl PackageCompilationInputs {
                 service_descriptions.push(
                     semantic_vocabulary::dependency_reach::DependencyServiceDescription {
                         requester: handoff.package(),
-                        path: path.clone(),
+                        path: std::sync::Arc::from(path.as_str()),
                         declaration: *declaration,
                     },
                 );
@@ -365,7 +365,12 @@ impl PackageCompilationInputs {
                 .source
                 .packages
                 .iter()
-                .map(|(package, record)| (*package, record.canonical_name.clone()))
+                .map(|(package, record)| {
+                    (
+                        *package,
+                        std::sync::Arc::from(record.canonical_name.as_str()),
+                    )
+                })
                 .collect(),
             edges,
             service_descriptions,

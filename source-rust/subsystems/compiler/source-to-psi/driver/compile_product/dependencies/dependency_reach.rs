@@ -253,37 +253,37 @@ pub(in super::super) fn resolve_deferred_services(
                 edge.alias
             )
         };
-        edge.max_reach =
-            edge.max_reach
-                .resolve_deferred(|path| {
-                    if edge.requester == root {
-                        return resolved
-                            .iter()
-                            .find(|(authored, _)| authored == path)
-                            .map(|(_, identities)| identities.clone())
-                            .ok_or_else(|| unresolved(path));
-                    }
-                    let mut selections = policy_data.service_descriptions.iter().filter(|entry| {
-                        Some(entry.requester) == edge.requester && entry.path == path
-                    });
-                    let selected = selections.next().ok_or_else(|| unresolved(path))?;
-                    if selections.any(|other| other.declaration != selected.declaration) {
-                        return Err(unresolved(path));
-                    }
-                    // A retained boundary can be unused. Only emitted applications
-                    // of that exact declaration contribute authority in this Product.
-                    Ok(applications
+        edge.max_reach = edge
+            .max_reach
+            .resolve_deferred(|path| {
+                if edge.requester == root {
+                    return resolved
                         .iter()
-                        .filter(|(declaration, _)| declaration == &selected.declaration)
-                        .flat_map(|(_, identities)| identities.iter().cloned())
-                        .collect())
-                })
-                .map_err(|reason| {
-                    vec![
-                        Diagnostic::error(reason)
-                            .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
-                    ]
-                })?;
+                        .find(|(authored, _)| authored == path)
+                        .map(|(_, identities)| identities.clone())
+                        .ok_or_else(|| unresolved(path));
+                }
+                let mut selections = policy_data.service_descriptions.iter().filter(|entry| {
+                    Some(entry.requester) == edge.requester && entry.path.as_ref() == path
+                });
+                let selected = selections.next().ok_or_else(|| unresolved(path))?;
+                if selections.any(|other| other.declaration != selected.declaration) {
+                    return Err(unresolved(path));
+                }
+                // A retained boundary can be unused. Only emitted applications
+                // of that exact declaration contribute authority in this Product.
+                Ok(applications
+                    .iter()
+                    .filter(|(declaration, _)| declaration == &selected.declaration)
+                    .flat_map(|(_, identities)| identities.iter().cloned())
+                    .collect())
+            })
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+                ]
+            })?;
     }
     Ok(policy)
 }

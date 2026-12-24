@@ -537,7 +537,7 @@ impl PackagePolicyNativeBinding {
             }
             _ => {}
         }
-        if calling.abi.requirement_identity == calling.requirement.path {
+        if calling.abi.requirement_identity.as_ref() == calling.requirement.path {
             return Err("native inventory has no complete declaration ABI key");
         }
         if let PackagePolicyProviderBinding::FunctionField { selector, .. } = &self.binding {

@@ -105,7 +105,7 @@ pub fn prepare<'scope>(
             let address_model =
                 target::TargetSemantics::close_address_model(profile).map(|model| {
                     semantic_vocabulary::ScalarAddressModel {
-                        target: scope.to_owned(),
+                        target: scope.into(),
                         carrier: model.carrier(),
                         semantics_version: model.semantics_version(),
                         commitment: model.commitment(),

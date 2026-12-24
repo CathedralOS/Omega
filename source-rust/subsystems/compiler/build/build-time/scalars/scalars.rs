@@ -118,7 +118,7 @@ fn evaluate_scope<'artifact, R: TargetImportRealizations>(
 ) -> Result<ScalarConditionSelection<'artifact>, String> {
     observations.require_completed_address_model(address_model)?;
     if address_model.is_some_and(|model| {
-        Some(model.target.as_str()) != observations.target()
+        Some(model.target.as_ref()) != observations.target()
             || !model.carrier.is_address()
             || model.semantics_version == 0
     }) {

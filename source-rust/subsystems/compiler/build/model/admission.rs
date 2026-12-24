@@ -251,7 +251,7 @@ fn require_scope_selections(
     ))?;
     for &machine in &closure.machines {
         let facts = declaration(scope, machine)?;
-        for request in facts.selections.as_ref().map_err(Clone::clone)? {
+        for request in facts.selections.as_ref().map_err(ToString::to_string)? {
             require_selection(
                 DeclarationCustody::Package(request.requester),
                 DeclarationCustody::Package(request.owner),
@@ -303,7 +303,7 @@ fn require_invocation_selections(
                     else {
                         return Err("selected invocation lost its exact package custody".into());
                     };
-                    let requests = source.selections.as_ref().map_err(Clone::clone)?;
+                    let requests = source.selections.as_ref().map_err(ToString::to_string)?;
                     for request in [
                         semantic_vocabulary::compiler_evaluation::DeclarationAuthorityRequest {
                             requester: caller,
@@ -593,7 +593,7 @@ fn selected_call_request_sources(
             let requests = declaration(scope, caller)?
                 .selections
                 .as_ref()
-                .map_err(Clone::clone)?;
+                .map_err(ToString::to_string)?;
             if requests.windows(2).any(|pair| {
                 (pair[0].requester, pair[0].owner) >= (pair[1].requester, pair[1].owner)
             }) {

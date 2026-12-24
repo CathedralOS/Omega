@@ -297,7 +297,7 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
                                     let model = address_model.ok_or(
                                         "scalar prerequisite needs an admitted address model",
                                     )?;
-                                    if Some(model.target.as_str()) != self.target.as_deref()
+                                    if Some(model.target.as_ref()) != self.target.as_deref()
                                         || !model.carrier.is_address()
                                         || model.semantics_version == 0
                                     {

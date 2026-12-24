@@ -131,7 +131,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(timings.phases().len(), 1);
         assert_eq!(
-            timings.phases()[0].phase,
+            timings.phases()[0].phase.as_ref(),
             "Source acquisition: SourcePaths -> SourceFiles"
         );
         assert_eq!(errors.len(), 1);

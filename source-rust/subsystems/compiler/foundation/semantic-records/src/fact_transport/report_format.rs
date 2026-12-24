@@ -262,9 +262,7 @@ impl FactBoundaryAccountingReport {
     pub fn parse_canonical_line(line: &str) -> Result<Self, FactReportParseError> {
         const EXPECTED_TOKENS: usize = 28;
         if line.is_empty() {
-            return Err(FactReportParseError::InvalidPrefix {
-                found: String::new(),
-            });
+            return Err(FactReportParseError::InvalidPrefix { found: "".into() });
         }
         if line
             .bytes()
@@ -273,14 +271,12 @@ impl FactBoundaryAccountingReport {
             || line.ends_with(' ')
             || line.contains("  ")
         {
-            return Err(FactReportParseError::MalformedField {
-                token: line.to_owned(),
-            });
+            return Err(FactReportParseError::MalformedField { token: line.into() });
         }
         let tokens: Vec<&str> = line.split(' ').collect();
         if tokens[0] != REPORT_LINE_PREFIX {
             return Err(FactReportParseError::InvalidPrefix {
-                found: tokens[0].to_owned(),
+                found: tokens[0].into(),
             });
         }
         if tokens.len() != EXPECTED_TOKENS {
@@ -294,21 +290,21 @@ impl FactBoundaryAccountingReport {
         let compiler_implementation = CompilerImplementation::from_canonical_name(compiler_text)
             .ok_or_else(|| FactReportParseError::InvalidEnumValue {
                 field: "compiler",
-                value: compiler_text.to_owned(),
+                value: compiler_text.into(),
             })?;
         let from_stage_text = parse_key_value(tokens[2], "from_stage")?;
         let from_stage =
             FactOriginStage::from_canonical_name(from_stage_text).ok_or_else(|| {
                 FactReportParseError::InvalidEnumValue {
                     field: "from_stage",
-                    value: from_stage_text.to_owned(),
+                    value: from_stage_text.into(),
                 }
             })?;
         let to_stage_text = parse_key_value(tokens[3], "to_stage")?;
         let to_stage = FactOriginStage::from_canonical_name(to_stage_text).ok_or_else(|| {
             FactReportParseError::InvalidEnumValue {
                 field: "to_stage",
-                value: to_stage_text.to_owned(),
+                value: to_stage_text.into(),
             }
         })?;
         let boundary = StageBoundary::new(from_stage, to_stage);
@@ -454,13 +450,13 @@ pub(super) fn parse_key_value<'token>(
 ) -> Result<&'token str, FactReportParseError> {
     let Some((key, value)) = token.split_once('=') else {
         return Err(FactReportParseError::MalformedField {
-            token: token.to_owned(),
+            token: token.into(),
         });
     };
     if key != expected_key {
         return Err(FactReportParseError::UnexpectedFieldKey {
             expected: expected_key,
-            found: key.to_owned(),
+            found: key.into(),
         });
     }
     Ok(value)
@@ -479,13 +475,13 @@ pub(super) fn parse_u16_field(
     {
         return Err(FactReportParseError::InvalidIntegerValue {
             field: expected_key,
-            value: raw.to_owned(),
+            value: raw.into(),
         });
     }
     raw.parse::<u16>()
         .map_err(|_| FactReportParseError::InvalidIntegerValue {
             field: expected_key,
-            value: raw.to_owned(),
+            value: raw.into(),
         })
 }
 
@@ -500,12 +496,12 @@ pub(super) fn parse_u64_field(
     {
         return Err(FactReportParseError::InvalidIntegerValue {
             field: expected_key,
-            value: raw.to_owned(),
+            value: raw.into(),
         });
     }
     raw.parse::<u64>()
         .map_err(|_| FactReportParseError::InvalidIntegerValue {
             field: expected_key,
-            value: raw.to_owned(),
+            value: raw.into(),
         })
 }

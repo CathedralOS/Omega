@@ -191,7 +191,7 @@ impl PackageCompilationInputs {
                     semantic_vocabulary::dependency_reach::DependencyServiceEdge {
                         requester: Some(requester),
                         package: dependency.target,
-                        alias: alias.clone(),
+                        alias: std::sync::Arc::from(alias.as_str()),
                         max_reach: dependency.max_reach.clone(),
                     },
                 );
@@ -845,8 +845,8 @@ mod selection_authority_tests {
         assert_eq!(
             build_edges,
             vec![
-                (Some(root), "helper".to_owned(), helper),
-                (Some(helper), "leaf".to_owned(), leaf),
+                (Some(root), "helper".into(), helper),
+                (Some(helper), "leaf".into(), leaf),
             ]
         );
         assert_eq!(inputs.identity_digest(), inputs.clone().identity_digest());

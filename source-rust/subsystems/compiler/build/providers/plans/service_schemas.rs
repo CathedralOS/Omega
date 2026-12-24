@@ -283,7 +283,7 @@ impl ServiceSchema {
                     !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
                 })
                 .map_or(
-                    application.abi.requirement_identity.as_str(),
+                    application.abi.requirement_identity.as_ref(),
                     |(base, _)| base,
                 );
             if abi_base != self.identity_text(application.requirement) {
@@ -878,7 +878,7 @@ mod tests {
                 calling_applications.push(ServiceCallingApplication {
                     requirement: req_id,
                     abi: semantic_vocabulary::CallingAbiIdentity {
-                        requirement_identity: req_str,
+                        requirement_identity: req_str.into(),
                         declaring_application: "LargeTrait".into(),
                         operands: Vec::new(),
                     },

@@ -124,7 +124,7 @@ impl BuildProviderScope {
                 semantic_vocabulary::dependency_reach::DependencyServiceEdge {
                     requester: owner,
                     package: dependency.inputs.root(),
-                    alias: dependency.alias.clone(),
+                    alias: std::sync::Arc::from(dependency.alias.as_str()),
                     max_reach: library.max_reach().clone(),
                 },
             );

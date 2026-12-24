@@ -522,7 +522,8 @@ fn authored_build_returns_its_application_and_target_bindings() {
                 module
                     .calling_abi_identity(boundary.id)
                     .unwrap()
-                    .requirement_identity,
+                    .requirement_identity
+                    .as_ref(),
                 format!("package:{package}::main.omg::LinuxX86HostProcessId::get")
             );
         }
