@@ -7,3 +7,9 @@ use concurrency/fence_ordering.omg;
 public machine fence(
     ordering: |fence_ordering|::FenceOrdering
 );
+
+// Compiler-visible coherent-memory ordering barrier for same-context
+// interruption handlers (`external_roots.md#interruption-ordering`).
+public machine interruption_fence(
+    ordering: |fence_ordering|::FenceOrdering
+);

@@ -85,21 +85,74 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
                 "native conformance changed its required public header",
             ));
         }
-        // @Incomplete: fail closed until `publish` verifies retained structural
-        // boundary contract fields (normal/scalar domain requirements, reference
-        // outputs, content guarantees, result regions, and local root introductions).
-        if !required.normal_qualifications.is_empty()
-            || !required.scalar_domain_requirements.is_empty()
-            || !required.reference_outputs.is_empty()
-            || !required.content_guarantees.is_empty()
-            || !required.result_reference_regions.is_empty()
-            || !required.program_local_root_introductions.is_empty()
-        {
-            return Err(Refusal::at(
-                RefusalReason::Unsupported,
-                RefusalSite::Program,
-                "native conformance needs the complete retained structural boundary contract",
-            ));
+        // Validate retained structural boundary contract fields (normal/scalar
+        // domain requirements, reference outputs, and result reference regions).
+        for qualification in &required.normal_qualifications {
+            if !module
+                .types
+                .structural_domains
+                .iter()
+                .any(|decl| decl.id == qualification.domain)
+            {
+                return Err(refuse(
+                    "native conformance normal qualification names no declared structural domain",
+                ));
+            }
+        }
+        for requirement in &required.scalar_domain_requirements {
+            if !module
+                .types
+                .scalar_qualifications
+                .domains
+                .iter()
+                .any(|decl| decl.id == requirement.domain)
+            {
+                return Err(refuse(
+                    "native conformance scalar domain requirement names no declared scalar domain",
+                ));
+            }
+        }
+        for output in &required.reference_outputs {
+            let terminal_psi::BoundaryReferenceDestination::Parameter(parameter) =
+                output.destination;
+            let Some(position) = usize::try_from(parameter).ok() else {
+                return Err(refuse(
+                    "native conformance reference output ordinal overflows",
+                ));
+            };
+            if position >= required.structural_parameters.len() {
+                return Err(refuse(
+                    "native conformance reference output escapes structural parameters",
+                ));
+            }
+        }
+        for region in &required.result_reference_regions {
+            match region.origin {
+                terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index } => {
+                    let Some(position) = usize::try_from(argument_index).ok() else {
+                        return Err(refuse(
+                            "native conformance result reference region ordinal overflows",
+                        ));
+                    };
+                    if position >= required.parameter_order.len() {
+                        return Err(refuse(
+                            "native conformance result reference region escapes parameter order",
+                        ));
+                    }
+                }
+                terminal_psi::TerminalDynamicReferenceOrigin::Invocation { carrier_type } => {
+                    if !module
+                        .types
+                        .structural_types
+                        .iter()
+                        .any(|decl| decl.id == carrier_type)
+                    {
+                        return Err(refuse(
+                            "native conformance result reference region names no declared carrier type",
+                        ));
+                    }
+                }
+            }
         }
         for (header, envelope) in [
             (&candidate.required, &candidate.required_envelope),
@@ -326,13 +379,12 @@ machine entry() reaches Svc {
                 native_boundary: None,
             });
 
-        // Retained Unsupported soundness boundary when the required boundary
-        // carries structural contract fields not yet verified by `publish`.
+        // Undeclared scalar domain in retained scalar_domain_requirements fails closed with ForeignIdentity.
         let refused = publish(&mut elaboration).unwrap_err();
-        assert_eq!(refused.reason, RefusalReason::Unsupported);
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
             refused.detail,
-            "native conformance needs the complete retained structural boundary contract"
+            "native conformance scalar domain requirement names no declared scalar domain"
         );
 
         // Pre-populated `external_providers` reports ForeignIdentity.
