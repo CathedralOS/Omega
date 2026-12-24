@@ -1,4 +1,7 @@
 use {compiler_facade}/source_imports.omg as import_paths;
+use {compiler_facade}/prior_proof_store.omg as prior_proof;
+use {system}/arguments/arguments.omg as argv;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {compiler_facade}/installed_publication.omg as publication_api;
 use {compiler_facade}/build_publication.omg;
 use {build_entry}/host/queries/local_query_pages.omg as local_pages;
@@ -98,6 +101,7 @@ use {omega_source}/source.omg as src;
 use {cli_options}/compile.omg;
 use {system}/time/time_host.omg;
 use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as fs_paths;
 use {system}/console/stderr.omg as err;
 use {system}/console/console.omg as out;
 use {system}/virtual_memory/pages.omg as vm_pages;
@@ -316,7 +320,32 @@ public machine load(
     workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
-    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let empty_dir: @[u8] = "";
+    let empty_target: @[u8] = "";
+    blocks? load_with_prior(inventory, prefix, manifest_path, display_path, verbose, checking, false, false, empty_dir, empty_target, project, workspace, slabs)
+}
+
+public machine load_with_prior(
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    manifest_path: @[u8],
+    display_path: @[u8],
+    verbose: bool8,
+    checking: bool8,
+    prior_enabled: bool8,
+    prior_timings: bool8,
+    prior_build_dir: @[u8],
+    prior_target_label: @[u8],
+    project: @mutable Project,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    slabs: @mutable |slab_views|::PageSlabs
+) -> bool8
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -354,12 +383,16 @@ public machine load(
                             project.source_check = match prefix.length <= manifest_path.length {
                                 false -> |plan_core|::SourceCheck::InvalidImports,
                                 true ->
-                                    blocks? check_product(
+                                    blocks? check_product_with_prior(
                                         |build_sources|::Origin::Product,
                                         source,
                                         @manifest_path[prefix.length..],
                                         prefix,
                                         inventory,
+                                        prior_enabled,
+                                        prior_timings,
+                                        prior_build_dir,
+                                        prior_target_label,
                                         @mutable project.build_inputs,
                                         slabs,
                                         workspace
@@ -474,6 +507,148 @@ public machine check_product<'stage, 'library>(
                 inputs,
                 workspace
             )
+    }
+}
+
+machine check_product_with_prior<'stage, 'library>(
+    origin: |build_sources|::Origin<'stage, 'library>,
+    source: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    prior_enabled: bool8,
+    prior_timings: bool8,
+    prior_build_dir: @[u8],
+    prior_target_label: @[u8],
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |slab_views|::PageSlabs,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> |plan_core|::SourceCheck
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    mutable empty_children: |child_selections|::Retained;
+    let loaded: |plan_core|::SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, @empty_children, inputs, slabs, workspace);
+    transition loaded in |plan_core|::SourceCheck::PageCapacity {
+        false ->
+            blocks? check_lowered_product_with_prior(
+                loaded,
+                source,
+                logical_path,
+                prefix,
+                prior_enabled,
+                prior_timings,
+                prior_build_dir,
+                prior_target_label,
+                inputs,
+                slabs,
+                workspace
+            ),
+        true ->
+            blocks? retry_check_product_with_prior(
+                |page_slabs|::next_product_capacity(slabs.additional_bindings.length),
+                origin,
+                source,
+                logical_path,
+                prefix,
+                inventory,
+                prior_enabled,
+                prior_timings,
+                prior_build_dir,
+                prior_target_label,
+                inputs,
+                workspace
+            )
+    }
+}
+
+machine retry_check_product_with_prior<'stage, 'library>(
+    capacity: u64,
+    origin: |build_sources|::Origin<'stage, 'library>,
+    source: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    prior_enabled: bool8,
+    prior_timings: bool8,
+    prior_build_dir: @[u8],
+    prior_target_label: @[u8],
+    inputs: @mutable |build_sources|::Workspace,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> |plan_core|::SourceCheck
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition capacity == 0u64 {
+        true -> |plan_core|::SourceCheck::PageCapacity,
+        false -> {
+            transition |page_slabs|::allocate(capacity) {
+                |page_slabs|::Allocation::Failed -> |plan_core|::SourceCheck::PageAllocationFailed { pages: capacity },
+                |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
+                    mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
+                    mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+                    |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
+                    mutable scaled: |slab_views|::PageSlabs = match page_loan {
+                        |page_slabs|::Loan::Active { pages as table } -> move table,
+                        |page_slabs|::Loan::Idle -> {
+                            crash Trap;
+                        }
+                    };
+                    mutable empty_children: |child_selections|::Retained;
+                    let loaded: |plan_core|::SourceCheck = blocks? lower_product(
+                        origin,
+                        source,
+                        logical_path,
+                        prefix,
+                        inventory,
+                        @empty_children,
+                        inputs,
+                        @mutable scaled,
+                        workspace
+                    );
+                    transition loaded in |plan_core|::SourceCheck::PageCapacity {
+                        true -> {
+                            |page_slabs|::release(move owned_pages);
+                            blocks? retry_check_product_with_prior(
+                                |page_slabs|::next_product_capacity(capacity),
+                                origin,
+                                source,
+                                logical_path,
+                                prefix,
+                                inventory,
+                                prior_enabled,
+                                prior_timings,
+                                prior_build_dir,
+                                prior_target_label,
+                                inputs,
+                                workspace
+                            )
+                        },
+                        false -> {
+                            let outcome: |plan_core|::SourceCheck = blocks? check_lowered_product_with_prior(
+                                loaded,
+                                source,
+                                logical_path,
+                                prefix,
+                                prior_enabled,
+                                prior_timings,
+                                prior_build_dir,
+                                prior_target_label,
+                                inputs,
+                                @mutable scaled,
+                                workspace
+                            );
+                            |page_slabs|::release(move owned_pages);
+                            outcome
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -782,6 +957,460 @@ machine lower_product<'stage, 'library>(
                     }
                 }
             }
+        }
+    }
+}
+
+machine check_lowered_product_with_prior(
+    loaded: |plan_core|::SourceCheck,
+    source: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    prior_enabled: bool8,
+    prior_timings: bool8,
+    prior_build_dir: @[u8],
+    prior_target_label: @[u8],
+    inputs: @|build_sources|::Workspace,
+    slabs: @mutable |slab_views|::PageSlabs,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> |plan_core|::SourceCheck
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let checked: |plan_core|::SourceCheck = match prior_enabled {
+        true ->
+            blocks? check_product_verdict_in_scratch_with_prior(
+                loaded,
+                source,
+                prefix,
+                logical_path,
+                prior_timings,
+                prior_build_dir,
+                prior_target_label,
+                workspace
+            ),
+        false -> check_product_verdict_in_scratch(loaded, source, workspace)
+    };
+    match accepted(checked) && loaded in |plan_core|::SourceCheck::Pending {
+        true -> {
+            unused_imports(source, logical_path, @workspace.parsed.roots, 0);
+            warn_pages(inputs, slabs, 1);
+        },
+        false -> {}
+    };
+    checked
+}
+
+machine check_product_verdict_in_scratch_with_prior(
+    loaded: |plan_core|::SourceCheck,
+    source: @[u8],
+    prefix: @[u8],
+    logical_path: @[u8],
+    prior_timings: bool8,
+    prior_build_dir: @[u8],
+    prior_target_label: @[u8],
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> |plan_core|::SourceCheck
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    match {
+        !(loaded in |plan_core|::SourceCheck::Pending) -> loaded,
+        !|ir|::is_ok(@workspace.lowered) -> |plan_core|::lowering_verdict(source, workspace),
+        _ ->
+            |plan_core|::stage06_verdict(
+                source,
+                workspace,
+                blocks? check_in_fresh_scratch_with_prior(prefix, logical_path, prior_timings, prior_build_dir, prior_target_label, workspace)
+            )
+    }
+}
+
+machine format_u64_to_stderr(
+    value: u64
+)
+    reaches |process|::StandardError {
+    mutable buf: [u8; 24];
+    let len: u64 = |src|::append_u64_decimal(@mutable buf[..], 0u64, value);
+    match len > 0u64 && len <= buf.length {
+        true -> |err|::ErrorConsole::write(@buf[..len]),
+        false -> |err|::ErrorConsole::write("0")
+    };
+}
+
+machine report_tier6a_status(
+    decision: u8,
+    reused: u64,
+    rechecked: u64,
+    total: u64,
+    loaded_prior: bool8,
+    saved_prior: bool8
+)
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write("[tier6a] decision=");
+    |err|::ErrorConsole::write(|prior_proof|::prior_proof_decision_name(decision));
+    |err|::ErrorConsole::write(" reused=");
+    format_u64_to_stderr(reused);
+    |err|::ErrorConsole::write(" rechecked=");
+    format_u64_to_stderr(rechecked);
+    |err|::ErrorConsole::write(" total=");
+    format_u64_to_stderr(total);
+    |err|::ErrorConsole::write(" loaded_prior=");
+    |err|::ErrorConsole::write(
+        match loaded_prior {
+            true -> "true",
+            false -> "false"
+        }
+    );
+    |err|::ErrorConsole::write(" saved_prior=");
+    |err|::ErrorConsole::write_line(
+        match saved_prior {
+            true -> "true",
+            false -> "false"
+        }
+    );
+}
+
+machine query_compiler_identity(
+) -> [u8; 32]
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    mutable exe_buf: [u8; 4096];
+    let exe_len: u64 = match |argv|::ProcessEnvironmentReader::read_executable_path(@mutable exe_buf[..]) {
+        |argv|::EnvironmentRead::Ok { length } -> length,
+        _ ->
+            match |argv|::ProcessArgumentReader::read_argument(0u64, @mutable exe_buf[..]) {
+                |argv|::ArgumentRead::Ok { length } -> length,
+                _ -> 0u64
+            }
+    };
+    transition exe_len > 0u64 && exe_len <= exe_buf.length {
+        false -> |prior_proof|::prior_proof_compute_compiler_identity(0i64, 0i64),
+        true -> {
+            let exe_path: @[u8] = @exe_buf[..exe_len];
+            transition |bytes|::no_nul(exe_path) {
+                false -> |prior_proof|::prior_proof_compute_compiler_identity(0i64, 0i64),
+                true -> blocks? stat_compiler_exe(exe_path)
+            }
+        }
+    }
+
+    machine stat_compiler_exe(
+        exe_path: @[u8]
+    ) -> [u8; 32]
+        requires |bytes|::no_nul(exe_path)
+        reaches |auth|::FilesystemMetadataQuery
+        blocks?
+        terminates? {
+        match blocks? |fs|::Filesystem::metadata_path(exe_path as + |fs_paths|::Path) {
+            |fs|::MetadataResult::Ok { meta } -> |prior_proof|::prior_proof_compute_compiler_identity(meta.length, meta.modified_secs),
+            _ -> |prior_proof|::prior_proof_compute_compiler_identity(0i64, 0i64)
+        }
+    }
+}
+
+machine resolve_prior_temp_dir(
+    out_buf: @mutable [u8]
+) -> u64
+    reaches |process|::ProcessArguments
+    ensures result <= out_buf.length {
+    match |argv|::ProcessEnvironmentReader::read_variable("TMPDIR", out_buf) {
+        |argv|::EnvironmentRead::Ok { length } ->
+            match length > 0u64 && length <= out_buf.length {
+                true -> length,
+                false -> 0u64
+            },
+        _ ->
+            match |argv|::ProcessEnvironmentReader::read_variable("TEMP", out_buf) {
+                |argv|::EnvironmentRead::Ok { length } ->
+                    match length > 0u64 && length <= out_buf.length {
+                        true -> length,
+                        false -> 0u64
+                    },
+                _ ->
+                    match |argv|::ProcessEnvironmentReader::read_variable("TMP", out_buf) {
+                        |argv|::EnvironmentRead::Ok { length } ->
+                            match length > 0u64 && length <= out_buf.length {
+                                true -> length,
+                                false -> 0u64
+                            },
+                        _ -> 0u64
+                    }
+            }
+    }
+}
+
+machine append_tmp_suffix(
+    dst: @mutable [u8],
+    path: @[u8]
+) -> u64
+    ensures result <= dst.length {
+    let suffix: @[u8] = ".tmp";
+    transition path.length == 0u64 || path.length > dst.length || suffix.length > dst.length - path.length {
+        true -> 0u64,
+        false -> {
+            let after_path: u64 = |src|::append_bytes(dst, 0u64, path);
+            |src|::append_bytes(dst, after_path, suffix)
+        }
+    }
+}
+
+machine save_prior_proof_atomic(
+    prior_path: @[u8],
+    encoded: @[u8]
+) -> bool8
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    mutable tmp_buf: [u8; 4128];
+    let tmp_len: u64 = append_tmp_suffix(@mutable tmp_buf[..], prior_path);
+    transition tmp_len > 0u64 && tmp_len <= tmp_buf.length {
+        false -> false,
+        true -> {
+            let tmp_path: @[u8] = @tmp_buf[..tmp_len];
+            transition |bytes|::no_nul(prior_path) {
+                false -> false,
+                true -> {
+                    transition |bytes|::no_nul(tmp_path) {
+                        false -> false,
+                        true -> blocks? write_and_rename(prior_path, tmp_path, encoded)
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_and_rename(
+        prior_path: @[u8],
+        tmp_path: @[u8],
+        encoded: @[u8]
+    ) -> bool8
+        requires |bytes|::no_nul(prior_path)
+        requires |bytes|::no_nul(tmp_path)
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        blocks?
+        terminates? {
+        transition blocks? |fs|::Filesystem::write_all(tmp_path as + |fs_paths|::Path, encoded) {
+            |fs|::UnitResult::Ok ->
+                match blocks? |fs|::Filesystem::rename(tmp_path as + |fs_paths|::Path, prior_path as + |fs_paths|::Path) {
+                    |fs|::UnitResult::Ok -> true,
+                    _ -> {
+                        _ = blocks? |fs|::Filesystem::remove(tmp_path as + |fs_paths|::Path);
+                        false
+                    }
+                },
+            _ -> {
+                _ = blocks? |fs|::Filesystem::remove(tmp_path as + |fs_paths|::Path);
+                false
+            }
+        }
+    }
+}
+
+machine check_in_fresh_scratch_with_prior(
+    prefix: @[u8],
+    logical_path: @[u8],
+    prior_timings: bool8,
+    prior_build_dir: @[u8],
+    prior_target_label: @[u8],
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |vm_pages|::allocate_zeroed::<|prior_proof|::PriorProofWorkspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> check_in_fresh_scratch(workspace),
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned_prior } -> {
+            mutable prior_storage: |vm_pages|::PageBuffer<|prior_proof|::PriorProofWorkspace> = move owned_prior;
+            let admitted: bool8 = blocks? check_with_prior_workspace(
+                prefix,
+                logical_path,
+                prior_timings,
+                prior_build_dir,
+                prior_target_label,
+                workspace,
+                |vm_pages|::as_mut_slice::<|prior_proof|::PriorProofWorkspace>(@mutable prior_storage)
+            );
+            |vm_pages|::release_plain::<|prior_proof|::PriorProofWorkspace>(move prior_storage);
+            admitted
+        }
+    }
+}
+
+machine check_with_prior_workspace(
+    prefix: @[u8],
+    logical_path: @[u8],
+    prior_timings: bool8,
+    prior_build_dir: @[u8],
+    prior_target_label: @[u8],
+    workspace: @mutable |frontend|::Stage06Workspace,
+    prior_slots: @mutable [|prior_proof|::PriorProofWorkspace]
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition prior_slots.length == 0u64 {
+        true -> check_in_fresh_scratch(workspace),
+        false -> {
+            let digests: |frontend|::LoweredProofDigests = compute_digests_in_ws(@workspace.lowered, @mutable prior_slots[0u64]);
+            transition !digests.ok {
+                true -> check_in_fresh_scratch(workspace),
+                false -> {
+                    let compiler_identity: [u8; 32] = blocks? query_compiler_identity();
+                    mutable temp_buf: [u8; 4096];
+                    let temp_len: u64 = resolve_prior_temp_dir(@mutable temp_buf[..]);
+                    mutable root_key_buf: [u8; 4096];
+                    let root_len_a: u64 = |src|::append_bytes(@mutable root_key_buf[..], 0u64, prefix);
+                    let root_len: u64 = |src|::append_bytes(@mutable root_key_buf[..], root_len_a, logical_path);
+                    let root_key: @[u8] = @root_key_buf[..root_len];
+                    mutable path_buf: [u8; 4096];
+                    let path_len: u64 = |prior_proof|::prior_proof_default_path(
+                        prior_build_dir,
+                        @temp_buf[..temp_len],
+                        root_key,
+                        prior_target_label,
+                        @mutable path_buf[..]
+                    );
+                    transition path_len == 0u64 || path_len > path_buf.length {
+                        true -> check_in_fresh_scratch(workspace),
+                        false -> {
+                            let prior_path: @[u8] = @path_buf[..path_len];
+                            let plan: |prior_proof|::PriorProofPlanSummary = blocks? load_and_plan_prior(
+                                prior_path,
+                                @compiler_identity,
+                                @digests.declarations_digest,
+                                digests.machine_count,
+                                @mutable prior_slots[0u64]
+                            );
+                            transition |page_slabs|::allocate_check_scratch() {
+                                |page_slabs|::CheckScratchAllocation::Failed ->
+                                    |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict),
+                                |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
+                                    mutable scratch: |vm_pages|::PageBuffer<|frontend|::Stage06Scratch> = move owned_scratch;
+                                    let scratches: @mutable [|frontend|::Stage06Scratch] = |vm_pages|::as_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch);
+                                    let admitted: bool8 = blocks? run_checked_and_persist_prior(
+                                        prior_path,
+                                        @compiler_identity,
+                                        @digests,
+                                        @plan,
+                                        prior_timings,
+                                        workspace,
+                                        scratches,
+                                        @mutable prior_slots[0u64]
+                                    );
+                                    |page_slabs|::release_check_scratch(move scratch);
+                                    admitted
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compute_digests_in_ws(
+        program: @|ir|::LoweredProgram,
+        ws: @mutable |prior_proof|::PriorProofWorkspace
+    ) -> |frontend|::LoweredProofDigests {
+        |frontend|::compute_lowered_proof_digests(program, @mutable ws.decl_ids[..], @mutable ws.abi_hashes[..], @mutable ws.content_digests[..])
+    }
+}
+
+machine load_and_plan_prior(
+    prior_path: @[u8],
+    compiler_identity: @[u8; 32],
+    declarations_digest: @[u8; 32],
+    machine_count: u64,
+    ws: @mutable |prior_proof|::PriorProofWorkspace
+) -> |prior_proof|::PriorProofPlanSummary
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let empty_byte: [u8; 1] = [0u8];
+    transition blocks? |input|::read(prior_path) {
+        |input|::Result::Loaded { buffer, length } -> {
+            let storage: @[u8] = |input|::as_slice(@buffer);
+            let plan: |prior_proof|::PriorProofPlanSummary = match length <= storage.length {
+                true -> |prior_proof|::prior_proof_plan_in_workspace(@storage[..length], compiler_identity, declarations_digest, machine_count, ws),
+                false -> |prior_proof|::prior_proof_plan_in_workspace(@empty_byte[..0u64], compiler_identity, declarations_digest, machine_count, ws)
+            };
+            |input|::release(move buffer);
+            plan
+        },
+        _ -> |prior_proof|::prior_proof_plan_in_workspace(@empty_byte[..0u64], compiler_identity, declarations_digest, machine_count, ws)
+    }
+}
+
+machine run_checked_and_persist_prior(
+    prior_path: @[u8],
+    compiler_identity: @[u8; 32],
+    digests: @|frontend|::LoweredProofDigests,
+    plan: @|prior_proof|::PriorProofPlanSummary,
+    prior_timings: bool8,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    scratches: @mutable [|frontend|::Stage06Scratch],
+    ws: @mutable |prior_proof|::PriorProofWorkspace
+) -> bool8
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition scratches.length == 0u64 || digests.machine_count > ws.reused_mask.length {
+        true -> |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict),
+        false -> {
+            let mask_len: u64 = match plan.loaded_prior {
+                true -> digests.machine_count,
+                false -> 0u64
+            };
+            let dep: |frontend|::Stage06PriorDepResult = |frontend|::check_lowered_in_with_prior_and_deps(
+                @workspace.lowered,
+                @workspace.typed,
+                @mutable scratches[0u64],
+                @ws.reused_mask[..mask_len],
+                plan.prior_abi_rev_row_count,
+                plan.prior_abi_rev_item_count,
+                @ws.abi_rev_offsets[..],
+                @ws.abi_rev_items[..],
+                @mutable workspace.verdict,
+                @mutable ws.fresh_rev_offsets[..],
+                @mutable ws.fresh_rev_cursors[..],
+                @mutable ws.fresh_rev_items[..]
+            );
+            let should_save: bool8 = dep.admitted && dep.dep_status == 0u8 && !(plan.loaded_prior && plan.decision == |prior_proof|::PRIOR_DECISION_REUSE_ALL);
+            let saved_prior: bool8 = match should_save {
+                false -> false,
+                true -> {
+                    let encoded: |prior_proof|::PriorProofEncodeResult = |prior_proof|::prior_proof_encode_in_workspace(
+                        compiler_identity,
+                        @digests.declarations_digest,
+                        @digests.program_fingerprint,
+                        digests.machine_count,
+                        dep.row_count,
+                        dep.item_count,
+                        ws
+                    );
+                    match encoded.status == |prior_proof|::PRIOR_OK && encoded.written_bytes <= ws.encoded_bytes.length {
+                        true -> blocks? save_prior_proof_atomic(prior_path, @ws.encoded_bytes[..encoded.written_bytes]),
+                        false -> false
+                    }
+                }
+            };
+            match prior_timings {
+                true -> report_tier6a_status(plan.decision, plan.reused_count, plan.rechecked_count, digests.machine_count, plan.loaded_prior, saved_prior),
+                false -> {}
+            };
+            dep.admitted
         }
     }
 }
@@ -3341,9 +3970,13 @@ machine check_named_product_pending(
     end: u64,
     prefix: u64,
     span: |custody|::TextSpan,
-    name: |planner|::ManifestTextSpan
+    name: |planner|::ManifestTextSpan,
+    prior_enabled: bool8,
+    prior_timings: bool8,
+    prior_build_dir: @[u8],
+    prior_target_label: @[u8]
 ) -> bool8
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -3363,12 +3996,16 @@ machine check_named_product_pending(
             transition !parse_source(command, path, source, @mutable slots[0].parsed, @mutable roots) {
                 true -> false,
                 false -> {
-                    project.source_check = blocks? check_product(
+                    project.source_check = blocks? check_product_with_prior(
                         |build_sources|::Origin::Product,
                         source,
                         @path[prefix..],
                         @path[..prefix],
                         inventory,
+                        prior_enabled,
+                        prior_timings,
+                        prior_build_dir,
+                        prior_target_label,
                         @mutable project.child.inputs,
                         child_slabs,
                         @mutable slots[0]
@@ -3417,9 +4054,13 @@ machine check_named_product(
     child_slabs: @mutable |slab_views|::PageSlabs,
     check_only: bool8,
     verbose: bool8,
-    inventory: @|capture|::Inventory
+    inventory: @|capture|::Inventory,
+    prior_enabled: bool8,
+    prior_timings: bool8,
+    prior_build_dir: @[u8],
+    prior_target_label: @[u8]
 ) -> bool8
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -3450,7 +4091,11 @@ machine check_named_product(
                         end,
                         prefix,
                         span,
-                        name
+                        name,
+                        prior_enabled,
+                        prior_timings,
+                        prior_build_dir,
+                        prior_target_label
                     );
                     |page_slabs|::release_stage06(move storage);
                     ok
@@ -5287,7 +5932,11 @@ public machine plan_target(
                         @mutable slabs.child,
                         plan_request.check_only,
                         request.verbose,
-                        inventory
+                        inventory,
+                        true,
+                        request.timings || request.timings_tsv || request.stats,
+                        "",
+                        |targets|::profile_target_name(directory.target)
                     ),
                 outcome in |plan_core|::BuildInputResult::SuccessorRefused -> {
                     |children|::reset(@mutable project.child.candidates);

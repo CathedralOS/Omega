@@ -34,6 +34,7 @@ use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {checked_program_to_psi}/production/build_requests.omg;
 use {checked_program_to_psi}/production/stored_views.omg;
+use {wire}/hashes/digest_encoder.omg as digest_enc;
 
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
@@ -596,6 +597,378 @@ public machine check_lowered_in(
 ) -> bool8 {
     |stage06_check|::check_lowered_program_in(program, @mutable scratch.machine, verdict);
     |stage06_check|::is_admitted(verdict)
+}
+
+public data Stage06PriorDepResult [copy] {
+    admitted: bool8;
+    dep_status: u8;
+    row_count: u32;
+    item_count: u32;
+}
+
+public machine check_lowered_in_with_prior_and_deps(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    scratch: @mutable Stage06Scratch,
+    prior_reused_mask: @[u8],
+    prior_abi_rev_row_count: u32,
+    prior_abi_rev_item_count: u32,
+    prior_abi_rev_offsets: @[u32],
+    prior_abi_rev_items: @[u32],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    rev_offsets: @mutable [u32],
+    rev_cursors: @mutable [u32],
+    rev_items: @mutable [u32]
+) -> Stage06PriorDepResult {
+    let dep: |stage06_check|::PriorDepCheckResult = |stage06_check|::check_lowered_program_in_with_prior_and_deps_raw(
+        program,
+        @mutable scratch.machine,
+        prior_reused_mask,
+        prior_abi_rev_row_count,
+        prior_abi_rev_item_count,
+        prior_abi_rev_offsets,
+        prior_abi_rev_items,
+        verdict,
+        rev_offsets,
+        rev_cursors,
+        rev_items
+    );
+    Stage06PriorDepResult {
+        admitted: |stage06_check|::is_admitted(verdict),
+        dep_status: dep.status,
+        row_count: dep.row_count,
+        item_count: dep.item_count
+    }
+}
+
+public data LoweredProofDigests [copy] {
+    ok: bool8;
+    machine_count: u64;
+    declarations_digest: [u8; 32];
+    program_fingerprint: [u8; 32];
+}
+
+// Computes Tier 6A `declarations_digest`, `program_fingerprint`, per-machine
+// header/contract `abi_hash`, and per-machine full `content_sha256` directly
+// from a frozen `LoweredProgram`. Program-wide mutable pool lengths that shift
+// when a single machine body grows (`inst_count`, `block_count`, `local_count`,
+// `arg_count`) are intentionally excluded from `declarations_digest` so a
+// body-only edit triggers `PARTIAL_RECHECK` instead of `FULL_RECHECK`.
+public machine compute_lowered_proof_digests(
+    program: @|lpir|::LoweredProgram,
+    out_decl_ids: @mutable [u64],
+    out_abi_hashes: @mutable [u64],
+    out_content_digests: @mutable [[u8; 32]]
+) -> LoweredProofDigests {
+    let zero32: [u8; 32] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
+    ];
+    let machine_count: u64 = program.machine_count as u64;
+    transition machine_count > out_decl_ids.length || machine_count > out_abi_hashes.length || machine_count > out_content_digests.length || machine_count > |lpir|::MAX_LOWERED_MACHINES {
+        true -> LoweredProofDigests {
+                ok: false,
+                machine_count: 0u64,
+                declarations_digest: zero32,
+                program_fingerprint: zero32
+            },
+        false -> {
+            mutable enc: |digest_enc|::DomainDigestEncoder;
+            |digest_enc|::dde_init(@mutable enc, "omega-tier6a-pure-declarations-v2\0");
+            |digest_enc|::dde_len(@mutable enc, machine_count);
+            |digest_enc|::dde_u64(@mutable enc, program.literal_count);
+            |digest_enc|::dde_bytes(@mutable enc, @program.literal_bytes[..clamp_extent(program.literal_count, program.literal_bytes.length)]);
+            |digest_enc|::dde_u64(@mutable enc, program.types.symbol_count);
+            |digest_enc|::dde_u64(@mutable enc, program.types.selection_count);
+            |digest_enc|::dde_u64(@mutable enc, program.types.boundary_count);
+            |digest_enc|::dde_u64(@mutable enc, program.requirement_count);
+            |digest_enc|::dde_u64(@mutable enc, program.crash_route_count);
+            |digest_enc|::dde_u64(@mutable enc, program.guard_count);
+            |digest_enc|::dde_u64(@mutable enc, program.comparison_count);
+            |digest_enc|::dde_u64(@mutable enc, program.ensures_comparison_count);
+            |digest_enc|::dde_u64(@mutable enc, program.ensures_guard_count);
+            |digest_enc|::dde_u64(@mutable enc, program.field_bound_count);
+            |digest_enc|::dde_u64(@mutable enc, program.param_field_bound_count);
+            |digest_enc|::dde_u64(@mutable enc, program.boundary_requires_count);
+            |digest_enc|::dde_u64(@mutable enc, program.boundary_crash_count);
+            |digest_enc|::dde_u64(@mutable enc, program.requirement_crash_ceiling_count);
+            |digest_enc|::dde_u64(@mutable enc, program.case_type_equation_count);
+            |digest_enc|::dde_u64(@mutable enc, program.boundary_provider_selection_count);
+            |digest_enc|::dde_u64(@mutable enc, program.native_binding_count);
+            |digest_enc|::dde_u64(@mutable enc, program.native_binding_bytes_used);
+            |digest_enc|::dde_bytes(
+                @mutable enc,
+                @program.native_binding_bytes[..clamp_extent(program.native_binding_bytes_used, program.native_binding_bytes.length)]
+            );
+            |digest_enc|::dde_u64(@mutable enc, program.service_closure_count);
+            |digest_enc|::dde_u64(@mutable enc, program.case_count);
+            |digest_enc|::dde_u64(@mutable enc, program.field_count);
+            |digest_enc|::dde_u64(@mutable enc, program.result_field_identity_count);
+            |digest_enc|::dde_u32(@mutable enc, program.rank_component_count);
+            |digest_enc|::dde_u32(@mutable enc, program.field_prefix_count);
+            |digest_enc|::dde_u64(@mutable enc, program.record_candidate_count);
+            |digest_enc|::dde_u64(@mutable enc, program.embed_equation_count);
+            |digest_enc|::dde_u64(@mutable enc, program.domain_element_bound_count);
+            |digest_enc|::dde_u64(@mutable enc, program.ensures_field_bound_count);
+            |digest_enc|::dde_u64(@mutable enc, program.predicate_summary_count);
+            |digest_enc|::dde_u64(@mutable enc, program.predicate_conjunct_count);
+            let decl_digest: [u8; 32] = |digest_enc|::dde_finish(@enc);
+
+            hash_all_machines(program, @mutable enc, machine_count, 0u64, out_decl_ids, out_abi_hashes, out_content_digests);
+
+            |digest_enc|::dde_init(@mutable enc, "omega-tier6a-pure-program-fp-v2\0");
+            |digest_enc|::dde_raw(@mutable enc, @decl_digest[..]);
+            |digest_enc|::dde_len(@mutable enc, machine_count);
+            fold_program_fp(@mutable enc, @out_decl_ids[..], @out_abi_hashes[..], @out_content_digests[..], machine_count, 0u64);
+            let program_fp: [u8; 32] = |digest_enc|::dde_finish(@enc);
+
+            LoweredProofDigests {
+                ok: true,
+                machine_count: machine_count,
+                declarations_digest: decl_digest,
+                program_fingerprint: program_fp
+            }
+        }
+    }
+
+    machine clamp_extent(
+        count: u64,
+        cap: u64
+    ) -> u64
+        ensures result <= cap {
+        match count <= cap {
+            true -> count,
+            false -> cap
+        }
+    }
+
+    machine digest_prefix_u64(
+        digest: @[u8; 32]
+    ) -> u64 {
+        let raw: u64 = (digest[0u64] as u64) | ((digest[1u64] as u64) << 8u64) | ((digest[2u64] as u64) << 16u64) | ((digest[3u64] as u64) << 24u64) | ((digest[4u64] as u64) << 32u64) | ((digest[5u64] as u64) << 40u64) | ((digest[6u64] as u64) << 48u64) | ((digest[7u64] as u64) << 56u64);
+        match raw == 0u64 {
+            true -> 1u64,
+            false -> raw
+        }
+    }
+
+    machine hash_param_locals(
+        program: @|lpir|::LoweredProgram,
+        enc: @mutable |digest_enc|::DomainDigestEncoder,
+        local_cursor: u64,
+        local_end: u64
+    )
+        requires local_end <= program.locals.length && local_cursor <= local_end
+        terminates by local_end - local_cursor {
+        transition local_cursor < local_end {
+            false -> {},
+            true -> {
+                let row: |lpir|::LoweredLocal = program.locals[local_cursor];
+                match row.is_param {
+                    true -> {
+                        |digest_enc|::dde_u16(enc, row.type_id);
+                        |digest_enc|::dde_byte(enc, row.numeric_policy);
+                        |digest_enc|::dde_byte(enc, row.minimum_op);
+                        |digest_enc|::dde_byte(enc, row.maximum_op);
+                        |digest_enc|::dde_byte(enc, row.entry_byte_mask);
+                        |digest_enc|::dde_bool(enc, row.is_mutable);
+                    },
+                    false -> {}
+                };
+                hash_param_locals(program, enc, local_cursor + 1u64, local_end)
+            }
+        }
+    }
+
+    machine hash_all_locals(
+        program: @|lpir|::LoweredProgram,
+        enc: @mutable |digest_enc|::DomainDigestEncoder,
+        local_cursor: u64,
+        local_end: u64
+    )
+        requires local_end <= program.locals.length && local_cursor <= local_end
+        terminates by local_end - local_cursor {
+        transition local_cursor < local_end {
+            false -> {},
+            true -> {
+                let row: |lpir|::LoweredLocal = program.locals[local_cursor];
+                |digest_enc|::dde_u32(enc, row.sym_id);
+                |digest_enc|::dde_u16(enc, row.type_id);
+                |digest_enc|::dde_byte(enc, row.numeric_policy);
+                |digest_enc|::dde_byte(enc, row.minimum_op);
+                |digest_enc|::dde_byte(enc, row.maximum_op);
+                |digest_enc|::dde_byte(enc, row.entry_byte_mask);
+                |digest_enc|::dde_bool(enc, row.defaulted);
+                |digest_enc|::dde_bool(enc, row.is_param);
+                |digest_enc|::dde_bool(enc, row.is_mutable);
+                hash_all_locals(program, enc, local_cursor + 1u64, local_end)
+            }
+        }
+    }
+
+    machine hash_block_insts(
+        program: @|lpir|::LoweredProgram,
+        enc: @mutable |digest_enc|::DomainDigestEncoder,
+        inst_cursor: u64,
+        inst_end: u64
+    )
+        requires inst_end <= program.insts.length && inst_cursor <= inst_end
+        terminates by inst_end - inst_cursor {
+        transition inst_cursor < inst_end {
+            false -> {},
+            true -> {
+                let inst: |lpir|::LoweredInst = program.insts[inst_cursor];
+                |digest_enc|::dde_u64(enc, inst.imm_u64);
+                |digest_enc|::dde_u32(enc, inst.selection);
+                |digest_enc|::dde_u32(enc, inst.arg_a);
+                |digest_enc|::dde_u32(enc, inst.arg_b);
+                |digest_enc|::dde_u16(enc, inst.type_id);
+                |digest_enc|::dde_byte(enc, inst.op);
+                |digest_enc|::dde_bool(enc, inst.implicit_discard);
+                hash_block_insts(program, enc, inst_cursor + 1u64, inst_end)
+            }
+        }
+    }
+
+    machine hash_machine_blocks(
+        program: @|lpir|::LoweredProgram,
+        enc: @mutable |digest_enc|::DomainDigestEncoder,
+        block_start_u32: u32,
+        block_cursor: u64,
+        block_end: u64
+    )
+        requires block_end <= program.
+        blocks.length && block_cursor <= block_end
+        terminates by block_end - block_cursor {
+        transition block_cursor < block_end {
+            false -> {},
+            true -> {
+                let block_row: |lpir|::LoweredBlock = program.blocks[block_cursor];
+                |digest_enc|::dde_byte(enc, block_row.terminator_kind);
+                |digest_enc|::dde_u32(enc, block_row.inst_count);
+                |digest_enc|::dde_u32(enc, block_row.term_val_a);
+                |digest_enc|::dde_u32(enc, block_row.term_val_b);
+                let rel_true: u32 = match block_row.term_target_true > block_start_u32 {
+                    true -> block_row.term_target_true - block_start_u32,
+                    false -> block_row.term_target_true
+                };
+                let rel_false: u32 = match block_row.term_target_false > block_start_u32 {
+                    true -> block_row.term_target_false - block_start_u32,
+                    false -> block_row.term_target_false
+                };
+                |digest_enc|::dde_u32(enc, rel_true);
+                |digest_enc|::dde_u32(enc, rel_false);
+                let inst_start: u64 = block_row.inst_start as u64;
+                let inst_count: u64 = block_row.inst_count as u64;
+                match inst_start <= program.insts.length && inst_count <= program.insts.length - inst_start {
+                    true -> hash_block_insts(program, enc, inst_start, inst_start + inst_count),
+                    false -> {}
+                };
+                hash_machine_blocks(program, enc, block_start_u32, block_cursor + 1u64, block_end)
+            }
+        }
+    }
+
+    machine hash_all_machines(
+        program: @|lpir|::LoweredProgram,
+        enc: @mutable |digest_enc|::DomainDigestEncoder,
+        count: u64,
+        slot: u64,
+        out_decl_ids: @mutable [u64],
+        out_abi_hashes: @mutable [u64],
+        out_content_digests: @mutable [[u8; 32]]
+    )
+        requires count <= |lpir|::MAX_LOWERED_MACHINES
+            && count <= out_decl_ids.length
+            && count <= out_abi_hashes.length
+            && count <= out_content_digests.length
+            && slot <= count
+        terminates by count - slot {
+        transition slot < count {
+            false -> {},
+            true -> {
+                let machine_row: |lpir|::LoweredMachine = program.machines[slot];
+                let local_start: u64 = machine_row.local_start as u64;
+                let local_count: u64 = machine_row.local_count as u64;
+                let block_start: u64 = machine_row.block_start as u64;
+                let block_count: u64 = machine_row.block_count as u64;
+                let locals_ok: bool8 = local_start <= program.locals.length && local_count <= program.locals.length - local_start;
+                let blocks_ok: bool8 = block_start <= program.blocks.length && block_count <= program.blocks.length - block_start;
+
+                |digest_enc|::dde_init(enc, "omega-tier6a-pure-machine-abi-v2\0");
+                |digest_enc|::dde_u64(enc, slot + 1u64);
+                |digest_enc|::dde_u32(enc, machine_row.sym_id);
+                |digest_enc|::dde_u32(enc, machine_row.spec_id);
+                |digest_enc|::dde_u32(enc, machine_row.param_count);
+                |digest_enc|::dde_u32(enc, machine_row.return_type);
+                |digest_enc|::dde_u32(enc, program.machine_requirement[slot]);
+                |digest_enc|::dde_u32(enc, program.callback_symbols[slot]);
+                |digest_enc|::dde_bool(enc, program.impossible_return[slot]);
+                |digest_enc|::dde_bool(enc, program.residual_ensures[slot]);
+                |digest_enc|::dde_bool(enc, program.residual_requires[slot]);
+                |digest_enc|::dde_u32(enc, program.result_embeddings[slot]);
+                |digest_enc|::dde_u32(enc, program.result_upper_param[slot]);
+                |digest_enc|::dde_bool(enc, program.result_upper_param_is_length[slot]);
+                |digest_enc|::dde_bool(enc, program.machine_result_lifetime_binder[slot]);
+                |digest_enc|::dde_u64(enc, program.machine_result_lifetime_params[slot]);
+                let prog: |lpir|::MachineProgress = program.progress[slot];
+                |digest_enc|::dde_bool(enc, prog.may_diverge);
+                |digest_enc|::dde_bool(enc, prog.derive_termination);
+                |digest_enc|::dde_u32(enc, prog.rank_count);
+                match locals_ok {
+                    true -> hash_param_locals(program, enc, local_start, local_start + local_count),
+                    false -> {}
+                };
+                let abi_digest: [u8; 32] = |digest_enc|::dde_finish(enc);
+                let abi_hash: u64 = digest_prefix_u64(@abi_digest);
+
+                |digest_enc|::dde_init(enc, "omega-tier6a-pure-machine-content-v2\0");
+                |digest_enc|::dde_u64(enc, abi_hash);
+                |digest_enc|::dde_u32(enc, machine_row.block_count);
+                |digest_enc|::dde_u32(enc, machine_row.local_count);
+                let rel_entry: u32 = match machine_row.entry_block > machine_row.block_start {
+                    true -> machine_row.entry_block - machine_row.block_start,
+                    false -> machine_row.entry_block
+                };
+                |digest_enc|::dde_u32(enc, rel_entry);
+                match locals_ok {
+                    true -> hash_all_locals(program, enc, local_start, local_start + local_count),
+                    false -> {}
+                };
+                match blocks_ok {
+                    true -> hash_machine_blocks(program, enc, machine_row.block_start, block_start, block_start + block_count),
+                    false -> {}
+                };
+                let content_digest: [u8; 32] = |digest_enc|::dde_finish(enc);
+
+                out_decl_ids[slot] = slot + 1u64;
+                out_abi_hashes[slot] = abi_hash;
+                out_content_digests[slot] = content_digest;
+                hash_all_machines(program, enc, count, slot + 1u64, out_decl_ids, out_abi_hashes, out_content_digests)
+            }
+        }
+    }
+
+    machine fold_program_fp(
+        enc: @mutable |digest_enc|::DomainDigestEncoder,
+        decl_ids: @[u64],
+        abi_hashes: @[u64],
+        content_digests: @[[u8; 32]],
+        count: u64,
+        slot: u64
+    )
+        requires count <= decl_ids.length && count <= abi_hashes.length && count <= content_digests.length && slot <= count
+        terminates by count - slot {
+        transition slot < count {
+            false -> {},
+            true -> {
+                |digest_enc|::dde_u64(enc, decl_ids[slot]);
+                |digest_enc|::dde_u64(enc, abi_hashes[slot]);
+                |digest_enc|::dde_raw(enc, @content_digests[slot][..]);
+                fold_program_fp(enc, decl_ids, abi_hashes, content_digests, count, slot + 1u64)
+            }
+        }
+    }
 }
 
 public machine admitted(

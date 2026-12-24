@@ -2,6 +2,7 @@ use {omega}/build/dependency.omg;
 use compiler_facade_test.omg as facade_tests;
 use runtime_consent_test.omg as consent_tests;
 use tier6a_modular_proof_pipeline_test.omg as tier6a_tests;
+use prior_proof_store_test.omg as prior_proof_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -29,4 +30,5 @@ machine build(
     _ = builder.tests.group::<|facade_tests|::CompilerFacadePipelineTests::run, |facade_tests|::with_facade_test_buffers>();
     _ = builder.tests.group::<|consent_tests|::RuntimeConsentTests::run>();
     _ = builder.tests.group::<|tier6a_tests|::Tier6aPipelineTests::run>();
+    _ = builder.tests.group::<|prior_proof_tests|::PriorProofStoreTests::run>();
 }

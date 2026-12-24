@@ -111,6 +111,104 @@ public machine check_lowered_program_in_with_deps(
     }
 }
 
+public machine check_lowered_program_in_with_prior_and_deps(
+    program: @|lpir|::LoweredProgram,
+    scratch: @mutable MachineCheckScratch,
+    prior_reused_mask: @[u8],
+    prior_abi_rev_hdr: @|csr|::CsrHeader,
+    prior_abi_rev_offsets: @[u32],
+    prior_abi_rev_items: @[u32],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    rev_offsets: @mutable [u32],
+    rev_cursors: @mutable [u32],
+    rev_items: @mutable [u32]
+) -> |prd|::ProofReadFinalizeResult {
+    let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+    let machine_count: u64 = program.machine_count as u64;
+    transition admit_tables(program, verdict) && machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+        false -> |prd|::ProofReadFinalizeResult {
+                status: |prd|::READ_DEP_ERR_COUNT_MISMATCH,
+                rev_csr: empty_hdr
+            },
+        true -> {
+            transition scratch.used {
+                true -> {
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                    |prd|::ProofReadFinalizeResult {
+                        status: |prd|::READ_DEP_ERR_COUNT_MISMATCH,
+                        rev_csr: empty_hdr
+                    }
+                },
+                false -> {
+                    scratch.used = true;
+                    |machine_checks|::check_machines_with_prior(
+                        program,
+                        @program.types,
+                        machine_count,
+                        prior_reused_mask,
+                        prior_abi_rev_hdr,
+                        prior_abi_rev_offsets,
+                        prior_abi_rev_items,
+                        @mutable scratch.states,
+                        @mutable scratch.workspace,
+                        @mutable scratch.waits,
+                        verdict
+                    );
+                    transition |cverdict|::is_ok(verdict) {
+                        false -> |prd|::ProofReadFinalizeResult {
+                                status: |prd|::READ_DEP_ERR_COUNT_MISMATCH,
+                                rev_csr: empty_hdr
+                            },
+                        true -> finalize_proof_read_deps(@scratch.workspace, rev_offsets, rev_cursors, rev_items)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data PriorDepCheckResult [copy] {
+    status: u8;
+    row_count: u32;
+    item_count: u32;
+}
+
+public machine check_lowered_program_in_with_prior_and_deps_raw(
+    program: @|lpir|::LoweredProgram,
+    scratch: @mutable MachineCheckScratch,
+    prior_reused_mask: @[u8],
+    prior_abi_rev_row_count: u32,
+    prior_abi_rev_item_count: u32,
+    prior_abi_rev_offsets: @[u32],
+    prior_abi_rev_items: @[u32],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    rev_offsets: @mutable [u32],
+    rev_cursors: @mutable [u32],
+    rev_items: @mutable [u32]
+) -> PriorDepCheckResult {
+    let prior_hdr: |csr|::CsrHeader = |csr|::CsrHeader {
+        row_count: prior_abi_rev_row_count,
+        item_count: prior_abi_rev_item_count
+    };
+    let fin: |prd|::ProofReadFinalizeResult = check_lowered_program_in_with_prior_and_deps(
+        program,
+        scratch,
+        prior_reused_mask,
+        @prior_hdr,
+        prior_abi_rev_offsets,
+        prior_abi_rev_items,
+        verdict,
+        rev_offsets,
+        rev_cursors,
+        rev_items
+    );
+    PriorDepCheckResult {
+        status: fin.status,
+        row_count: fin.rev_csr.row_count,
+        item_count: fin.rev_csr.item_count
+    }
+}
+
 public machine check_lowered_program_with_deps(
     program: @|lpir|::LoweredProgram,
     verdict: @mutable |cverdict|::CheckedProgramVerdict,
