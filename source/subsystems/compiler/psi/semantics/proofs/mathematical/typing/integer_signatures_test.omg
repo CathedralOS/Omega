@@ -2,9 +2,9 @@ use {psi_mathematical_integer_arithmetic}/binary/literals.omg;
 use {psi_mathematical_integer_arithmetic}/integer_theory.omg as theory;
 use proof_evidence/signature_and_proof_evidence.omg as spe;
 use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as ints;
-use {psi_mathematical_term_arena}/levels.omg as lv;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/core/levels.omg as lv;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
 use typing/typing_and_conversion.omg as tc;
 use typing/inductive_blocks_test.omg as blocks;
 

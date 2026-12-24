@@ -1,9 +1,9 @@
 // Build paired carry and borrow operations, multiplication and subtraction cancellation.
 use binary/operations.omg;
 use integer_core_and_order.omg as ico;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
 
 public machine emit(
     terms: @mutable [|tw|::TermNode],

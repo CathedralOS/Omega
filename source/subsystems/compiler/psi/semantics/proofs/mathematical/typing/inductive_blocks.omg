@@ -1,16 +1,16 @@
 use typing/inferred_types.omg as types;
-use {psi_mathematical_term_arena}/syntax.omg;
-use {psi_mathematical_term_arena}/builder.omg as build;
-use {psi_mathematical_term_arena}/recursor_types.omg as rec;
+use {psi_mathematical_term_arena}/core/syntax.omg;
+use {psi_mathematical_term_arena}/core/builder.omg as build;
+use {psi_mathematical_term_arena}/declarations/recursor_types.omg as rec;
 // Checked telescopes shared by constructor analysis and recursor derivation.
 // Every span is a half-open interval in the caller's handle storage.
-use {psi_mathematical_term_arena}/declaration_groups.omg as groups;
-use {psi_mathematical_term_arena}/levels.omg as lv;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/structural_equality.omg as seq;
+use {psi_mathematical_term_arena}/declarations/declaration_groups.omg as groups;
+use {psi_mathematical_term_arena}/core/levels.omg as lv;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/reduction/structural_equality.omg as seq;
 use typing/typing_and_conversion.omg as tc;
-use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
+use {psi_mathematical_term_arena}/declarations/inductive_rules.omg as rules;
 use typing/delta_congruence.omg as delta;
 use typing/inductive.omg as ind;
 

@@ -1,6 +1,6 @@
 // Validate every original edge before publishing terms. A newly appended
 // node must never make an out-of-range child in the input appear valid.
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
 
 public data Mark [copy] {
     active: bool8;

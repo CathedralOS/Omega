@@ -1,8 +1,8 @@
 // Index newly constructed terms while a judgment is running. Each slot
 // supplies one bucket head and space for one indexed term. Starting a
 // judgment needs only a zero cursor, even with dirty caller storage.
-use terms_and_whnf.omg as tw;
-use levels.omg as lv;
+use reduction/terms_and_whnf.omg as tw;
+use core/levels.omg as lv;
 
 machine syntax_hash(
     node: |tw|::TermNode

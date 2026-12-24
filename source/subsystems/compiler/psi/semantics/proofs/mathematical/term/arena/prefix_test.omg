@@ -1,6 +1,6 @@
-use builder.omg;
-use terms_and_whnf.omg as tw;
-use prefix.omg;
+use core/builder.omg;
+use reduction/terms_and_whnf.omg as tw;
+use core/prefix.omg;
 
 public trait TermPrefixTests {
     machine run()

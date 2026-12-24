@@ -1,5 +1,5 @@
 // Expected conclusions for arithmetic declarations at publication.
-use terms_and_whnf.omg as tw;
+use reduction/terms_and_whnf.omg as tw;
 
 public data Conclusion [copy] {
     case Value;

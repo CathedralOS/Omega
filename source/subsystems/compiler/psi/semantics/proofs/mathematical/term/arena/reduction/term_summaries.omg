@@ -1,6 +1,6 @@
 // Compute the initialized prefix of summary rows in term arena order.
-use levels.omg as lv;
-use terms_and_whnf.omg as tw;
+use core/levels.omg as lv;
+use reduction/terms_and_whnf.omg as tw;
 
 machine u32_max(
     left: u32,

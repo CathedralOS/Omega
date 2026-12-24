@@ -1,8 +1,8 @@
 // Lengths, splitting, padding and remainder facts used by the round-trip proof.
 use integer_core_and_order.omg as ico;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
 
 public data BitlistLemmas [copy] {
     bitlist_len: u32;

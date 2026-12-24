@@ -2,11 +2,11 @@
 // validation, declaration layouts, de Bruijn branch indexing, and term builders
 // over the flat `TermNode` arena.
 
-use {psi_mathematical_term_arena}/builder.omg as build;
-use {psi_mathematical_term_arena}/term_summaries.omg as summary;
-use {psi_mathematical_term_arena}/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/levels.omg as lv;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/core/builder.omg as build;
+use {psi_mathematical_term_arena}/reduction/term_summaries.omg as summary;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/core/levels.omg as lv;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
 
 // PlainField variants matching `plain_data.rs::PlainField`.
 public const PLAIN_FIELD_RECURSIVE: u8 = 0u8;

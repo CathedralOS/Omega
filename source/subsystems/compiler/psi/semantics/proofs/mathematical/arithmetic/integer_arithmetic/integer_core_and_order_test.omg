@@ -1,15 +1,15 @@
-use {psi_mathematical_term_arena}/assumptions.omg;
-use {psi_mathematical_term_arena}/declaration_groups.omg as groups;
-use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+use {psi_mathematical_term_arena}/declarations/assumptions.omg;
+use {psi_mathematical_term_arena}/declarations/declaration_groups.omg as groups;
+use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
 // Unit and parity tests for `integer_core_and_order.omg`.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/tests.rs`.
 
-use {psi_mathematical_term_arena}/prefix.omg;
+use {psi_mathematical_term_arena}/core/prefix.omg;
 use integer_core_and_order.omg as ico;
-use {psi_mathematical_term_arena}/structural_equality.omg as seq;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/levels.omg as lv;
+use {psi_mathematical_term_arena}/reduction/structural_equality.omg as seq;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/core/levels.omg as lv;
 use integer_theory.omg as theory;
 
 public data IntegerArithmeticTestBufs {

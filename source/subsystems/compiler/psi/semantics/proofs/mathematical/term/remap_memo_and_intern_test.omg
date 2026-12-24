@@ -1,7 +1,7 @@
-use {psi_mathematical_term_arena}/syntax.omg;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/handles.omg;
-use {psi_mathematical_term_arena}/remap_memo.omg as remap;
+use {psi_mathematical_term_arena}/core/syntax.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/core/handles.omg;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remap;
 public trait RemapMemoInternTests {
     machine run()
         crashes? Trap;

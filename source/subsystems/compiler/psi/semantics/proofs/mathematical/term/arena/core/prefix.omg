@@ -1,7 +1,7 @@
 // Structural checks on the currently published term prefix.
 // Typing and conversion belong to the kernel judgments.
-use terms_and_whnf.omg as tw;
-use levels.omg;
+use reduction/terms_and_whnf.omg as tw;
+use core/levels.omg;
 
 public data PiStripResult [copy] {
     valid: bool8;

@@ -1,10 +1,10 @@
-use {psi_mathematical_term_arena}/syntax.omg;
+use {psi_mathematical_term_arena}/core/syntax.omg;
 // Dependent elimination has a motive telescope and branch judgments.
 // The driver checks each premise before returning the instantiated result.
-use {psi_mathematical_term_arena}/levels.omg as lv;
-use {psi_mathematical_term_arena}/builder.omg as b;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/core/levels.omg as lv;
+use {psi_mathematical_term_arena}/core/builder.omg as b;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
 
 public data Premise [copy] {
     term: u32;
