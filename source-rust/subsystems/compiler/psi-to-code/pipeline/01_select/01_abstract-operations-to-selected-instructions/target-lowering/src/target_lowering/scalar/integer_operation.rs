@@ -56,7 +56,7 @@ pub(crate) fn try_lower_integer_operation(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 100+ variant operation catalog"
     )]
-    let (psi_operation, result, scalar_type, value) = match operation {
+    let Some((psi_operation, result, scalar_type, value)) = (match operation {
         AbstractOperation::IntegerConstant {
             psi_operation,
             result,
@@ -70,12 +70,12 @@ pub(crate) fn try_lower_integer_operation(
             if !integer_type.admits(*value) {
                 return Err(LoweringError::IntegerConstantOutsideType(*result));
             }
-            (
+            Some((
                 *psi_operation,
                 *result,
                 integer_type,
                 KnownInteger::Immediate(*value),
-            )
+            ))
         }
         AbstractOperation::IntegerArithmetic {
             psi_operation,
@@ -84,7 +84,7 @@ pub(crate) fn try_lower_integer_operation(
             arithmetic,
             left,
             right,
-        } => (
+        } => Some((
             *psi_operation,
             *result,
             *scalar_type,
@@ -98,7 +98,7 @@ pub(crate) fn try_lower_integer_operation(
                 *psi_operation,
                 allow_scalar_cleanup,
             )?,
-        ),
+        )),
         AbstractOperation::IntegerBitwiseNot {
             psi_operation,
             result,
@@ -135,7 +135,7 @@ pub(crate) fn try_lower_integer_operation(
                     })
                 }
             };
-            (*psi_operation, *result, *scalar_type, value)
+            Some((*psi_operation, *result, *scalar_type, value))
         }
         AbstractOperation::IntegerBitOp {
             psi_operation,
@@ -169,7 +169,7 @@ pub(crate) fn try_lower_integer_operation(
                     })
                 }
             };
-            (*psi_operation, *result, *scalar_type, value)
+            Some((*psi_operation, *result, *scalar_type, value))
         }
         AbstractOperation::IntegerWiden {
             psi_operation,
@@ -205,7 +205,7 @@ pub(crate) fn try_lower_integer_operation(
                 }
                 KnownInteger::Immediate(_) | KnownInteger::Runtime(_) => return Err(mismatch()),
             };
-            (*psi_operation, *result, *target_type, value)
+            Some((*psi_operation, *result, *target_type, value))
         }
         AbstractOperation::IntegerExactCast {
             psi_operation,
@@ -238,7 +238,7 @@ pub(crate) fn try_lower_integer_operation(
                 source_type: *source_type,
                 operand: Box::new(operand_value.into_expression(*operand)),
             });
-            (*psi_operation, *result, *target_type, value)
+            Some((*psi_operation, *result, *target_type, value))
         }
         AbstractOperation::IntegerBitwiseAnd {
             psi_operation,
@@ -265,7 +265,7 @@ pub(crate) fn try_lower_integer_operation(
                 AbstractOperation::IntegerBitwiseXor { .. } => IntegerBinaryKind::BitwiseXor,
                 _ => unreachable!(),
             };
-            (
+            Some((
                 *psi_operation,
                 *result,
                 *scalar_type,
@@ -279,7 +279,7 @@ pub(crate) fn try_lower_integer_operation(
                     *psi_operation,
                     allow_scalar_cleanup,
                 )?,
-            )
+            ))
         }
         AbstractOperation::IntegerShift {
             psi_operation,
@@ -290,7 +290,7 @@ pub(crate) fn try_lower_integer_operation(
             direction,
             value,
             count,
-        } => (
+        } => Some((
             *psi_operation,
             *result,
             *value_type,
@@ -306,8 +306,10 @@ pub(crate) fn try_lower_integer_operation(
                 *psi_operation,
                 allow_scalar_cleanup,
             )?,
-        ),
-        _ => return Ok(false),
+        )),
+        _ => None,
+    }) else {
+        return Ok(false);
     };
     insert_value(values, result, KnownScalar::Integer { scalar_type, value })?;
     provenance.push(psi_operation);

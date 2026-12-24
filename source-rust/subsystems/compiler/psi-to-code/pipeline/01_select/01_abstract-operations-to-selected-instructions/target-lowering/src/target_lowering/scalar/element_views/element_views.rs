@@ -364,19 +364,20 @@ pub(crate) fn lower_element_observation_with_lengths(
         provenance.push(*psi_operation);
         return Ok(true);
     }
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 100+ variant operation catalog"
-    )]
-    let (psi_operation, result, source) = match operation {
-        AbstractOperation::ElementViewRead {
-            psi_operation,
-            result,
-            source,
-            ..
-        } => (*psi_operation, *result, source),
-        _ => return Ok(false),
+    let AbstractOperation::ElementViewRead {
+        psi_operation,
+        result,
+        source,
+        index,
+        length,
+        obligation,
+        path,
+        ..
+    } = operation
+    else {
+        return Ok(false);
     };
+    let (psi_operation, result) = (*psi_operation, *result);
     let invalid = || super::descriptor_operands::refusal(function, &operation);
     let (view_structural_type, indices) = super::descriptor_operands::descriptor_projection(
         function,
@@ -384,70 +385,55 @@ pub(crate) fn lower_element_observation_with_lengths(
         backings,
         source,
     )?;
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 100+ variant operation catalog"
-    )]
-    let known = match operation {
-        AbstractOperation::ElementViewRead {
-            index,
-            length,
-            obligation,
-            path,
-            ..
-        } => {
-            if !observes_measured_length(values, lengths, *length, source, false) {
-                return Err(invalid());
-            }
-            let element_byte_offset = element_leaf_offset(
-                structural_types,
-                view_structural_type,
-                path,
-                result.scalar_type,
-            )
-            .ok_or_else(invalid)?;
-            let Some(KnownScalar::Integer {
-                scalar_type: index_type,
-                value: index_value,
-            }) = values.get(index)
-            else {
-                return Err(invalid());
-            };
-            if index_type.sign() != IntegerSign::Unsigned || index_type.bits() != Some(64) {
-                return Err(invalid());
-            }
-            match result.scalar_type {
-                ScalarType::Integer(scalar_type) => KnownScalar::Integer {
-                    scalar_type,
-                    value: KnownInteger::Runtime(TargetIntegerExpression::ElementViewRead {
-                        psi_operation,
-                        source_value: result.value,
-                        source: source.clone(),
-                        indices,
-                        index: Box::new(index_value.into_expression(*index)),
-                        length: *length,
-                        obligation: *obligation,
-                        path: path.clone(),
-                        element_byte_offset,
-                    }),
-                },
-                ScalarType::BooleanBits(_) => KnownScalar::BooleanRuntime(
-                    target_operations::TargetBooleanExpression::ElementViewRead {
-                        psi_operation,
-                        source_value: result.value,
-                        source: source.clone(),
-                        indices,
-                        index: Box::new(index_value.into_expression(*index)),
-                        length: *length,
-                        obligation: *obligation,
-                        path: path.clone(),
-                        element_byte_offset,
-                    },
-                ),
-                ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => return Err(invalid()),
-            }
-        }
-        _ => return Ok(false),
+    if !observes_measured_length(values, lengths, *length, source, false) {
+        return Err(invalid());
+    }
+    let element_byte_offset = element_leaf_offset(
+        structural_types,
+        view_structural_type,
+        path,
+        result.scalar_type,
+    )
+    .ok_or_else(invalid)?;
+    let Some(KnownScalar::Integer {
+        scalar_type: index_type,
+        value: index_value,
+    }) = values.get(index)
+    else {
+        return Err(invalid());
+    };
+    if index_type.sign() != IntegerSign::Unsigned || index_type.bits() != Some(64) {
+        return Err(invalid());
+    }
+    let known = match result.scalar_type {
+        ScalarType::Integer(scalar_type) => KnownScalar::Integer {
+            scalar_type,
+            value: KnownInteger::Runtime(TargetIntegerExpression::ElementViewRead {
+                psi_operation,
+                source_value: result.value,
+                source: source.clone(),
+                indices,
+                index: Box::new(index_value.into_expression(*index)),
+                length: *length,
+                obligation: *obligation,
+                path: path.clone(),
+                element_byte_offset,
+            }),
+        },
+        ScalarType::BooleanBits(_) => KnownScalar::BooleanRuntime(
+            target_operations::TargetBooleanExpression::ElementViewRead {
+                psi_operation,
+                source_value: result.value,
+                source: source.clone(),
+                indices,
+                index: Box::new(index_value.into_expression(*index)),
+                length: *length,
+                obligation: *obligation,
+                path: path.clone(),
+                element_byte_offset,
+            },
+        ),
+        ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => return Err(invalid()),
     };
     insert_value(values, result.value, known)?;
     provenance.push(psi_operation);

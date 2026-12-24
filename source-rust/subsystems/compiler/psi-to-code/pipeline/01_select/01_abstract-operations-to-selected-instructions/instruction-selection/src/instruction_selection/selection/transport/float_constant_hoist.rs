@@ -140,10 +140,7 @@ pub(super) fn delete_dead_pure_materializations(
                 && usage.is_ssa_value(dst)
                 && !is_entry_fixed(function, dst)
                 && !origin_index.has_other(inst.id, dst)
-                && !edge_transported
-                    .get(dst.0 as usize)
-                    .copied()
-                    .unwrap_or(true)
+                && edge_transported.get(dst.0 as usize) == Some(&false)
             {
                 let next_term_prov =
                     if term_accepts_prov && has_provenance_to_merge(&inst.provenance) {
@@ -521,10 +518,7 @@ pub(super) fn hoist_loop_float_constants(
                             && usage.uses_of(dst) == 1
                             && !is_entry_fixed(function, dst)
                             && !origin_index.has_other(inst.id, dst)
-                            && !edge_transported
-                                .get(dst.0 as usize)
-                                .copied()
-                                .unwrap_or(true)
+                            && edge_transported.get(dst.0 as usize) == Some(&false)
                             && !usage.has_tied_use(dst)
                             && !usage.has_fixed_operand(dst)
                         {
@@ -539,10 +533,7 @@ pub(super) fn hoist_loop_float_constants(
                             && usage.uses_of(dst) > 0
                             && !is_entry_fixed(function, dst)
                             && !origin_index.has_other(inst.id, dst)
-                            && !edge_transported
-                                .get(dst.0 as usize)
-                                .copied()
-                                .unwrap_or(true)
+                            && edge_transported.get(dst.0 as usize) == Some(&false)
                             && !usage.has_tied_use(dst)
                             && !usage.has_fixed_operand(dst)
                             && let Some(vr) = function.virtual_registers.get(dst.0 as usize)
@@ -575,10 +566,7 @@ pub(super) fn hoist_loop_float_constants(
                             && usage.uses_of(dst) > 0
                             && !is_entry_fixed(function, dst)
                             && !origin_index.has_other(inst.id, dst)
-                            && !edge_transported
-                                .get(dst.0 as usize)
-                                .copied()
-                                .unwrap_or(true)
+                            && edge_transported.get(dst.0 as usize) == Some(&false)
                             && !usage.has_tied_use(dst)
                             && !usage.has_fixed_operand(dst)
                             && let Some(vr) = function.virtual_registers.get(dst.0 as usize)

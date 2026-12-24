@@ -1342,14 +1342,17 @@ impl BranchUseSummary {
         if slot.terminators != TerminatorUseState::None {
             return false;
         }
-        match slot.instructions {
-            InstructionUseState::None => true,
-            InstructionUseState::One {
-                block: use_block,
-                instruction_index,
-            } => use_block == block && instruction_index == consumer_index,
-            InstructionUseState::Multiple => false,
+        if slot.instructions == InstructionUseState::Multiple {
+            return false;
         }
+        if let InstructionUseState::One {
+            block: use_block,
+            instruction_index,
+        } = slot.instructions
+        {
+            return use_block == block && instruction_index == consumer_index;
+        }
+        true
     }
 }
 

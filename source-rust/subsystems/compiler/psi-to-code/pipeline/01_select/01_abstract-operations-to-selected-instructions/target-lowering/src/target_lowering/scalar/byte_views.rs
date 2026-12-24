@@ -296,19 +296,19 @@ pub(crate) fn lower_byte_observation_with_lengths(
         provenance.push(*psi_operation);
         return Ok(true);
     }
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 100+ variant operation catalog"
-    )]
-    let (psi_operation, result, source) = match operation {
-        AbstractOperation::ByteSequenceRead {
-            psi_operation,
-            result,
-            source,
-            ..
-        } => (*psi_operation, *result, source),
-        _ => return Ok(false),
+    let AbstractOperation::ByteSequenceRead {
+        psi_operation,
+        result,
+        source,
+        index,
+        length,
+        obligation,
+        ..
+    } = operation
+    else {
+        return Ok(false);
     };
+    let (psi_operation, result) = (*psi_operation, *result);
     let invalid = || super::descriptor_operands::refusal(function, &operation);
     let Some(scalar_type) = result.scalar_type.as_integer() else {
         return Err(invalid());
@@ -329,41 +329,27 @@ pub(crate) fn lower_byte_observation_with_lengths(
     }) {
         return Err(invalid());
     }
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 100+ variant operation catalog"
-    )]
-    let expression = match operation {
-        AbstractOperation::ByteSequenceRead {
-            index,
-            length,
-            obligation,
-            ..
-        } => {
-            let Some(KnownScalar::Integer {
-                scalar_type: index_type,
-                value: index_value,
-            }) = values.get(index)
-            else {
-                return Err(invalid());
-            };
-            if index_type.sign() != IntegerSign::Unsigned
-                || index_type.bits() != Some(64)
-                || !observes_measured_length(values, lengths, *length, source, true)
-            {
-                return Err(invalid());
-            }
-            TargetIntegerExpression::ByteSequenceRead {
-                psi_operation,
-                source_value: result.value,
-                source: source.clone(),
-                indices,
-                index: Box::new(index_value.into_expression(*index)),
-                length: *length,
-                obligation: *obligation,
-            }
-        }
-        _ => return Ok(false),
+    let Some(KnownScalar::Integer {
+        scalar_type: index_type,
+        value: index_value,
+    }) = values.get(index)
+    else {
+        return Err(invalid());
+    };
+    if index_type.sign() != IntegerSign::Unsigned
+        || index_type.bits() != Some(64)
+        || !observes_measured_length(values, lengths, *length, source, true)
+    {
+        return Err(invalid());
+    }
+    let expression = TargetIntegerExpression::ByteSequenceRead {
+        psi_operation,
+        source_value: result.value,
+        source: source.clone(),
+        indices,
+        index: Box::new(index_value.into_expression(*index)),
+        length: *length,
+        obligation: *obligation,
     };
     insert_value(
         values,

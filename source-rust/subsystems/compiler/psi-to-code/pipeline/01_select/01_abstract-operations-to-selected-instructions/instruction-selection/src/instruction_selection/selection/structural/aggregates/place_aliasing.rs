@@ -2750,14 +2750,18 @@ fn return_placement_fragment_compatible(
 
 // :PlaceMentionParity
 fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId) -> bool {
+    !instruction_is_disjoint_from_place(row, target)
+}
+
+fn instruction_is_disjoint_from_place(row: &LegalizedScalarInstruction, target: PlaceId) -> bool {
     #[allow(
         clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+        reason = "only explicitly proved disjoint or non-matching variants return true; all other instructions conservatively stop intervening-mention scans"
     )]
     match &row.kind {
         Kind::PackedIntegerUnary { source, result, .. }
         | Kind::PackedFloatUnary { source, result, .. } => {
-            source.place == target || result.place == target
+            source.place != target && result.place != target
         }
         Kind::PackedIntegerBinary {
             left,
@@ -2770,17 +2774,17 @@ fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId)
             right,
             result,
             ..
-        } => left.place == target || right.place == target || result.place == target,
+        } => left.place != target && right.place != target && result.place != target,
         Kind::PackedIntegerTernary {
             a, b, c, result, ..
         }
         | Kind::PackedFloatTernary {
             a, b, c, result, ..
-        } => a.place == target || b.place == target || c.place == target || result.place == target,
+        } => a.place != target && b.place != target && c.place != target && result.place != target,
         Kind::EstablishRecord { result, fields, .. }
         | Kind::EstablishCase { result, fields, .. } => {
-            result.place == target
-                || fields.iter().any(|field| match &field.value {
+            result.place != target
+                && !fields.iter().any(|field| match &field.value {
                     RecordFieldValue::Structural(arg) => arg.place == target,
                     RecordFieldValue::Uninitialized
                     | RecordFieldValue::PendingScalar { .. }
@@ -2789,65 +2793,65 @@ fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId)
         }
         Kind::EstablishStructuralArray {
             result, elements, ..
-        } => result.place == target || elements.iter().any(|arg| arg.place == target),
+        } => result.place != target && !elements.iter().any(|arg| arg.place == target),
         Kind::EstablishScalarArray { result, .. }
         | Kind::EstablishZeroedStructural { result, .. }
         | Kind::EstablishStructuralLocal { result, .. }
-        | Kind::EstablishPrimitiveLocal { result, .. } => result.place == target,
+        | Kind::EstablishPrimitiveLocal { result, .. } => result.place != target,
         Kind::StructuralLeafCopy { result, source, .. } => {
-            result.place == target || *source == target
+            result.place != target && *source != target
         }
         Kind::StoreStructuralField {
             destination, value, ..
-        } => destination.place() == target || *value == target,
+        } => destination.place() != target && *value != target,
         Kind::RegisterAccess {
             event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. },
             ..
-        } => *source == target,
+        } => *source != target,
         Kind::PrimitiveScalarRead { source, .. }
-        | Kind::StructuralCaseMembership { source, .. } => *source == target,
+        | Kind::StructuralCaseMembership { source, .. } => *source != target,
         Kind::StructuralScalarFieldRead { source, .. }
         | Kind::StructuralByteSequenceFieldRead { source, .. }
         | Kind::StructuralByteSequenceFieldLength { source, .. }
         | Kind::ByteSequenceRead { source, .. }
         | Kind::ByteSequenceLength { source, .. }
         | Kind::ElementViewRead { source, .. }
-        | Kind::ElementViewLength { source, .. } => source.place == target,
+        | Kind::ElementViewLength { source, .. } => source.place != target,
         Kind::ByteSequenceEqual { left, right } => {
-            left.source() == target || right.source() == target
+            left.source() != target && right.source() != target
         }
-        Kind::ByteSequencePredicate { operand, .. } => operand.source() == target,
+        Kind::ByteSequencePredicate { operand, .. } => operand.source() != target,
         Kind::EstablishByteSequenceConcatenation {
             result,
             left,
             right,
             ..
-        } => result.place == target || left.source() == target || right.source() == target,
+        } => result.place != target && left.source() != target && right.source() != target,
         Kind::StructuralScalarFieldStore { destination, .. }
-        | Kind::WriteOnlyPrimitiveStore { destination, .. } => destination.place() == target,
-        Kind::PrimitiveLocalStore { destination, .. } => *destination == target,
+        | Kind::WriteOnlyPrimitiveStore { destination, .. } => destination.place() != target,
+        Kind::PrimitiveLocalStore { destination, .. } => *destination != target,
         Kind::ByteSequenceStore {
             destination,
             source,
             ..
-        } => *destination == target || *source == target,
+        } => *destination != target && *source != target,
         Kind::StructuralByteSequenceFieldStore {
             destination,
             source,
             ..
-        } => destination.place == target || *source == target,
+        } => destination.place != target && *source != target,
         Kind::StructuralByteViewFieldStore { destination, .. }
         | Kind::StructuralByteSequenceFieldByteStore { destination, .. }
         | Kind::ByteSequenceWrite { destination, .. }
-        | Kind::ElementViewWrite { destination, .. } => destination.place == target,
+        | Kind::ElementViewWrite { destination, .. } => destination.place != target,
         Kind::Call(call) => {
-            call_mentions_place(call, target)
-                || call
+            !call_mentions_place(call, target)
+                && !call
                     .structural_result
                     .as_ref()
                     .is_some_and(|result| result.place == target)
         }
-        Kind::NormalizedForeignCall(call) => call
+        Kind::NormalizedForeignCall(call) => !call
             .structural_arguments
             .iter()
             .any(|arg| arg.place == target),
@@ -2890,9 +2894,9 @@ fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId)
         | Kind::Compare { .. }
         | Kind::IeeeFloatCompare { .. }
         | Kind::NearestIeeeFloatArithmetic { .. }
-        | Kind::FloatResultPolicy { .. } => false,
+        | Kind::FloatResultPolicy { .. } => true,
         // Any other instruction conservatively stops intervening-mention scans.
-        _ => true,
+        _ => false,
     }
 }
 

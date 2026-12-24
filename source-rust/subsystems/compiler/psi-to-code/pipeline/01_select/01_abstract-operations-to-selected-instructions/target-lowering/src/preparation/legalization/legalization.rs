@@ -962,13 +962,13 @@ fn verify_target_source_correspondence(
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
                 )]
-                let literal_ok = match &row.kind {
+                let literal_mismatch = match &row.kind {
                     TargetUnitOperation::IntegerConstant {
                         psi_operation,
                         result,
                         scalar_type,
                         value,
-                    } => matches!(
+                    } => !matches!(
                         &node.operation,
                         AbstractOperation::IntegerConstant {
                             psi_operation: source_op,
@@ -986,7 +986,7 @@ fn verify_target_source_correspondence(
                         psi_operation,
                         result,
                         value,
-                    } => matches!(
+                    } => !matches!(
                         &node.operation,
                         AbstractOperation::BooleanConstant {
                             result_type: source_type,
@@ -1001,7 +1001,7 @@ fn verify_target_source_correspondence(
                         psi_operation,
                         result,
                         value,
-                    } => matches!(
+                    } => !matches!(
                         &node.operation,
                         AbstractOperation::IeeeFloatConstant {
                             psi_operation: source_op,
@@ -1011,9 +1011,9 @@ fn verify_target_source_correspondence(
                             && source_result == result
                             && source_value == value
                     ),
-                    _ => true,
+                    _ => false,
                 };
-                if !literal_ok {
+                if literal_mismatch {
                     return Err(LegalizationError::custody().attributed(machine, Some(expected_op)));
                 }
             }

@@ -1501,15 +1501,17 @@ fn tail_duplicate_empty_returns(
         if meta.entry_fixed_view.is_some_and(|view| view != ret_view) {
             return false;
         }
-        match vreg_fixed_view
+        let state = vreg_fixed_view
             .get(idx)
             .copied()
-            .unwrap_or(FixedViewState::None)
-        {
-            FixedViewState::None => true,
-            FixedViewState::Single(view) => view == ret_view,
-            FixedViewState::Conflict => false,
+            .unwrap_or(FixedViewState::None);
+        if state == FixedViewState::Conflict {
+            return false;
         }
+        if let FixedViewState::Single(view) = state {
+            return view == ret_view;
+        }
+        true
     };
 
     let origin_index = if has_return_scalar_candidate {
