@@ -764,12 +764,12 @@ public machine integer_literal_fits_type(
     }
 }
 
-public machine instantiation_state_new(
+public machine instantiation_state_init_into(
+    state: @mutable InstantiationState,
     owner_machine_id: u64,
     authored_formal_count: u64,
     rigid_value_parameter_count: u64
-) -> InstantiationState {
-    mutable state: InstantiationState;
+) {
     state.owner_machine_id = owner_machine_id;
     state.authored_formal_count = authored_formal_count;
     match rigid_value_parameter_count <= MAX_VALUE_PARAMETERS {
@@ -780,6 +780,15 @@ public machine instantiation_state_new(
             state.rigid_value_parameter_count = MAX_VALUE_PARAMETERS;
         }
     };
+}
+
+public machine instantiation_state_new(
+    owner_machine_id: u64,
+    authored_formal_count: u64,
+    rigid_value_parameter_count: u64
+) -> InstantiationState {
+    mutable state: InstantiationState;
+    instantiation_state_init_into(@mutable state, owner_machine_id, authored_formal_count, rigid_value_parameter_count);
     state
 }
 
@@ -7626,6 +7635,111 @@ machine instantiation_unify_and_pair_contracts(
 }
 
 // Mirrors `Instantiation::of` (`specialization.rs:309-518`) over caller-owned scratch slices.
+public machine instantiation_build_from_machines_slice_into(
+    same_module: bool8,
+    generic_summary: MachineContractSummary,
+    spec_summary: MachineContractSummary,
+    generic_values: @[ValueTableRow],
+    specialization_values: @[ValueTableRow],
+    generic_storage: @[GenericStorageBinding],
+    generic_types: @[StructuralTypeRow],
+    specialization_types: @[StructuralTypeRow],
+    generic_structural_params: @[StructuralParamRow],
+    spec_structural_params: @[StructuralParamRow],
+    generic_terms: @[ScalarTermNode],
+    generic_maths: @[IntegerMathTermNode],
+    generic_props: @[PropositionNode],
+    generic_prop_children: @[u64],
+    generic_requires: @[u64],
+    generic_ensures: @[u64],
+    spec_terms: @[ScalarTermNode],
+    spec_maths: @[IntegerMathTermNode],
+    spec_props: @[PropositionNode],
+    spec_prop_children: @[u64],
+    spec_requires: @[u64],
+    spec_ensures: @[u64],
+    visited: @mutable [StructuralTypePair],
+    work_pairs: @mutable [StructuralTypePair],
+    taken: @mutable [bool8],
+    max_structural_steps: u64,
+    max_pairing_steps: u64,
+    out_state: @mutable InstantiationState
+) -> u8 {
+    let authored: u64 = spec_summary.scalar_parameter_count;
+    let rigid: u64 = generic_summary.rigid_value_parameter_count;
+    instantiation_state_init_into(out_state, generic_summary.machine_id, authored, rigid);
+    let scalar_counts_ok: bool8 = rigid <= MAX_VALUE_PARAMETERS && authored <= MAX_PROOF_ARENA_CAPACITY && generic_summary.scalar_parameter_count == authored + rigid;
+    match scalar_counts_ok {
+        false -> STATUS_FOREIGN_IDENTITY,
+        true -> {
+            let rigid_status: u8 = bind_rigid_types_from_values_step(out_state, generic_values, specialization_values, 0u64);
+            match rigid_status == STATUS_OK {
+                false -> rigid_status,
+                true -> {
+                    let width_status: u8 = bind_widths_from_values_step(out_state, generic_summary.machine_id, generic_values, specialization_values, 0u64);
+                    match width_status == STATUS_OK {
+                        false -> width_status,
+                        true -> {
+                            let sig_ok: bool8 = instantiation_match_structural_signature(
+                                out_state,
+                                generic_summary,
+                                spec_summary,
+                                generic_values,
+                                generic_storage,
+                                generic_types,
+                                specialization_types,
+                                generic_structural_params,
+                                spec_structural_params,
+                                visited,
+                                work_pairs,
+                                max_structural_steps
+                            );
+                            match sig_ok {
+                                false -> STATUS_FOREIGN_IDENTITY,
+                                true -> {
+                                    let has_membership: bool8 = generic_summary.membership_requires_count > 0u64 || spec_summary.membership_requires_count > 0u64
+                                        || generic_summary.membership_ensures_count > 0u64 || spec_summary.membership_ensures_count > 0u64;
+                                    let membership_exact: bool8 = same_module && generic_summary.membership_requires_count == spec_summary.membership_requires_count
+                                        && generic_summary.membership_ensures_count == spec_summary.membership_ensures_count && generic_summary.membership_requires_fingerprint == spec_summary.membership_requires_fingerprint
+                                        && generic_summary.membership_ensures_fingerprint == spec_summary.membership_ensures_fingerprint;
+                                    match {
+                                        has_membership && !membership_exact -> STATUS_UNSUPPORTED,
+                                        rigid == 0u64 -> STATUS_OK,
+                                        _ -> {
+                                            let contract_status: u8 = instantiation_unify_and_pair_contracts(
+                                                out_state,
+                                                generic_summary,
+                                                spec_summary,
+                                                specialization_values,
+                                                generic_terms,
+                                                generic_maths,
+                                                generic_props,
+                                                generic_prop_children,
+                                                generic_requires,
+                                                generic_ensures,
+                                                spec_terms,
+                                                spec_maths,
+                                                spec_props,
+                                                spec_prop_children,
+                                                spec_requires,
+                                                spec_ensures,
+                                                taken,
+                                                max_pairing_steps
+                                            );
+                                            contract_status
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Instantiation::of` (`specialization.rs:309-518`) over caller-owned scratch slices.
 public machine instantiation_build_from_machines_slice(
     same_module: bool8,
     generic_summary: MachineContractSummary,
@@ -7655,78 +7769,38 @@ public machine instantiation_build_from_machines_slice(
     max_structural_steps: u64,
     max_pairing_steps: u64
 ) -> InstantiationBuildResult {
-    let authored: u64 = spec_summary.scalar_parameter_count;
-    let rigid: u64 = generic_summary.rigid_value_parameter_count;
-    mutable state: InstantiationState = instantiation_state_new(generic_summary.machine_id, authored, rigid);
-    let scalar_counts_ok: bool8 = rigid <= MAX_VALUE_PARAMETERS && authored <= MAX_PROOF_ARENA_CAPACITY && generic_summary.scalar_parameter_count == authored + rigid;
-    match scalar_counts_ok {
-        false -> InstantiationBuildResult { status: STATUS_FOREIGN_IDENTITY, state: state },
-        true -> {
-            let rigid_status: u8 = bind_rigid_types_from_values_step(@mutable state, generic_values, specialization_values, 0u64);
-            match rigid_status == STATUS_OK {
-                false -> InstantiationBuildResult { status: rigid_status, state: state },
-                true -> {
-                    let width_status: u8 = bind_widths_from_values_step(@mutable state, generic_summary.machine_id, generic_values, specialization_values, 0u64);
-                    match width_status == STATUS_OK {
-                        false -> InstantiationBuildResult { status: width_status, state: state },
-                        true -> {
-                            let sig_ok: bool8 = instantiation_match_structural_signature(
-                                @mutable state,
-                                generic_summary,
-                                spec_summary,
-                                generic_values,
-                                generic_storage,
-                                generic_types,
-                                specialization_types,
-                                generic_structural_params,
-                                spec_structural_params,
-                                visited,
-                                work_pairs,
-                                max_structural_steps
-                            );
-                            match sig_ok {
-                                false -> InstantiationBuildResult { status: STATUS_FOREIGN_IDENTITY, state: state },
-                                true -> {
-                                    let has_membership: bool8 = generic_summary.membership_requires_count > 0u64 || spec_summary.membership_requires_count > 0u64
-                                        || generic_summary.membership_ensures_count > 0u64 || spec_summary.membership_ensures_count > 0u64;
-                                    let membership_exact: bool8 = same_module && generic_summary.membership_requires_count == spec_summary.membership_requires_count
-                                        && generic_summary.membership_ensures_count == spec_summary.membership_ensures_count && generic_summary.membership_requires_fingerprint == spec_summary.membership_requires_fingerprint
-                                        && generic_summary.membership_ensures_fingerprint == spec_summary.membership_ensures_fingerprint;
-                                    match {
-                                        has_membership && !membership_exact -> InstantiationBuildResult { status: STATUS_UNSUPPORTED, state: state },
-                                        rigid == 0u64 -> InstantiationBuildResult { status: STATUS_OK, state: state },
-                                        _ -> {
-                                            let contract_status: u8 = instantiation_unify_and_pair_contracts(
-                                                @mutable state,
-                                                generic_summary,
-                                                spec_summary,
-                                                specialization_values,
-                                                generic_terms,
-                                                generic_maths,
-                                                generic_props,
-                                                generic_prop_children,
-                                                generic_requires,
-                                                generic_ensures,
-                                                spec_terms,
-                                                spec_maths,
-                                                spec_props,
-                                                spec_prop_children,
-                                                spec_requires,
-                                                spec_ensures,
-                                                taken,
-                                                max_pairing_steps
-                                            );
-                                            InstantiationBuildResult { status: contract_status, state: state }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable state: InstantiationState;
+    let status: u8 = instantiation_build_from_machines_slice_into(
+        same_module,
+        generic_summary,
+        spec_summary,
+        generic_values,
+        specialization_values,
+        generic_storage,
+        generic_types,
+        specialization_types,
+        generic_structural_params,
+        spec_structural_params,
+        generic_terms,
+        generic_maths,
+        generic_props,
+        generic_prop_children,
+        generic_requires,
+        generic_ensures,
+        spec_terms,
+        spec_maths,
+        spec_props,
+        spec_prop_children,
+        spec_requires,
+        spec_ensures,
+        visited,
+        work_pairs,
+        taken,
+        max_structural_steps,
+        max_pairing_steps,
+        @mutable state
+    );
+    InstantiationBuildResult { status: status, state: state }
 }
 
 machine closed_operations_contains_step(

@@ -1281,28 +1281,62 @@ machine linear_form_merge_step(
 }
 
 // Mirrors `Form::add_scaled_in_place`: computes `target_form + factor * other_form`.
-public machine linear_form_add_scaled(
+machine linear_form_zero_into(
+    destination: @mutable LinearForm
+) {
+    destination.term_count = 0u64;
+    destination.constant = 0i64;
+}
+
+machine linear_form_copy_into(
+    destination: @mutable LinearForm,
+    source_form: @LinearForm
+) {
+    match source_form.term_count <= MAX_FORM_TERMS {
+        false -> linear_form_zero_into(destination),
+        true -> {
+            let active_count: u64 = source_form.term_count;
+            destination.constant = source_form.constant;
+            linear_form_copy_terms_step(source_form, destination, active_count, 0u64);
+            destination.term_count = active_count;
+        }
+    }
+}
+
+public machine linear_form_add_scaled_into(
     target_form: @LinearForm,
     other_form: @LinearForm,
-    factor: i64
-) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS {
+    factor: i64,
+    out_form: @mutable LinearForm
+) -> bool8 {
     match target_form.term_count <= MAX_FORM_TERMS && other_form.term_count <= MAX_FORM_TERMS {
-        false -> linear_form_failed(),
+        false -> {
+            linear_form_zero_into(out_form);
+            false
+        },
         true ->
             match factor == 0i64 {
-                true -> LinearFormResult { succeeded: true, form: linear_form_copy(target_form) },
+                true -> {
+                    linear_form_copy_into(out_form, target_form);
+                    true
+                },
                 false -> {
                     let scaled_const: OptionalI64 = checked_mul_i64(other_form.constant, factor);
                     match scaled_const.present {
-                        false -> linear_form_failed(),
+                        false -> {
+                            linear_form_zero_into(out_form);
+                            false
+                        },
                         true -> {
                             let new_constant: OptionalI64 = checked_add_i64(target_form.constant, scaled_const.value);
                             match new_constant.present {
-                                false -> linear_form_failed(),
+                                false -> {
+                                    linear_form_zero_into(out_form);
+                                    false
+                                },
                                 true -> {
-                                    mutable merged_form: LinearForm = linear_form_zero();
-                                    merged_form.constant = new_constant.value;
+                                    out_form.term_count = 0u64;
+                                    out_form.constant = new_constant.value;
                                     let merged_count: OptionalU64 = linear_form_merge_step(
                                         target_form,
                                         target_form.term_count,
@@ -1311,14 +1345,17 @@ public machine linear_form_add_scaled(
                                         factor,
                                         0u64,
                                         0u64,
-                                        @mutable merged_form,
+                                        out_form,
                                         0u64
                                     );
                                     match merged_count.present && merged_count.value <= MAX_FORM_TERMS {
-                                        false -> linear_form_failed(),
+                                        false -> {
+                                            linear_form_zero_into(out_form);
+                                            false
+                                        },
                                         true -> {
-                                            merged_form.term_count = merged_count.value;
-                                            LinearFormResult { succeeded: true, form: merged_form }
+                                            out_form.term_count = merged_count.value;
+                                            true
                                         }
                                     }
                                 }
@@ -1327,6 +1364,28 @@ public machine linear_form_add_scaled(
                     }
                 }
             }
+    }
+}
+
+public machine linear_form_subtract_into(
+    left_form: @LinearForm,
+    right_form: @LinearForm,
+    out_form: @mutable LinearForm
+) -> bool8 {
+    linear_form_add_scaled_into(left_form, right_form, -1i64, out_form)
+}
+
+public machine linear_form_add_scaled(
+    target_form: @LinearForm,
+    other_form: @LinearForm,
+    factor: i64
+) -> LinearFormResult
+    ensures result.form.term_count <= MAX_FORM_TERMS {
+    mutable out_form: LinearForm;
+    let succeeded: bool8 = linear_form_add_scaled_into(target_form, other_form, factor, @mutable out_form);
+    match succeeded && out_form.term_count <= MAX_FORM_TERMS {
+        true -> LinearFormResult { succeeded: true, form: out_form },
+        false -> linear_form_failed()
     }
 }
 
@@ -3868,25 +3927,27 @@ public machine normalize_subtract_order_premise(
 
 // Canonical integer nonnegativity form of an order relation `left <= right` (or `<`):
 // `right - left - (1 if strict_order else 0) >= 0`.
-machine order_slack_form(
+machine order_slack_form_into(
     left_form: @LinearForm,
     right_form: @LinearForm,
-    strict_order: bool8
-) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS {
-    mutable difference: LinearFormResult = linear_form_subtract(right_form, left_form);
-    match difference.succeeded {
-        false -> linear_form_failed(),
+    strict_order: bool8,
+    out_form: @mutable LinearForm
+) -> bool8 {
+    match linear_form_subtract_into(right_form, left_form, out_form) {
+        false -> false,
         true ->
             match strict_order {
-                false -> difference,
+                false -> true,
                 true -> {
-                    let shifted_const: OptionalI64 = checked_sub_i64(difference.form.constant, 1i64);
+                    let shifted_const: OptionalI64 = checked_sub_i64(out_form.constant, 1i64);
                     match shifted_const.present {
-                        false -> linear_form_failed(),
+                        false -> {
+                            linear_form_zero_into(out_form);
+                            false
+                        },
                         true -> {
-                            difference.form.constant = shifted_const.value;
-                            difference
+                            out_form.constant = shifted_const.value;
+                            true
                         }
                     }
                 }
@@ -3894,19 +3955,53 @@ machine order_slack_form(
     }
 }
 
-machine order_implication_failed(
-) -> OrderImplicationResult {
-    OrderImplicationResult {
-        proved: false,
-        used_basis: false,
-        first_premise_index: INVALID_INDEX,
-        second_premise_index: INVALID_INDEX,
-        diff_left: linear_form_zero(),
-        diff_right: linear_form_zero()
+machine order_slack_form(
+    left_form: @LinearForm,
+    right_form: @LinearForm,
+    strict_order: bool8
+) -> LinearFormResult
+    ensures result.form.term_count <= MAX_FORM_TERMS {
+    mutable out_form: LinearForm;
+    match order_slack_form_into(left_form, right_form, strict_order, @mutable out_form) && out_form.term_count <= MAX_FORM_TERMS {
+        true -> LinearFormResult { succeeded: true, form: out_form },
+        false -> linear_form_failed()
     }
 }
 
-machine prove_order_from_premise_step(
+machine order_implication_failed_into(
+    out_result: @mutable OrderImplicationResult
+) {
+    out_result.proved = false;
+    out_result.used_basis = false;
+    out_result.first_premise_index = INVALID_INDEX;
+    out_result.second_premise_index = INVALID_INDEX;
+    linear_form_zero_into(@mutable out_result.diff_left);
+    linear_form_zero_into(@mutable out_result.diff_right);
+}
+
+machine order_implication_failed(
+) -> OrderImplicationResult {
+    mutable out_result: OrderImplicationResult;
+    order_implication_failed_into(@mutable out_result);
+    out_result
+}
+
+machine order_implication_proved_into(
+    out_result: @mutable OrderImplicationResult,
+    used_basis: bool8,
+    first_premise_index: u64,
+    second_premise_index: u64,
+    diff_left: @LinearForm
+) {
+    out_result.proved = true;
+    out_result.used_basis = used_basis;
+    out_result.first_premise_index = first_premise_index;
+    out_result.second_premise_index = second_premise_index;
+    linear_form_copy_into(@mutable out_result.diff_left, diff_left);
+    linear_form_zero_into(@mutable out_result.diff_right);
+}
+
+machine prove_order_from_premise_step_into(
     premises: @[OrderPremise],
     premise_count: u64,
     premise_index: u64,
@@ -3914,8 +4009,11 @@ machine prove_order_from_premise_step(
     atom_count: u64,
     goal_left: @LinearForm,
     goal_right: @LinearForm,
-    goal_strict: bool8
-) -> OrderImplicationResult
+    goal_strict: bool8,
+    left_bridge_buf: @mutable LinearForm,
+    right_bridge_buf: @mutable LinearForm,
+    out_result: @mutable OrderImplicationResult
+) -> bool8
     requires premise_count <= premises.length
     requires premise_index <= premise_count
     requires atom_count <= atoms.length
@@ -3923,43 +4021,67 @@ machine prove_order_from_premise_step(
     requires goal_right.term_count <= MAX_FORM_TERMS
     terminates by premise_count - premise_index {
     match premise_index < premise_count {
-        false -> order_implication_failed(),
-        true -> {
-            let premise: OrderPremise = premises[premise_index];
-            match premise.active && premise.left_form.term_count <= MAX_FORM_TERMS && premise.right_form.term_count <= MAX_FORM_TERMS && diff_is_nonnegative_with_atoms(
-                    @premise.left_form,
-                    goal_left,
+        false -> false,
+        true ->
+            match premises[premise_index].active && premises[premise_index].left_form.term_count <= MAX_FORM_TERMS && premises[premise_index].right_form.term_count <= MAX_FORM_TERMS
+                    && diff_is_nonnegative_with_atoms(@premises[premise_index].left_form, goal_left, atoms, atom_count) && diff_is_nonnegative_with_atoms(
+                    goal_right,
+                    @premises[premise_index].right_form,
                     atoms,
                     atom_count
-                ) && diff_is_nonnegative_with_atoms(goal_right, @premise.right_form, atoms, atom_count) {
-                false -> prove_order_from_premise_step(premises, premise_count, premise_index + 1u64, atoms, atom_count, goal_left, goal_right, goal_strict),
+                ) {
+                false ->
+                    prove_order_from_premise_step_into(
+                        premises,
+                        premise_count,
+                        premise_index + 1u64,
+                        atoms,
+                        atom_count,
+                        goal_left,
+                        goal_right,
+                        goal_strict,
+                        left_bridge_buf,
+                        right_bridge_buf,
+                        out_result
+                    ),
                 true -> {
-                    let left_bridge: LinearFormResult = linear_form_subtract(@premise.left_form, goal_left);
-                    let right_bridge: LinearFormResult = linear_form_subtract(goal_right, @premise.right_form);
+                    let left_ok: bool8 = linear_form_subtract_into(@premises[premise_index].left_form, goal_left, left_bridge_buf);
+                    let right_ok: bool8 = linear_form_subtract_into(goal_right, @premises[premise_index].right_form, right_bridge_buf);
                     let strict_satisfied: bool8 = match goal_strict {
                         false -> true,
                         true ->
-                            match premise.strict_order {
+                            match premises[premise_index].strict_order {
                                 true -> true,
-                                false -> left_bridge.form.constant > 0i64 || right_bridge.form.constant > 0i64
+                                false -> left_bridge_buf.constant > 0i64 || right_bridge_buf.constant > 0i64
                             }
                     };
-                    match left_bridge.succeeded && right_bridge.succeeded && strict_satisfied {
-                        true ->
-                            OrderImplicationResult {
-                                proved: true,
-                                used_basis: false,
-                                first_premise_index: premise_index,
-                                second_premise_index: INVALID_INDEX,
-                                diff_left: left_bridge.form,
-                                diff_right: right_bridge.form
-                            },
+                    match left_ok && right_ok && strict_satisfied {
+                        true -> {
+                            out_result.proved = true;
+                            out_result.used_basis = false;
+                            out_result.first_premise_index = premise_index;
+                            out_result.second_premise_index = INVALID_INDEX;
+                            linear_form_copy_into(@mutable out_result.diff_left, left_bridge_buf);
+                            linear_form_copy_into(@mutable out_result.diff_right, right_bridge_buf);
+                            true
+                        },
                         false ->
-                            prove_order_from_premise_step(premises, premise_count, premise_index + 1u64, atoms, atom_count, goal_left, goal_right, goal_strict)
+                            prove_order_from_premise_step_into(
+                                premises,
+                                premise_count,
+                                premise_index + 1u64,
+                                atoms,
+                                atom_count,
+                                goal_left,
+                                goal_right,
+                                goal_strict,
+                                left_bridge_buf,
+                                right_bridge_buf,
+                                out_result
+                            )
                     }
                 }
             }
-        }
     }
 }
 
@@ -3978,10 +4100,31 @@ public machine prove_linear_order_from_premise(
 ) -> OrderImplicationResult
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
+    mutable out_result: OrderImplicationResult;
     match goal_left.term_count <= MAX_FORM_TERMS && goal_right.term_count <= MAX_FORM_TERMS {
-        false -> order_implication_failed(),
-        true -> prove_order_from_premise_step(premises, premise_count, 0u64, atoms, atom_count, goal_left, goal_right, goal_strict)
-    }
+        false -> order_implication_failed_into(@mutable out_result),
+        true -> {
+            mutable left_bridge_buf: LinearForm;
+            mutable right_bridge_buf: LinearForm;
+            match prove_order_from_premise_step_into(
+                    premises,
+                    premise_count,
+                    0u64,
+                    atoms,
+                    atom_count,
+                    goal_left,
+                    goal_right,
+                    goal_strict,
+                    @mutable left_bridge_buf,
+                    @mutable right_bridge_buf,
+                    @mutable out_result
+                ) {
+                true -> {},
+                false -> order_implication_failed_into(@mutable out_result)
+            }
+        }
+    };
+    out_result
 }
 
 // Checks whether `candidate_form >= 0` holds either directly from nonnegative atoms
@@ -4020,7 +4163,7 @@ machine form_proved_nonnegative(
     }
 }
 
-machine prove_order_single_premise_slack_step(
+machine prove_order_single_premise_slack_step_into(
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4032,19 +4175,22 @@ machine prove_order_single_premise_slack_step(
     atom_count: u64,
     goal_slack: @LinearForm,
     working_uses: @mutable [i64],
-    exact_coefficients: @mutable [i64]
-) -> OrderImplicationResult
+    exact_coefficients: @mutable [i64],
+    premise_slack_buf: @mutable LinearForm,
+    remainder_buf: @mutable LinearForm,
+    out_result: @mutable OrderImplicationResult
+) -> bool8
     requires basis_count <= basis.length
     requires premise_count <= premises.length
     requires premise_index <= premise_count
     requires atom_count <= atoms.length
     terminates by premise_count - premise_index {
     match premise_index < premise_count {
-        false -> order_implication_failed(),
-        true -> {
+        false -> false,
+        true ->
             match premises[premise_index].active {
                 false ->
-                    prove_order_single_premise_slack_step(
+                    prove_order_single_premise_slack_step_into(
                         basis,
                         basis_uses,
                         basis_count,
@@ -4056,14 +4202,20 @@ machine prove_order_single_premise_slack_step(
                         atom_count,
                         goal_slack,
                         working_uses,
-                        exact_coefficients
+                        exact_coefficients,
+                        premise_slack_buf,
+                        remainder_buf,
+                        out_result
                     ),
-                true -> {
-                    let premise: OrderPremise = premises[premise_index];
-                    let premise_slack: LinearFormResult = order_slack_form(@premise.left_form, @premise.right_form, premise.strict_order);
-                    match premise_slack.succeeded {
+                true ->
+                    match order_slack_form_into(
+                            @premises[premise_index].left_form,
+                            @premises[premise_index].right_form,
+                            premises[premise_index].strict_order,
+                            premise_slack_buf
+                        ) {
                         false ->
-                            prove_order_single_premise_slack_step(
+                            prove_order_single_premise_slack_step_into(
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4075,34 +4227,32 @@ machine prove_order_single_premise_slack_step(
                                 atom_count,
                                 goal_slack,
                                 working_uses,
-                                exact_coefficients
+                                exact_coefficients,
+                                premise_slack_buf,
+                                remainder_buf,
+                                out_result
                             ),
                         true -> {
-                            let remainder_form: LinearFormResult = linear_form_subtract(goal_slack, @premise_slack.form);
-                            let direct_ok: bool8 = remainder_form.succeeded && form_is_nonnegative_with_atoms(@remainder_form.form, atoms, atom_count);
-                            let basis_ok: bool8 = !direct_ok && remainder_form.succeeded && form_proved_nonnegative(
+                            let rem_ok: bool8 = linear_form_subtract_into(goal_slack, premise_slack_buf, remainder_buf);
+                            let direct_ok: bool8 = rem_ok && form_is_nonnegative_with_atoms(remainder_buf, atoms, atom_count);
+                            let basis_ok: bool8 = !direct_ok && rem_ok && form_proved_nonnegative(
                                 basis,
                                 basis_uses,
                                 basis_count,
                                 equation_count,
                                 atoms,
                                 atom_count,
-                                @remainder_form.form,
+                                remainder_buf,
                                 working_uses,
                                 exact_coefficients
                             );
                             match direct_ok || basis_ok {
-                                true ->
-                                    OrderImplicationResult {
-                                        proved: true,
-                                        used_basis: basis_ok,
-                                        first_premise_index: premise_index,
-                                        second_premise_index: INVALID_INDEX,
-                                        diff_left: remainder_form.form,
-                                        diff_right: linear_form_zero()
-                                    },
+                                true -> {
+                                    order_implication_proved_into(out_result, basis_ok, premise_index, INVALID_INDEX, remainder_buf);
+                                    true
+                                },
                                 false ->
-                                    prove_order_single_premise_slack_step(
+                                    prove_order_single_premise_slack_step_into(
                                         basis,
                                         basis_uses,
                                         basis_count,
@@ -4114,18 +4264,19 @@ machine prove_order_single_premise_slack_step(
                                         atom_count,
                                         goal_slack,
                                         working_uses,
-                                        exact_coefficients
+                                        exact_coefficients,
+                                        premise_slack_buf,
+                                        remainder_buf,
+                                        out_result
                                     )
                             }
                         }
                     }
-                }
             }
-        }
     }
 }
 
-machine prove_order_pair_inner_step(
+machine prove_order_pair_inner_step_into(
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4138,19 +4289,22 @@ machine prove_order_pair_inner_step(
     atom_count: u64,
     after_first_slack: @LinearForm,
     working_uses: @mutable [i64],
-    exact_coefficients: @mutable [i64]
-) -> OrderImplicationResult
+    exact_coefficients: @mutable [i64],
+    second_slack_buf: @mutable LinearForm,
+    remainder_buf: @mutable LinearForm,
+    out_result: @mutable OrderImplicationResult
+) -> bool8
     requires basis_count <= basis.length
     requires premise_count <= premises.length
     requires second_index <= premise_count
     requires atom_count <= atoms.length
     terminates by premise_count - second_index {
     match second_index < premise_count {
-        false -> order_implication_failed(),
-        true -> {
+        false -> false,
+        true ->
             match premises[second_index].active {
                 false ->
-                    prove_order_pair_inner_step(
+                    prove_order_pair_inner_step_into(
                         basis,
                         basis_uses,
                         basis_count,
@@ -4163,14 +4317,20 @@ machine prove_order_pair_inner_step(
                         atom_count,
                         after_first_slack,
                         working_uses,
-                        exact_coefficients
+                        exact_coefficients,
+                        second_slack_buf,
+                        remainder_buf,
+                        out_result
                     ),
-                true -> {
-                    let second_premise: OrderPremise = premises[second_index];
-                    let second_slack: LinearFormResult = order_slack_form(@second_premise.left_form, @second_premise.right_form, second_premise.strict_order);
-                    match second_slack.succeeded {
+                true ->
+                    match order_slack_form_into(
+                            @premises[second_index].left_form,
+                            @premises[second_index].right_form,
+                            premises[second_index].strict_order,
+                            second_slack_buf
+                        ) {
                         false ->
-                            prove_order_pair_inner_step(
+                            prove_order_pair_inner_step_into(
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4183,34 +4343,32 @@ machine prove_order_pair_inner_step(
                                 atom_count,
                                 after_first_slack,
                                 working_uses,
-                                exact_coefficients
+                                exact_coefficients,
+                                second_slack_buf,
+                                remainder_buf,
+                                out_result
                             ),
                         true -> {
-                            let remainder_form: LinearFormResult = linear_form_subtract(after_first_slack, @second_slack.form);
-                            let direct_ok: bool8 = remainder_form.succeeded && form_is_nonnegative_with_atoms(@remainder_form.form, atoms, atom_count);
-                            let basis_ok: bool8 = !direct_ok && remainder_form.succeeded && form_proved_nonnegative(
+                            let rem_ok: bool8 = linear_form_subtract_into(after_first_slack, second_slack_buf, remainder_buf);
+                            let direct_ok: bool8 = rem_ok && form_is_nonnegative_with_atoms(remainder_buf, atoms, atom_count);
+                            let basis_ok: bool8 = !direct_ok && rem_ok && form_proved_nonnegative(
                                 basis,
                                 basis_uses,
                                 basis_count,
                                 equation_count,
                                 atoms,
                                 atom_count,
-                                @remainder_form.form,
+                                remainder_buf,
                                 working_uses,
                                 exact_coefficients
                             );
                             match direct_ok || basis_ok {
-                                true ->
-                                    OrderImplicationResult {
-                                        proved: true,
-                                        used_basis: basis_ok,
-                                        first_premise_index: first_index,
-                                        second_premise_index: second_index,
-                                        diff_left: remainder_form.form,
-                                        diff_right: linear_form_zero()
-                                    },
+                                true -> {
+                                    order_implication_proved_into(out_result, basis_ok, first_index, second_index, remainder_buf);
+                                    true
+                                },
                                 false ->
-                                    prove_order_pair_inner_step(
+                                    prove_order_pair_inner_step_into(
                                         basis,
                                         basis_uses,
                                         basis_count,
@@ -4223,18 +4381,19 @@ machine prove_order_pair_inner_step(
                                         atom_count,
                                         after_first_slack,
                                         working_uses,
-                                        exact_coefficients
+                                        exact_coefficients,
+                                        second_slack_buf,
+                                        remainder_buf,
+                                        out_result
                                     )
                             }
                         }
                     }
-                }
             }
-        }
     }
 }
 
-machine prove_order_pair_outer_step(
+machine prove_order_pair_outer_step_into(
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
     basis_count: u64,
@@ -4246,19 +4405,24 @@ machine prove_order_pair_outer_step(
     atom_count: u64,
     goal_slack: @LinearForm,
     working_uses: @mutable [i64],
-    exact_coefficients: @mutable [i64]
-) -> OrderImplicationResult
+    exact_coefficients: @mutable [i64],
+    first_slack_buf: @mutable LinearForm,
+    after_first_buf: @mutable LinearForm,
+    second_slack_buf: @mutable LinearForm,
+    remainder_buf: @mutable LinearForm,
+    out_result: @mutable OrderImplicationResult
+) -> bool8
     requires basis_count <= basis.length
     requires premise_count <= premises.length
     requires first_index <= premise_count
     requires atom_count <= atoms.length
     terminates by premise_count - first_index {
     match first_index < premise_count {
-        false -> order_implication_failed(),
-        true -> {
+        false -> false,
+        true ->
             match premises[first_index].active {
                 false ->
-                    prove_order_pair_outer_step(
+                    prove_order_pair_outer_step_into(
                         basis,
                         basis_uses,
                         basis_count,
@@ -4270,14 +4434,22 @@ machine prove_order_pair_outer_step(
                         atom_count,
                         goal_slack,
                         working_uses,
-                        exact_coefficients
+                        exact_coefficients,
+                        first_slack_buf,
+                        after_first_buf,
+                        second_slack_buf,
+                        remainder_buf,
+                        out_result
                     ),
-                true -> {
-                    let first_premise: OrderPremise = premises[first_index];
-                    let first_slack: LinearFormResult = order_slack_form(@first_premise.left_form, @first_premise.right_form, first_premise.strict_order);
-                    match first_slack.succeeded {
+                true ->
+                    match order_slack_form_into(
+                            @premises[first_index].left_form,
+                            @premises[first_index].right_form,
+                            premises[first_index].strict_order,
+                            first_slack_buf
+                        ) {
                         false ->
-                            prove_order_pair_outer_step(
+                            prove_order_pair_outer_step_into(
                                 basis,
                                 basis_uses,
                                 basis_count,
@@ -4289,13 +4461,17 @@ machine prove_order_pair_outer_step(
                                 atom_count,
                                 goal_slack,
                                 working_uses,
-                                exact_coefficients
+                                exact_coefficients,
+                                first_slack_buf,
+                                after_first_buf,
+                                second_slack_buf,
+                                remainder_buf,
+                                out_result
                             ),
-                        true -> {
-                            let after_first: LinearFormResult = linear_form_subtract(goal_slack, @first_slack.form);
-                            match after_first.succeeded {
+                        true ->
+                            match linear_form_subtract_into(goal_slack, first_slack_buf, after_first_buf) {
                                 false ->
-                                    prove_order_pair_outer_step(
+                                    prove_order_pair_outer_step_into(
                                         basis,
                                         basis_uses,
                                         basis_count,
@@ -4307,28 +4483,35 @@ machine prove_order_pair_outer_step(
                                         atom_count,
                                         goal_slack,
                                         working_uses,
-                                        exact_coefficients
+                                        exact_coefficients,
+                                        first_slack_buf,
+                                        after_first_buf,
+                                        second_slack_buf,
+                                        remainder_buf,
+                                        out_result
                                     ),
-                                true -> {
-                                    let pair_found: OrderImplicationResult = prove_order_pair_inner_step(
-                                        basis,
-                                        basis_uses,
-                                        basis_count,
-                                        equation_count,
-                                        premises,
-                                        premise_count,
-                                        first_index,
-                                        first_index + 1u64,
-                                        atoms,
-                                        atom_count,
-                                        @after_first.form,
-                                        working_uses,
-                                        exact_coefficients
-                                    );
-                                    match pair_found.proved {
-                                        true -> pair_found,
+                                true ->
+                                    match prove_order_pair_inner_step_into(
+                                            basis,
+                                            basis_uses,
+                                            basis_count,
+                                            equation_count,
+                                            premises,
+                                            premise_count,
+                                            first_index,
+                                            first_index + 1u64,
+                                            atoms,
+                                            atom_count,
+                                            after_first_buf,
+                                            working_uses,
+                                            exact_coefficients,
+                                            second_slack_buf,
+                                            remainder_buf,
+                                            out_result
+                                        ) {
+                                        true -> true,
                                         false ->
-                                            prove_order_pair_outer_step(
+                                            prove_order_pair_outer_step_into(
                                                 basis,
                                                 basis_uses,
                                                 basis_count,
@@ -4340,25 +4523,143 @@ machine prove_order_pair_outer_step(
                                                 atom_count,
                                                 goal_slack,
                                                 working_uses,
-                                                exact_coefficients
+                                                exact_coefficients,
+                                                first_slack_buf,
+                                                after_first_buf,
+                                                second_slack_buf,
+                                                remainder_buf,
+                                                out_result
                                             )
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
-// Unified linear inequality implication prover combining:
-// 1. Direct nonnegative difference (0 premises, 0 equations),
-// 2. Basis-only reduction (linear combination of equations),
-// 3. Single-premise order implication (direct bridge or translated/basis-assisted),
-// 4. Two-premise linear inequality chaining & additive combination (transitivity,
-//    sum of bounded variables such as `i < 4 && j < 4 -> i + j < 8`, etc.).
+// Unified linear inequality implication prover writing directly into `out_result`
+// (zero `OrderPremise` copies, zero `LinearFormResult` / `OrderImplicationResult` return copies!).
+public machine prove_linear_order_implication_into(
+    basis: @[LinearBasisRow],
+    basis_uses: @[i64],
+    basis_count: u64,
+    equation_count: u64,
+    premises: @[OrderPremise],
+    premise_count: u64,
+    atoms: @[AtomDescriptor],
+    atom_count: u64,
+    goal_left: @LinearForm,
+    goal_right: @LinearForm,
+    goal_strict: bool8,
+    working_uses: @mutable [i64],
+    exact_coefficients: @mutable [i64],
+    out_result: @mutable OrderImplicationResult
+) -> bool8
+    requires basis_count <= basis.length
+    requires premise_count <= premises.length
+    requires atom_count <= atoms.length {
+    mutable goal_slack_buf: LinearForm;
+    match order_slack_form_into(goal_left, goal_right, goal_strict, @mutable goal_slack_buf) {
+        false -> {
+            order_implication_failed_into(out_result);
+            false
+        },
+        true ->
+            match form_is_nonnegative_with_atoms(@goal_slack_buf, atoms, atom_count) {
+                true -> {
+                    order_implication_proved_into(out_result, false, INVALID_INDEX, INVALID_INDEX, @goal_slack_buf);
+                    true
+                },
+                false ->
+                    match form_proved_nonnegative(
+                            basis,
+                            basis_uses,
+                            basis_count,
+                            equation_count,
+                            atoms,
+                            atom_count,
+                            @goal_slack_buf,
+                            working_uses,
+                            exact_coefficients
+                        ) {
+                        true -> {
+                            order_implication_proved_into(out_result, true, INVALID_INDEX, INVALID_INDEX, @goal_slack_buf);
+                            true
+                        },
+                        false -> {
+                            mutable scratch_a: LinearForm;
+                            mutable scratch_b: LinearForm;
+                            let direct_ok: bool8 = goal_left.term_count <= MAX_FORM_TERMS && goal_right.term_count <= MAX_FORM_TERMS && prove_order_from_premise_step_into(
+                                premises,
+                                premise_count,
+                                0u64,
+                                atoms,
+                                atom_count,
+                                goal_left,
+                                goal_right,
+                                goal_strict,
+                                @mutable scratch_a,
+                                @mutable scratch_b,
+                                out_result
+                            );
+                            match direct_ok {
+                                true -> true,
+                                false ->
+                                    match prove_order_single_premise_slack_step_into(
+                                            basis,
+                                            basis_uses,
+                                            basis_count,
+                                            equation_count,
+                                            premises,
+                                            premise_count,
+                                            0u64,
+                                            atoms,
+                                            atom_count,
+                                            @goal_slack_buf,
+                                            working_uses,
+                                            exact_coefficients,
+                                            @mutable scratch_a,
+                                            @mutable scratch_b,
+                                            out_result
+                                        ) {
+                                        true -> true,
+                                        false -> {
+                                            mutable scratch_c: LinearForm;
+                                            mutable scratch_d: LinearForm;
+                                            match prove_order_pair_outer_step_into(
+                                                    basis,
+                                                    basis_uses,
+                                                    basis_count,
+                                                    equation_count,
+                                                    premises,
+                                                    premise_count,
+                                                    0u64,
+                                                    atoms,
+                                                    atom_count,
+                                                    @goal_slack_buf,
+                                                    working_uses,
+                                                    exact_coefficients,
+                                                    @mutable scratch_a,
+                                                    @mutable scratch_b,
+                                                    @mutable scratch_c,
+                                                    @mutable scratch_d,
+                                                    out_result
+                                                ) {
+                                                true -> true,
+                                                false -> {
+                                                    order_implication_failed_into(out_result);
+                                                    false
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 public machine prove_linear_order_implication(
     basis: @[LinearBasisRow],
     basis_uses: @[i64],
@@ -4377,92 +4678,24 @@ public machine prove_linear_order_implication(
     requires basis_count <= basis.length
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
-    let goal_slack: LinearFormResult = order_slack_form(goal_left, goal_right, goal_strict);
-    match goal_slack.succeeded {
-        false -> order_implication_failed(),
-        true ->
-            match form_is_nonnegative_with_atoms(@goal_slack.form, atoms, atom_count) {
-                true ->
-                    OrderImplicationResult {
-                        proved: true,
-                        used_basis: false,
-                        first_premise_index: INVALID_INDEX,
-                        second_premise_index: INVALID_INDEX,
-                        diff_left: goal_slack.form,
-                        diff_right: linear_form_zero()
-                    },
-                false ->
-                    match form_proved_nonnegative(
-                            basis,
-                            basis_uses,
-                            basis_count,
-                            equation_count,
-                            atoms,
-                            atom_count,
-                            @goal_slack.form,
-                            working_uses,
-                            exact_coefficients
-                        ) {
-                        true ->
-                            OrderImplicationResult {
-                                proved: true,
-                                used_basis: true,
-                                first_premise_index: INVALID_INDEX,
-                                second_premise_index: INVALID_INDEX,
-                                diff_left: goal_slack.form,
-                                diff_right: linear_form_zero()
-                            },
-                        false -> {
-                            let direct_premise: OrderImplicationResult = prove_linear_order_from_premise(
-                                premises,
-                                premise_count,
-                                atoms,
-                                atom_count,
-                                goal_left,
-                                goal_right,
-                                goal_strict
-                            );
-                            match direct_premise.proved {
-                                true -> direct_premise,
-                                false -> {
-                                    let single_slack: OrderImplicationResult = prove_order_single_premise_slack_step(
-                                        basis,
-                                        basis_uses,
-                                        basis_count,
-                                        equation_count,
-                                        premises,
-                                        premise_count,
-                                        0u64,
-                                        atoms,
-                                        atom_count,
-                                        @goal_slack.form,
-                                        working_uses,
-                                        exact_coefficients
-                                    );
-                                    match single_slack.proved {
-                                        true -> single_slack,
-                                        false ->
-                                            prove_order_pair_outer_step(
-                                                basis,
-                                                basis_uses,
-                                                basis_count,
-                                                equation_count,
-                                                premises,
-                                                premise_count,
-                                                0u64,
-                                                atoms,
-                                                atom_count,
-                                                @goal_slack.form,
-                                                working_uses,
-                                                exact_coefficients
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
-    }
+    mutable out_result: OrderImplicationResult;
+    _ = prove_linear_order_implication_into(
+        basis,
+        basis_uses,
+        basis_count,
+        equation_count,
+        premises,
+        premise_count,
+        atoms,
+        atom_count,
+        goal_left,
+        goal_right,
+        goal_strict,
+        working_uses,
+        exact_coefficients,
+        @mutable out_result
+    );
+    out_result
 }
 
 // Contradiction check: a slack form `S >= 0` is contradictory iff `-S - 1 >= 0`
