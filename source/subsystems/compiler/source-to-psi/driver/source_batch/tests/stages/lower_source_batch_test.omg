@@ -5,6 +5,7 @@ use driver/source_batch/provider_members.omg as providers;
 use {omega_source_text}/source_text.omg as src;
 use source_to_psi_envelope.omg as envelope;
 use {checked_program}/checked_program_verdict.omg as verdict;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use driver/source_batch/lower_source_batch.omg as lower;
@@ -167,6 +168,7 @@ machine lower_files(
 
 public trait ImportedApplicationTests {
     machine run()
+        reaches |vmem|::OsPageMemory
         crashes? Trap;
 }
 
@@ -3265,6 +3267,7 @@ data MultiFileLowerWorkspace {
 
 public machine test_numeric_policy_requires_installed_declarations()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     // Even a toolchain page under the right path cannot grant the
     // installed policy's operations to a different declaration.
@@ -3294,6 +3297,7 @@ public machine test_numeric_policy_requires_installed_declarations()
 
 public machine test_publish_sibling_core_and_system_imports()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     mutable pool: [u8; 2048];
     mutable cursor: u64 = 0;
@@ -3642,18 +3646,21 @@ data BatchCase [copy] {
 
 public machine test_reject_unknown_supplier_parameter_type()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     check_package_batch(BatchCase::UnknownAnnotation);
 }
 
 public machine test_publish_numbered_cases_from_an_installed_module()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     check_package_batch(BatchCase::Installed);
 }
 
 public machine test_imported_record_array_keeps_field_and_case_order()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     let entry: @[u8] = "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() { let rows: [|buffers|::Row; 2] = |buffers|::Rows; }";
     let supplier: @[u8] = "public data Tag [copy] { case First; case Second; } public data Row [copy] { tag: Tag; code: u8; } public const Rows: [Row; 2] = [Row { code: 17u8, tag: Tag::Second }, Row { tag: Tag::First, code: 42u8 }];";
@@ -3733,42 +3740,49 @@ public machine test_imported_record_array_keeps_field_and_case_order()
 
 public machine test_publish_array_constant_through_an_imported_alias()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     check_package_batch(BatchCase::Stored);
 }
 
 public machine test_publish_package_relative_imports_and_generic_alias()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     check_package_batch(BatchCase::Public);
 }
 
 public machine test_publish_dependency_calls()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     check_package_batch(BatchCase::Calls);
 }
 
 public machine test_reject_private_dependency_alias()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     check_package_batch(BatchCase::Private);
 }
 
 public machine test_reject_local_directory_as_dependency()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     check_package_batch(BatchCase::Missing);
 }
 
 public machine test_reject_ambiguous_dependency_path()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     check_package_batch(BatchCase::Ambiguous);
 }
 
 public machine test_select_package_helper_over_nested_shadow()
     satisfies ImportedApplicationTests::run
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     check_package_batch(BatchCase::Shadow);
 }
@@ -3776,6 +3790,7 @@ public machine test_select_package_helper_over_nested_shadow()
 machine check_package_batch(
     scenario: BatchCase
 )
+    reaches |vmem|::OsPageMemory
     crashes? Trap {
     let entry: @[u8] = match scenario {
         BatchCase::Installed ->
@@ -3867,6 +3882,7 @@ machine publish_imported_files(
     first_page: u32,
     work: @mutable MultiFileLowerWorkspace
 ) -> |lower|::PublishedBatchResult
+    reaches |vmem|::OsPageMemory
     crashes? Trap
     requires files.length > 0 && files.length <= 5 {
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
