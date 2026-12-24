@@ -21,9 +21,15 @@ machine OmegaScalarCompiler::emit_cell_address(@mutable self, reg: i32, address:
 }
 
 machine OmegaScalarCompiler::emit_frame_address(@mutable self, reg: i32, address: i32, base: i32) -> i32 {
-    transition self.tape.emit_imm(reg, address, 0) {
-        1 -> frame()
-        _ -> 0
+    transition (self.dynamic_frames == 1) && (address == 0) {
+        true -> self.tape.emit_rr(2, reg, base)
+        _ -> immediate()
+    }
+    machine immediate() {
+        transition self.tape.emit_imm(reg, address, 0) {
+            1 -> frame()
+            _ -> 0
+        }
     }
     machine frame() {
         transition self.dynamic_frames { 1 -> self.tape.emit_rr(3, reg, base) _ -> 1 }

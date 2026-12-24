@@ -92,9 +92,25 @@ machine OmegaScalarCompiler::emit_slice_range(@mutable self, expression: i32) ->
         }
     }
     machine finish(range: OmegaSliceRange, cell: i32, stride: i32, base_ok: i32) {
-        return (base_ok == 1) &&
-            (self.tape.emit_imm(1, range.start * stride, 0) == 1) && (self.tape.emit_rr(3, 0, 1) == 1) &&
-            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+        transition base_ok {
+            1 -> offset(range, cell, range.start * stride)
+            _ -> 0
+        }
+    }
+    machine offset(range: OmegaSliceRange, cell: i32, bytes: i32) {
+        transition bytes {
+            0 -> write_descriptor(range, cell)
+            _ -> apply_offset(range, cell, bytes)
+        }
+    }
+    machine apply_offset(range: OmegaSliceRange, cell: i32, bytes: i32) {
+        transition (self.tape.emit_imm(1, bytes, 0) == 1) && (self.tape.emit_rr(3, 0, 1) == 1) {
+            true -> write_descriptor(range, cell)
+            _ -> 0
+        }
+    }
+    machine write_descriptor(range: OmegaSliceRange, cell: i32) {
+        return (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
             (self.tape.emit_imm(0, range.length, 0) == 1) &&
             (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
             (self.emit_cell_address(0, cell) == 1);
