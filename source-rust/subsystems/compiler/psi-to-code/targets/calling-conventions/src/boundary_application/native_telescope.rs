@@ -257,7 +257,7 @@ impl crate::BoundaryCallingApplication {
                     .map(|(index, &(_, scalar))| (index, scalar)),
             };
             if let Some((index, scalar)) = matched {
-                if scalar_seen.mark(index).unwrap_or(true) {
+                if !matches!(scalar_seen.mark(index), Some(false)) {
                     return Err("foreign frame scalar formal has repeated native transport".into());
                 }
                 result[ordinal] = Some(scalar);

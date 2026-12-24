@@ -207,7 +207,6 @@
 2 source-rust/subsystems/interpreter/memory/references/placed/placed.rs
 1 source-rust/subsystems/interpreter/memory/references/placed/scalar.rs
 2 source-rust/subsystems/interpreter/memory/references/returns.rs
-1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/stack.omg
 3 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/abstract_lowering/establishment_and_atomics.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/abstract_lowering/machine-and-scalar-lowering/machine_and_scalar_lowering.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/assembly_adjacency.omg

@@ -218,12 +218,12 @@ fn mem_alu_request(
 ) -> Result<Option<(Vec<u8>, X86_64SelectedFormFootprint)>, Error> {
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
-    let (family, key, expected_ops) = match kind {
+    let matched = match kind {
         Kind::CompareMemI64 { byte_offset, .. } => {
             if i64::from(byte_offset) != displacement {
                 return Err(Error::EncodedFormMismatch);
             }
-            (Family::CompareMemI64, crate::X86_64_COMPARE_MEM_I64, 2)
+            Some((Family::CompareMemI64, crate::X86_64_COMPARE_MEM_I64, 2))
         }
         Kind::CompareMemI64Immediate {
             byte_offset,
@@ -238,16 +238,19 @@ fn mem_alu_request(
             } else {
                 Family::CompareMemI64Immediate
             };
-            (family, crate::X86_64_COMPARE_MEM_I64_IMMEDIATE, 1)
+            Some((family, crate::X86_64_COMPARE_MEM_I64_IMMEDIATE, 1))
         }
         Kind::CompareMemI64Immediate { .. } => return Err(Error::EncodedFormMismatch),
         Kind::AddMemI64 { byte_offset } => {
             if i64::from(byte_offset) != displacement {
                 return Err(Error::EncodedFormMismatch);
             }
-            (Family::AddMemI64, crate::X86_64_ADD_MEM_I64, 3)
+            Some((Family::AddMemI64, crate::X86_64_ADD_MEM_I64, 3))
         }
-        _ => return Ok(None),
+        _ => None,
+    };
+    let Some((family, key, expected_ops)) = matched else {
+        return Ok(None);
     };
     let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
     guard_canonical(physical)?;

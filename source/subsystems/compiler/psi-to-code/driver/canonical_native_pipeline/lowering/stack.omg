@@ -170,10 +170,9 @@ machine inspect(
                 @mutable workspace.arguments[..],
                 @mutable workspace.input
             );
-            match {
-                !lowered.ok -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
-                |front|::admit(@workspace.input, @mutable workspace.plan) != |ir|::ADMIT_OK -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
-                _ -> |wasm|::WASM_COMPILE_OK
+            match !lowered.ok || |front|::admit(@workspace.input, @mutable workspace.plan) != |ir|::ADMIT_OK {
+                true -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                false -> |wasm|::WASM_COMPILE_OK
             }
         }
     }

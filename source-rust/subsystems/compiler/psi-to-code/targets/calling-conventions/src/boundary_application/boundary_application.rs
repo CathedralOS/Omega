@@ -230,10 +230,15 @@ impl<'geometry> NativeCallProjection<'geometry> {
         if ordinal >= self.parameters.len() {
             return Err("native ordinal is outside the public telescope".into());
         }
-        match self.dispatch_only_native_ordinal {
-            Some(omitted) if ordinal == omitted => Ok(None),
-            Some(omitted) if ordinal > omitted => Ok(Some(ordinal - 1)),
-            _ => Ok(Some(ordinal)),
+        let Some(omitted) = self.dispatch_only_native_ordinal else {
+            return Ok(Some(ordinal));
+        };
+        if ordinal == omitted {
+            Ok(None)
+        } else if ordinal > omitted {
+            Ok(Some(ordinal - 1))
+        } else {
+            Ok(Some(ordinal))
         }
     }
 }
