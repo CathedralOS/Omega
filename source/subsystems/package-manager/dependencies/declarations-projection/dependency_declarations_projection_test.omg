@@ -12,6 +12,7 @@ public data ProjectionBufs {
     accepted_sources: [u64; 16];
     accepted_sels: [u64; 16];
     accepted_calls: [u64; 48];
+    staged: [|pp|::ProjectedRow; 16];
     projected: [|pp|::ProjectedRow; 16];
 }
 
@@ -468,7 +469,7 @@ public machine test_direct_and_aliased_rows_and_sources(
         local_is_mutable: false
     };
 
-    let res: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies(
+    let res: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         2,
@@ -477,11 +478,12 @@ public machine test_direct_and_aliased_rows_and_sources(
         @bufs.fields[..],
         @bufs.args[..],
         @bufs.stmts[..],
-        @mutable bufs.raw_rows,
-        @mutable bufs.accepted_sources,
-        @mutable bufs.accepted_sels,
-        @mutable bufs.accepted_calls,
-        @mutable bufs.projected
+        @mutable bufs.raw_rows[..],
+        @mutable bufs.accepted_sources[..],
+        @mutable bufs.accepted_sels[..],
+        @mutable bufs.accepted_calls[..],
+        @mutable bufs.staged[..],
+        @mutable bufs.projected[..]
     );
     require_true(res.err == |pp|::PROJ_OK && res.row_count == 3u64 && res.accepted_call_count == 6u64);
     let r0: |pp|::ProjectedRow = bufs.projected[0];
@@ -501,7 +503,7 @@ public machine test_direct_and_aliased_rows_and_sources(
 
     // Now add an unprojected stray `Source::Path` at expr 20 -> must fail with ERR_UNSUPPORTED_DEPENDENCY_SHAPE.
     bufs.exprs[20] = make_struct_expr(bufs, "Source::Path", 0, 1);
-    let stray_res: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies(
+    let stray_res: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         2,
@@ -510,17 +512,18 @@ public machine test_direct_and_aliased_rows_and_sources(
         @bufs.fields[..],
         @bufs.args[..],
         @bufs.stmts[..],
-        @mutable bufs.raw_rows,
-        @mutable bufs.accepted_sources,
-        @mutable bufs.accepted_sels,
-        @mutable bufs.accepted_calls,
-        @mutable bufs.projected
+        @mutable bufs.raw_rows[..],
+        @mutable bufs.accepted_sources[..],
+        @mutable bufs.accepted_sels[..],
+        @mutable bufs.accepted_calls[..],
+        @mutable bufs.staged[..],
+        @mutable bufs.projected[..]
     );
     require_true(stray_res.err == |pp|::ERR_UNSUPPORTED_DEPENDENCY_SHAPE);
 
     // Missing build machine with stray `|dependency|::from_source` call -> ERR_UNSUPPORTED_DEPENDENCY_SHAPE takes precedence!
     bufs.exprs[20] = make_call_expr(bufs, false, 0, "|dependency|::from_source", true, 2, 1);
-    let missing_with_stray: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies(
+    let missing_with_stray: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         1,
@@ -529,11 +532,12 @@ public machine test_direct_and_aliased_rows_and_sources(
         @bufs.fields[..],
         @bufs.args[..],
         @bufs.stmts[..],
-        @mutable bufs.raw_rows,
-        @mutable bufs.accepted_sources,
-        @mutable bufs.accepted_sels,
-        @mutable bufs.accepted_calls,
-        @mutable bufs.projected
+        @mutable bufs.raw_rows[..],
+        @mutable bufs.accepted_sources[..],
+        @mutable bufs.accepted_sels[..],
+        @mutable bufs.accepted_calls[..],
+        @mutable bufs.staged[..],
+        @mutable bufs.projected[..]
     );
     require_true(missing_with_stray.err == |pp|::ERR_UNSUPPORTED_DEPENDENCY_SHAPE);
 }
@@ -566,7 +570,7 @@ public machine test_negative_rows_and_git_fields(
     };
 
     // 1. Wrong receiver (`helper` instead of `builder`) -> ERR_WRONG_DEPENDENCY_RECEIVER.
-    let wrong_recv: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies(
+    let wrong_recv: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         2,
@@ -575,18 +579,19 @@ public machine test_negative_rows_and_git_fields(
         @bufs.fields[..],
         @bufs.args[..],
         @bufs.stmts[..],
-        @mutable bufs.raw_rows,
-        @mutable bufs.accepted_sources,
-        @mutable bufs.accepted_sels,
-        @mutable bufs.accepted_calls,
-        @mutable bufs.projected
+        @mutable bufs.raw_rows[..],
+        @mutable bufs.accepted_sources[..],
+        @mutable bufs.accepted_sels[..],
+        @mutable bufs.accepted_calls[..],
+        @mutable bufs.staged[..],
+        @mutable bufs.projected[..]
     );
     require_true(wrong_recv.err == |pp|::ERR_WRONG_DEPENDENCY_RECEIVER);
 
     // 2. Non-discarded bare call statement -> ERR_WRONG_DEPENDENCY_ARGUMENTS.
     bufs.exprs[1] = make_name_expr(bufs, "builder");
     bufs.stmts[0].discards_result = false;
-    let nondisc: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies(
+    let nondisc: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         2,
@@ -595,11 +600,12 @@ public machine test_negative_rows_and_git_fields(
         @bufs.fields[..],
         @bufs.args[..],
         @bufs.stmts[..],
-        @mutable bufs.raw_rows,
-        @mutable bufs.accepted_sources,
-        @mutable bufs.accepted_sels,
-        @mutable bufs.accepted_calls,
-        @mutable bufs.projected
+        @mutable bufs.raw_rows[..],
+        @mutable bufs.accepted_sources[..],
+        @mutable bufs.accepted_sels[..],
+        @mutable bufs.accepted_calls[..],
+        @mutable bufs.staged[..],
+        @mutable bufs.projected[..]
     );
     require_true(nondisc.err == |pp|::ERR_WRONG_DEPENDENCY_ARGUMENTS);
 
@@ -608,7 +614,7 @@ public machine test_negative_rows_and_git_fields(
     bufs.fields[1] = |pp|::StructFieldNode { name: push_str(bufs, "repository"), value_expr: 2 };
     bufs.fields[2] = |pp|::StructFieldNode { name: push_str(bufs, "repository"), value_expr: 2 };
     bufs.exprs[3] = make_struct_expr(bufs, "Source::Git", 1, 2);
-    let dup_repo: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies(
+    let dup_repo: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         2,
@@ -617,11 +623,12 @@ public machine test_negative_rows_and_git_fields(
         @bufs.fields[..],
         @bufs.args[..],
         @bufs.stmts[..],
-        @mutable bufs.raw_rows,
-        @mutable bufs.accepted_sources,
-        @mutable bufs.accepted_sels,
-        @mutable bufs.accepted_calls,
-        @mutable bufs.projected
+        @mutable bufs.raw_rows[..],
+        @mutable bufs.accepted_sources[..],
+        @mutable bufs.accepted_sels[..],
+        @mutable bufs.accepted_calls[..],
+        @mutable bufs.staged[..],
+        @mutable bufs.projected[..]
     );
     require_true(dup_repo.err == |pp|::ERR_WRONG_SOURCE_FIELDS);
 
@@ -629,7 +636,7 @@ public machine test_negative_rows_and_git_fields(
     bufs.fields[2] = |pp|::StructFieldNode { name: push_str(bufs, "revision"), value_expr: 2 };
     bufs.fields[3] = |pp|::StructFieldNode { name: push_str(bufs, "extra"), value_expr: 2 };
     bufs.exprs[3] = make_struct_expr(bufs, "Source::Git", 1, 3);
-    let extra_field: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies(
+    let extra_field: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         2,
@@ -638,17 +645,18 @@ public machine test_negative_rows_and_git_fields(
         @bufs.fields[..],
         @bufs.args[..],
         @bufs.stmts[..],
-        @mutable bufs.raw_rows,
-        @mutable bufs.accepted_sources,
-        @mutable bufs.accepted_sels,
-        @mutable bufs.accepted_calls,
-        @mutable bufs.projected
+        @mutable bufs.raw_rows[..],
+        @mutable bufs.accepted_sources[..],
+        @mutable bufs.accepted_sels[..],
+        @mutable bufs.accepted_calls[..],
+        @mutable bufs.staged[..],
+        @mutable bufs.projected[..]
     );
     require_true(extra_field.err == |pp|::ERR_WRONG_SOURCE_FIELDS);
 
     // 5. Unsupported `Source::Http` case -> ERR_UNSUPPORTED_SOURCE_CASE.
     bufs.exprs[3] = make_struct_expr(bufs, "Source::Http", 1, 2);
-    let bad_case: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies(
+    let bad_case: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         2,
@@ -657,11 +665,12 @@ public machine test_negative_rows_and_git_fields(
         @bufs.fields[..],
         @bufs.args[..],
         @bufs.stmts[..],
-        @mutable bufs.raw_rows,
-        @mutable bufs.accepted_sources,
-        @mutable bufs.accepted_sels,
-        @mutable bufs.accepted_calls,
-        @mutable bufs.projected
+        @mutable bufs.raw_rows[..],
+        @mutable bufs.accepted_sources[..],
+        @mutable bufs.accepted_sels[..],
+        @mutable bufs.accepted_calls[..],
+        @mutable bufs.staged[..],
+        @mutable bufs.projected[..]
     );
     require_true(bad_case.err == |pp|::ERR_UNSUPPORTED_SOURCE_CASE);
 
@@ -669,7 +678,7 @@ public machine test_negative_rows_and_git_fields(
     bufs.exprs[2] = make_str_expr(bufs, "bad", false);
     bufs.exprs[3] = make_struct_expr(bufs, "Source::Path", 0, 1);
     bufs.projected[0].source_expr = 987654u64;
-    let bad_utf8: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies(
+    let bad_utf8: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         2,
@@ -678,21 +687,22 @@ public machine test_negative_rows_and_git_fields(
         @bufs.fields[..],
         @bufs.args[..],
         @bufs.stmts[..],
-        @mutable bufs.raw_rows,
-        @mutable bufs.accepted_sources,
-        @mutable bufs.accepted_sels,
-        @mutable bufs.accepted_calls,
-        @mutable bufs.projected
+        @mutable bufs.raw_rows[..],
+        @mutable bufs.accepted_sources[..],
+        @mutable bufs.accepted_sels[..],
+        @mutable bufs.accepted_calls[..],
+        @mutable bufs.staged[..],
+        @mutable bufs.projected[..]
     );
     require_true(bad_utf8.err == |pp|::ERR_SOURCE_FIELD_NOT_UTF8 && bad_utf8.row_count == 0u64 && bad_utf8.accepted_call_count == 0u64 && bufs.projected[0].source_expr == 987654u64);
 
-    // 7. More than MAX_ROWS (16) `selection` fields in accepted sources must return ERR_CAPACITY_EXCEEDED.
+    // 7. More than 16 `selection` fields in accepted sources must return ERR_CAPACITY_EXCEEDED for a 16-slot scratch buffer.
     let sel_name: |pp|::TextSpan = push_str(bufs, "selection");
     fill_selection_fields(@mutable bufs.fields[..], sel_name, 0u64, 17u64);
     bufs.exprs[3] = make_struct_expr(bufs, "Source::Git", 0, 17);
     let one_src: [u64; 1] = [3u64];
     let no_calls: [u64; 1] = [0u64];
-    let cap_err: u8 = |pp|::reject_unprojected_dependency_syntax(
+    let cap_err: u8 = |pp|::reject_unprojected_dependency_syntax_with_scratch(
         @bufs.pool[..],
         @bufs.items[..],
         2,
@@ -703,7 +713,7 @@ public machine test_negative_rows_and_git_fields(
         1u64,
         @no_calls[..],
         0u64,
-        @mutable bufs.accepted_sels
+        @mutable bufs.accepted_sels[..]
     );
     require_true(cap_err == |pp|::ERR_CAPACITY_EXCEEDED);
 
