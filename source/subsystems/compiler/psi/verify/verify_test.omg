@@ -876,10 +876,15 @@ public machine test_identity_execution_and_interface_twins(
         decl_kind: |execution_roots|::ROOT_DECL_AVAILABLE,
         declaration: valid_decl
     };
-    mutable resolved_possibilities: |callable_reach|::CallableValuePossibilities = |callable_reach|::possibilities_empty();
-    resolved_possibilities.descriptors[0u64] = 7u32;
-    resolved_possibilities.descriptors_len = 1u64;
-    let valid_invocation: |callable_reach|::ReachableCallableInvocation = |callable_reach|::ReachableCallableInvocation {
+    let resolved_possibilities: |callable_reach|::PossibilitiesSpan = |callable_reach|::PossibilitiesSpan {
+        descriptors_start: 0u32,
+        descriptors_len: 1u32,
+        inputs_start: 0u32,
+        inputs_len: 0u32,
+        ceilings_start: 0u32,
+        ceilings_len: 0u32
+    };
+    let valid_invocation: |callable_reach|::ReachableInvocationSummary = |callable_reach|::ReachableInvocationSummary {
         caller: 1u32,
         site: 10u64,
         has_operation: true,
@@ -953,13 +958,21 @@ public machine test_identity_execution_and_interface_twins(
     )) == |refusals|::REFUSAL_ROOT_RESOLUTION);
 
     // Negative twin 4: unresolved callable ceiling fails closed.
-    let unresolved_invocation: |callable_reach|::ReachableCallableInvocation = |callable_reach|::ReachableCallableInvocation {
+    let unresolved_possibilities: |callable_reach|::PossibilitiesSpan = |callable_reach|::PossibilitiesSpan {
+        descriptors_start: 0u32,
+        descriptors_len: 0u32,
+        inputs_start: 0u32,
+        inputs_len: 0u32,
+        ceilings_start: 0u32,
+        ceilings_len: 1u32
+    };
+    let unresolved_invocation: |callable_reach|::ReachableInvocationSummary = |callable_reach|::ReachableInvocationSummary {
         caller: 1u32,
         site: 10u64,
         has_operation: true,
         operation: 1u32,
         target_kind: |callable_reach|::TARGET_CALLABLE,
-        possibilities: |callable_reach|::possibilities_ceiling(3u32),
+        possibilities: unresolved_possibilities,
         selected_count: 1u64
     };
     require_true(aspect_refusal_code(|aspects|::verify_identity_and_execution_surface(

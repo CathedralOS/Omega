@@ -1,8 +1,6 @@
 // Callable reach possibilities and reachable callable invocation lookups.
 // 1:1 port of source-rust/subsystems/compiler/psi/execution/callable_reach.rs.
 
-public const MAX_POSSIBILITY_ITEMS: u64 = 16u64;
-
 public const TARGET_DECLARATION: u8 = 0u8;
 public const TARGET_CALLABLE: u8 = 1u8;
 public const TARGET_OPAQUE: u8 = 2u8;
@@ -11,43 +9,9 @@ public const LOOKUP_NOT_FOUND: u8 = 0u8;
 public const LOOKUP_FOUND: u8 = 1u8;
 public const LOOKUP_AMBIGUOUS: u8 = 2u8;
 
-public data CallableValuePossibilities [copy] {
-    descriptors: [u32; 16];
-    descriptors_len: u64;
-    inputs: [u64; 16];
-    inputs_len: u64;
-    unresolved_ceilings: [u32; 16];
-    unresolved_ceilings_len: u64;
-}
-
-public data ReachableCallableInvocation [copy] {
-    caller: u32;
-    site: u64;
-    has_operation: bool8;
-    operation: u32;
-    target_kind: u8;
-    possibilities: CallableValuePossibilities;
-    selected_count: u64;
-}
-
 public data LookupResult [copy] {
     status: u8;
     index: u64;
-}
-
-public machine possibilities_empty(
-) -> CallableValuePossibilities {
-    mutable out: CallableValuePossibilities;
-    out
-}
-
-public machine possibilities_ceiling(
-    contract: u32
-) -> CallableValuePossibilities {
-    mutable out: CallableValuePossibilities = possibilities_empty();
-    out.unresolved_ceilings[0u64] = contract;
-    out.unresolved_ceilings_len = 1u64;
-    out
 }
 
 public data PossibilitiesSpan [copy] {
@@ -67,11 +31,6 @@ public data ReachableInvocationSummary [copy] {
     operation: u32;
     has_operation: bool8;
     target_kind: u8;
-}
-
-public data PossibilitiesJoinResult [copy] {
-    ok: bool8;
-    changed: bool8;
 }
 
 public data PossibilitiesJoinIntoResult [copy] {
@@ -110,18 +69,6 @@ public machine possibilities_span_is_bottom(
     span: PossibilitiesSpan
 ) -> bool8 {
     span.descriptors_len == 0u32 && span.inputs_len == 0u32 && span.ceilings_len == 0u32
-}
-
-public machine possibilities_is_resolved(
-    p: CallableValuePossibilities
-) -> bool8 {
-    p.descriptors_len > 0u64 && p.descriptors_len <= 16u64 && p.inputs_len == 0u64 && p.unresolved_ceilings_len == 0u64
-}
-
-public machine possibilities_is_bottom(
-    p: CallableValuePossibilities
-) -> bool8 {
-    p.descriptors_len == 0u64 && p.inputs_len == 0u64 && p.unresolved_ceilings_len == 0u64
 }
 
 // Merge two strictly increasing u32 slices into a strictly increasing output, failing closed on overflow.
@@ -352,283 +299,6 @@ public machine possibilities_join_into(
                                 ok: true,
                                 changed: desc_res.changed || in_res.changed || ceil_res.changed
                             }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine possibilities_join(
-    dst: @mutable CallableValuePossibilities,
-    other: CallableValuePossibilities
-) -> PossibilitiesJoinResult {
-    let valid_counts: bool8 = dst.descriptors_len <= 16u64 && dst.inputs_len <= 16u64 && dst.unresolved_ceilings_len <= 16u64 && other.descriptors_len <= 16u64
-        && other.inputs_len <= 16u64 && other.unresolved_ceilings_len <= 16u64;
-    transition valid_counts {
-        false -> PossibilitiesJoinResult { ok: false, changed: false },
-        true -> {
-            transition possibilities_is_bottom(other) {
-                true -> PossibilitiesJoinResult { ok: true, changed: false },
-                false -> {
-                    mutable merged_descriptors: [u32; 16];
-                    mutable merged_inputs: [u64; 16];
-                    mutable merged_ceilings: [u32; 16];
-                    let res: PossibilitiesJoinIntoResult = possibilities_join_into(
-                        @dst.descriptors[..],
-                        dst.descriptors_len,
-                        @other.descriptors[..],
-                        other.descriptors_len,
-                        @dst.inputs[..],
-                        dst.inputs_len,
-                        @other.inputs[..],
-                        other.inputs_len,
-                        @dst.unresolved_ceilings[..],
-                        dst.unresolved_ceilings_len,
-                        @other.unresolved_ceilings[..],
-                        other.unresolved_ceilings_len,
-                        @mutable merged_descriptors[..],
-                        @mutable merged_inputs[..],
-                        @mutable merged_ceilings[..]
-                    );
-                    transition res.ok {
-                        false -> PossibilitiesJoinResult { ok: false, changed: false },
-                        true -> {
-                            dst.descriptors = merged_descriptors;
-                            dst.descriptors_len = res.descriptors_len;
-                            dst.inputs = merged_inputs;
-                            dst.inputs_len = res.inputs_len;
-                            dst.unresolved_ceilings = merged_ceilings;
-                            dst.unresolved_ceilings_len = res.ceilings_len;
-                            PossibilitiesJoinResult { ok: true, changed: res.changed }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine invocation_targets_are_resolved(
-    inv: ReachableCallableInvocation
-) -> bool8 {
-    transition inv.selected_count == 0u64 {
-        true -> false,
-        false -> {
-            transition inv.target_kind == TARGET_DECLARATION {
-                true -> true,
-                false -> {
-                    transition inv.target_kind == TARGET_CALLABLE {
-                        true -> possibilities_is_resolved(inv.possibilities),
-                        false -> false
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Binary search for (caller, site) in invocations sorted by (caller, site).
-machine site_bsearch_step(
-    invocations: @[ReachableCallableInvocation],
-    low_index: u64,
-    remaining_span: u64,
-    caller: u32,
-    site: u64
-) -> LookupResult
-    requires low_index <= invocations.length
-    requires remaining_span <= invocations.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
-        true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
-        false -> {
-            let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= invocations.length - low_index {
-                false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
-                true -> {
-                    let middle_index: u64 = low_index + half_span;
-                    let row_caller: u32 = invocations[middle_index].caller;
-                    let row_site: u64 = invocations[middle_index].site;
-                    transition row_caller < caller || (row_caller == caller && row_site < site) {
-                        true -> {
-                            let next_low: u64 = middle_index + 1u64;
-                            let tail_span: u64 = remaining_span - half_span;
-                            transition tail_span > 0u64 && next_low <= invocations.length {
-                                false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
-                                true -> {
-                                    let right_span: u64 = tail_span - 1u64;
-                                    transition right_span < remaining_span && right_span <= invocations.length - next_low {
-                                        true -> site_bsearch_step(invocations, next_low, right_span, caller, site),
-                                        false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition row_caller == caller && row_site == site {
-                                true -> LookupResult { status: LOOKUP_FOUND, index: middle_index },
-                                false -> site_bsearch_step(invocations, low_index, half_span, caller, site)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine reachable_site_lookup(
-    invocations: @[ReachableCallableInvocation],
-    len: u64,
-    caller: u32,
-    site: u64
-) -> LookupResult
-    requires len <= invocations.length {
-    match len == 0u64 {
-        true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
-        false -> {
-            let first_caller: u32 = invocations[0u64].caller;
-            let first_site: u64 = invocations[0u64].site;
-            match caller < first_caller || (caller == first_caller && site < first_site) {
-                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
-                false ->
-                    match caller == first_caller && site == first_site {
-                        true -> LookupResult { status: LOOKUP_FOUND, index: 0u64 },
-                        false -> {
-                            let last_pos: u64 = len - 1u64;
-                            let last_caller: u32 = invocations[last_pos].caller;
-                            let last_site: u64 = invocations[last_pos].site;
-                            match caller > last_caller || (caller == last_caller && site > last_site) {
-                                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
-                                false ->
-                                    match caller == last_caller && site == last_site {
-                                        true -> LookupResult { status: LOOKUP_FOUND, index: last_pos },
-                                        false ->
-                                            match last_pos <= 1u64 {
-                                                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
-                                                false -> site_bsearch_step(invocations, 1u64, last_pos - 1u64, caller, site)
-                                            }
-                                    }
-                            }
-                        }
-                    }
-            }
-        }
-    }
-}
-
-// Partition point: first index in [low_index, low_index + remaining_span) with caller >= target_caller.
-machine caller_partition_point(
-    invocations: @[ReachableCallableInvocation],
-    low_index: u64,
-    remaining_span: u64,
-    caller: u32
-) -> u64
-    requires low_index <= invocations.length
-    requires remaining_span <= invocations.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
-        true -> low_index,
-        false -> {
-            let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= invocations.length - low_index {
-                false -> low_index,
-                true -> {
-                    let middle_index: u64 = low_index + half_span;
-                    transition invocations[middle_index].caller < caller {
-                        true -> {
-                            let next_low: u64 = middle_index + 1u64;
-                            let tail_span: u64 = remaining_span - half_span;
-                            transition tail_span > 0u64 && next_low <= invocations.length {
-                                false -> low_index,
-                                true -> {
-                                    let right_span: u64 = tail_span - 1u64;
-                                    transition right_span < remaining_span && right_span <= invocations.length - next_low {
-                                        true -> caller_partition_point(invocations, next_low, right_span, caller),
-                                        false -> low_index
-                                    }
-                                }
-                            }
-                        },
-                        false -> caller_partition_point(invocations, low_index, half_span, caller)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine scan_caller_operation(
-    invocations: @[ReachableCallableInvocation],
-    invocation_index: u64,
-    invocations_count: u64,
-    caller: u32,
-    operation: u32,
-    found: bool8,
-    found_index: u64
-) -> LookupResult
-    requires invocation_index <= invocations_count
-    requires invocations_count <= invocations.length
-    terminates by invocations_count - invocation_index {
-    transition invocation_index == invocations_count {
-        true -> {
-            transition found {
-                true -> LookupResult { status: LOOKUP_FOUND, index: found_index },
-                false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
-            }
-        },
-        false -> {
-            let row: ReachableCallableInvocation = invocations[invocation_index];
-            transition row.caller != caller {
-                true -> {
-                    transition found {
-                        true -> LookupResult { status: LOOKUP_FOUND, index: found_index },
-                        false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
-                    }
-                },
-                false -> {
-                    transition row.has_operation && row.operation == operation {
-                        true -> {
-                            transition found {
-                                true -> LookupResult { status: LOOKUP_AMBIGUOUS, index: 0u64 },
-                                false ->
-                                    scan_caller_operation(invocations, invocation_index + 1u64, invocations_count, caller, operation, true, invocation_index)
-                            }
-                        },
-                        false -> scan_caller_operation(invocations, invocation_index + 1u64, invocations_count, caller, operation, found, found_index)
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine reachable_operation_lookup(
-    invocations: @[ReachableCallableInvocation],
-    len: u64,
-    caller: u32,
-    operation: u32
-) -> LookupResult
-    requires len <= invocations.length {
-    match len == 0u64 {
-        true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
-        false -> {
-            let first_caller: u32 = invocations[0u64].caller;
-            let last_caller: u32 = invocations[len - 1u64].caller;
-            match caller < first_caller || caller > last_caller {
-                true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
-                false -> {
-                    let start_index: u64 = match caller == first_caller {
-                        true -> 0u64,
-                        false ->
-                            match len == 2u64 {
-                                true -> 1u64,
-                                false -> caller_partition_point(invocations, 1u64, len - 1u64, caller)
-                            }
-                    };
-                    transition start_index <= len {
-                        true -> scan_caller_operation(invocations, start_index, len, caller, operation, false, 0u64),
-                        false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
                     }
                 }
             }
