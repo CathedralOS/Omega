@@ -463,7 +463,7 @@ fn folded_parameter_extent_matches(
     let Some(target) = head_target else {
         return false;
     };
-    let Some(head) = caller.blocks.iter().find(|block| block.id == target) else {
+    let Some(head) = caller.block(&target) else {
         return false;
     };
     if head.parameters.len() != owner_machine.parameters.len() {

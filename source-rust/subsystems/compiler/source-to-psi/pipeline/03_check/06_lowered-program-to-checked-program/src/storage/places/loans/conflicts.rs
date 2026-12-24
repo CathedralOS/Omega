@@ -1313,12 +1313,7 @@ impl<'a> super::super::Storage<'a> {
         if at.0 != loan.formed_in || self.graph.incoming_edges(loan.formed_in)?.len() != 1 {
             return Ok(false);
         }
-        let Some(block) = self
-            .lowered
-            .blocks
-            .iter()
-            .find(|block| block.id == loan.formed_in)
-        else {
+        let Some(block) = self.lowered.block(&loan.formed_in) else {
             return Ok(false);
         };
         let Some(before) = block.operations.get(..at.1 as usize) else {

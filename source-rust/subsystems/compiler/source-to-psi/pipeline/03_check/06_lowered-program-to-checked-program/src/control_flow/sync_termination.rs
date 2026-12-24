@@ -77,12 +77,7 @@ fn is_atomic_parking_boundary(
 }
 
 fn block_of(machine: &TerminalMachine, id: BlockId) -> Option<&Block> {
-    let index = usize::try_from(id.get().checked_sub(1)?).ok()?;
-    machine
-        .blocks
-        .get(index)
-        .filter(|block| block.id == id)
-        .or_else(|| machine.blocks.iter().find(|block| block.id == id))
+    machine.block(&id)
 }
 
 fn place_index(id: PlaceId) -> usize {
