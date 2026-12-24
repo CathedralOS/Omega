@@ -24,9 +24,6 @@ public const EXPR_STRUCT_LITERAL: u8 = 4u8;
 public const EXPR_VARIANT_NAME: u8 = 5u8;
 public const EXPR_OTHER: u8 = 6u8;
 
-public const MAX_EXPRS: u64 = 64u64;
-public const MAX_CHILDREN: u64 = 64u64;
-
 public data SourceFileMeta [copy] {
     origin: u8;
     has_package_identity: bool8;
@@ -211,22 +208,6 @@ public machine is_pure_literal_initializer_with_scratch(
     }
 }
 
-// Iterative bounded-stack check matching `is_pure_literal_initializer` without
-// recursion depth hazards or heap allocations.
-public machine is_pure_literal_initializer(
-    exprs: @[ExprNodeDesc],
-    children: @[u64],
-    root: u64
-) -> bool8 {
-    let cap: u64 = match exprs.length <= MAX_EXPRS {
-        true -> exprs.length,
-        _ -> MAX_EXPRS
-    };
-    mutable stack: [u64; 64];
-    mutable visited: [u8; 64];
-    is_pure_literal_initializer_with_scratch(@exprs[0u64..cap], children, root, @mutable stack[..], @mutable visited[..])
-}
-
 public machine should_omit_constant_read_with_scratch(
     desc: @ConstReadDesc,
     exprs: @[ExprNodeDesc],
@@ -243,18 +224,4 @@ public machine should_omit_constant_read_with_scratch(
                 _ -> is_pure_literal_initializer_with_scratch(exprs, children, desc.initializer_expr, stack_scratch, visited_scratch)
             }
     }
-}
-
-public machine should_omit_constant_read(
-    desc: @ConstReadDesc,
-    exprs: @[ExprNodeDesc],
-    children: @[u64]
-) -> bool8 {
-    let cap: u64 = match exprs.length <= MAX_EXPRS {
-        true -> exprs.length,
-        _ -> MAX_EXPRS
-    };
-    mutable stack: [u64; 64];
-    mutable visited: [u8; 64];
-    should_omit_constant_read_with_scratch(desc, @exprs[0u64..cap], children, @mutable stack[..], @mutable visited[..])
 }

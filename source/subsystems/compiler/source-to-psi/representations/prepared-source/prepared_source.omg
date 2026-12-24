@@ -14,9 +14,6 @@
 use finite_family.omg as ff;
 use values.omg as val;
 
-public const MAX_ENTRIES: u64 = 32u64;
-public const MAX_DOMAIN_SCHEMAS: u64 = 32u64;
-
 public data PreparationIssuer [copy] {
     seal: u8;
 }
@@ -47,16 +44,6 @@ public data PreparedTypedTreesSummary [copy] {
     constant_count: u64;
     entry_count: u64;
     domain_schema_count: u64;
-}
-
-public data PreparedTypedTrees {
-    source_identity: u64;
-    constant_count: u64;
-    constants: [u32; 64];
-    entry_count: u64;
-    entries: [EntryBinding; 32];
-    domain_schema_count: u64;
-    domain_schemas: [DomainSchema; 32];
 }
 
 public machine entry_application_new(
@@ -163,44 +150,6 @@ public machine prepared_new_into(
     }
 }
 
-public machine prepared_new(
-    issuer: PreparationIssuer,
-    view: @|val|::ProgramValidationView,
-    values: @[|val|::ValueInputs],
-    const_decls: @[|val|::ConstDeclEntry],
-    entries: @[EntryBinding],
-    domain_schemas: @[DomainSchema],
-    out: @mutable PreparedTypedTrees
-) -> u8 {
-    mutable wanted_scratch: [|val|::SymbolKey; 64];
-    mutable found_scratch: [bool8; 64];
-    mutable summary: PreparedTypedTreesSummary;
-    let status: u8 = prepared_new_into(
-        issuer,
-        view,
-        values,
-        const_decls,
-        entries,
-        domain_schemas,
-        @mutable wanted_scratch[..],
-        @mutable found_scratch[..],
-        @mutable out.constants[..],
-        @mutable out.entries[..],
-        @mutable out.domain_schemas[..],
-        @mutable summary
-    );
-    match status == |val|::PREP_OK {
-        true -> {
-            out.source_identity = summary.source_identity;
-            out.constant_count = summary.constant_count;
-            out.entry_count = summary.entry_count;
-            out.domain_schema_count = summary.domain_schema_count;
-        },
-        _ -> {}
-    };
-    status
-}
-
 public machine prepared_entry_for_application_slice(
     entries: @[EntryBinding],
     entry_count: u64,
@@ -233,19 +182,6 @@ public machine prepared_entry_for_application_slice(
                     symbol: |val|::SymbolKey { arena_index: 0u32, generation: 0u32 }
                 }
         }
-    }
-}
-
-public machine prepared_entry_for_application(
-    prepared: @PreparedTypedTrees,
-    application: EntryApplication
-) -> OptSymbolKey {
-    match prepared.entry_count <= MAX_ENTRIES {
-        true -> prepared_entry_for_application_slice(@prepared.entries[..], prepared.entry_count, application),
-        _ -> OptSymbolKey {
-                found: false,
-                symbol: |val|::SymbolKey { arena_index: 0u32, generation: 0u32 }
-            }
     }
 }
 

@@ -16,7 +16,6 @@ public const TARGET_NONE: u8 = 0u8;
 public const TARGET_DEFERRED: u8 = 1u8;
 
 public const MAX_INPUT_CONSTANTS: u64 = 16u64;
-public const MAX_WANTED_CONSTANTS: u64 = 64u64;
 
 public data SymbolKey [copy] {
     arena_index: u32;
@@ -64,12 +63,6 @@ public data ProgramValidationView [copy] {
 public data ResolvedConstantsSummary [copy] {
     status: u8;
     count: u64;
-}
-
-public data ResolvedConstants [copy] {
-    status: u8;
-    count: u64;
-    handles: [u32; 64];
 }
 
 public machine symbol_key_valid(
@@ -455,30 +448,4 @@ public machine resolve_constant_inputs_into(
             _ -> remaining
         }
     }
-}
-
-// Validates all `ValueInputs` against `view` and streams once over
-// `const_decls` with early exit to resolve every demanded constant handle in
-// sorted symbol order.
-public machine resolve_constant_inputs(
-    view: @ProgramValidationView,
-    values: @[ValueInputs],
-    const_decls: @[ConstDeclEntry],
-    out: @mutable ResolvedConstants
-) -> u8 {
-    mutable wanted_scratch: [SymbolKey; 64];
-    mutable found_scratch: [bool8; 64];
-    mutable summary: ResolvedConstantsSummary;
-    let status: u8 = resolve_constant_inputs_into(
-        view,
-        values,
-        const_decls,
-        @mutable wanted_scratch[..],
-        @mutable found_scratch[..],
-        @mutable out.handles[..],
-        @mutable summary
-    );
-    out.status = summary.status;
-    out.count = summary.count;
-    status
 }
