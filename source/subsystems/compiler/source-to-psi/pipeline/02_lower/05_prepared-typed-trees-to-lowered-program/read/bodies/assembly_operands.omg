@@ -9,6 +9,7 @@ use {syntax_trees_text}/statements/assembly.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as inline_asm;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 
 public machine validate(
@@ -221,6 +222,66 @@ machine contains_label(
             transition matches_label(tables, graph_blocks.start.generation, name, tables.statements.assembly.blocks[index - 1].label) {
                 true -> true,
                 false -> contains_label(tables, graph_blocks, name, offset + 1u32)
+            }
+        }
+    }
+}
+
+// True when any instruction in the authored assembly graph writes a
+// vector-enablement control register (CR0, CR4, XCR0, or CPACR_EL1),
+// including `xsetbv` and `write_cpacr_el1` (LANG-01, assembly.md:353-357).
+public machine invalidates_vector_state(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |rel|::PageHandleSpan,
+    generation: u32
+) -> bool8 {
+    transition graph_blocks.count == 0u32 || generation == 0u32 || graph_blocks.start.generation != generation {
+        true -> false,
+        false -> scan_blocks(tables, graph_blocks, 0u32)
+    }
+
+    machine scan_blocks(
+        tables: @|trees|::SyntaxTreeTables,
+        graph_blocks: |rel|::PageHandleSpan,
+        offset: u32
+    ) -> bool8
+        requires offset <= graph_blocks.count
+        terminates by graph_blocks.count - offset {
+        let index: u64 = (graph_blocks.start.arena_index as u64) + (offset as u64);
+        transition {
+            offset >= graph_blocks.count -> false,
+            index == 0u64 || index >(tables.statements.assembly.used.blocks as u64) || index > tables.statements.assembly.blocks.length -> false,
+            scan_insts(tables, graph_blocks.start.generation, tables.statements.assembly.blocks[index - 1u64].instructions, 0u32) -> true,
+            _ -> scan_blocks(tables, graph_blocks, offset + 1u32)
+        }
+    }
+
+    machine scan_insts(
+        tables: @|trees|::SyntaxTreeTables,
+        generation: u32,
+        instructions: |rel|::PageHandleSpan,
+        offset: u32
+    ) -> bool8
+        terminates by 4294967295u32 - offset {
+        let index: u64 = (instructions.start.arena_index as u64) + (offset as u64);
+        transition {
+            offset >= instructions.count || instructions.start.generation != generation -> false,
+            index == 0u64 || index >(tables.statements.assembly.used.instructions as u64) || index > tables.statements.assembly.instructions.length -> false,
+            _ -> {
+                let mnem: |ids|::Identifier = tables.statements.assembly.instructions[index - 1u64].mnemonic;
+                let span: |rel|::SyntaxSpan = mnem.source_span.span;
+                let hits: bool8 = match mnem.kind == |ids|::IDENT_KIND_SOURCE_BACKED && mnem.source_gen == generation {
+                    false -> false,
+                    true -> {
+                        let name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
+                        let reg: |inline_asm|::AsmCodeResult = |inline_asm|::asm_vector_control_reg_from_write_mnemonic(name);
+                        reg.found && |inline_asm|::invalidates_vector_state(reg.code)
+                    }
+                };
+                match hits {
+                    true -> true,
+                    false -> scan_insts(tables, generation, instructions, offset + 1u32)
+                }
             }
         }
     }

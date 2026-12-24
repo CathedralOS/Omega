@@ -1142,13 +1142,14 @@ public machine admits(
     verdict: @|checks|::CheckedProgramVerdict,
     workspace: @|flow|::MachineCheckWorkspace,
     block_local: u64,
+    call_inst_id: u32,
     call: |ir|::LoweredInst,
     remaining: u64
 ) -> bool8 {
     transition block_local >= workspace.dominators.length {
         true -> false,
         false ->
-            admits_cpu_guards(program, workspace, caller_machine_idx, block_local, call.arg_a) && match call.arg_a > 0u32 && remaining == program.guard_count
+            admits_cpu_guards(program, workspace, caller_machine_idx, block_local, call_inst_id, call.arg_a) && match call.arg_a > 0u32 && remaining == program.guard_count
                     && |ir|::guard_index_ready(program) {
                 true ->
                     scan_indexed(
@@ -8059,11 +8060,171 @@ machine caller_cpu_guards_satisfy_disjunction(
     }
 }
 
+// True when any instruction in `program.blocks[first_block + slot]`
+// (optionally restricted to `inst_id < before_inst_id` when `before_inst_id != 0u32`)
+// is an `OP_AUTHORED_ASSEMBLY` marked `ASM_SEL_INVALIDATES_VECTOR_STATE`.
+machine block_has_vector_control_write(
+    program: @|ir|::LoweredProgram,
+    first_block: u64,
+    slot: u64,
+    before_inst_id: u32
+) -> bool8 {
+    let bidx: u64 = first_block +| slot;
+    transition bidx >= program.blocks.length {
+        true -> false,
+        false -> {
+            let blk: |ir|::LoweredBlock = program.blocks[bidx];
+            scan(program, blk.inst_start as u64, blk.inst_count as u64, 0u64, before_inst_id as u64)
+        }
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        start: u64,
+        count: u64,
+        offset: u64,
+        before_id: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset {
+        let pos: u64 = start +| offset;
+        let inst_id: u64 = pos +| 1u64;
+        transition {
+            offset >= count || pos >= program.insts.length || pos >= (program.inst_count as u64) -> false,
+            before_id != 0u64 && inst_id >= before_id -> false,
+            program.insts[pos].op == |ir|::OP_AUTHORED_ASSEMBLY && program.insts[pos].selection == |ir|::ASM_SEL_INVALIDATES_VECTOR_STATE -> true,
+            _ -> scan(program, start, count, offset + 1u64, before_id)
+        }
+    }
+}
+
+machine machine_has_vector_control_writes(
+    program: @|ir|::LoweredProgram,
+    first_block: u64,
+    limit: u64,
+    slot: u64
+) -> bool8
+    requires slot <= limit && limit <= |flow|::MAX_MACHINE_BLOCKS
+    terminates by limit - slot {
+    transition {
+        slot >= limit -> false,
+        block_has_vector_control_write(program, first_block, slot, 0u32) -> true,
+        _ -> machine_has_vector_control_writes(program, first_block, limit, slot + 1u64)
+    }
+}
+
+// Whether any vector-control-register write (`CR0`/`CR4`/`XCR0`/`CPACR_EL1`)
+// can execute on any control-flow path from `from_slot` up to `(to_slot, to_inst_id)`.
+// Mirrors Rust Stage 06 `Graph::vector_control_write_between` (assembly.md:353-357).
+machine vector_control_write_between(
+    program: @|ir|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    first_block: u64,
+    limit: u64,
+    from_slot: u64,
+    to_slot: u64,
+    to_inst_id: u32
+) -> bool8
+    requires limit <= |flow|::MAX_MACHINE_BLOCKS {
+    transition {
+        to_slot >= limit || from_slot >= limit -> true,
+        block_has_vector_control_write(program, first_block, to_slot, to_inst_id) -> true,
+        from_slot == to_slot -> false,
+        _ -> {
+            mutable visited: [u8; 4096];
+            mutable work: [u32; 4096];
+            visited[to_slot] = 1u8;
+            let pushed: u64 = push_preds(workspace, to_slot, limit, @mutable visited, @mutable work, 0u64);
+            drain(program, workspace, first_block, limit, from_slot, @mutable visited, @mutable work, pushed, 16384u64)
+        }
+    }
+
+    machine push_preds(
+        workspace: @|flow|::MachineCheckWorkspace,
+        blk: u64,
+        limit: u64,
+        visited: @mutable [u8; 4096],
+        work: @mutable [u32; 4096],
+        count: u64
+    ) -> u64
+        requires blk < limit && limit <= |flow|::MAX_MACHINE_BLOCKS && count <= 4096u64
+        ensures result <= 4096u64 {
+        let start: u64 = workspace.pred_offsets[blk];
+        let end: u64 = workspace.pred_offsets[blk + 1u64];
+        transition start <= end && end <= workspace.pred_sources.length {
+            false -> count,
+            true -> step(workspace, start, end, limit, visited, work, count)
+        }
+
+        machine step(
+            workspace: @|flow|::MachineCheckWorkspace,
+            edge: u64,
+            end: u64,
+            limit: u64,
+            visited: @mutable [u8; 4096],
+            work: @mutable [u32; 4096],
+            count: u64
+        ) -> u64
+            requires count <= 4096u64 && edge <= end && end <= workspace.pred_sources.length
+            ensures result <= 4096u64
+            terminates by end - edge {
+            transition edge == end {
+                true -> count,
+                false -> {
+                    let pred: u64 = workspace.pred_sources[edge];
+                    transition pred < limit && pred < 4096u64 && visited[pred] == 0u8 && count < 4096u64 {
+                        true -> {
+                            visited[pred] = 1u8;
+                            work[count] = pred as u32;
+                            step(workspace, edge + 1u64, end, limit, visited, work, count + 1u64)
+                        },
+                        false -> step(workspace, edge + 1u64, end, limit, visited, work, count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain(
+        program: @|ir|::LoweredProgram,
+        workspace: @|flow|::MachineCheckWorkspace,
+        first_block: u64,
+        limit: u64,
+        from_slot: u64,
+        visited: @mutable [u8; 4096],
+        work: @mutable [u32; 4096],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= 4096u64 && limit <= |flow|::MAX_MACHINE_BLOCKS
+        terminates by fuel {
+        transition {
+            count == 0u64 -> false,
+            fuel == 0u64 -> true,
+            _ -> {
+                let next_count: u64 = count - 1u64;
+                let cur: u64 = work[next_count] as u64;
+                transition {
+                    cur >= limit -> true,
+                    block_has_vector_control_write(program, first_block, cur, 0u32) -> true,
+                    cur == from_slot -> drain(program, workspace, first_block, limit, from_slot, visited, work, next_count, fuel - 1u64),
+                    _ -> {
+                        let pushed: u64 = push_preds(workspace, cur, limit, visited, work, next_count);
+                        drain(program, workspace, first_block, limit, from_slot, visited, work, pushed, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine dominating_branch_proves_cpu_guard(
     program: @|ir|::LoweredProgram,
     workspace: @|flow|::MachineCheckWorkspace,
     caller_machine_idx: u32,
     block_local: u64,
+    call_inst_id: u32,
+    has_vec_writes: bool8,
     need: |ir|::CpuFeatureGuard
 ) -> bool8
     requires block_local < workspace.dominators.length {
@@ -8077,7 +8238,7 @@ machine dominating_branch_proves_cpu_guard(
                 true -> count,
                 false -> |flow|::MAX_MACHINE_BLOCKS
             };
-            scan_dom(program, workspace, row.block_start as u64, block_local, need, 0u64, limit)
+            scan_dom(program, workspace, row.block_start as u64, block_local, call_inst_id, has_vec_writes, need, 0u64, limit)
         }
     }
 
@@ -8201,6 +8362,8 @@ machine dominating_branch_proves_cpu_guard(
         workspace: @|flow|::MachineCheckWorkspace,
         first_block: u64,
         block_local: u64,
+        call_inst_id: u32,
+        has_vec_writes: bool8,
         need: |ir|::CpuFeatureGuard,
         slot: u64,
         limit: u64
@@ -8224,9 +8387,27 @@ machine dominating_branch_proves_cpu_guard(
                                 let t_slot: u64 = t_id - first_block - 1u64;
                                 let f_slot: u64 = f_id - first_block - 1u64;
                                 let via_true: bool8 = t_slot < limit && |bounds|::has_block(@workspace.dominators[block_local].blocks, t_slot)
-                                    && has_unique_pred(workspace, t_slot, slot) && expr_proves_guard(program, blk.term_val_a, true, need, 12u64);
+                                    && has_unique_pred(workspace, t_slot, slot) && expr_proves_guard(program, blk.term_val_a, true, need, 12u64)
+                                    && (!has_vec_writes || !vector_control_write_between(
+                                    program,
+                                    workspace,
+                                    first_block,
+                                    limit,
+                                    t_slot,
+                                    block_local,
+                                    call_inst_id
+                                ));
                                 let via_false: bool8 = !via_true && f_slot < limit && |bounds|::has_block(@workspace.dominators[block_local].blocks, f_slot)
-                                    && has_unique_pred(workspace, f_slot, slot) && expr_proves_guard(program, blk.term_val_a, false, need, 12u64);
+                                    && has_unique_pred(workspace, f_slot, slot) && expr_proves_guard(program, blk.term_val_a, false, need, 12u64)
+                                    && (!has_vec_writes || !vector_control_write_between(
+                                    program,
+                                    workspace,
+                                    first_block,
+                                    limit,
+                                    f_slot,
+                                    block_local,
+                                    call_inst_id
+                                ));
                                 via_true || via_false
                             }
                         }
@@ -8234,7 +8415,7 @@ machine dominating_branch_proves_cpu_guard(
                 };
                 match proved {
                     true -> true,
-                    false -> scan_dom(program, workspace, first_block, block_local, need, slot + 1u64, limit)
+                    false -> scan_dom(program, workspace, first_block, block_local, call_inst_id, has_vec_writes, need, slot + 1u64, limit)
                 }
             }
         }
@@ -8246,6 +8427,7 @@ machine admits_cpu_guards(
     workspace: @|flow|::MachineCheckWorkspace,
     caller_machine_idx: u32,
     block_local: u64,
+    call_inst_id: u32,
     callee_id: u32
 ) -> bool8
     requires block_local < workspace.dominators.length {
@@ -8253,13 +8435,39 @@ machine admits_cpu_guards(
         true -> program.cpu_guard_count,
         false -> program.cpu_guards.length
     };
-    scan(program, workspace, caller_machine_idx, block_local, callee_id, 0u64, limit)
+    let cmid: u64 = caller_machine_idx as u64;
+    let has_vec_writes: bool8 = match limit > 0u64 && cmid > 0u64 && cmid <= program.machines.length && cmid <= (program.machine_count as u64) {
+        false -> false,
+        true -> {
+            let crow: |ir|::LoweredMachine = program.machines[cmid - 1u64];
+            let cblk_lim: u64 = match (crow.block_count as u64) <= |flow|::MAX_MACHINE_BLOCKS {
+                true -> crow.block_count as u64,
+                false -> |flow|::MAX_MACHINE_BLOCKS
+            };
+            machine_has_vector_control_writes(program, crow.block_start as u64, cblk_lim, 0u64)
+        }
+    };
+    let entry_invalidated: bool8 = match has_vec_writes && cmid > 0u64 && cmid <= program.machines.length && cmid <= (program.machine_count as u64) {
+        false -> false,
+        true -> {
+            let crow: |ir|::LoweredMachine = program.machines[cmid - 1u64];
+            let cblk_lim: u64 = match (crow.block_count as u64) <= |flow|::MAX_MACHINE_BLOCKS {
+                true -> crow.block_count as u64,
+                false -> |flow|::MAX_MACHINE_BLOCKS
+            };
+            vector_control_write_between(program, workspace, crow.block_start as u64, cblk_lim, 0u64, block_local, call_inst_id)
+        }
+    };
+    scan(program, workspace, caller_machine_idx, block_local, call_inst_id, has_vec_writes, entry_invalidated, callee_id, 0u64, limit)
 
     machine scan(
         program: @|ir|::LoweredProgram,
         workspace: @|flow|::MachineCheckWorkspace,
         caller_machine_idx: u32,
         block_local: u64,
+        call_inst_id: u32,
+        has_vec_writes: bool8,
+        entry_invalidated: bool8,
         callee_id: u32,
         idx: u64,
         limit: u64
@@ -8272,25 +8480,28 @@ machine admits_cpu_guards(
                 let g: |ir|::CpuFeatureGuard = program.cpu_guards[idx];
                 let ok: bool8 = g.machine_id != callee_id || match g.has_alt {
                     false ->
-                        caller_cpu_guards_imply(program, caller_machine_idx, g.arch_a, g.feature_a) || dominating_branch_proves_cpu_guard(
+                        (!entry_invalidated && caller_cpu_guards_imply(program, caller_machine_idx, g.arch_a, g.feature_a)) || dominating_branch_proves_cpu_guard(
                             program,
                             workspace,
                             caller_machine_idx,
                             block_local,
+                            call_inst_id,
+                            has_vec_writes,
                             g
                         ),
                     true ->
-                        caller_cpu_guards_imply(program, caller_machine_idx, g.arch_a, g.feature_a) || caller_cpu_guards_imply(
+                        (!entry_invalidated && (caller_cpu_guards_imply(program, caller_machine_idx, g.arch_a, g.feature_a) || caller_cpu_guards_imply(
                             program,
                             caller_machine_idx,
                             g.arch_b,
                             g.feature_b
-                        ) || caller_cpu_guards_satisfy_disjunction(program, caller_machine_idx, g.arch_a, g.feature_a, g.arch_b, g.feature_b)
-                            || dominating_branch_proves_cpu_guard(program, workspace, caller_machine_idx, block_local, g)
+                        ) || caller_cpu_guards_satisfy_disjunction(program, caller_machine_idx, g.arch_a, g.feature_a, g.arch_b, g.feature_b)))
+                            || dominating_branch_proves_cpu_guard(program, workspace, caller_machine_idx, block_local, call_inst_id, has_vec_writes, g)
                 };
                 match ok {
                     false -> false,
-                    true -> scan(program, workspace, caller_machine_idx, block_local, callee_id, idx + 1u64, limit)
+                    true ->
+                        scan(program, workspace, caller_machine_idx, block_local, call_inst_id, has_vec_writes, entry_invalidated, callee_id, idx + 1u64, limit)
                 }
             }
         }

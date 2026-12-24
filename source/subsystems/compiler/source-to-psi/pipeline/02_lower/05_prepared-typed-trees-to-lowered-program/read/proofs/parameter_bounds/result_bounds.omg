@@ -503,6 +503,52 @@ public machine retain_result_bool_guard_disjunction(
         }
     }
 
+    machine leaf_subject(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        target: |pb_root|::Target,
+        slot: u64
+    ) -> |ir|::GuardSubject {
+        let direct: |ir|::GuardSubject = |pb_lin|::unsigned_widening_subject(tables, resolved, typed, prepared, program, target, slot);
+        transition {
+            direct.local != 0u32 -> direct,
+            slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= typed.member_fields.length -> |ir|::GuardSubject { .. },
+            typed.expr_types[slot] != |tside|::TYPE_U64 || typed.member_fields[slot] != 0u32 -> |ir|::GuardSubject { .. },
+            _ ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                        let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
+                        let receiver: u64 = match value.receiver.generation == tables.text.sources[0].generation {
+                            true -> value.receiver.arena_index as u64,
+                            false -> 0u64
+                        };
+                        let recv_kind: u8 = match receiver > 0u64 && receiver <= typed.expr_types.length {
+                            true -> |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, typed.expr_types[receiver - 1u64])),
+                            false -> 0u8
+                        };
+                        match recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY {
+                            false -> |ir|::GuardSubject { .. },
+                            true -> {
+                                let collection: |ir|::GuardSubject = |pb_lin|::subject(tables, resolved, typed, prepared, program, target, receiver - 1u64);
+                                match collection.local != 0u32 && !collection.is_length {
+                                    true -> |ir|::GuardSubject {
+                                            local: collection.local,
+                                            field: collection.field,
+                                            is_length: true
+                                        },
+                                    false -> |ir|::GuardSubject { .. }
+                                }
+                            }
+                        }
+                    },
+                    _ -> |ir|::GuardSubject { .. }
+                }
+        }
+    }
+
     machine lower_leaf(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -534,29 +580,13 @@ public machine retain_result_bool_guard_disjunction(
                     true -> false,
                     false -> {
                         let param_target: |pb_root|::Target = |pb_root|::Target::Machine { machine_index: owner, postcondition: false };
-                        let lhs: |ir|::GuardSubject = |pb_lin|::scalar_or_length_subject(tables, resolved, typed, prepared, program, param_target, low_slot);
+                        let lhs: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, low_slot);
                         let diff: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, high_slot);
                         transition diff.valid && diff.suffix == 0u64 && diff.operator in |exprs|::BinaryOperator::Subtract {
                             true -> {
-                                let upper: |ir|::GuardSubject = |pb_lin|::scalar_or_length_subject(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    program,
-                                    param_target,
-                                    diff.left
-                                );
-                                let lower: |ir|::GuardSubject = |pb_lin|::scalar_or_length_subject(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    program,
-                                    param_target,
-                                    diff.right
-                                );
-                                lhs.local != 0u32 && lower.local != 0u32 && upper.local != 0u32 && upper.field == 0u32 && |ir|::append_result_bool_guard(
+                                let upper: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, diff.left);
+                                let lower: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, diff.right);
+                                lhs.local != 0u32 && lower.local != 0u32 && upper.local != 0u32 && (upper.field == 0u32 || upper.is_length) && |ir|::append_result_bool_guard(
                                     program,
                                     owner,
                                     carrier,
@@ -564,15 +594,7 @@ public machine retain_result_bool_guard_disjunction(
                                 )
                             },
                             false -> {
-                                let rhs: |ir|::GuardSubject = |pb_lin|::scalar_or_length_subject(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    program,
-                                    param_target,
-                                    high_slot
-                                );
+                                let rhs: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, high_slot);
                                 lhs.local != 0u32 && rhs.local != 0u32 && |ir|::append_result_bool_guard(
                                     program,
                                     owner,
@@ -652,7 +674,10 @@ public machine retain_result_upper_param(
     transition {
         (!direct && !reversed) || owner >= program.result_upper_param.length || owner >= program.result_upper_param_is_length.length -> false,
         |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
-        !is_res || resolved_target.param_local == |ir|::LOCAL_NONE || (strict && resolved_target.offset != 0u64) -> false,
+        !is_res -> false,
+        resolved_target.param_local == |ir|::LOCAL_NONE ->
+            !strict && !is_eq && try_retain_sub_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program),
+        strict && resolved_target.offset != 0u64 -> false,
         resolved_target.field_offset != 0u32 ->
             !strict && !is_eq && resolved_target.offset == 0u64 && !resolved_target.is_length && |ir|::append_result_upper_bound_field(
                 program,
@@ -664,6 +689,46 @@ public machine retain_result_upper_param(
             ),
         _ ->
             |ir|::append_result_upper_bound_exact(program, owner, resolved_target.param_local, resolved_target.is_length, resolved_target.offset, strict, is_eq)
+    }
+
+    machine try_retain_sub_bound(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        owner: u64,
+        target: |ir|::LoweredMachine,
+        carrier: u32,
+        generation: u32,
+        handle: |rel|::PageHandle,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let idx: u64 = handle.arena_index as u64;
+        transition handle.generation != generation || idx == 0u64 || idx > tables.expressions.count || idx > tables.expressions.nodes.length || idx > typed.expr_types.length
+                || typed.expr_types[idx - 1u64] != carrier {
+            true -> false,
+            false ->
+                match tables.expressions.nodes[idx - 1u64] {
+                    |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Subtract) -> {
+                        let upper_direct: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.left, program);
+                        let upper_len: u32 = match upper_direct == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
+                            true -> find_slice_length_param(tables, resolved, typed, prepared, target, generation, expression.left, program),
+                            false -> |ir|::LOCAL_NONE
+                        };
+                        let upper_local: u32 = match upper_direct != |ir|::LOCAL_NONE {
+                            true -> upper_direct,
+                            false -> upper_len
+                        };
+                        let upper_is_length: bool8 = upper_direct == |ir|::LOCAL_NONE && upper_len != |ir|::LOCAL_NONE;
+                        let sub_local: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.right, program);
+                        match upper_local != |ir|::LOCAL_NONE && sub_local != |ir|::LOCAL_NONE && sub_local != upper_local {
+                            true -> |ir|::append_result_upper_bound_sub(program, owner, upper_local, upper_is_length, sub_local),
+                            false -> false
+                        }
+                    },
+                    _ -> false
+                }
+        }
     }
 
     machine match_param_target(

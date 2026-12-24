@@ -2591,9 +2591,24 @@ machine finish_authored_assembly(
                         }
                     }
             };
+            let invalidates_vec: bool8 = |assembly_operands|::invalidates_vector_state(tables, graph_blocks, handle.generation);
             match |lpir|::is_ok(program) {
                 true -> {
-                    _ = |lpir|::append_inst(program, block_id, |lpir|::OP_AUTHORED_ASSEMBLY, |tside|::TYPE_UNIT, handle.arena_index, args_start, appended);
+                    let asm_id: u32 = |lpir|::append_inst(
+                        program,
+                        block_id,
+                        |lpir|::OP_AUTHORED_ASSEMBLY,
+                        |tside|::TYPE_UNIT,
+                        handle.arena_index,
+                        args_start,
+                        appended
+                    );
+                    match invalidates_vec && asm_id > 0u32 && (asm_id as u64) <= program.insts.length {
+                        true -> {
+                            program.insts[(asm_id - 1u32) as u64].selection = |lpir|::ASM_SEL_INVALIDATES_VECTOR_STATE;
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };

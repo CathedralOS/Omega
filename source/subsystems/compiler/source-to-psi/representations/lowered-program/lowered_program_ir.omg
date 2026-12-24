@@ -127,6 +127,11 @@ public const OP_CONST_FLOAT: u8 = 47u8;
 // Checked inline assembly graph. arg_a is the 1-based AuthoredAssembly graph
 // handle, arg_b and imm_u64 select lowered register-binding input SSA values.
 public const OP_AUTHORED_ASSEMBLY: u8 = 48u8;
+// Selection flag on OP_AUTHORED_ASSEMBLY (zero extra struct bytes on LoweredInst):
+// set when any instruction in the authored assembly graph writes CR0, CR4, XCR0,
+// or CPACR_EL1, invalidating prior OP_CPU_SUPPORTS facts (assembly.md:353-357).
+public const ASM_SEL_NONE: u32 = 0u32;
+public const ASM_SEL_INVALIDATES_VECTOR_STATE: u32 = 1u32;
 // Indirect call through a machine-typed SSA value in arg_a. arg_b and imm_u64
 // select the ordinary call argument range in program.args.
 public const OP_INDIRECT_CALL: u8 = 49u8;
@@ -603,6 +608,8 @@ public data ResultUpperBound [copy] {
     equal: bool8;
     field_offset: u32;
     has_sentinel: bool8;
+    // Nonzero encodes `result <= param[.length] - sub_param_local` (fits in trailing padding).
+    sub_param_local: u32;
     sentinel: u64;
 }
 
@@ -1805,7 +1812,7 @@ public machine append_result_upper_bound_exact(
     strict: bool8,
     equal: bool8
 ) -> bool8 {
-    append_result_upper_bound_full(program, owner, param_local, is_length, offset, strict, equal, 0u32, false, 0u64)
+    append_result_upper_bound_full(program, owner, param_local, is_length, offset, strict, equal, 0u32, false, 0u64, 0u32)
 }
 
 public machine append_result_upper_bound_field(
@@ -1818,7 +1825,7 @@ public machine append_result_upper_bound_field(
 ) -> bool8 {
     transition field_offset == 0u32 || strict || equal {
         true -> false,
-        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, false, field_offset, false, 0u64)
+        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, false, field_offset, false, 0u64, 0u32)
     }
 }
 
@@ -1829,7 +1836,20 @@ public machine append_result_upper_bound_sentinel(
     is_length: bool8,
     sentinel: u64
 ) -> bool8 {
-    append_result_upper_bound_full(program, owner, param_local, is_length, 0u64, false, false, 0u32, true, sentinel)
+    append_result_upper_bound_full(program, owner, param_local, is_length, 0u64, false, false, 0u32, true, sentinel, 0u32)
+}
+
+public machine append_result_upper_bound_sub(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    param_local: u32,
+    is_length: bool8,
+    sub_param_local: u32
+) -> bool8 {
+    transition sub_param_local == 0u32 || sub_param_local == param_local {
+        true -> false,
+        false -> append_result_upper_bound_full(program, owner, param_local, is_length, 0u64, false, false, 0u32, false, 0u64, sub_param_local)
+    }
 }
 
 machine append_result_upper_bound_full(
@@ -1842,7 +1862,8 @@ machine append_result_upper_bound_full(
     equal: bool8,
     field_offset: u32,
     has_sentinel: bool8,
-    sentinel: u64
+    sentinel: u64,
+    sub_param_local: u32
 ) -> bool8 {
     transition owner >= MAX_LOWERED_MACHINES || param_local == 0u32 || (strict && equal) || program.result_upper_bound_count > MAX_RESULT_UPPER_BOUNDS {
         true -> false,
@@ -1858,6 +1879,7 @@ machine append_result_upper_bound_full(
                 field_offset,
                 has_sentinel,
                 sentinel,
+                sub_param_local,
                 0u64,
                 program.result_upper_bound_count
             );
@@ -1875,10 +1897,11 @@ machine append_result_upper_bound_full(
                         equal: equal,
                         field_offset: field_offset,
                         has_sentinel: has_sentinel,
+                        sub_param_local: sub_param_local,
                         sentinel: sentinel
                     };
                     program.result_upper_bound_count = slot + 1u64;
-                    match !has_sentinel && field_offset == 0u32 && offset == 0u64 && program.result_upper_param[owner] == 0u32 {
+                    match !has_sentinel && sub_param_local == 0u32 && field_offset == 0u32 && offset == 0u64 && program.result_upper_param[owner] == 0u32 {
                         true -> {
                             program.result_upper_param[owner] = param_local;
                             program.result_upper_param_is_length[owner] = is_length;
@@ -1902,6 +1925,7 @@ machine append_result_upper_bound_full(
         field_offset: u32,
         has_sentinel: bool8,
         sentinel: u64,
+        sub_param_local: u32,
         index: u64,
         limit: u64
     ) -> bool8
@@ -1912,7 +1936,8 @@ machine append_result_upper_bound_full(
             false -> {
                 let row: ResultUpperBound = program.result_upper_bounds[index];
                 transition row.owner == owner && row.param_local == param_local && row.is_length == is_length && row.offset == offset && row.strict == strict
-                        && row.equal == equal && row.field_offset == field_offset && row.has_sentinel == has_sentinel && (!has_sentinel || row.sentinel == sentinel) {
+                        && row.equal == equal && row.field_offset == field_offset && row.has_sentinel == has_sentinel && (!has_sentinel || row.sentinel == sentinel)
+                        && row.sub_param_local == sub_param_local {
                     true -> true,
                     false ->
                         has_upper_bound(
@@ -1926,6 +1951,7 @@ machine append_result_upper_bound_full(
                             field_offset,
                             has_sentinel,
                             sentinel,
+                            sub_param_local,
                             index + 1u64,
                             limit
                         )
