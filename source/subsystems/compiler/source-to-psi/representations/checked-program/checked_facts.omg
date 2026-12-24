@@ -302,62 +302,6 @@ public machine sort_checked_facts_by_machine_with_scratch(
     }
 }
 
-// Stable sort by `(machine_id, has_obligation, obligation_id)` with O(N) sorted fast path.
-// Mirrors `CheckedSemanticFacts::sort_by_machine` for `facts`.
-public machine sort_checked_facts_by_machine(
-    facts: @mutable [CheckedFact]
-)
-    reaches none {
-    match facts.length <= 1u64 || checked_facts_is_sorted(@facts[..], 0u64) {
-        true -> {},
-        false -> sort_prefix(facts, 1u64)
-    }
-
-    machine shift_left(
-        facts: @mutable [CheckedFact],
-        position: u64,
-        candidate: CheckedFact
-    )
-        requires position < facts.length
-        reaches none
-        terminates by position {
-        transition position > 0u64 {
-            false -> {
-                facts[0u64] = candidate;
-            },
-            true -> {
-                let previous: CheckedFact = facts[position - 1u64];
-                match checked_fact_less(candidate, previous) {
-                    true -> {
-                        facts[position] = previous;
-                        shift_left(facts, position - 1u64, candidate)
-                    },
-                    false -> {
-                        facts[position] = candidate;
-                    }
-                }
-            }
-        }
-    }
-
-    machine sort_prefix(
-        facts: @mutable [CheckedFact],
-        sorted_len: u64
-    )
-        requires sorted_len <= facts.length
-        reaches none
-        terminates by facts.length - sorted_len {
-        transition sorted_len < facts.length {
-            false -> {},
-            true -> {
-                let candidate: CheckedFact = facts[sorted_len];
-                shift_left(facts, sorted_len, candidate);
-                sort_prefix(facts, sorted_len + 1u64)
-            }
-        }
-    }
-}
-
 machine withheld_is_sorted(
     withheld: @[WithheldGuaranteeFact],
     index: u64
