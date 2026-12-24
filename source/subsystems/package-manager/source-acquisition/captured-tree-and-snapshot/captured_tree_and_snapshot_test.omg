@@ -19,53 +19,19 @@ machine assert_true(
     }
 }
 
-machine p32_from(
-    a: u8,
-    b: u8,
-    c: u8,
-    d: u8,
-    e: u8,
-    f: u8,
-    g: u8,
-    h: u8,
-    len: u64
-) -> |ct|::Path32 {
-    |ct|::Path32 {
-        bytes: [
-            a,
-            b,
-            c,
-            d,
-            e,
-            f,
-            g,
-            h,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
-        ],
-        len: len
+machine span_entry(
+    path_offset: u64,
+    path_len: u64,
+    kind: u64,
+    symlink_offset: u64,
+    symlink_len: u64
+) -> |ct|::TreeSpanEntry {
+    |ct|::TreeSpanEntry {
+        path_offset: path_offset,
+        path_len: path_len,
+        kind: kind,
+        symlink_offset: symlink_offset,
+        symlink_len: symlink_len
     }
 }
 
@@ -73,217 +39,143 @@ public machine test_entry_path_validation_and_sorted_insert_fast_path()
     satisfies CapturedTreeAndSnapshotTests::run
     crashes? Trap {
     // Valid canonical paths
-    let dir_a: |ct|::Path32 = p32_from(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
-    let file_ab: |ct|::Path32 = p32_from(97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
-    let file_m: |ct|::Path32 = p32_from(109u8, 46u8, 111u8, 109u8, 103u8, 0u8, 0u8, 0u8, 5u64);
-    assert_true(|ct|::validate_entry_path(dir_a) == |ct|::TREE_OK);
-    assert_true(|ct|::validate_entry_path(file_ab) == |ct|::TREE_OK);
+    assert_true(|ct|::validate_entry_path_slice("a") == |ct|::TREE_OK);
+    assert_true(|ct|::validate_entry_path_slice("a/b") == |ct|::TREE_OK);
 
-    // Invalid paths: "a//b", "a/./b", "a/", "../x", "/a"
-    assert_true(|ct|::validate_entry_path(p32_from(97u8, 47u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 4u64)) == |ct|::ERR_INVALID_INPUT);
-    assert_true(|ct|::validate_entry_path(p32_from(97u8, 47u8, 46u8, 47u8, 98u8, 0u8, 0u8, 0u8, 5u64)) == |ct|::ERR_INVALID_INPUT);
-    assert_true(|ct|::validate_entry_path(p32_from(97u8, 47u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64)) == |ct|::ERR_INVALID_INPUT);
-    assert_true(|ct|::validate_entry_path(p32_from(46u8, 46u8, 47u8, 120u8, 0u8, 0u8, 0u8, 0u8, 4u64)) == |ct|::ERR_INVALID_INPUT);
-    assert_true(|ct|::validate_entry_path(p32_from(47u8, 97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64)) == |ct|::ERR_INVALID_INPUT);
+    // Invalid paths: "a//b", "a/./b", "a/", "../x", "/a", ""
+    assert_true(|ct|::validate_entry_path_slice("a//b") == |ct|::ERR_INVALID_INPUT);
+    assert_true(|ct|::validate_entry_path_slice("a/./b") == |ct|::ERR_INVALID_INPUT);
+    assert_true(|ct|::validate_entry_path_slice("a/") == |ct|::ERR_INVALID_INPUT);
+    assert_true(|ct|::validate_entry_path_slice("../x") == |ct|::ERR_INVALID_INPUT);
+    assert_true(|ct|::validate_entry_path_slice("/a") == |ct|::ERR_INVALID_INPUT);
+    assert_true(|ct|::validate_entry_path_slice("") == |ct|::ERR_INVALID_INPUT);
 
-    // Sorted insert takes O(1) fast path: 3 fast pushes, 0 binary searches!
-    let file_ac: |ct|::Path32 = p32_from(97u8, 47u8, 99u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
-    let file_ad: |ct|::Path32 = p32_from(97u8, 47u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
-    mutable t: |ct|::CapturedTree = |ct|::tree_new();
-    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: dir_a, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ac, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ad, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_m, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    assert_true(t.err == |ct|::TREE_OK);
-    assert_true(t.sorted_fast_pushes == 5u64);
-    assert_true(t.binary_searches == 0u64);
-    // 3 consecutive sibling files in `a/` verify their shared parent `a` with only 1 binary search!
-    let parent_check: |ct|::ParentVerifyOutcome = |ct|::tree_verify_parents_with_sibling_reuse(@t);
-    assert_true(parent_check.err == |ct|::TREE_OK && parent_check.binary_searches == 1u64);
-    assert_true(|ct|::tree_verify_parents(@t) == |ct|::TREE_OK);
-    let direct_file: |ct|::ResolveResult = |ct|::tree_resolve(@t, file_ac);
-    assert_true(direct_file.err == |ct|::TREE_OK && direct_file.kind == |ct|::NODE_FILE && direct_file.link_hops == 0u64);
+    // Pool layout: "a" (0..1), "a/b" (1..4), "a/c" (4..7), "a/d" (7..10), "m.omg" (10..15)
+    let pool: @[u8] = "aa/ba/ca/dm.omg";
+    let dir_a: |ct|::TreeSpanEntry = span_entry(0u64, 1u64, |ct|::NODE_DIRECTORY, 0u64, 0u64);
+    let file_ab: |ct|::TreeSpanEntry = span_entry(1u64, 3u64, |ct|::NODE_FILE, 0u64, 0u64);
+    let file_ac: |ct|::TreeSpanEntry = span_entry(4u64, 3u64, |ct|::NODE_FILE, 0u64, 0u64);
+    let file_ad: |ct|::TreeSpanEntry = span_entry(7u64, 3u64, |ct|::NODE_FILE, 0u64, 0u64);
+    let file_m: |ct|::TreeSpanEntry = span_entry(10u64, 5u64, |ct|::NODE_FILE, 0u64, 0u64);
+
+    // Sorted insert takes O(1) fast path: 5 fast pushes, 0 binary searches!
+    mutable hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable entries: [|ct|::TreeSpanEntry; 8] = zero_value::<[|ct|::TreeSpanEntry; 8]>();
+    |ct|::tree_insert_slice(@mutable hdr, pool, @mutable entries[..], dir_a);
+    |ct|::tree_insert_slice(@mutable hdr, pool, @mutable entries[..], file_ab);
+    |ct|::tree_insert_slice(@mutable hdr, pool, @mutable entries[..], file_ac);
+    |ct|::tree_insert_slice(@mutable hdr, pool, @mutable entries[..], file_ad);
+    |ct|::tree_insert_slice(@mutable hdr, pool, @mutable entries[..], file_m);
+    assert_true(hdr.err == |ct|::TREE_OK);
+    assert_true(hdr.sorted_fast_pushes == 5u64);
+    assert_true(hdr.binary_searches == 0u64);
+
+    mutable open_dirs: [u64; 8] = zero_value::<[u64; 8]>();
+    assert_true(|ct|::tree_verify_parents_monotonic_stack_slice(@hdr, pool, @entries[..], @mutable open_dirs[..]) == |ct|::TREE_OK);
+    let direct_file: |ct|::SpanResolveResult = |ct|::tree_resolve_slice(pool, @entries[..], hdr.len, "a/c");
+    assert_true(direct_file.err == |ct|::TREE_OK && direct_file.resolved_slot == 2u64 && direct_file.kind == |ct|::NODE_FILE && direct_file.link_hops == 0u64);
 
     // Duplicate entry rejected with ERR_ALREADY_EXISTS.
-    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    assert_true(t.err == |ct|::ERR_ALREADY_EXISTS);
+    |ct|::tree_insert_slice(@mutable hdr, pool, @mutable entries[..], file_ab);
+    assert_true(hdr.err == |ct|::ERR_ALREADY_EXISTS);
 
-    // Edge cases for tree_find: empty, 1-entry, 2-entry gap, and 5-entry endpoints/interior/out-of-range.
-    let empty_tree: |ct|::CapturedTree = |ct|::tree_new();
-    assert_true(|ct|::tree_find(@empty_tree, dir_a) == |ct|::NONE_SLOT);
+    // Edge cases for tree_find_slice: empty, 1-entry, 2-entry gap, and 5-entry endpoints/interior/out-of-range.
+    assert_true(|ct|::tree_find_slice(pool, @entries[..], 0u64, "a") == |ct|::NONE_SLICE_SLOT);
 
-    mutable one_tree: |ct|::CapturedTree = |ct|::tree_new();
-    |ct|::tree_insert(@mutable one_tree, |ct|::TreeEntry { path: file_ac, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    assert_true(|ct|::tree_find(@one_tree, file_ac) == 0u64);
-    assert_true(|ct|::tree_find(@one_tree, file_ab) == |ct|::NONE_SLOT);
-    assert_true(|ct|::tree_find(@one_tree, file_ad) == |ct|::NONE_SLOT);
+    mutable one_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable one_entries: [|ct|::TreeSpanEntry; 2] = zero_value::<[|ct|::TreeSpanEntry; 2]>();
+    |ct|::tree_insert_slice(@mutable one_hdr, pool, @mutable one_entries[..], file_ac);
+    assert_true(|ct|::tree_find_slice(pool, @one_entries[..], one_hdr.len, "a/c") == 0u64);
+    assert_true(|ct|::tree_find_slice(pool, @one_entries[..], one_hdr.len, "a/b") == |ct|::NONE_SLICE_SLOT);
+    assert_true(|ct|::tree_find_slice(pool, @one_entries[..], one_hdr.len, "a/d") == |ct|::NONE_SLICE_SLOT);
 
-    mutable two_tree: |ct|::CapturedTree = |ct|::tree_new();
-    |ct|::tree_insert(@mutable two_tree, |ct|::TreeEntry { path: file_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable two_tree, |ct|::TreeEntry { path: file_ad, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    assert_true(|ct|::tree_find(@two_tree, file_ab) == 0u64);
-    assert_true(|ct|::tree_find(@two_tree, file_ac) == |ct|::NONE_SLOT);
-    assert_true(|ct|::tree_find(@two_tree, file_ad) == 1u64);
+    mutable two_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable two_entries: [|ct|::TreeSpanEntry; 2] = zero_value::<[|ct|::TreeSpanEntry; 2]>();
+    |ct|::tree_insert_slice(@mutable two_hdr, pool, @mutable two_entries[..], file_ab);
+    |ct|::tree_insert_slice(@mutable two_hdr, pool, @mutable two_entries[..], file_ad);
+    assert_true(|ct|::tree_find_slice(pool, @two_entries[..], two_hdr.len, "a/b") == 0u64);
+    assert_true(|ct|::tree_find_slice(pool, @two_entries[..], two_hdr.len, "a/c") == |ct|::NONE_SLICE_SLOT);
+    assert_true(|ct|::tree_find_slice(pool, @two_entries[..], two_hdr.len, "a/d") == 1u64);
 
-    let path_z: |ct|::Path32 = p32_from(122u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
-    assert_true(|ct|::tree_find(@t, dir_a) == 0u64);
-    assert_true(|ct|::tree_find(@t, file_ac) == 2u64);
-    assert_true(|ct|::tree_find(@t, file_m) == 4u64);
-    assert_true(|ct|::tree_find(@t, path_z) == |ct|::NONE_SLOT);
+    assert_true(|ct|::tree_find_slice(pool, @entries[..], hdr.len, "a") == 0u64);
+    assert_true(|ct|::tree_find_slice(pool, @entries[..], hdr.len, "a/c") == 2u64);
+    assert_true(|ct|::tree_find_slice(pool, @entries[..], hdr.len, "m.omg") == 4u64);
+    assert_true(|ct|::tree_find_slice(pool, @entries[..], hdr.len, "z") == |ct|::NONE_SLICE_SLOT);
 
-    // Negative twins: unknown node kind, overlong lookup path, and unsorted tree fail closed.
-    mutable bad_kind_tree: |ct|::CapturedTree = |ct|::tree_new();
-    |ct|::tree_insert(@mutable bad_kind_tree, |ct|::TreeEntry { path: dir_a, kind: 99u64, symlink_target: |ct|::empty_path32() });
-    assert_true(bad_kind_tree.err == |ct|::ERR_INVALID_INPUT);
+    // Negative twins: unknown node kind and unsorted tree fail closed.
+    mutable bad_kind_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable bad_kind_entries: [|ct|::TreeSpanEntry; 2] = zero_value::<[|ct|::TreeSpanEntry; 2]>();
+    |ct|::tree_insert_slice(@mutable bad_kind_hdr, pool, @mutable bad_kind_entries[..], span_entry(0u64, 1u64, 99u64, 0u64, 0u64));
+    assert_true(bad_kind_hdr.err == |ct|::ERR_INVALID_INPUT);
 
-    let overlong_path: |ct|::Path32 = p32_from(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 33u64);
-    assert_true(|ct|::tree_find(@t, overlong_path) == |ct|::NONE_SLOT);
-
-    mutable unsorted_tree: |ct|::CapturedTree = |ct|::tree_new();
-    unsorted_tree.entries[0u64] = |ct|::TreeEntry {
-        path: file_m,
-        kind: |ct|::NODE_FILE,
-        symlink_target: |ct|::empty_path32()
-    };
-    unsorted_tree.entries[1u64] = |ct|::TreeEntry {
-        path: dir_a,
-        kind: |ct|::NODE_DIRECTORY,
-        symlink_target: |ct|::empty_path32()
-    };
-    unsorted_tree.len = 2u64;
-    assert_true(|ct|::tree_find(@unsorted_tree, file_m) == |ct|::NONE_SLOT);
-    assert_true(|ct|::tree_verify_parents(@unsorted_tree) == |ct|::ERR_INVALID_INPUT);
-    assert_true(|ct|::tree_verify_parents_monotonic_stack(@unsorted_tree) == |ct|::ERR_INVALID_INPUT);
+    mutable unsorted_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable unsorted_entries: [|ct|::TreeSpanEntry; 2] = [file_m, dir_a];
+    unsorted_hdr.len = 2u64;
+    assert_true(|ct|::tree_find_slice(pool, @unsorted_entries[..], unsorted_hdr.len, "m.omg") == |ct|::NONE_SLICE_SLOT);
+    assert_true(|ct|::tree_verify_parents_monotonic_stack_slice(@unsorted_hdr, pool, @unsorted_entries[..], @mutable open_dirs[..]) == |ct|::ERR_INVALID_INPUT);
 }
 
 public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()
     satisfies CapturedTreeAndSnapshotTests::run
     crashes? Trap {
-    // Nested file without explicit parent dir fails tree_verify_parents.
-    let nested: |ct|::Path32 = p32_from(100u8, 47u8, 102u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
-    mutable missing_parent: |ct|::CapturedTree = |ct|::tree_new();
-    |ct|::tree_insert(@mutable missing_parent, |ct|::TreeEntry { path: nested, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    assert_true(|ct|::tree_verify_parents(@missing_parent) == |ct|::ERR_INVALID_INPUT);
+    // Nested file without explicit parent dir fails parent verification.
+    let miss_pool: @[u8] = "d/f";
+    mutable miss_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable miss_entries: [|ct|::TreeSpanEntry; 2] = zero_value::<[|ct|::TreeSpanEntry; 2]>();
+    |ct|::tree_insert_slice(@mutable miss_hdr, miss_pool, @mutable miss_entries[..], span_entry(0u64, 3u64, |ct|::NODE_FILE, 0u64, 0u64));
+    mutable open_dirs: [u64; 8] = zero_value::<[u64; 8]>();
+    assert_true(|ct|::tree_verify_parents_monotonic_stack_slice(@miss_hdr, miss_pool, @miss_entries[..], @mutable open_dirs[..]) == |ct|::ERR_INVALID_INPUT);
 
     // Symlink cycle ("l1" -> "l2", "l2" -> "l1") hits MAX_SYMLINK_HOPS -> ERR_INVALID_DATA.
-    let l1: |ct|::Path32 = p32_from(108u8, 49u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
-    let l2: |ct|::Path32 = p32_from(108u8, 50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
-    let ok_f: |ct|::Path32 = p32_from(111u8, 107u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
-    let good_link: |ct|::Path32 = p32_from(103u8, 108u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
-    mutable links: |ct|::CapturedTree = |ct|::tree_new();
+    // Pool layout: "ok" (0..2), "l1" (2..4), "l2" (4..6), "gl" (6..8)
+    let link_pool: @[u8] = "okl1l2gl";
+    mutable link_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable link_entries: [|ct|::TreeSpanEntry; 4] = zero_value::<[|ct|::TreeSpanEntry; 4]>();
     // Insert out of order to test binary-search insertion too!
-    |ct|::tree_insert(@mutable links, |ct|::TreeEntry { path: ok_f, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable links, |ct|::TreeEntry { path: l2, kind: |ct|::NODE_SYMLINK, symlink_target: l1 });
-    |ct|::tree_insert(@mutable links, |ct|::TreeEntry { path: l1, kind: |ct|::NODE_SYMLINK, symlink_target: l2 });
-    |ct|::tree_insert(@mutable links, |ct|::TreeEntry { path: good_link, kind: |ct|::NODE_SYMLINK, symlink_target: ok_f });
-    assert_true(links.err == |ct|::TREE_OK);
-    assert_true(links.binary_searches == 3u64);
+    |ct|::tree_insert_slice(@mutable link_hdr, link_pool, @mutable link_entries[..], span_entry(0u64, 2u64, |ct|::NODE_FILE, 0u64, 0u64));
+    |ct|::tree_insert_slice(@mutable link_hdr, link_pool, @mutable link_entries[..], span_entry(4u64, 2u64, |ct|::NODE_SYMLINK, 2u64, 2u64));
+    |ct|::tree_insert_slice(@mutable link_hdr, link_pool, @mutable link_entries[..], span_entry(2u64, 2u64, |ct|::NODE_SYMLINK, 4u64, 2u64));
+    |ct|::tree_insert_slice(@mutable link_hdr, link_pool, @mutable link_entries[..], span_entry(6u64, 2u64, |ct|::NODE_SYMLINK, 0u64, 2u64));
+    assert_true(link_hdr.err == |ct|::TREE_OK);
+    assert_true(link_hdr.binary_searches == 3u64);
 
-    let r_good: |ct|::ResolveResult = |ct|::tree_resolve(@links, good_link);
+    let r_good: |ct|::SpanResolveResult = |ct|::tree_resolve_slice(link_pool, @link_entries[..], link_hdr.len, "gl");
     assert_true(r_good.err == |ct|::TREE_OK);
     assert_true(r_good.kind == |ct|::NODE_FILE);
     assert_true(r_good.link_hops == 1u64);
 
-    let r_cyc: |ct|::ResolveResult = |ct|::tree_resolve(@links, l1);
+    let r_cyc: |ct|::SpanResolveResult = |ct|::tree_resolve_slice(link_pool, @link_entries[..], link_hdr.len, "l1");
     assert_true(r_cyc.err == |ct|::ERR_INVALID_DATA);
     assert_true(r_cyc.link_hops == |ct|::MAX_SYMLINK_HOPS);
 
     // O(N) monotonic open-directory stack: multi-level tree a -> a/b -> a/b/c -> a/d passes with 0 searches.
-    let dir_a: |ct|::Path32 = p32_from(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
-    let dir_ab: |ct|::Path32 = p32_from(97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
-    let file_abc: |ct|::Path32 = p32_from(97u8, 47u8, 98u8, 47u8, 99u8, 0u8, 0u8, 0u8, 5u64);
-    let file_ad: |ct|::Path32 = p32_from(97u8, 47u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
-    mutable nested_ok: |ct|::CapturedTree = |ct|::tree_new();
-    |ct|::tree_insert(@mutable nested_ok, |ct|::TreeEntry { path: dir_a, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable nested_ok, |ct|::TreeEntry { path: dir_ab, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable nested_ok, |ct|::TreeEntry { path: file_abc, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable nested_ok, |ct|::TreeEntry { path: file_ad, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    assert_true(|ct|::tree_verify_parents_monotonic_stack(@nested_ok) == |ct|::TREE_OK);
-    assert_true(|ct|::tree_verify_parents_monotonic_stack(@missing_parent) == |ct|::ERR_INVALID_INPUT);
+    // Pool layout: "a" (0..1), "a/b" (0..3), "a/b/c" (0..5), "a/d" (5..8)
+    let nested_pool: @[u8] = "a/b/ca/d";
+    mutable nested_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable nested_entries: [|ct|::TreeSpanEntry; 4] = zero_value::<[|ct|::TreeSpanEntry; 4]>();
+    |ct|::tree_insert_slice(@mutable nested_hdr, nested_pool, @mutable nested_entries[..], span_entry(0u64, 1u64, |ct|::NODE_DIRECTORY, 0u64, 0u64));
+    |ct|::tree_insert_slice(@mutable nested_hdr, nested_pool, @mutable nested_entries[..], span_entry(0u64, 3u64, |ct|::NODE_DIRECTORY, 0u64, 0u64));
+    |ct|::tree_insert_slice(@mutable nested_hdr, nested_pool, @mutable nested_entries[..], span_entry(0u64, 5u64, |ct|::NODE_FILE, 0u64, 0u64));
+    |ct|::tree_insert_slice(@mutable nested_hdr, nested_pool, @mutable nested_entries[..], span_entry(5u64, 3u64, |ct|::NODE_FILE, 0u64, 0u64));
+    assert_true(|ct|::tree_verify_parents_monotonic_stack_slice(@nested_hdr, nested_pool, @nested_entries[..], @mutable open_dirs[..]) == |ct|::TREE_OK);
 
     // File-as-parent ("a/b" is a File, then "a/b/c") is rejected by the monotonic stack.
-    mutable file_parent: |ct|::CapturedTree = |ct|::tree_new();
-    |ct|::tree_insert(@mutable file_parent, |ct|::TreeEntry { path: dir_a, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable file_parent, |ct|::TreeEntry { path: dir_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable file_parent, |ct|::TreeEntry { path: file_abc, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    assert_true(|ct|::tree_verify_parents_monotonic_stack(@file_parent) == |ct|::ERR_INVALID_INPUT);
+    mutable fp_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable fp_entries: [|ct|::TreeSpanEntry; 4] = zero_value::<[|ct|::TreeSpanEntry; 4]>();
+    |ct|::tree_insert_slice(@mutable fp_hdr, nested_pool, @mutable fp_entries[..], span_entry(0u64, 1u64, |ct|::NODE_DIRECTORY, 0u64, 0u64));
+    |ct|::tree_insert_slice(@mutable fp_hdr, nested_pool, @mutable fp_entries[..], span_entry(0u64, 3u64, |ct|::NODE_FILE, 0u64, 0u64));
+    |ct|::tree_insert_slice(@mutable fp_hdr, nested_pool, @mutable fp_entries[..], span_entry(0u64, 5u64, |ct|::NODE_FILE, 0u64, 0u64));
+    assert_true(|ct|::tree_verify_parents_monotonic_stack_slice(@fp_hdr, nested_pool, @fp_entries[..], @mutable open_dirs[..]) == |ct|::ERR_INVALID_INPUT);
 }
 
 public machine test_snapshot_metadata_codec_and_retained_storage_custody()
     satisfies CapturedTreeAndSnapshotTests::run
     crashes? Trap {
-    let id64: [u8; 64] = [
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        57u8,
-        97u8,
-        98u8,
-        99u8,
-        100u8,
-        101u8,
-        102u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        57u8,
-        97u8,
-        98u8,
-        99u8,
-        100u8,
-        101u8,
-        102u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        57u8,
-        97u8,
-        98u8,
-        99u8,
-        100u8,
-        101u8,
-        102u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        57u8,
-        97u8,
-        98u8,
-        99u8,
-        100u8,
-        101u8,
-        102u8
-    ];
-    let enc: |sm|::EncodedMeta = |sm|::encode_local_snapshot_metadata(17u64, 4096u64, @id64);
-    assert_true(enc.len == |sm|::EXACT_META_BYTES);
-    assert_true(enc.exact_capacity == |sm|::EXACT_META_BYTES);
+    let id64: [u8; 64] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    mutable wire: [u8; 96] = zero_value::<[u8; 96]>();
+    assert_true(|sm|::encode_local_snapshot_metadata_into(17u64, 4096u64, @id64[..], @mutable wire[..]) == |sm|::META_OK);
 
-    let dec: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata(@enc.bytes, enc.len);
+    let dec: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata_slice(@wire[0u64..|sm|::EXACT_META_BYTES]);
     assert_true(dec.err == |sm|::META_OK);
     assert_true(dec.file_count == 17u64);
     assert_true(dec.byte_count == 4096u64);
@@ -294,21 +186,22 @@ public machine test_snapshot_metadata_codec_and_retained_storage_custody()
     // Full 64-bit values (> 2^32) round-trip without 32-bit truncation, and upper-byte id_len corruption fails closed.
     let big_files: u64 = 4294967297u64;
     let big_bytes: u64 = 1099511627779u64;
-    let enc_big: |sm|::EncodedMeta = |sm|::encode_local_snapshot_metadata(big_files, big_bytes, @id64);
-    let dec_big: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata(@enc_big.bytes, enc_big.len);
+    mutable wire_big: [u8; 92] = zero_value::<[u8; 92]>();
+    assert_true(|sm|::encode_local_snapshot_metadata_into(big_files, big_bytes, @id64[..], @mutable wire_big[..]) == |sm|::META_OK);
+    let dec_big: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata_slice(@wire_big[..]);
     assert_true(dec_big.err == |sm|::META_OK && dec_big.file_count == big_files && dec_big.byte_count == big_bytes);
 
-    mutable bad_id_len: [u8; 96] = enc.bytes;
+    mutable bad_id_len: [u8; 96] = wire;
     bad_id_len[24u64] = 1u8;
-    let dec_bad_id_len: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata(@bad_id_len, enc.len);
+    let dec_bad_id_len: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata_slice(@bad_id_len[0u64..|sm|::EXACT_META_BYTES]);
     assert_true(dec_bad_id_len.err == |sm|::ERR_INVALID_IDENTITY && dec_bad_id_len.identity_allocs == 0u64);
 
     // Trailing byte rejected BEFORE allocating owned identity (identity_allocs == 0)!
-    let trailing: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata(@enc.bytes, 93u64);
+    let trailing: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata_slice(@wire[0u64..93u64]);
     assert_true(trailing.err == |sm|::ERR_TRAILING_BYTES);
     assert_true(trailing.identity_allocs == 0u64);
 
-    // Non-hex identity rejected by both encoders before mutating output buffers.
+    // Non-hex identity rejected before mutating output buffers.
     mutable bad_hex_id: [u8; 64] = id64;
     bad_hex_id[63u64] = 103u8; // 'g' (not ASCII hex)
     mutable sentinel_wire: [u8; 96] = zero_value::<[u8; 96]>();
@@ -323,10 +216,6 @@ public machine test_snapshot_metadata_codec_and_retained_storage_custody()
     short_wire[90u64] = 187u8;
     assert_true(|sm|::encode_local_snapshot_metadata_into(17u64, 4096u64, @id64[..], @mutable short_wire[..]) == |sm|::ERR_INVALID_IDENTITY);
     assert_true(short_wire[0u64] == 187u8 && short_wire[90u64] == 187u8);
-
-    // Array-returning wrapper reports len == 0 when identity is non-hex.
-    let enc_bad: |sm|::EncodedMeta = |sm|::encode_local_snapshot_metadata(17u64, 4096u64, @bad_hex_id);
-    assert_true(enc_bad.len == 0u64 && enc_bad.bytes[0u64] == 0u8);
 
     // Retained storage custody validation
     let valid_custody: |sm|::RetainedStorageCustody = |sm|::RetainedStorageCustody {
@@ -357,27 +246,24 @@ public machine test_cached_utf8_views_share_entry_across_direct_and_symlink_read
     satisfies CapturedTreeAndSnapshotTests::run
     crashes? Trap {
     // Tree entries in sorted order:
-    //   slot 0: "a" (dir)
-    //   slot 1: "a/f.omg" (file, valid UTF-8 including multi-byte "é" = 0xC3 0xA9)
-    //   slot 2: "a/l.omg" (symlink -> "a/f.omg")
-    //   slot 3: "raw.bin" (file, invalid UTF-8 bytes 0xFF 0xFE)
-    let dir_a: |ct|::Path32 = p32_from(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
-    let file_f: |ct|::Path32 = p32_from(97u8, 47u8, 102u8, 46u8, 111u8, 109u8, 103u8, 0u8, 7u64);
-    let link_l: |ct|::Path32 = p32_from(97u8, 47u8, 108u8, 46u8, 111u8, 109u8, 103u8, 0u8, 7u64);
-    let raw_bin: |ct|::Path32 = p32_from(114u8, 97u8, 119u8, 46u8, 98u8, 105u8, 110u8, 0u8, 7u64);
+    //   slot 0: "a" (dir, 0..1)
+    //   slot 1: "a/f.omg" (file, 0..7, valid UTF-8 including multi-byte "é" = 0xC3 0xA9)
+    //   slot 2: "a/l.omg" (symlink -> "a/f.omg", 7..14 -> 0..7)
+    //   slot 3: "raw.bin" (file, 14..21, invalid UTF-8 bytes 0xFF 0xFE)
+    let pool: @[u8] = "a/f.omga/l.omgraw.bin";
+    mutable hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable entries: [|ct|::TreeSpanEntry; 4] = zero_value::<[|ct|::TreeSpanEntry; 4]>();
+    |ct|::tree_insert_slice(@mutable hdr, pool, @mutable entries[..], span_entry(0u64, 1u64, |ct|::NODE_DIRECTORY, 0u64, 0u64));
+    |ct|::tree_insert_slice(@mutable hdr, pool, @mutable entries[..], span_entry(0u64, 7u64, |ct|::NODE_FILE, 0u64, 0u64));
+    |ct|::tree_insert_slice(@mutable hdr, pool, @mutable entries[..], span_entry(7u64, 7u64, |ct|::NODE_SYMLINK, 0u64, 7u64));
+    |ct|::tree_insert_slice(@mutable hdr, pool, @mutable entries[..], span_entry(14u64, 7u64, |ct|::NODE_FILE, 0u64, 0u64));
+    assert_true(hdr.err == |ct|::TREE_OK && hdr.len == 4u64);
 
-    mutable tree: |ct|::CapturedTree = |ct|::tree_new();
-    |ct|::tree_insert(@mutable tree, |ct|::TreeEntry { path: dir_a, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable tree, |ct|::TreeEntry { path: file_f, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    |ct|::tree_insert(@mutable tree, |ct|::TreeEntry { path: link_l, kind: |ct|::NODE_SYMLINK, symlink_target: file_f });
-    |ct|::tree_insert(@mutable tree, |ct|::TreeEntry { path: raw_bin, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
-    assert_true(tree.err == |ct|::TREE_OK && tree.len == 4u64);
-
-    // resolve_direct_index hits canonical dir/file in one lookup and returns NONE_SLOT for symlinks.
-    assert_true(|ct|::tree_resolve_direct_index(@tree, dir_a) == 0u64);
-    assert_true(|ct|::tree_resolve_direct_index(@tree, file_f) == 1u64);
-    assert_true(|ct|::tree_resolve_direct_index(@tree, link_l) == |ct|::NONE_SLOT);
-    assert_true(|ct|::tree_resolve_direct_index(@tree, raw_bin) == 3u64);
+    // resolve_direct_index_slice hits canonical dir/file in one lookup and returns NONE_SLICE_SLOT for symlinks.
+    assert_true(|ct|::tree_resolve_direct_index_slice(pool, @entries[..], hdr.len, "a") == 0u64);
+    assert_true(|ct|::tree_resolve_direct_index_slice(pool, @entries[..], hdr.len, "a/f.omg") == 1u64);
+    assert_true(|ct|::tree_resolve_direct_index_slice(pool, @entries[..], hdr.len, "a/l.omg") == |ct|::NONE_SLICE_SLOT);
+    assert_true(|ct|::tree_resolve_direct_index_slice(pool, @entries[..], hdr.len, "raw.bin") == 3u64);
 
     // Payload bytes: "ok\xc3\xa9" (4 bytes) + "\xff\xfe" (2 bytes).
     let payloads: [u8; 6] = [111u8, 107u8, 195u8, 169u8, 255u8, 254u8];
@@ -387,35 +273,90 @@ public machine test_cached_utf8_views_share_entry_across_direct_and_symlink_read
         |ct|::FilePayloadSpan { start: 0u64, len: 0u64 },
         |ct|::FilePayloadSpan { start: 4u64, len: 2u64 }
     ];
-    mutable cache: |ct|::Utf8ViewCache = |ct|::utf8_view_cache_new();
+    mutable cache_hdr: |ct|::Utf8ViewCacheHeader = |ct|::utf8_view_cache_header_new();
+    mutable cache_states: [u8; 4] = zero_value::<[u8; 4]>();
 
     // First direct read validates UTF-8 once and caches UTF8_VIEW_VALID at slot 1.
-    let first: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, file_f);
+    let first: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+        pool,
+        @entries[..],
+        hdr.len,
+        @spans[..],
+        @payloads[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        "a/f.omg"
+    );
     assert_true(first.err == |ct|::TREE_OK && first.entry_index == 1u64 && first.payload_start == 0u64 && first.payload_len == 4u64);
-    assert_true(!first.reused_cached_view && cache.validations_performed == 1u64);
+    assert_true(!first.reused_cached_view && cache_hdr.validations_performed == 1u64);
 
     // Second direct read reuses the cached view without re-validating.
-    let second: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, file_f);
+    let second: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+        pool,
+        @entries[..],
+        hdr.len,
+        @spans[..],
+        @payloads[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        "a/f.omg"
+    );
     assert_true(second.err == |ct|::TREE_OK && second.entry_index == 1u64 && second.reused_cached_view);
-    assert_true(cache.validations_performed == 1u64);
+    assert_true(cache_hdr.validations_performed == 1u64);
 
     // Symlink read resolves to slot 1 and reuses the exact same cached UTF-8 view!
-    let via_link: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, link_l);
+    let via_link: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+        pool,
+        @entries[..],
+        hdr.len,
+        @spans[..],
+        @payloads[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        "a/l.omg"
+    );
     assert_true(via_link.err == |ct|::TREE_OK && via_link.entry_index == 1u64 && via_link.reused_cached_view);
-    assert_true(cache.validations_performed == 1u64);
+    assert_true(cache_hdr.validations_performed == 1u64);
 
     // Invalid UTF-8 file fails closed on first and repeated reads while caching the failure.
-    let bad1: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, raw_bin);
+    let bad1: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+        pool,
+        @entries[..],
+        hdr.len,
+        @spans[..],
+        @payloads[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        "raw.bin"
+    );
     assert_true(bad1.err == |ct|::ERR_INVALID_DATA && bad1.entry_index == 3u64 && !bad1.reused_cached_view);
-    assert_true(cache.validations_performed == 2u64);
+    assert_true(cache_hdr.validations_performed == 2u64);
 
-    let bad2: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, raw_bin);
+    let bad2: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+        pool,
+        @entries[..],
+        hdr.len,
+        @spans[..],
+        @payloads[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        "raw.bin"
+    );
     assert_true(bad2.err == |ct|::ERR_INVALID_DATA && bad2.entry_index == 3u64 && bad2.reused_cached_view);
-    assert_true(cache.validations_performed == 2u64);
+    assert_true(cache_hdr.validations_performed == 2u64);
 
     // Reading a directory reports ERR_IS_A_DIRECTORY without touching validation count.
-    let dir_read: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached(@tree, @spans[..], @payloads[..], @mutable cache, dir_a);
-    assert_true(dir_read.err == |ct|::ERR_IS_A_DIRECTORY && cache.validations_performed == 2u64);
+    let dir_read: |ct|::CachedUtf8ReadOutcome = |ct|::tree_read_to_string_cached_slice(
+        pool,
+        @entries[..],
+        hdr.len,
+        @spans[..],
+        @payloads[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        "a"
+    );
+    assert_true(dir_read.err == |ct|::ERR_IS_A_DIRECTORY && cache_hdr.validations_performed == 2u64);
 
     // RFC 3629 strict UTF-8 twins: overlong 0xC0 0x80 and UTF-16 surrogate 0xED 0xA0 0x80 fail closed.
     let overlong: [u8; 2] = [192u8, 128u8];

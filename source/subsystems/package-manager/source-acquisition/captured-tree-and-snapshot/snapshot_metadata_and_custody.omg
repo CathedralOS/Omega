@@ -17,12 +17,6 @@ public const EXACT_META_BYTES: u64 = 92u64;
 public const CACHE_CUSTODY_ENTRY_LIMIT: u64 = 65536u64;
 public const CACHE_CUSTODY_DEPTH_LIMIT: u64 = 128u64;
 
-public data EncodedMeta [copy] {
-    bytes: [u8; 96];
-    len: u64;
-    exact_capacity: u64;
-}
-
 public data DecodedMeta [copy] {
     err: u64;
     file_count: u64;
@@ -41,175 +35,12 @@ public data RetainedStorageCustody [copy] {
     maximum_depth: u64;
 }
 
-machine zero96(
-) -> [u8; 96] {
-    [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ]
-}
-
 machine zero64(
 ) -> [u8; 64] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8
     ]
 }
 
@@ -299,24 +130,6 @@ public machine encode_local_snapshot_metadata_into(
             copy_id_into_slice_loop(identity, out, 0u64);
             META_OK
         }
-    }
-}
-
-public machine encode_local_snapshot_metadata(
-    file_count: u64,
-    byte_count: u64,
-    identity: @[u8; 64]
-) -> EncodedMeta {
-    mutable buf: [u8; 96] = zero96();
-    let status: u64 = encode_local_snapshot_metadata_into(file_count, byte_count, @identity[..], @mutable buf[..]);
-    let encoded_len: u64 = match status == META_OK {
-        true -> EXACT_META_BYTES,
-        false -> 0u64
-    };
-    EncodedMeta {
-        bytes: buf,
-        len: encoded_len,
-        exact_capacity: EXACT_META_BYTES
     }
 }
 
@@ -416,16 +229,6 @@ public machine parse_local_snapshot_metadata_slice(
                 }
             }
         }
-    }
-}
-
-public machine parse_local_snapshot_metadata(
-    buf: @[u8; 96],
-    len: u64
-) -> DecodedMeta {
-    transition (len > 96u64) {
-        true -> meta_err(ERR_TRAILING_BYTES),
-        false -> parse_local_snapshot_metadata_slice(@buf[0u64..len])
     }
 }
 

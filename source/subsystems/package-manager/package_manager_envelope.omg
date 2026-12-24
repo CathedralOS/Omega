@@ -153,7 +153,7 @@ machine check_phase1_git_and_cache(
     let enc01: |pm_sub_01|::ReviewSliceEncoder = |pm_sub_01|::slice_encoder_init_bounded(spec.encoder_max_bytes);
     let rdr02: |pm_sub_02|::BoundedReaderState = |pm_sub_02|::reader_new(0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let acl_tags: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let p32: |pm_sub_06|::Path32 = |pm_sub_06|::empty_path32();
+    let hdr06: |pm_sub_06|::CapturedTreeHeader = |pm_sub_06|::tree_header_new();
     let roles07: [u64; 2] = [1u64, 2u64];
     let role_res07: |pm_sub_07|::HostRoleCheckResult = |pm_sub_07|::validate_host_semantic_roles_monotonic(@roles07[..], 2u64);
     let domain08: @[u8] = |pm_sub_08|::build_declaration_commitment_domain();
@@ -163,7 +163,7 @@ machine check_phase1_git_and_cache(
     let z17: [u8; 64] = |pm_sub_17|::zero64();
     |pm_sub_00|::earliest_duplicate_data_coordinate(@empty_coords[..]) == |pm_sub_00|::NO_DUP_INDEX && spec.encoder_max_bytes > 0u64 && |pm_sub_01|::slice_encoder_check(enc01) == |pm_sub_01|::ENC_OK
         && rdr02.depth == 0u64 && |pm_sub_03|::saturating_add_u64(3u64, 4u64) == 7u64 && |pm_sub_04|::git_cache_custody_byte_limit(1024u64) > 0u64
-        && |pm_sub_05|::verify_extended_acl_tags_slice(@acl_tags[0u64..0u64], false) == |pm_sub_05|::OWNER_MODE_OK && p32.len == 0u64 && role_res07.is_unique
+        && |pm_sub_05|::verify_extended_acl_tags_slice(@acl_tags[0u64..0u64], false) == |pm_sub_05|::OWNER_MODE_OK && hdr06.len == 0u64 && role_res07.is_unique
         && role_res07.strictly_ascending && domain08.length > 0u64 && |pm_sub_09|::carries_blob(|pm_sub_09|::KIND_FILE) && |pm_sub_10|::git_init_arg_count(|pm_sub_10|::ALGO_SHA256) == 7u64
         && dir11.len == 0u64 && |pm_sub_12|::git_resolution_captured_output_ceiling(1024u64) > 0u64 && |pm_sub_13|::phase_root_kind(|pm_sub_13|::PHASE_FETCH) > 0u64
         && dec14.len == 2u64 && !|pm_sub_15|::is_reserved_windows_device_stem_slice(@stem15[..]) && |pm_sub_16|::carries_blob(|pm_sub_16|::KIND_FILE)
@@ -594,8 +594,8 @@ public machine verify_all_package_manager_submodules_wired(
     // 10. source-acquisition entrypoints, snapshot_metadata_and_custody, git_tree_projection, transaction_entrypoints.
     let ok_acq: bool8 = |pm_w_acq|::acq_validate_single_char_entry_path(97u8, 1u64) == 0u64;
     let id64: [u8; 64] = "0000000000000000000000000000000000000000000000000000000000000000";
-    let enc_meta: |pm_w_smc|::EncodedMeta = |pm_w_smc|::encode_local_snapshot_metadata(1u64, 16u64, @id64);
-    let ok_smc: bool8 = enc_meta.len > 4u64;
+    mutable meta_wire: [u8; 92];
+    let ok_smc: bool8 = |pm_w_smc|::encode_local_snapshot_metadata_into(1u64, 16u64, @id64[..], @mutable meta_wire[..]) == |pm_w_smc|::META_OK;
     let git_pool: [u8; 0] = [];
     let git_rows: [|pm_sub_22|::GitEntrySpanRow; 0] = [];
     let proj_res: |pm_w_gtp|::ProjectionResult = |pm_w_gtp|::project_member_subtree_slice(@git_pool[..], @git_rows[..], @git_pool[..], 16u64, 8u64);
