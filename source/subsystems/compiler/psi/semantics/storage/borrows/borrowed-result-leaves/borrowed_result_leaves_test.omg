@@ -207,14 +207,19 @@ public machine test_borrowed_leaves_arrays_retainers_and_cycles()
         |brl|::empty_seg()
     ];
 
+    mutable active_ancestors: [u8; 8];
+    mutable stack: [|brl|::BorrowedLeafFrame; 16];
+
     // Record 4 produces 5 leaves (retainer + 3 array refs + 1 byte view)
-    let r4: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let r4: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         4u64,
         |brl|::ACCESS_SHARED,
         8u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable leaves[..],
         @mutable pool[..]
     );
@@ -222,50 +227,58 @@ public machine test_borrowed_leaves_arrays_retainers_and_cycles()
     require_true(r4.leaves_len == 5u64);
 
     // Same Record 4 with max_leaves=4 fails BRL_TOO_MANY_LEAVES
-    let r4_cap: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let r4_cap: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         4u64,
         |brl|::ACCESS_SHARED,
         4u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable leaves[..],
         @mutable pool[..]
     );
     require_true(r4_cap.status == |brl|::BRL_TOO_MANY_LEAVES);
 
     // Cyclic Record 5 fails BRL_CYCLIC_TYPE
-    let r5: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let r5: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         5u64,
         |brl|::ACCESS_SHARED,
         8u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable leaves[..],
         @mutable pool[..]
     );
     require_true(r5.status == |brl|::BRL_CYCLIC_TYPE);
 
     // Open array of refs fails BRL_OPEN_ARRAY_LEAVES; open array of plain succeeds with 0 leaves
-    let r6: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let r6: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         6u64,
         |brl|::ACCESS_SHARED,
         8u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable leaves[..],
         @mutable pool[..]
     );
     require_true(r6.status == |brl|::BRL_OPEN_ARRAY_LEAVES);
-    let r7: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let r7: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         7u64,
         |brl|::ACCESS_SHARED,
         8u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable leaves[..],
         @mutable pool[..]
     );
@@ -444,14 +457,18 @@ public machine test_reference_inventory_hidden_and_shared_open_arrays()
         |brl|::empty_seg()
     ];
 
+    mutable active_ancestors: [u8; 8];
+    mutable stack: [|brl|::BorrowedLeafFrame; 16];
+
     // shared_input=true: 1 concrete ref + 2 unknown_contents (open array + hidden carrier), ElementView skipped
-    let inv_shared: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+    let inv_shared: |brl|::InventoryResult = |brl|::collect_reference_inventory_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         5u64,
         8u64,
         true,
+        @mutable stack[..],
         @mutable refs_out[..],
         @mutable unknown_out[..],
         @mutable pool[..]
@@ -461,20 +478,21 @@ public machine test_reference_inventory_hidden_and_shared_open_arrays()
     require_true(inv_shared.unknown_len == 2u64);
 
     // shared_input=false: open FixedArray is rejected
-    let inv_owned: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+    let inv_owned: |brl|::InventoryResult = |brl|::collect_reference_inventory_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         5u64,
         8u64,
         false,
+        @mutable stack[..],
         @mutable refs_out[..],
         @mutable unknown_out[..],
         @mutable pool[..]
     );
     require_true(!inv_owned.ok);
 
-    // Negative twin 1: unknown shape_kind and SHAPE_HIDDEN_CONTENTS fail closed in collect_borrowed_result_leaves.
+    // Negative twin 1: unknown shape_kind and SHAPE_HIDDEN_CONTENTS fail closed in collect_borrowed_result_leaves_with_scratch.
     let bad_shape_types: [|brl|::TypeDeclRow; 2] = [
         |brl|::TypeDeclRow {
             id: 1u64,
@@ -505,30 +523,34 @@ public machine test_reference_inventory_hidden_and_shared_open_arrays()
             cases_len: 0u64
         }
     ];
-    let bad_shape_res: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let bad_shape_res: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @bad_shape_types[..],
         @fields[..],
         @cases[..],
         1u64,
         |brl|::ACCESS_SHARED,
         8u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable refs_out[..],
         @mutable pool[..]
     );
     require_true(bad_shape_res.status == |brl|::BRL_CAPACITY);
-    let hidden_res: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let hidden_res: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @bad_shape_types[..],
         @fields[..],
         @cases[..],
         2u64,
         |brl|::ACCESS_SHARED,
         8u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable refs_out[..],
         @mutable pool[..]
     );
     require_true(hidden_res.status == |brl|::BRL_CAPACITY);
 
-    // Negative twin 2: wrapping array_len near u64::MAX does not bypass max_leaves in collect_reference_inventory.
+    // Negative twin 2: wrapping array_len near u64::MAX does not bypass max_leaves in collect_reference_inventory_with_scratch.
     let wrap_arr_types: [|brl|::TypeDeclRow; 2] = [
         |brl|::TypeDeclRow {
             id: 1u64,
@@ -559,13 +581,14 @@ public machine test_reference_inventory_hidden_and_shared_open_arrays()
             cases_len: 0u64
         }
     ];
-    let wrap_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+    let wrap_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory_with_scratch(
         @wrap_arr_types[..],
         @fields[..],
         @cases[..],
         2u64,
         8u64,
         false,
+        @mutable stack[..],
         @mutable refs_out[..],
         @mutable unknown_out[..],
         @mutable pool[..]
@@ -574,20 +597,22 @@ public machine test_reference_inventory_hidden_and_shared_open_arrays()
 
     // Negative twin 3: wrapping fields_start near u64::MAX fails closed instead of reading fields[0].
     let wrap_rec_types: [|brl|::TypeDeclRow; 1] = [|brl|::TypeDeclRow { id: 1u64, shape_kind: |brl|::SHAPE_RECORD, declared_access: |brl|::ACCESS_NONE, has_erased_lifetimes: false, contains_reference: true, referent_or_elem: 0u64, array_len: 0u64, has_literal_len: false, fields_start: 18446744073709551615u64, fields_len: 2u64, cases_start: 0u64, cases_len: 0u64 }];
-    let wrap_rec: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let wrap_rec: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @wrap_rec_types[..],
         @fields[..],
         @cases[..],
         1u64,
         |brl|::ACCESS_SHARED,
         8u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable refs_out[..],
         @mutable pool[..]
     );
     require_true(wrap_rec.status == |brl|::BRL_CAPACITY);
 
     // Negative twin 4: unknown reference access tag fails closed in both collectors,
-    // and ACCESS_OWNED on a reference fails closed in collect_reference_inventory.
+    // and ACCESS_OWNED on a reference fails closed in collect_reference_inventory_with_scratch.
     let bad_access_types: [|brl|::TypeDeclRow; 2] = [
         |brl|::TypeDeclRow {
             id: 1u64,
@@ -618,53 +643,58 @@ public machine test_reference_inventory_hidden_and_shared_open_arrays()
             cases_len: 0u64
         }
     ];
-    let bad_acc_leaves: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let bad_acc_leaves: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @bad_access_types[..],
         @fields[..],
         @cases[..],
         1u64,
         |brl|::ACCESS_SHARED,
         8u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable refs_out[..],
         @mutable pool[..]
     );
     require_true(bad_acc_leaves.status == |brl|::BRL_MISSING_VIEW_ACCESS);
-    let bad_acc_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+    let bad_acc_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory_with_scratch(
         @bad_access_types[..],
         @fields[..],
         @cases[..],
         1u64,
         8u64,
         true,
+        @mutable stack[..],
         @mutable refs_out[..],
         @mutable unknown_out[..],
         @mutable pool[..]
     );
     require_true(!bad_acc_inv.ok);
-    let owned_acc_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+    let owned_acc_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory_with_scratch(
         @bad_access_types[..],
         @fields[..],
         @cases[..],
         2u64,
         8u64,
         true,
+        @mutable stack[..],
         @mutable refs_out[..],
         @mutable unknown_out[..],
         @mutable pool[..]
     );
     require_true(!owned_acc_inv.ok);
 
-    // Negative twin 5: unresolved structural child type fails closed in collect_reference_inventory
+    // Negative twin 5: unresolved structural child type fails closed in collect_reference_inventory_with_scratch
     // instead of silently treating the missing child as reference-free.
     let missing_child_types: [|brl|::TypeDeclRow; 1] = [|brl|::TypeDeclRow { id: 1u64, shape_kind: |brl|::SHAPE_RECORD, declared_access: |brl|::ACCESS_NONE, has_erased_lifetimes: false, contains_reference: true, referent_or_elem: 0u64, array_len: 0u64, has_literal_len: false, fields_start: 0u64, fields_len: 1u64, cases_start: 0u64, cases_len: 0u64 }];
     let missing_child_fields: [|brl|::FieldDeclRow; 1] = [|brl|::FieldDeclRow { identity: 1u64, is_erased: false, is_structural: true, child_type: 999u64, is_borrowed_bytes: false, bytes_access: |brl|::ACCESS_NONE }];
-    let missing_child_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+    let missing_child_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory_with_scratch(
         @missing_child_types[..],
         @missing_child_fields[..],
         @cases[..],
         1u64,
         8u64,
         true,
+        @mutable stack[..],
         @mutable refs_out[..],
         @mutable unknown_out[..],
         @mutable pool[..]
@@ -796,18 +826,20 @@ public machine test_borrowed_result_leaves_and_inventory_unbounded_scratch()
         bytes_access: |brl|::ACCESS_NONE
     };
 
-    // Legacy 64-type wrapper rejects 72-type catalog with BRL_CAPACITY.
-    let legacy_res: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    // Undersized active_ancestors (64 < 72) rejects 72-type catalog with BRL_CAPACITY.
+    let short_anc: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @scratch.types[..],
         @scratch.fields[..],
         @empty_cases[..],
         1u64,
         |brl|::ACCESS_SHARED,
         8u64,
+        @mutable scratch.active_ancestors[..64u64],
+        @mutable scratch.stack[..],
         @mutable scratch.leaves[..],
         @mutable scratch.pool[..]
     );
-    require_true(legacy_res.status == |brl|::BRL_CAPACITY);
+    require_true(short_anc.status == |brl|::BRL_CAPACITY);
 
     // Dirty active_ancestors buffer must be cleared on entry; 72-type chain yields 2 leaves at path_len 71.
     fill_dirty_ancestors(@mutable scratch.active_ancestors[..], 0u64, 1u8);
@@ -874,18 +906,20 @@ public machine test_borrowed_result_leaves_and_inventory_unbounded_scratch()
         cases_start: 0u64,
         cases_len: 0u64
     };
-    let legacy_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+    // Undersized 32-frame stack rejects 40-element array fail-closed.
+    let short_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory_with_scratch(
         @scratch.types[..],
         @scratch.fields[..],
         @empty_cases[..],
         71u64,
         48u64,
         true,
+        @mutable scratch.stack[..32u64],
         @mutable scratch.leaves[..],
         @mutable scratch.unknowns[..],
         @mutable scratch.pool[..]
     );
-    require_true(!legacy_inv.ok);
+    require_true(!short_inv.ok);
     let deep_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory_with_scratch(
         @scratch.types[..],
         @scratch.fields[..],
@@ -981,17 +1015,21 @@ public machine test_target_sum_leaves_and_reference_inventory()
         }
     ];
     let cases: [|brl|::CaseDeclRow; 1] = [|brl|::CaseDeclRow { id: 5u64, fields_start: 2u64, fields_len: 1u64 }];
+    mutable active_ancestors: [u8; 4];
+    mutable stack: [|brl|::BorrowedLeafFrame; 16];
     mutable leaves: [|brl|::LeafOut; 8];
     mutable unknowns: [|brl|::LeafOut; 8];
     mutable pool: [|brl|::PathSeg; 32];
 
-    let ok_leaves: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let ok_leaves: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         1u64,
         |brl|::ACCESS_SHARED,
         8u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable leaves[..],
         @mutable pool[..]
     );
@@ -1017,13 +1055,15 @@ public machine test_target_sum_leaves_and_reference_inventory()
     );
 
     // Negative: budget of 1 must fail when TargetSum has both direct and case leaves.
-    let over_budget: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves(
+    let over_budget: |brl|::LeavesResult = |brl|::collect_borrowed_result_leaves_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         1u64,
         |brl|::ACCESS_SHARED,
         1u64,
+        @mutable active_ancestors[..],
+        @mutable stack[..],
         @mutable leaves[..],
         @mutable pool[..]
     );
@@ -1031,13 +1071,14 @@ public machine test_target_sum_leaves_and_reference_inventory()
 
     // Reference inventory collects all structural reference fields (including erased
     // fields and case payload fields) for TargetSum, matching Rust result_regions.rs.
-    let ok_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+    let ok_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         1u64,
         8u64,
         false,
+        @mutable stack[..],
         @mutable leaves[..],
         @mutable unknowns[..],
         @mutable pool[..]
@@ -1047,13 +1088,14 @@ public machine test_target_sum_leaves_and_reference_inventory()
     require_true(ok_inv.unknown_len == 0u64);
 
     // Negative: budget of 2 fails reference inventory on TargetSum with 3 reference fields.
-    let bad_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory(
+    let bad_inv: |brl|::InventoryResult = |brl|::collect_reference_inventory_with_scratch(
         @types[..],
         @fields[..],
         @cases[..],
         1u64,
         2u64,
         false,
+        @mutable stack[..],
         @mutable leaves[..],
         @mutable unknowns[..],
         @mutable pool[..]

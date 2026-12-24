@@ -5,11 +5,6 @@ use arrival_storage.omg as arr;
 use scalar_conditions.omg as sc;
 use scalar_field_requirements.omg as sfr;
 
-public machine scalar_requirements_seen_block_roots_new(
-) -> |arr|::SeenBlockRootsTable {
-    |arr|::seen_block_roots_new()
-}
-
 public machine scalar_requirements_seen_block_roots_insert_slices(
     slots: @mutable [|arr|::BlockRootPair],
     occupied: u64,

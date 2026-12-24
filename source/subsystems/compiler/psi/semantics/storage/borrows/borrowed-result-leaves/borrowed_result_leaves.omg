@@ -1310,32 +1310,6 @@ public machine collect_borrowed_result_leaves_with_scratch(
     }
 }
 
-public machine collect_borrowed_result_leaves(
-    types: @[TypeDeclRow],
-    fields: @[FieldDeclRow],
-    cases: @[CaseDeclRow],
-    root_type: u64,
-    root_view_access: u8,
-    max_leaves: u64,
-    leaves: @mutable [LeafOut],
-    pool: @mutable [PathSeg]
-) -> LeavesResult {
-    mutable active_ancestors: [u8; 64];
-    mutable stack: [BorrowedLeafFrame; 64];
-    collect_borrowed_result_leaves_with_scratch(
-        types,
-        fields,
-        cases,
-        root_type,
-        root_view_access,
-        max_leaves,
-        @mutable active_ancestors[..],
-        @mutable stack[..],
-        leaves,
-        pool
-    )
-}
-
 data InvPushRes [copy] {
     ok: bool8;
     stack_len: u64;
@@ -1923,19 +1897,4 @@ public machine collect_reference_inventory_with_scratch(
             ref_inventory_dfs(types, fields, cases, max_leaves, shared_input, stack, stack.length + 1u64, 1u64, refs_out, 0u64, unknown_out, 0u64, pool, 0u64)
         }
     }
-}
-
-public machine collect_reference_inventory(
-    types: @[TypeDeclRow],
-    fields: @[FieldDeclRow],
-    cases: @[CaseDeclRow],
-    root_type: u64,
-    max_leaves: u64,
-    shared_input: bool8,
-    refs_out: @mutable [LeafOut],
-    unknown_out: @mutable [LeafOut],
-    pool: @mutable [PathSeg]
-) -> InventoryResult {
-    mutable stack: [BorrowedLeafFrame; 32];
-    collect_reference_inventory_with_scratch(types, fields, cases, root_type, max_leaves, shared_input, @mutable stack[..], refs_out, unknown_out, pool)
 }
