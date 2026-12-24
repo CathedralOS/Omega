@@ -409,18 +409,40 @@ fn build_loop_function(
         ),
     ];
     let mut next_id = 2u32;
+    let mut next_vid = 8u32;
     let words = slot_bytes / 8;
     for w in 0..words {
-        b0_insts.push(build_inst(
-            SelectedInstructionId(next_id),
-            SelectedInstructionKind::Store64 {
-                slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                byte_offset: w * 8,
-            },
-            store64_row,
-            &[c0],
-        ));
+        let store_id = SelectedInstructionId(next_id);
         next_id += 1;
+        if store64_row.operands.len() == 2 {
+            let scratch = VirtualRegisterId(next_vid);
+            next_vid += 1;
+            vregs.push(make_scratch(
+                scratch,
+                store64_row.operands[1].class,
+                store_id,
+                1,
+            ));
+            b0_insts.push(build_inst(
+                store_id,
+                SelectedInstructionKind::Store64 {
+                    slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                    byte_offset: w * 8,
+                },
+                store64_row,
+                &[c0, scratch],
+            ));
+        } else {
+            b0_insts.push(build_inst(
+                store_id,
+                SelectedInstructionKind::Store64 {
+                    slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                    byte_offset: w * 8,
+                },
+                store64_row,
+                &[c0],
+            ));
+        }
     }
 
     let term_jump_hdr = build_inst(
@@ -446,7 +468,6 @@ fn build_loop_function(
     );
     next_id += 1;
 
-    let mut next_vid = 8u32;
     let mut b2_insts = Vec::new();
     if swap_halves_in_body {
         assert_eq!(slot_bytes, 32);
@@ -608,6 +629,8 @@ fn build_loop_function(
         ret_row,
         &[cond],
     );
+
+    vregs.sort_by_key(|vreg| vreg.id);
 
     SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
