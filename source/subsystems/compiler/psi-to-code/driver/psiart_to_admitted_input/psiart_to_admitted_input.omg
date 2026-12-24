@@ -197,7 +197,7 @@ machine lower_shift_scalar_op(
 }
 
 machine lower_compare_scalar_op(
-    types: @|value_types|::ValueTypeTable,
+    types: @[|scalar_body|::ScalarType],
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
@@ -237,7 +237,7 @@ machine lower_compare_scalar_op(
 // positions correspond exactly to the wire list of scalar arguments.
 machine pack_call_arguments(
     operation: u64,
-    locals: @mutable |record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields, zext: @mutable [u8], fields_buf: @mutable [|record_fields|::FieldBytes], homes_buf: @mutable [|record_fields|::RecordHome], arrays_buf: @mutable [|record_fields|::ArrayHome],
     records: @|inputs|::Table,
     span: |inputs|::Span,
     in_entry_chain: bool8,
@@ -245,11 +245,12 @@ machine pack_call_arguments(
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
     values: @mutable [u32]
-) -> bool8 {
+) -> bool8
+    requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY {
     let fields: u64 = |dense_values|::arity(records, span);
     transition {
         fields > values.length -> false,
-        !|record_fields|::call_arguments(operation, locals, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable values[..fields]) ->
+        !|record_fields|::call_arguments(operation, locals, zext, fields_buf, homes_buf, arrays_buf, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable values[..fields]) ->
             false,
         _ -> {
             let tail: @mutable [u32] = @mutable values[fields..];
@@ -288,7 +289,7 @@ machine pack_call_arguments(
 machine pack_external_call_arguments(
     operation: u64,
     entry: |publication|::ExternalImportEntry,
-    locals: @mutable |record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields, zext: @mutable [u8], fields_buf: @mutable [|record_fields|::FieldBytes], homes_buf: @mutable [|record_fields|::RecordHome], arrays_buf: @mutable [|record_fields|::ArrayHome],
     records: @|inputs|::Table,
     span: |inputs|::Span,
     in_entry_chain: bool8,
@@ -296,12 +297,13 @@ machine pack_external_call_arguments(
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
     values: @mutable [u32]
-) -> bool8 {
+) -> bool8
+    requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY {
     let fields: u64 = |dense_values|::arity(records, span);
     mutable rec_vals: [u32; 16];
     transition {
         fields > rec_vals.length || (entry.param_count as u64) > entry.param_kinds.length -> false,
-        !|record_fields|::call_arguments(operation, locals, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable rec_vals[..fields]) ->
+        !|record_fields|::call_arguments(operation, locals, zext, fields_buf, homes_buf, arrays_buf, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable rec_vals[..fields]) ->
             false,
         _ -> interleave(entry, entry.param_count as u64, @rec_vals[..fields], scalars, values, 0u64, 0u64, 0u64, 0u64)
     }
@@ -355,7 +357,7 @@ machine pack_external_call_arguments(
 // A checked call retains its operation until this target-dependent step.
 machine supports_call(
     target: u8,
-    types: @|value_types|::ValueTypeTable,
+    types: @[|scalar_body|::ScalarType],
     arguments: @[u64],
     op: |scalar_body|::ScalarOperation,
     rec_res: |inputs|::RecordResult
@@ -377,7 +379,7 @@ machine supports_call(
 }
 
 machine lower_one_scalar_op(
-    types: @|value_types|::ValueTypeTable,
+    types: @[|scalar_body|::ScalarType],
     records: @|inputs|::Table,
     runtime_indices: @|scalar_body|::RuntimeIndexPool,
     record_results: @|scalar_body|::RecordResultPool,
@@ -386,23 +388,23 @@ machine lower_one_scalar_op(
     arguments: @[u64],
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
-    locals: @mutable |record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields, zext: @mutable [u8], fields_buf: @mutable [|record_fields|::FieldBytes], homes_buf: @mutable [|record_fields|::RecordHome], arrays_buf: @mutable [|record_fields|::ArrayHome],
     in_entry_chain: bool8,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
-    requires dest_cursor <= OP_CAPACITY {
+    requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && dest_cursor <= OP_CAPACITY {
     let op_kind: u8 = op.kind;
     let mapped_result_type: u8 = map_scalar_type(op.result.scalar_type);
     match {
         op_kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> {
-            let step: |record_fields|::FieldStep = |record_fields|::lower_byte_literal(literals, locals, op, dest_cursor, out_input);
+            let step: |record_fields|::FieldStep = |record_fields|::lower_byte_literal(literals, locals, zext, fields_buf, homes_buf, arrays_buf, op, dest_cursor, out_input);
             ScalarOpEmitOutcome { ok: step.ok, next_dest: step.next_dest }
         },
         |scalar_body|::local_record_operation(op_kind) -> {
             let step: |record_fields|::FieldStep = |record_fields|::lower(
                 records,
                 arguments,
-                locals,
+                locals, zext, fields_buf, homes_buf, arrays_buf,
                 op,
                 |scalar_body|::get_runtime_index(runtime_indices, op.runtime_index_slot),
                 mapped_result_type,
@@ -557,7 +559,7 @@ machine lower_one_scalar_op(
                             ext_idx < external_imports.count && ext_idx < external_imports.entries.length && pack_external_call_arguments(
                                 op.id,
                                 external_imports.entries[ext_idx],
-                                locals,
+                                locals, zext, fields_buf, homes_buf, arrays_buf,
                                 records,
                                 op.record_arguments,
                                 in_entry_chain,
@@ -569,7 +571,7 @@ machine lower_one_scalar_op(
                         false ->
                             pack_call_arguments(
                                 op.id,
-                                locals,
+                                locals, zext, fields_buf, homes_buf, arrays_buf,
                                 records,
                                 op.record_arguments,
                                 in_entry_chain,
@@ -610,7 +612,7 @@ machine lower_one_scalar_op(
                                         ..
                                     };
                                     mutable next: u64 = emit_at + 1u64;
-                                    let bound: bool8 = |record_fields|::bind_result(locals, rec_res, res_id, @mutable out_input.operations[..], @mutable next);
+                                    let bound: bool8 = |record_fields|::bind_result(locals, zext, fields_buf, homes_buf, arrays_buf, rec_res, res_id, @mutable out_input.operations[..], @mutable next);
                                     ScalarOpEmitOutcome { ok: bound, next_dest: next }
                                 }
                             }
@@ -658,7 +660,7 @@ machine bind_checked_integer(
 }
 
 machine translate_scalar_ops(
-    types: @|value_types|::ValueTypeTable,
+    types: @[|scalar_body|::ScalarType],
     proofs: @|scalar_body|::ProofWordPool,
     runtime_indices: @|scalar_body|::RuntimeIndexPool,
     record_results: @|scalar_body|::RecordResultPool,
@@ -672,11 +674,11 @@ machine translate_scalar_ops(
     dest_cursor: u64,
     offset: u64,
     count: u64,
-    locals: @mutable |record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields, zext: @mutable [u8], fields_buf: @mutable [|record_fields|::FieldBytes], homes_buf: @mutable [|record_fields|::RecordHome], arrays_buf: @mutable [|record_fields|::ArrayHome],
     in_entry_chain: bool8,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
-    requires offset <= count && count <= ops.length && op_start <= ops.length && count <= ops.length - op_start && dest_cursor <= OP_CAPACITY
+    requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && offset <= count && count <= ops.length && op_start <= ops.length && count <= ops.length - op_start && dest_cursor <= OP_CAPACITY
     terminates by count - offset {
     transition offset < count {
         false -> ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor },
@@ -692,7 +694,7 @@ machine translate_scalar_ops(
                 arguments,
                 op,
                 dest_cursor,
-                locals,
+                locals, zext, fields_buf, homes_buf, arrays_buf,
                 in_entry_chain,
                 out_input
             );
@@ -720,7 +722,7 @@ machine translate_scalar_ops(
                         step.next_dest,
                         offset + 1u64,
                         count,
-                        locals,
+                        locals, zext, fields_buf, homes_buf, arrays_buf,
                         in_entry_chain,
                         out_input
                     )
@@ -796,12 +798,12 @@ machine append_bindings(
     arguments: @[u64],
     successor: |scalar_body|::ScalarSuccessor,
     records: |inputs|::Span,
-    locals: @mutable |record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields, zext: @mutable [u8], fields_buf: @mutable [|record_fields|::FieldBytes], homes_buf: @mutable [|record_fields|::RecordHome], arrays_buf: @mutable [|record_fields|::ArrayHome],
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
     bindings: @mutable |abstract_ir|::ScalarBindings
 ) -> bool8
-    requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first {
+    requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first {
     let slot: u64 = find_machine_block_slot(table, first, count, successor.target);
     let start: u64 = successor.argument_start;
     let n: u64 = successor.argument_count;
@@ -814,7 +816,7 @@ machine append_bindings(
                 false -> false,
                 true ->
                     append_scalars(@table.params[p..p + n], @arguments[start..start + n], bindings, 0) && |record_fields|::edge_bindings(
-                        locals,
+                        locals, zext, fields_buf, homes_buf, arrays_buf,
                         @table.records,
                         records,
                         table.transfers[slot].parameters,
@@ -874,10 +876,10 @@ machine case_blocks(
     block: |abstract_ir|::AdmittedBlockInput,
     at: u64,
     next_op: u64,
-    locals: @mutable |record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields, zext: @mutable [u8], fields_buf: @mutable [|record_fields|::FieldBytes], homes_buf: @mutable [|record_fields|::RecordHome], arrays_buf: @mutable [|record_fields|::ArrayHome],
     out: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus
-    requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first
+    requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first
     terminates by remaining {
     let fail: BlockTranslationStatus = BlockTranslationStatus {
         error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
@@ -892,7 +894,7 @@ machine case_blocks(
             mutable row: |abstract_ir|::AdmittedBlockInput = block;
             mutable cursor: u64 = next_op;
             let start: u64 = out.bindings.count;
-            let ok: bool8 = payload_bindings(table, first, count, source, current, locals, @mutable out.operations[..], @mutable cursor, @mutable out.bindings);
+            let ok: bool8 = payload_bindings(table, first, count, source, current, locals, zext, fields_buf, homes_buf, arrays_buf, @mutable out.operations[..], @mutable cursor, @mutable out.bindings);
             let other: u64 = out.bindings.count;
             row.true_target_block = current.target;
             let taken_len: u64 = other -| start;
@@ -905,7 +907,7 @@ machine case_blocks(
             match remaining > 1 {
                 true -> {
                     row.terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
-                    let case_v: u64 = |record_fields|::case_test(locals, source, current.tag, @mutable out.operations[..], @mutable cursor);
+                    let case_v: u64 = |record_fields|::case_test(locals, zext, fields_buf, homes_buf, arrays_buf, source, current.tag, @mutable out.operations[..], @mutable cursor);
                     row.terminator_value_id = match case_v <= 0xffffffffu64 {
                         true -> case_v as u32,
                         false -> 0u32
@@ -917,7 +919,7 @@ machine case_blocks(
             transition {
                 !ok || (remaining > 1 && row.terminator_value_id == 0) -> fail,
                 remaining > 2 && next_id == 18446744073709551615u64 -> fail,
-                remaining == 2 && (arm + 1 >= table.cases.arms.length || !payload_bindings(table, first, count, source, table.cases.arms[arm + 1], locals, @mutable out.operations[..], @mutable cursor, @mutable out.bindings)) ->
+                remaining == 2 && (arm + 1 >= table.cases.arms.length || !payload_bindings(table, first, count, source, table.cases.arms[arm + 1], locals, zext, fields_buf, homes_buf, arrays_buf, @mutable out.operations[..], @mutable cursor, @mutable out.bindings)) ->
                     fail,
                 cursor < (row.operations_start as u64) || cursor > OP_CAPACITY -> fail,
                 _ -> {
@@ -948,7 +950,7 @@ machine case_blocks(
                                 |abstract_ir|::AdmittedBlockInput { block_id: next_id, operations_start: cursor as u32, .. },
                                 at + 1,
                                 cursor,
-                                locals,
+                                locals, zext, fields_buf, homes_buf, arrays_buf,
                                 out
                             )
                     }
@@ -964,12 +966,12 @@ machine payload_bindings(
     count: u64,
     source: u64,
     arm: |cases|::Arm,
-    locals: @mutable |record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields, zext: @mutable [u8], fields_buf: @mutable [|record_fields|::FieldBytes], homes_buf: @mutable [|record_fields|::RecordHome], arrays_buf: @mutable [|record_fields|::ArrayHome],
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
     bindings: @mutable |abstract_ir|::ScalarBindings
 ) -> bool8
-    requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first {
+    requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first {
     let slot: u64 = find_machine_block_slot(table, first, count, arm.target);
     transition {
         slot >= table.rows.length || arm.first > table.cases.fields.length || arm.count > table.cases.fields.length - arm.first -> false,
@@ -981,7 +983,7 @@ machine payload_bindings(
                 start > table.params.length || arm.count > table.params.length - start || row.param_count != arm.count || arm.count > values.length -> false,
                 _ ->
                     |record_fields|::payload_values(
-                        locals,
+                        locals, zext, fields_buf, homes_buf, arrays_buf,
                         source,
                         @table.cases.fields[arm.first..arm.first + arm.count],
                         operations,
@@ -1041,19 +1043,19 @@ machine lower_block_exit(
     exit: |scalar_body|::ScalarExit,
     transfers: |inputs|::BlockInputs,
     external_imports: @|publication|::ExternalImportTable,
-    locals: @mutable |record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields, zext: @mutable [u8], fields_buf: @mutable [|record_fields|::FieldBytes], homes_buf: @mutable [|record_fields|::RecordHome], arrays_buf: @mutable [|record_fields|::ArrayHome],
     bindings: @mutable |abstract_ir|::ScalarBindings,
     operands: @mutable |abstract_ir|::CallArguments,
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> |abstract_ir|::AdmittedBlockInput
-    requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first {
+    requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first {
     let start: u64 = bindings.count;
     let refused: |abstract_ir|::AdmittedBlockInput = |abstract_ir|::AdmittedBlockInput { .. };
     match exit {
         |scalar_body|::ScalarExit::StructuralCase { .. } -> refused,
         |scalar_body|::ScalarExit::Return { value,.. } -> value_return(value, |abstract_calls|::RESULT_SCALAR),
-        |scalar_body|::ScalarExit::ReturnStructural { source,.. } -> |record_fields|::return_fields(locals, source, operands, operations, cursor),
+        |scalar_body|::ScalarExit::ReturnStructural { source,.. } -> |record_fields|::return_fields(locals, zext, fields_buf, homes_buf, arrays_buf, source, operands, operations, cursor),
         |scalar_body|::ScalarExit::ReturnUnit { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. },
         |scalar_body|::ScalarExit::Crash { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. },
         |scalar_body|::ScalarExit::ExternalCompletion { edge as _, boundary as _, value } -> {
@@ -1080,7 +1082,7 @@ machine lower_block_exit(
             }
         },
         |scalar_body|::ScalarExit::Jump { successor } ->
-            match append_bindings(table, first, count, arguments, successor, transfers.taken, locals, operations, cursor, bindings) {
+            match append_bindings(table, first, count, arguments, successor, transfers.taken, locals, zext, fields_buf, homes_buf, arrays_buf, operations, cursor, bindings) {
                 false -> refused,
                 true ->
                     |abstract_ir|::AdmittedBlockInput {
@@ -1097,7 +1099,7 @@ machine lower_block_exit(
                     }
             },
         |scalar_body|::ScalarExit::Conditional { condition, when_true, when_false } ->
-            match append_bindings(table, first, count, arguments, when_true, transfers.taken, locals, operations, cursor, bindings) {
+            match append_bindings(table, first, count, arguments, when_true, transfers.taken, locals, zext, fields_buf, homes_buf, arrays_buf, operations, cursor, bindings) {
                 false -> refused,
                 true -> {
                     let other: u64 = bindings.count;
@@ -1108,7 +1110,7 @@ machine lower_block_exit(
                             arguments,
                             when_false,
                             transfers.other,
-                            locals,
+                            locals, zext, fields_buf, homes_buf, arrays_buf,
                             operations,
                             cursor,
                             bindings
@@ -1156,7 +1158,7 @@ machine next_entry_block(
 }
 
 machine translate_blocks(
-    types: @|value_types|::ValueTypeTable,
+    types: @[|scalar_body|::ScalarType],
     blocks_table: @|scalar_body|::ScalarBlocks,
     external_imports: @|publication|::ExternalImportTable,
     machine_id: u64,
@@ -1168,10 +1170,10 @@ machine translate_blocks(
     block_count: u64,
     op_cursor: u64,
     record_entry: u64,
-    locals: @mutable |record_fields|::LocalFields,
+    locals: @mutable |record_fields|::LocalFields, zext: @mutable [u8], fields_buf: @mutable [|record_fields|::FieldBytes], homes_buf: @mutable [|record_fields|::RecordHome], arrays_buf: @mutable [|record_fields|::ArrayHome],
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus
-    requires block_offset <= block_count
+    requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && block_offset <= block_count
         && dest_block_cursor <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
@@ -1221,7 +1223,7 @@ machine translate_blocks(
                         op_cursor,
                         0u64,
                         op_count,
-                        locals,
+                        locals, zext, fields_buf, homes_buf, arrays_buf,
                         record_entry != 0u64 && blk.id == record_entry,
                         out_input
                     );
@@ -1258,7 +1260,7 @@ machine translate_blocks(
                                         },
                                         dest_block_cursor,
                                         ops_out.next_dest,
-                                        locals,
+                                        locals, zext, fields_buf, homes_buf, arrays_buf,
                                         out_input
                                     )
                                 },
@@ -1272,7 +1274,7 @@ machine translate_blocks(
                                         blk.exit,
                                         transfers,
                                         external_imports,
-                                        locals,
+                                        locals, zext, fields_buf, homes_buf, arrays_buf,
                                         @mutable out_input.bindings,
                                         @mutable out_input.arguments,
                                         @mutable out_input.operations[..],
@@ -1316,7 +1318,7 @@ machine translate_blocks(
                                         block_count,
                                         translated.total_ops,
                                         next_entry_block(record_entry, blk),
-                                        locals,
+                                        locals, zext, fields_buf, homes_buf, arrays_buf,
                                         out_input
                                     )
                                 }
@@ -1331,7 +1333,7 @@ machine translate_blocks(
 
 // Compaction numbers the incoming registers first, in declaration order.
 machine parameter_types(
-    types: @|value_types|::ValueTypeTable,
+    types: @[|scalar_body|::ScalarType],
     output: @mutable [u8],
     index: u64
 )
@@ -1368,7 +1370,6 @@ machine result_types(
 
 data BridgeMachineScratch {
     registers: |dense_values|::Registers;
-    types: |value_types|::ValueTypeTable;
     locals: |record_fields|::LocalFields;
     prev_places: u64;
     prev_registers: u64;
@@ -1378,6 +1379,11 @@ data BridgeMachineScratch {
 machine translate_machines(
     scratch: @mutable BridgeMachineScratch,
     register_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+    types: @mutable [|scalar_body|::ScalarType],
+    zext: @mutable [u8],
+    fields_buf: @mutable [|record_fields|::FieldBytes],
+    homes_buf: @mutable [|record_fields|::RecordHome],
+    arrays_buf: @mutable [|record_fields|::ArrayHome],
     has_recursive: @mutable bool8,
     summary: @mutable |scalar_inspection|::ScalarProgram,
     external_imports: @|publication|::ExternalImportTable,
@@ -1391,7 +1397,7 @@ machine translate_machines(
     op_cursor: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus
-    requires machine_index <= machine_count
+    requires zext.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY && machine_index <= machine_count
         && machine_count <= summary.machines.length
         && machine_count <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         && block_cursor <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
@@ -1477,7 +1483,7 @@ machine translate_machines(
                         @mutable arguments[first_argument..argument_end]
                     );
                     |record_fields|::reset_for_machine(
-                        @mutable scratch.locals,
+                        @mutable scratch.locals, zext, fields_buf, homes_buf, arrays_buf,
                         scratch.prev_places,
                         scratch.prev_registers,
                         scratch.prev_incoming,
@@ -1488,11 +1494,11 @@ machine translate_machines(
                     scratch.prev_places = machine_summary.body.layout.place_count;
                     scratch.prev_incoming = fields;
                     transition next_register == 0 || !|record_fields|::bind_parameters(
-                            @mutable scratch.locals,
+                            @mutable scratch.locals, zext, fields_buf, homes_buf, arrays_buf,
                             @summary.blocks.records,
                             @summary.blocks.transfers[first_block..first_block + block_count]
                         ) || fields > scratch.locals.incoming.length || !|value_types|::reset_and_index(
-                            @mutable scratch.types,
+                            types,
                             @summary.blocks.record_results,
                             prev_type_limit,
                             @scratch.locals.layout.fields[..],
@@ -1512,7 +1518,7 @@ machine translate_machines(
                             },
                         false -> {
                             let translated: BlockTranslationStatus = translate_blocks(
-                                @scratch.types,
+                                types,
                                 @summary.blocks,
                                 external_imports,
                                 machine_summary.id,
@@ -1527,7 +1533,7 @@ machine translate_machines(
                                     true -> 0u64,
                                     false -> machine_summary.body.entry_block
                                 },
-                                @mutable scratch.locals,
+                                @mutable scratch.locals, zext, fields_buf, homes_buf, arrays_buf,
                                 out_input
                             );
                             scratch.prev_registers = scratch.locals.next_register;
@@ -1542,7 +1548,7 @@ machine translate_machines(
                                     };
                                     let result_scalar_type: u8 = map_scalar_type(machine_summary.body.result.scalar_type);
                                     mutable parameters: [u8; |abstract_ir|::MAX_ABSTRACT_CALL_ARGS];
-                                    parameter_types(@scratch.types, @mutable parameters[..arity], 0);
+                                    parameter_types(types, @mutable parameters[..arity], 0);
                                     let param_span: |abstract_ir|::ScalarTypeSpanResult = |abstract_ir|::append_scalar_types(
                                         @mutable out_input.scalar_types,
                                         @parameters[..arity]
@@ -1576,7 +1582,7 @@ machine translate_machines(
                                             $has_recursive = $has_recursive || machine_summary.recursive_group != 0u64;
                                             translate_machines(
                                                 scratch,
-                                                register_slots,
+                                                register_slots, types, zext, fields_buf, homes_buf, arrays_buf,
                                                 has_recursive,
                                                 summary,
                                                 external_imports,
@@ -1905,6 +1911,99 @@ machine profile_has_register_abi(
     }
 }
 
+
+machine run_translate_with_buffers(
+    scratch: @mutable BridgeMachineScratch,
+    has_recursive: @mutable bool8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    external_imports: @|publication|::ExternalImportTable,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    entry_id: u64,
+    machine_count: u64,
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> BlockTranslationStatus
+    requires machine_count <= program.machines.length && machine_count <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed_local::<|direct_probe|::DirectProbeSlotU64U32>(|dense_values|::REGISTER_PROBE_SLOTS) {
+        |dyn|::CreateOutcome::Failed -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, error_site: machine_count, .. },
+        |dyn|::CreateOutcome::Ok { buffer as reg_slots_ok } ->
+            match alloc_zeroed_local::<|scalar_body|::ScalarType>(|value_types|::MAX_VALUE_TYPE_ROWS) {
+                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move reg_slots_ok); BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, error_site: machine_count, .. } },
+                |dyn|::CreateOutcome::Ok { buffer as types_ok } ->
+                    match alloc_zeroed_local::<u8>(|record_fields|::LOCAL_ZERO_EXT_CAPACITY) {
+                        |dyn|::CreateOutcome::Failed -> { |dyn|::release(move types_ok); |dyn|::release(move reg_slots_ok); BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, error_site: machine_count, .. } },
+                        |dyn|::CreateOutcome::Ok { buffer as zext_ok } ->
+                            match alloc_zeroed_local::<|record_fields|::FieldBytes>(|record_fields|::MAX_RECORD_FIELDS) {
+                                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move zext_ok); |dyn|::release(move types_ok); |dyn|::release(move reg_slots_ok); BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, error_site: machine_count, .. } },
+                                |dyn|::CreateOutcome::Ok { buffer as fields_ok } ->
+                                    match alloc_zeroed_local::<|record_fields|::RecordHome>(|record_fields|::LOCAL_HOMES_CAPACITY) {
+                                        |dyn|::CreateOutcome::Failed -> { |dyn|::release(move fields_ok); |dyn|::release(move zext_ok); |dyn|::release(move types_ok); |dyn|::release(move reg_slots_ok); BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, error_site: machine_count, .. } },
+                                        |dyn|::CreateOutcome::Ok { buffer as homes_ok } ->
+                                            match alloc_zeroed_local::<|record_fields|::ArrayHome>(|record_fields|::LOCAL_HOMES_CAPACITY) {
+                                                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move homes_ok); |dyn|::release(move fields_ok); |dyn|::release(move zext_ok); |dyn|::release(move types_ok); |dyn|::release(move reg_slots_ok); BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, error_site: machine_count, .. } },
+                                                |dyn|::CreateOutcome::Ok { buffer as arrays_ok } -> {
+                                                    mutable reg_slots: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move reg_slots_ok;
+                                                    mutable types_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarType> = move types_ok;
+                                                    mutable zext_buf: |dyn|::DynamicBuffer<u8> = move zext_ok;
+                                                    mutable fields_buf: |dyn|::DynamicBuffer<|record_fields|::FieldBytes> = move fields_ok;
+                                                    mutable homes_buf: |dyn|::DynamicBuffer<|record_fields|::RecordHome> = move homes_ok;
+                                                    mutable arrays_buf: |dyn|::DynamicBuffer<|record_fields|::ArrayHome> = move arrays_ok;
+                                                    let z_s: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable zext_buf);
+                                                    let f_s: @mutable [|record_fields|::FieldBytes] = |dyn|::as_mut_slice::<|record_fields|::FieldBytes>(@mutable fields_buf);
+                                                    let h_s: @mutable [|record_fields|::RecordHome] = |dyn|::as_mut_slice::<|record_fields|::RecordHome>(@mutable homes_buf);
+                                                    let a_s: @mutable [|record_fields|::ArrayHome] = |dyn|::as_mut_slice::<|record_fields|::ArrayHome>(@mutable arrays_buf);
+                                                    transition z_s.length == |record_fields|::LOCAL_ZERO_EXT_CAPACITY && f_s.length == |record_fields|::MAX_RECORD_FIELDS && h_s.length == |record_fields|::LOCAL_HOMES_CAPACITY && a_s.length == |record_fields|::LOCAL_HOMES_CAPACITY {
+                                                        false -> {
+                                                            |dyn|::release(move arrays_buf);
+                                                            |dyn|::release(move homes_buf);
+                                                            |dyn|::release(move fields_buf);
+                                                            |dyn|::release(move zext_buf);
+                                                            |dyn|::release(move types_buf);
+                                                            |dyn|::release(move reg_slots);
+                                                            BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, error_site: machine_count, .. }
+                                                        },
+                                                        true -> {
+                                                            let tr: BlockTranslationStatus = translate_machines(
+                                                        scratch,
+                                                        |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable reg_slots),
+                                                        |dyn|::as_mut_slice::<|scalar_body|::ScalarType>(@mutable types_buf),
+                                                        z_s,
+                                                        f_s,
+                                                        h_s,
+                                                        a_s,
+                                                        has_recursive,
+                                                        program,
+                                                        external_imports,
+                                                        parameters,
+                                                        operations,
+                                                        arguments,
+                                                        entry_id,
+                                                        0u64,
+                                                        machine_count,
+                                                        0u64,
+                                                        0u64,
+                                                        input_program
+                                                    );
+                                                            |dyn|::release(move arrays_buf);
+                                                            |dyn|::release(move homes_buf);
+                                                            |dyn|::release(move fields_buf);
+                                                            |dyn|::release(move zext_buf);
+                                                            |dyn|::release(move types_buf);
+                                                            |dyn|::release(move reg_slots);
+                                                            tr
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 public machine lower_input(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
@@ -1968,30 +2067,18 @@ public machine lower_input(
                             };
                             mutable scratch: BridgeMachineScratch;
                             mutable has_recursive: bool8 = false;
-                            let translated: BlockTranslationStatus = match alloc_zeroed_local::<|direct_probe|::DirectProbeSlotU64U32>(|dense_values|::REGISTER_PROBE_SLOTS) {
-                                |dyn|::CreateOutcome::Failed -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, error_site: machine_count, .. },
-                                |dyn|::CreateOutcome::Ok { buffer as reg_slots_ok } -> {
-                                    mutable reg_slots: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move reg_slots_ok;
-                                    let tr: BlockTranslationStatus = translate_machines(
-                                        @mutable scratch,
-                                        |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable reg_slots),
-                                        @mutable has_recursive,
-                                        program,
-                                        @external_imports,
-                                        parameters,
-                                        operations,
-                                        arguments,
-                                        id,
-                                        0u64,
-                                        machine_count,
-                                        0u64,
-                                        0u64,
-                                        input_program
-                                    );
-                                    |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move reg_slots);
-                                    tr
-                                }
-                            };
+                            let translated: BlockTranslationStatus = run_translate_with_buffers(
+                                @mutable scratch,
+                                @mutable has_recursive,
+                                program,
+                                @external_imports,
+                                parameters,
+                                operations,
+                                arguments,
+                                id,
+                                machine_count,
+                                input_program
+                            );
                             transition !translated.ok {
                                 true -> translated,
                                 false -> {
