@@ -280,7 +280,8 @@ public machine test_checked_facts_publication_boundary_accounting_twins(
         transport_kind: |cf|::TRANSPORT_SEALED,
         closed_disposition: 0u8
     };
-    |cf|::sort_checked_facts_by_machine(@mutable facts[..]);
+    mutable facts_scratch: [|cf|::CheckedFact; 3];
+    |cf|::sort_checked_facts_by_machine_with_scratch(@mutable facts[..], @mutable facts_scratch[..]);
     assert_true(facts[0u64].obligation_id == 1u64 && facts[1u64].obligation_id == 2u64 && facts[2u64].obligation_id == 9u64);
 
     mutable withheld: [|cf|::WithheldGuaranteeFact; 2];
