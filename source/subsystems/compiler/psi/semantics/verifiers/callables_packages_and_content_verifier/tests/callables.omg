@@ -555,7 +555,7 @@ public machine check_envelope_and_reach(
         && bundle.envelope_scalar_kind_count <= bundle.envelope_scalar_kinds.length && bundle.envelope_struct_type_count <= bundle.envelope_struct_types.length
         && bundle.envelope_required_service_count <= bundle.envelope_required_services.length && bundle.envelope_selected_service_count <= bundle.envelope_selected_services.length
         && bundle.envelope_required_invocation_count <= bundle.envelope_required_invocations.length && bundle.envelope_selected_invocation_count <= bundle.envelope_selected_invocations.length
-        && bundle.reachable_machine_count <= |callable_reachable|::MAX_MACHINES && bundle.reachable_site_count <= bundle.reachable_sites.length;
+        && bundle.reachable_machine_count <= 64u64 && bundle.reachable_site_count <= bundle.reachable_sites.length;
     transition bounds_ok {
         false -> {
             crash Trap;
