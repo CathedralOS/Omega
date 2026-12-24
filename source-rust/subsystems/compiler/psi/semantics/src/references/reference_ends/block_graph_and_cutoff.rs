@@ -1,0 +1,862 @@
+// Module candidate orchestration, call-owner validation, block-graph cycle detection, and dead-tail cutoffs.
+
+use super::*;
+
+pub fn candidates(module: &TerminalModule) -> Result<IdTable<MachineId, Candidates>, Error> {
+    candidates_with(&DescriptorRowSource::new(module), None)
+}
+
+/// `candidates`, restricted to the machines named in `only_machines` when
+/// `Some`. Unselected machines receive empty `Candidates` in the returned
+/// dense `IdTable`.
+pub fn candidates_for_machines(
+    module: &TerminalModule,
+    only_machines: Option<&[MachineId]>,
+) -> Result<IdTable<MachineId, Candidates>, Error> {
+    candidates_with(&DescriptorRowSource::new(module), only_machines)
+}
+
+/// `candidates`, reading the borrowed-storage rows from the module's shared
+/// analyses instead of adapting them again. The replays take and publish
+/// callee summaries through the bundle's table, which the bundle's affine
+/// walks (`ModuleAnalyses::affine`) share: their graphs are the same rows,
+/// so a summary from the table is the one their own replay would produce.
+pub fn candidates_in(
+    analyses: &crate::ModuleAnalyses<'_>,
+) -> Result<IdTable<MachineId, Candidates>, Error> {
+    candidates_with(&DescriptorRowSource::of(analyses), None)
+}
+
+/// `candidates_in`, restricted to the machines named in `only_machines` when
+/// `Some`. Unselected machines receive empty `Candidates` in the returned
+/// dense `IdTable`, avoiding redundant descriptor-flow and liveness walks on
+/// machines whose bodies and callees have not changed since an earlier pass.
+pub fn candidates_for_machines_in(
+    analyses: &crate::ModuleAnalyses<'_>,
+    only_machines: Option<&[MachineId]>,
+) -> Result<IdTable<MachineId, Candidates>, Error> {
+    candidates_with(&DescriptorRowSource::of(analyses), only_machines)
+}
+
+pub(super) fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
+    if items.len() <= 1 || items.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    if !items.is_sorted() {
+        items.sort_unstable();
+    }
+    items.dedup();
+}
+
+pub(super) fn candidates_with(
+    rows: &DescriptorRowSource<'_, '_>,
+    only_machines: Option<&[MachineId]>,
+) -> Result<IdTable<MachineId, Candidates>, Error> {
+    let module = rows.module();
+    let selected_filter: Option<Vec<MachineId>> = only_machines.map(|machines| {
+        let mut sorted = machines.to_vec();
+        sort_dedup_if_needed(&mut sorted);
+        sorted
+    });
+    let type_index = rows.type_index();
+    let has_borrowed_storage = |machine: &terminal_psi::TerminalMachine| {
+        machine
+            .structural_parameters
+            .iter()
+            .map(|parameter| parameter.structural_type)
+            .chain(machine.blocks.iter().flat_map(|block| {
+                block
+                    .structural_parameters
+                    .iter()
+                    .map(|parameter| parameter.structural_type)
+            }))
+            .chain(machine.operations().filter_map(|operation| {
+                operation
+                    .result
+                    .as_structural()
+                    .map(|result| result.structural_type)
+            }))
+            .any(|ty| type_index.has_borrowed_storage(ty))
+    };
+    let needs_analysis: Vec<bool> = module
+        .machines
+        .iter()
+        .map(|machine| {
+            !matches!(
+                selected_filter.as_ref(),
+                Some(allowed) if !contains_machine_id(allowed, machine.id)
+            ) && !machine.blocks.is_empty()
+                && has_borrowed_storage(machine)
+        })
+        .collect();
+    let active_count = needs_analysis.iter().filter(|active| **active).count();
+    if active_count == 0 {
+        let mut result = IdTable::default();
+        for machine in &module.machines {
+            let owner = result.push(Candidates::new());
+            if owner != machine.id {
+                return Err(Error {
+                    machine: machine.id,
+                    operation: None,
+                    edge: None,
+                    block: None,
+                    kind: ErrorKind::InvalidIdentity,
+                    detail: "reference disposition machines are not dense".into(),
+                });
+            }
+        }
+        return Ok(result);
+    }
+    let mut graph = rows
+        .closure(
+            DescriptorSlotKind::BorrowedStorage,
+            module
+                .machines
+                .iter()
+                .zip(&needs_analysis)
+                .filter(|&(_, &needed)| needed)
+                .map(|(machine, _)| machine.id),
+        )
+        .map_err(|error| Error::from_graph(module, error))?;
+    // The analysis reads rows in identity order. Shared rows come in module
+    // order, which is identity order in the dense modules this check
+    // accepts; rows adapted for this closure alone are sorted here.
+    if let DescriptorRows::Owned(owned) = &mut graph
+        && !owned.is_sorted_by_key(|machine| machine.id)
+    {
+        owned.sort_unstable_by_key(|machine| machine.id);
+    }
+    // The closure above built or read the bundle, so it exists here.
+    let analyses = rows
+        .analyses()
+        .map_err(|error| Error::from_graph(module, error))?;
+    let type_index = analyses.types();
+    let n = module.machines.len();
+    let mut slot_by_id = vec![None; n + 1];
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if let Some(entry) = slot_by_id.get_mut(machine.id.get() as usize) {
+            *entry = Some(slot);
+        }
+    }
+    let mut has_caller = vec![false; n];
+    {
+        use crate::descriptor_results::DescriptorInvocationTarget;
+        let mut mark_called = |target: MachineId| {
+            if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize) {
+                has_caller[callee_slot] = true;
+            }
+        };
+        for machine in &module.machines {
+            let Some(prepared) = graph.machine(machine.id) else {
+                continue;
+            };
+            for (_, call) in prepared.known_invocations() {
+                match &call.target {
+                    DescriptorInvocationTarget::Machine(id) => mark_called(*id),
+                    DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
+                        mark_called(*worker)
+                    }
+                    DescriptorInvocationTarget::Public {
+                        effects_machine,
+                        realizations,
+                        ..
+                    } => {
+                        effects_machine
+                            .iter()
+                            .chain(realizations)
+                            .copied()
+                            .for_each(&mut mark_called);
+                    }
+                    DescriptorInvocationTarget::Provider { .. } => {}
+                }
+            }
+        }
+    }
+    let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
+    let mut callee_may_store = vec![0u8; n + 1];
+    let mut scratch = MachineCandidatesScratch::default();
+    let compute_machine = |slot: usize,
+                           machine: &terminal_psi::TerminalMachine,
+                           analysis: &mut DescriptorAnalysis<'_>,
+                           callee_may_store: &mut [u8],
+                           scratch: &mut MachineCandidatesScratch|
+     -> Result<Candidates, Error> {
+        let prepared = graph.machine(machine.id).ok_or_else(|| Error {
+            machine: machine.id,
+            operation: None,
+            edge: None,
+            block: None,
+            kind: ErrorKind::InvalidIdentity,
+            detail: "reference disposition lost its prepared descriptor graph".into(),
+        })?;
+        let flow = analysis
+            .flow_arc(machine.id)
+            .map_err(|error| Error::from_graph(module, error))?;
+        if has_caller[slot] {
+            analysis.publish_summary(machine.id);
+        }
+        machine_candidates(
+            module,
+            type_index,
+            machine,
+            prepared,
+            &flow,
+            analysis,
+            callee_may_store,
+            scratch,
+        )
+    };
+    let per_machine: Vec<Result<Candidates, Error>> = module
+        .machines
+        .iter()
+        .enumerate()
+        .zip(needs_analysis.iter())
+        .map(|((slot, machine), &active)| {
+            if !active {
+                Ok(Candidates::new())
+            } else {
+                let res = compute_machine(
+                    slot,
+                    machine,
+                    &mut analysis,
+                    &mut callee_may_store,
+                    &mut scratch,
+                );
+                analysis.release_storage_snapshots();
+                analysis.clear_prepared_flows();
+                res
+            }
+        })
+        .collect();
+    let mut result = IdTable::default();
+    for (machine, candidates) in module.machines.iter().zip(per_machine) {
+        let owner = result.push(candidates?);
+        if owner != machine.id {
+            return Err(Error {
+                machine: machine.id,
+                operation: None,
+                edge: None,
+                block: None,
+                kind: ErrorKind::InvalidIdentity,
+                detail: "reference disposition machines are not dense".into(),
+            });
+        }
+    }
+    Ok(result)
+}
+
+// Liveness uses genuine source cuts. Edge cleanup keeps its own action owner
+// at the terminator cut, so no candidate can be assigned a fabricated source
+// operation or lose the selected edge on which its last observation occurs.
+pub(super) fn validate_call_owners(
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &terminal_psi::TerminalMachine,
+    prepared: &crate::descriptor_results::DescriptorMachine,
+) -> Result<(), String> {
+    use crate::descriptor_results::DescriptorInvocationOwner;
+    for (&(block, ordinal), calls) in &prepared.calls {
+        let body = machine
+            .block(&block)
+            .ok_or("reference call mapping lost its source block")?;
+        let Some(calls) = calls else {
+            continue;
+        };
+        let mut seen_owners = SeenInvocationOwners::for_call_count(calls.len());
+        for call in calls {
+            if !seen_owners.insert(call.owner) {
+                return Err("reference call mapping repeats one executable owner".into());
+            }
+            match call.owner {
+                DescriptorInvocationOwner::Operation(operation) => {
+                    if body.operations.get(ordinal as usize).map(|row| row.id) != Some(operation) {
+                        return Err("reference invocation has a different source operation".into());
+                    }
+                }
+                DescriptorInvocationOwner::InvokeNoNormal(edge) => {
+                    if usize::try_from(ordinal).ok() != Some(body.operations.len())
+                        || !matches!(body.terminator, terminal_psi::Terminator::InvokeNoNormal { edge: actual, .. } if actual == edge)
+                    {
+                        return Err("reference invocation has a different source terminator".into());
+                    }
+                }
+                DescriptorInvocationOwner::Cleanup {
+                    edge,
+                    action_ordinal,
+                } => {
+                    if usize::try_from(ordinal).ok() != Some(body.operations.len()) {
+                        return Err(
+                            "reference cleanup is not mapped to its source terminator".into()
+                        );
+                    }
+                    let actions = body
+                        .terminator
+                        .cleanup_rosters()
+                        .find(|(identity, _)| *identity == edge)
+                        .map(|(_, actions)| actions)
+                        .ok_or("reference cleanup lost its selected source edge")?;
+                    let Some(terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup)) =
+                        actions.get(action_ordinal as usize)
+                    else {
+                        return Err("reference cleanup lost its exact source action".into());
+                    };
+                    if call.callee() != Some(cleanup.cleanup_machine) || call.result.is_some() {
+                        return Err("reference cleanup mapping changes its ordinary target".into());
+                    }
+                    let root = prepared
+                        .place_types
+                        .get(&cleanup.subject.place)
+                        .ok_or("reference cleanup source has no declared type")?;
+                    let expected = type_index
+                        .descriptor_location(
+                            cleanup.subject.place,
+                            *root,
+                            &cleanup.subject.path,
+                            None,
+                        )
+                        .ok_or("reference cleanup source has no exact captured path")?;
+                    if call.arguments.as_slice() != [Some(expected)] {
+                        return Err("reference cleanup mapping changes its exact subject".into());
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn required_contents(
+    _module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &terminal_psi::TerminalMachine,
+    prepared: &crate::descriptor_results::DescriptorMachine,
+    analysis: &mut DescriptorAnalysis<'_>,
+) -> Result<Vec<(DescriptorPosition, DescriptorLocation)>, Error> {
+    let mut contents = Vec::new();
+    // A scalar actual can point to a cell holding a live descriptor. Read its
+    // storage at exposure and retain the cell at the invocation, including calls
+    // that leave through a terminator. A dynamic selector retains its enclosing array.
+    for (&position, calls) in &prepared.calls {
+        let observed = calls
+            .iter()
+            .flatten()
+            .flat_map(|call| &call.native_address_arguments)
+            .flat_map(|actual| &actual.sources);
+        for actual in observed {
+            if !actual.storage_address
+                || !actual
+                    .pointee
+                    .is_some_and(|ty| type_index.has_borrowed_storage(ty))
+            {
+                continue;
+            }
+            let origins = analysis
+                .observed_storage_family(machine, actual.at, &actual.location)
+                .map_err(|detail| Error::local(machine.id, None, detail))?;
+            for origin in origins.into_iter().flatten() {
+                let DescriptorCallOrigin::Argument { source, projection } = origin else {
+                    continue;
+                };
+                let root = prepared.place_types.get(&source).ok_or_else(|| {
+                    Error::local(
+                        machine.id,
+                        None,
+                        "addressed reference cell lost its root type",
+                    )
+                })?;
+                let cell = projection
+                    .captured_storage_path()
+                    .and_then(|path| type_index.descriptor_location(source, *root, &path, None))
+                    .unwrap_or_else(|| DescriptorLocation::whole(source));
+                contents.push((position, cell));
+            }
+        }
+    }
+    for block in &machine.blocks {
+        for (ordinal, operation) in block.operations.iter().enumerate() {
+            let (OperationKind::StoreStructuralField {
+                destination, path, ..
+            }
+            | OperationKind::StructuralByteViewFieldStore {
+                destination, path, ..
+            }) = &operation.kind
+            else {
+                continue;
+            };
+            if !prepared
+                .place_definition(*destination)
+                .is_some_and(|definition| definition.has_independent_storage())
+            {
+                continue;
+            }
+            let root_type = *prepared.place_types.get(destination).ok_or_else(|| {
+                Error::local(
+                    machine.id,
+                    Some(operation.id),
+                    "indexed store lost its destination type",
+                )
+            })?;
+            let Some(array) =
+                crate::plain_affine::runtime_array_region(type_index, root_type, path)
+            else {
+                continue;
+            };
+            if !crate::projection_stays_in_inline_storage(type_index, root_type, path) {
+                continue;
+            }
+            let location = type_index
+                .canonical_descriptor_location(*destination, root_type, &array)
+                .ok_or_else(|| {
+                    Error::local(
+                        machine.id,
+                        Some(operation.id),
+                        "indexed store lost its inline array",
+                    )
+                })?;
+            let ordinal = u32::try_from(ordinal).map_err(|_| {
+                Error::local(
+                    machine.id,
+                    Some(operation.id),
+                    "indexed store position overflows",
+                )
+            })?;
+            contents.push(((block.id, ordinal), location));
+        }
+    }
+    sort_dedup_if_needed(&mut contents);
+    Ok(contents)
+}
+
+pub(super) fn analyze_block_graph(
+    machine: &terminal_psi::TerminalMachine,
+    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+) -> BlockGraphCycles {
+    let count = machine.blocks.len();
+    let dense = machine
+        .blocks
+        .iter()
+        .enumerate()
+        .all(|(slot, block)| block.id.get() == (slot as u64) + 1);
+    let ids = if dense {
+        Vec::new()
+    } else {
+        let mut sorted: Vec<BlockId> = machine.blocks.iter().map(|block| block.id).collect();
+        if !sorted.is_sorted() {
+            sorted.sort_unstable();
+        }
+        sorted
+    };
+    let mut graph = BlockGraphCycles {
+        is_acyclic: true,
+        dense,
+        ids,
+        in_cycle: vec![false; count],
+        unsafe_block: vec![false; count],
+    };
+    let mut visits = vec![BlockVisit::default(); count];
+    let mut successors = Vec::with_capacity(count);
+    // FlatIdMap orders positions by (block, ordinal), so all successors of
+    // each source occupy one contiguous range, including for sparse IDs.
+    for (&(source_id, source_ordinal), step) in flow {
+        let Some(source) = graph.slot_of(source_id) else {
+            graph.is_acyclic = false;
+            continue;
+        };
+        let range = &mut visits[source].successors;
+        if range.start == range.end {
+            range.start = successors.len();
+        }
+        for edge in &step.successors {
+            let (target_id, target_ordinal) = edge.target;
+            if target_id == source_id {
+                if target_ordinal <= source_ordinal {
+                    graph.in_cycle[source] = true;
+                    graph.unsafe_block[source] = true;
+                }
+                continue;
+            }
+            let Some(target) = graph.slot_of(target_id) else {
+                graph.is_acyclic = false;
+                continue;
+            };
+            if target_ordinal != 0 {
+                graph.unsafe_block[target] = true;
+            }
+            successors.push(target);
+        }
+        range.end = successors.len();
+    }
+    if !successors.is_empty() {
+        mark_block_cycles(&mut visits, &successors, &mut graph.in_cycle);
+    }
+    graph.is_acyclic &= !graph.in_cycle.iter().any(|&in_cycle| in_cycle);
+    graph
+}
+
+// Iterative Tarjan traversal. A singleton retains its intra-block backedge
+// flag. Every member of a larger component is necessarily on a cycle.
+pub(super) fn mark_block_cycles(
+    visits: &mut [BlockVisit],
+    successors: &[usize],
+    in_cycle: &mut [bool],
+) {
+    let mut discovery = 0;
+    for start in 0..visits.len() {
+        if visits[start].discovery != 0 {
+            continue;
+        }
+        let mut current = start + 1;
+        let mut component_head = 0;
+        while current != 0 {
+            let block = current - 1;
+            if visits[block].discovery == 0 {
+                discovery += 1;
+                visits[block].discovery = discovery;
+                visits[block].lowlink = discovery;
+                visits[block].previous = component_head;
+                component_head = current;
+            }
+            if let Some(edge) = visits[block].successors.next() {
+                let target = successors[edge];
+                if visits[target].discovery == 0 {
+                    visits[target].parent = current;
+                    current = target + 1;
+                } else if visits[target].lowlink != 0 {
+                    visits[block].lowlink = visits[block].lowlink.min(visits[target].discovery);
+                }
+                continue;
+            }
+            let lowlink = visits[block].lowlink;
+            if lowlink == visits[block].discovery {
+                let multiple = component_head != current;
+                loop {
+                    let member = component_head - 1;
+                    component_head = visits[member].previous;
+                    visits[member].lowlink = 0;
+                    in_cycle[member] |= multiple;
+                    if member == block {
+                        break;
+                    }
+                }
+            }
+            current = visits[block].parent;
+            if let Some(parent) = current.checked_sub(1) {
+                visits[parent].lowlink = visits[parent].lowlink.min(lowlink);
+            }
+        }
+    }
+}
+
+/// Build a dead-tail cutoff for machines whose descriptor queries do
+/// not require additional content observations.
+pub fn dead_tail_cutoff(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    predecessors: &FlowPredecessors<'_>,
+) -> DeadTailCutoff {
+    build_dead_tail_cutoff(module, None, machine, flow, predecessors, &[])
+}
+
+/// Like [`dead_tail_cutoff`], reusing a prebuilt `StructuralTypeIndex`.
+pub fn dead_tail_cutoff_indexed(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &terminal_psi::TerminalMachine,
+    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    predecessors: &FlowPredecessors<'_>,
+) -> DeadTailCutoff {
+    build_dead_tail_cutoff(module, Some(type_index), machine, flow, predecessors, &[])
+}
+
+pub(super) fn build_dead_tail_cutoff(
+    module: &TerminalModule,
+    type_index: Option<&StructuralTypeIndex<'_>>,
+    machine: &terminal_psi::TerminalMachine,
+    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    predecessors: &FlowPredecessors<'_>,
+    contents: &[(DescriptorPosition, DescriptorLocation)],
+) -> DeadTailCutoff {
+    let graph = analyze_block_graph(machine, flow);
+    #[derive(Default, Clone)]
+    struct Touch {
+        ineligible: bool,
+        escapes_block: bool,
+        block: Option<BlockId>,
+        last_ordinal: u32,
+        first_whole_def: Option<u32>,
+        first_non_def_touch: Option<u32>,
+    }
+    let mut touches: Vec<Touch> = Vec::new();
+    fn touch_slot(touches: &mut Vec<Touch>, place: PlaceId) -> &mut Touch {
+        let idx = usize::try_from(place.get() - 1).unwrap_or(usize::MAX);
+        if idx >= touches.len() {
+            touches.resize_with(idx + 1, Touch::default);
+        }
+        &mut touches[idx]
+    }
+    let mark_ineligible = |touches: &mut Vec<Touch>, place: PlaceId| {
+        touch_slot(touches, place).ineligible = true;
+    };
+    let mark_escapes = |touches: &mut Vec<Touch>, place: PlaceId| {
+        let entry = touch_slot(touches, place);
+        entry.ineligible = true;
+        entry.escapes_block = true;
+    };
+    let record = |touches: &mut Vec<Touch>, place: PlaceId, block: BlockId, ordinal: u32| {
+        let entry = touch_slot(touches, place);
+        match entry.block {
+            None => {
+                entry.block = Some(block);
+                entry.last_ordinal = ordinal;
+            }
+            Some(existing) if existing == block => {
+                if ordinal > entry.last_ordinal {
+                    entry.last_ordinal = ordinal;
+                }
+            }
+            Some(_) => {
+                entry.ineligible = true;
+                entry.escapes_block = true;
+            }
+        }
+    };
+    for param in &machine.structural_parameters {
+        mark_escapes(&mut touches, param.place);
+    }
+    for block in &machine.blocks {
+        for param in &block.structural_parameters {
+            mark_escapes(&mut touches, param.place);
+        }
+    }
+    for (_, loc) in contents {
+        mark_escapes(&mut touches, loc.root);
+    }
+    for block in &machine.blocks {
+        for (ordinal, operation) in block.operations.iter().enumerate() {
+            let Ok(ordinal) = u32::try_from(ordinal) else {
+                continue;
+            };
+            if let Some(output) = operation.result.as_structural() {
+                record(&mut touches, output.place, block.id, ordinal);
+            }
+            if let Some(source) = retained_loan_source(&operation.kind) {
+                mark_ineligible(&mut touches, source.place);
+            }
+            for arg in operation.kind.structural_arguments() {
+                record(&mut touches, arg.place, block.id, ordinal);
+            }
+            if (operation.declared_invocation().is_some()
+                || operation.kind.callable_invocation().is_some())
+                && operation.result.as_structural().is_some_and(|result| {
+                    if let Some(index) = type_index {
+                        index.has_borrowed_storage(result.structural_type)
+                    } else {
+                        terminal_psi::structural_type_has_borrowed_storage_by(
+                            |id| module.structural_type(id),
+                            result.structural_type,
+                        )
+                    }
+                })
+            {
+                for arg in operation.kind.structural_arguments() {
+                    mark_ineligible(&mut touches, arg.place);
+                }
+            }
+        }
+    }
+    let is_constant_source = |place: PlaceId| {
+        machine.structural_place(place).is_some_and(|decl| {
+            matches!(
+                decl.kind,
+                semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral { .. }
+                    | semantic_vocabulary::StructuralPlaceKind::ProviderAttachment { .. }
+            )
+        })
+    };
+    let mut derived_pairs: Vec<(PlaceId, PlaceId)> = Vec::new();
+    for (&(block, ordinal), step) in flow {
+        for input in step.observed_inputs() {
+            record(&mut touches, input.root, block, ordinal);
+            let entry = touch_slot(&mut touches, input.root);
+            entry.first_non_def_touch = Some(
+                entry
+                    .first_non_def_touch
+                    .map_or(ordinal, |prev| prev.min(ordinal)),
+            );
+            if step.may_escape {
+                mark_escapes(&mut touches, input.root);
+            }
+        }
+        for def in &step.definitions {
+            record(&mut touches, def.root, block, ordinal);
+            if def.path.is_empty() {
+                let entry = touch_slot(&mut touches, def.root);
+                entry.first_whole_def = Some(
+                    entry
+                        .first_whole_def
+                        .map_or(ordinal, |prev| prev.min(ordinal)),
+                );
+            }
+        }
+        for (src, dst) in step.derivations.iter().chain(&step.authority_derivations) {
+            record(&mut touches, src.root, block, ordinal);
+            record(&mut touches, dst.root, block, ordinal);
+            let src_entry = touch_slot(&mut touches, src.root);
+            src_entry.first_non_def_touch = Some(
+                src_entry
+                    .first_non_def_touch
+                    .map_or(ordinal, |prev| prev.min(ordinal)),
+            );
+            if src.root != dst.root && !is_constant_source(src.root) {
+                derived_pairs.push((src.root, dst.root));
+            }
+        }
+        for edge in &step.successors {
+            for loc in &edge.parameters {
+                mark_escapes(&mut touches, loc.root);
+            }
+            for loc in &edge.definitions {
+                mark_ineligible(&mut touches, loc.root);
+            }
+            for (_, effect) in &edge.effects {
+                for loc in &effect.definitions {
+                    mark_ineligible(&mut touches, loc.root);
+                }
+                for (src, dst) in effect
+                    .derivations
+                    .iter()
+                    .chain(&effect.authority_derivations)
+                {
+                    mark_escapes(&mut touches, src.root);
+                    mark_escapes(&mut touches, dst.root);
+                }
+            }
+            for binding in &edge.bindings {
+                mark_escapes(&mut touches, binding.parameter.root);
+                mark_escapes(&mut touches, binding.source.observation().root);
+            }
+        }
+    }
+    // A source must live through every place derived from it. Propagate
+    // escape first, including edges between different blocks. Among the
+    // remaining places, walk backward from the latest uses first. A marked
+    // source already has its largest reachable use, even on a derivation cycle.
+    let place_count = touches.len();
+    let has_derivation = if derived_pairs.is_empty() {
+        Vec::new()
+    } else {
+        let mut offsets = vec![0usize; place_count + 1];
+        for &(_, destination) in &derived_pairs {
+            offsets[destination.get() as usize] += 1;
+        }
+        for i in 1..offsets.len() {
+            offsets[i] += offsets[i - 1];
+        }
+        let mut cursors = offsets[..place_count].to_vec();
+        let mut sources = vec![0usize; derived_pairs.len()];
+        let mut has_derivation = vec![false; place_count];
+        for (source, destination) in derived_pairs {
+            let src = (source.get() - 1) as usize;
+            let dst = (destination.get() - 1) as usize;
+            has_derivation[src] = true;
+            has_derivation[dst] = true;
+            sources[cursors[dst]] = src;
+            cursors[dst] += 1;
+            if touches[src].block != touches[dst].block {
+                touches[src].escapes_block = true;
+                touches[src].ineligible = true;
+            }
+        }
+        let mut pending: Vec<_> = (0..place_count)
+            .filter(|&i| touches[i].escapes_block)
+            .collect();
+        while let Some(dst) = pending.pop() {
+            for &src in &sources[offsets[dst]..offsets[dst + 1]] {
+                if !touches[src].escapes_block {
+                    touches[src].escapes_block = true;
+                    touches[src].ineligible = true;
+                    pending.push(src);
+                }
+            }
+        }
+
+        // Within a block ordinals are dense. Bound the bucket allocation by
+        // the actual flow size even when supplied an independently built graph.
+        let max = touches.iter().map(|t| t.last_ordinal).max().unwrap_or(0) as usize;
+        let mut latest_first: Vec<usize> = Vec::with_capacity(place_count);
+        if max <= flow.len().saturating_add(machine.operations().count()) {
+            let mut heads = vec![None; max + 1];
+            let mut next = vec![None; place_count];
+            for (i, touch) in touches.iter().enumerate() {
+                next[i] = heads[touch.last_ordinal as usize].replace(i);
+            }
+            for mut head in heads.into_iter().rev() {
+                while let Some(i) = head {
+                    latest_first.push(i);
+                    head = next[i];
+                }
+            }
+        } else {
+            latest_first.extend(0..place_count);
+            if !latest_first.is_sorted_by_key(|&slot| Reverse(touches[slot].last_ordinal)) {
+                latest_first.sort_unstable_by_key(|&slot| Reverse(touches[slot].last_ordinal));
+            }
+        }
+        let mut settled = vec![false; place_count];
+        for seed in latest_first {
+            if touches[seed].escapes_block || std::mem::replace(&mut settled[seed], true) {
+                continue;
+            }
+            let last = touches[seed].last_ordinal;
+            pending.push(seed);
+            while let Some(dst) = pending.pop() {
+                for &src in &sources[offsets[dst]..offsets[dst + 1]] {
+                    if !touches[src].escapes_block && !std::mem::replace(&mut settled[src], true) {
+                        touches[src].last_ordinal = last;
+                        pending.push(src);
+                    }
+                }
+            }
+        }
+        has_derivation
+    };
+    let stops: Vec<Option<DescriptorPosition>> = touches
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            if entry.ineligible {
+                return None;
+            }
+            let block = entry.block?;
+            let block_idx = graph.slot_of(block)?;
+            if graph.unsafe_block[block_idx] {
+                return None;
+            }
+            if graph.in_cycle[block_idx] {
+                if has_derivation.get(i).copied().unwrap_or(false) {
+                    return None;
+                }
+                let def_ord = entry.first_whole_def?;
+                if entry
+                    .first_non_def_touch
+                    .is_some_and(|touch_ord| touch_ord <= def_ord)
+                {
+                    return None;
+                }
+            }
+            let last_pos = (block, entry.last_ordinal);
+            let next_pos = (block, entry.last_ordinal.checked_add(1)?);
+            let step = flow.get(&last_pos)?;
+            if step.successors.len() == 1
+                && step.successors[0].is_plain_fallthrough()
+                && step.successors[0].target == next_pos
+                && predecessors.count(next_pos) == 1
+            {
+                Some(next_pos)
+            } else {
+                None
+            }
+        })
+        .collect();
+    DeadTailCutoff::new(graph.is_acyclic, stops)
+}
