@@ -73,8 +73,6 @@ machine OmegaScalarCompiler::check_ordinary_call(
     machine recorded(condition: i32, truth: i32) {
         let edge: i32 = self.state_invocation_count - 1;
         self.state_invocations[edge].ordinary_call = 1;
-        self.state_invocations[edge].rank_change =
-            self.terminal_rank_change(source, caller, target, before, first, count, condition, truth);
         transition target == self.parser.machine_items[self.state_owners[target]].first_state {
             true -> effects()
             _ -> arrival(condition, truth)
