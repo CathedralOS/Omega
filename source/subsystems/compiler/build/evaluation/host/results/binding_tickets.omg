@@ -121,6 +121,8 @@ public data Selection [copy] {
     case Service(occurrence: u32, identity: u32);
     case ProductService(occurrence: u32, path: |paths|::PathSpan);
     case EnableUnsafe(occurrence: u32, atom: u8);
+    case BoundaryAcceptance(occurrence: u32, path: |paths|::PathSpan);
+    case RepresentationSelection(occurrence: u32, path: |paths|::PathSpan);
 }
 
 public data Pair [copy] {
@@ -170,6 +172,8 @@ public data Activation {
     // a distinct ticket even though the resulting permission is a set.
     unsafe_enables: u64;
     enabled_unsafe_atoms: |vocabulary|::UnsafeAtomSet;
+    boundary_acceptances: u64;
+    representation_selections: u64;
     provider_sites: u64;
     providers: [Provider; 512];
     provider_count: u64;
@@ -293,6 +297,8 @@ public machine begin(
     host.service_bytes = 0;
     host.unsafe_enables = 0;
     host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
+    host.boundary_acceptances = 0;
+    host.representation_selections = 0;
     host.option_count = 0;
     host.provider_count = 0;
     host.provider_sites = 0;
@@ -498,6 +504,65 @@ public machine install_unsafe(
             selection: Selection::EnableUnsafe { occurrence: occurrence, atom: atom }
         }
     )
+}
+
+machine copy_service_path(
+    output: @mutable [u8],
+    source: @[u8],
+    index: u64
+)
+    requires index <= source.length && output.length == source.length
+    terminates by source.length - index {
+    transition index < source.length {
+        true -> {
+            output[index] = source[index];
+            copy_service_path(output, source, index + 1)
+        },
+        false -> {}
+    }
+}
+
+public machine install_boundary_acceptance(
+    host: @mutable Activation,
+    prepare: Site,
+    select: Site,
+    occurrence: u32,
+    path: @[u8]
+) -> bool8 {
+    let start: u64 = host.service_bytes;
+    let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
+    transition {
+        occurrence == 0 || path.length == 0 || start > host.service_paths.length || path.length > host.service_paths.length - start -> false,
+        !register(host, Pair { prepare: prepare, commit: select, selection: Selection::BoundaryAcceptance { occurrence: occurrence, path: span } }) -> false,
+        _ -> {
+            let end: u64 = start + path.length;
+            copy_service_path(@mutable host.service_paths[start..end], path, 0);
+            host.service_bytes = end;
+            true
+        }
+    }
+}
+
+public machine install_representation_selection(
+    host: @mutable Activation,
+    prepare: Site,
+    select: Site,
+    occurrence: u32,
+    path: @[u8]
+) -> bool8 {
+    let start: u64 = host.service_bytes;
+    let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
+    transition {
+        occurrence == 0 || path.length == 0 || start > host.service_paths.length || path.length > host.service_paths.length - start -> false,
+        !register(host, Pair { prepare: prepare, commit: select, selection: Selection::RepresentationSelection { occurrence: occurrence, path: span } }) ->
+            false,
+        _ -> {
+            let end: u64 = start + path.length;
+            copy_service_path(@mutable host.service_paths[start..end], path, 0);
+            host.service_bytes = end;
+            true
+        }
+    }
 }
 
 public machine install_provider(
@@ -773,6 +838,36 @@ machine commit(
                 _ -> Result::Refused
             }
         },
+        Selection::BoundaryAcceptance { occurrence, path } -> {
+            transition pending {
+                Selection::BoundaryAcceptance { occurrence as origin, path as prepared } -> {
+                    transition {
+                        !(arguments in Arguments::Unsigned) || occurrence != origin || path.offset != prepared.offset || path.len != prepared.len ->
+                            Result::Refused,
+                        _ -> {
+                            host.boundary_acceptances = host.boundary_acceptances +| 1;
+                            Result::Unit
+                        }
+                    }
+                },
+                _ -> Result::Refused
+            }
+        },
+        Selection::RepresentationSelection { occurrence, path } -> {
+            transition pending {
+                Selection::RepresentationSelection { occurrence as origin, path as prepared } -> {
+                    transition {
+                        !(arguments in Arguments::Unsigned) || occurrence != origin || path.offset != prepared.offset || path.len != prepared.len ->
+                            Result::Refused,
+                        _ -> {
+                            host.representation_selections = host.representation_selections +| 1;
+                            Result::Unit
+                        }
+                    }
+                },
+                _ -> Result::Refused
+            }
+        },
         Selection::ProductService { occurrence, path } -> {
             let structural_type: u64 = match arguments {
                 Arguments::Describe { structural_type as ty,.. } -> ty,
@@ -943,6 +1038,8 @@ public machine finish(
             host.service_bytes = 0;
             host.unsafe_enables = 0;
             host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
+            host.boundary_acceptances = 0;
+            host.representation_selections = 0;
             host.option_count = 0;
             host.provider_count = 0;
             host.native_count = 0;

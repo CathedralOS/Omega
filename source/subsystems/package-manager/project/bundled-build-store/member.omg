@@ -409,15 +409,20 @@ machine search(
     }
 }
 
-public machine acquire(
+public data VerifiedLibrary [copy] {
+    case InvalidLibrary;
+    case InvalidCatalog;
+    case Verified(digest: [u8; 32], catalog_slot: u64, catalog_count: u64);
+}
+
+// Verify the entire bundled library inventory once and index `packages.tsv`
+// so acquiring multiple dependency edges skips redundant full-library hashing.
+public machine verify_library(
     library: @[u8; 32],
     bytes: @[u8],
     entries: @[Entry],
-    name: @[u8],
-    limits: Limits,
-    scratch: @mutable [|catalog|::Entry],
-    output: @mutable [Entry]
-) -> Result {
+    scratch: @mutable [|catalog|::Entry]
+) -> VerifiedLibrary {
     mutable state: |tree|::TreeIdentity;
     |tree|::begin(@mutable state, entries.length);
     let slot: u64 = match entries.length <= 65536 {
@@ -426,18 +431,46 @@ public machine acquire(
     };
     let observed: [u8; 32] = |tree|::finish(@state);
     transition {
-        slot >= entries.length || !equal(@observed[..], @library [..]) -> Result::InvalidLibrary,
+        slot >= entries.length || !equal(@observed[..], @library [..]) -> VerifiedLibrary::InvalidLibrary,
         _ -> {
             let row: Entry = entries[slot];
             transition row.body <= row.limit && row.limit <= bytes.length {
-                false -> Result::InvalidLibrary,
+                false -> VerifiedLibrary::InvalidLibrary,
                 true -> {
                     let text: @[u8] = @bytes[row.body..row.limit];
                     let count: u64 = |catalog|::index_catalog(text, scratch);
-                    transition {
-                        count == 0 || count > scratch.length -> Result::InvalidCatalog,
-                        _ -> {
-                            let span: |views|::FieldSpan = |catalog|::directory_for(text, @scratch[..count], name);
+                    transition count == 0 || count > scratch.length {
+                        true -> VerifiedLibrary::InvalidCatalog,
+                        false -> VerifiedLibrary::Verified { digest: observed, catalog_slot: slot, catalog_count: count }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine acquire_verified(
+    verified: @VerifiedLibrary,
+    bytes: @[u8],
+    entries: @[Entry],
+    catalog_index: @[|catalog|::Entry],
+    name: @[u8],
+    limits: Limits,
+    output: @mutable [Entry]
+) -> Result {
+    transition $verified {
+        VerifiedLibrary::InvalidLibrary -> Result::InvalidLibrary,
+        VerifiedLibrary::InvalidCatalog -> Result::InvalidCatalog,
+        VerifiedLibrary::Verified { digest as observed, catalog_slot, catalog_count } -> {
+            transition catalog_slot >= entries.length || catalog_count == 0 || catalog_count > catalog_index.length {
+                true -> Result::InvalidCatalog,
+                false -> {
+                    let row: Entry = entries[catalog_slot];
+                    transition row.body <= row.limit && row.limit <= bytes.length {
+                        false -> Result::InvalidLibrary,
+                        true -> {
+                            let text: @[u8] = @bytes[row.body..row.limit];
+                            let span: |views|::FieldSpan = |catalog|::directory_for(text, @catalog_index[..catalog_count], name);
                             let first: u64 = span.offset;
                             let end: u64 = first +| span.length;
                             transition {
@@ -458,4 +491,17 @@ public machine acquire(
             }
         }
     }
+}
+
+public machine acquire(
+    library: @[u8; 32],
+    bytes: @[u8],
+    entries: @[Entry],
+    name: @[u8],
+    limits: Limits,
+    scratch: @mutable [|catalog|::Entry],
+    output: @mutable [Entry]
+) -> Result {
+    let verified: VerifiedLibrary = verify_library(library, bytes, entries, scratch);
+    acquire_verified(@verified, bytes, entries, @scratch[..], name, limits, output)
 }

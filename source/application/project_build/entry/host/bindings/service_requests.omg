@@ -124,9 +124,9 @@ machine pair(
         false -> {
             let row: |source|::Call = calls[index];
             let prepare: bool8 = (row.request in |source|::Request::PrepareService) || (row.request in |source|::Request::PrepareProductService)
-                || (row.request in |source|::Request::PrepareUnsafe);
+                || (row.request in |source|::Request::PrepareUnsafe) || (row.request in |source|::Request::PrepareBoundaryAcceptance) || (row.request in |source|::Request::PrepareRepresentation);
             let commit: bool8 = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService)
-                || (row.request in |source|::Request::EnableUnsafe);
+                || (row.request in |source|::Request::EnableUnsafe) || (row.request in |source|::Request::SelectBoundaryAcceptance) || (row.request in |source|::Request::SelectRepresentation);
             transition {
                 prepare && prepared >= host.pairs.length -> false,
                 prepare -> pair(host, calls, names, index + 1, prepared + 1, committed),
@@ -148,6 +148,48 @@ machine install_pair(
     transition row.request {
         |source|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, prepare, site(row), occurrence, service),
         |source|::Request::EnableUnsafe { occurrence, atom } -> |tickets|::install_unsafe(host, prepare, site(row), occurrence, atom),
+        |source|::Request::SelectBoundaryAcceptance { occurrence, operand } -> {
+            let name: u64 = operand.subject.name as u64;
+            transition {
+                operand.source_span.source_id != 0 -> false,
+                name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
+                operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
+                operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 || operand.subject.applied -> false,
+                _ -> {
+                    let offset: u64 = names.starts[name - 1] as u64;
+                    let size: u64 = names.lengths[name - 1] as u64;
+                    let end: u64 = offset + size;
+                    size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_boundary_acceptance(
+                        host,
+                        prepare,
+                        site(row),
+                        occurrence,
+                        @names.bytes[offset..end]
+                    )
+                }
+            }
+        },
+        |source|::Request::SelectRepresentation { occurrence, operand } -> {
+            let name: u64 = operand.subject.name as u64;
+            transition {
+                operand.source_span.source_id != 0 -> false,
+                name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
+                operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
+                operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 || operand.subject.applied -> false,
+                _ -> {
+                    let offset: u64 = names.starts[name - 1] as u64;
+                    let size: u64 = names.lengths[name - 1] as u64;
+                    let end: u64 = offset + size;
+                    size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_representation_selection(
+                        host,
+                        prepare,
+                        site(row),
+                        occurrence,
+                        @names.bytes[offset..end]
+                    )
+                }
+            }
+        },
         |source|::Request::DescribeProductService { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
             transition {
@@ -203,12 +245,16 @@ machine preparation(
                 |source|::Request::PrepareService { occurrence,.. } -> occurrence,
                 |source|::Request::PrepareProductService { occurrence,.. } -> occurrence,
                 |source|::Request::PrepareUnsafe { occurrence,.. } -> occurrence,
+                |source|::Request::PrepareBoundaryAcceptance { occurrence,.. } -> occurrence,
+                |source|::Request::PrepareRepresentation { occurrence,.. } -> occurrence,
                 _ -> 0
             };
             let selected: u32 = match commit.request {
                 |source|::Request::DescribeService { occurrence,.. } -> occurrence,
                 |source|::Request::DescribeProductService { occurrence,.. } -> occurrence,
                 |source|::Request::EnableUnsafe { occurrence,.. } -> occurrence,
+                |source|::Request::SelectBoundaryAcceptance { occurrence,.. } -> occurrence,
+                |source|::Request::SelectRepresentation { occurrence,.. } -> occurrence,
                 _ -> 0
             };
             transition {
@@ -238,6 +284,16 @@ machine same_selection(
         |source|::Request::PrepareUnsafe { atom,.. } ->
             match last {
                 |source|::Request::EnableUnsafe { atom as selected,.. } -> atom == selected,
+                _ -> false
+            },
+        |source|::Request::PrepareBoundaryAcceptance { operand,.. } ->
+            match last {
+                |source|::Request::SelectBoundaryAcceptance { operand as selected,.. } -> same_subject(operand, selected),
+                _ -> false
+            },
+        |source|::Request::PrepareRepresentation { operand,.. } ->
+            match last {
+                |source|::Request::SelectRepresentation { operand as selected,.. } -> same_subject(operand, selected),
                 _ -> false
             },
         _ -> false

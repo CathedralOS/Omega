@@ -162,19 +162,27 @@ machine collect_range(
                         workspace.release && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
                             Result::InvalidDigest,
                         entries > workspace.audit.records.length || used > workspace.bytes.length -> Result::LibraryUnavailable,
-                        _ ->
+                        _ -> {
+                            let verified: |member|::VerifiedLibrary = |member|::verify_library(
+                                @identity,
+                                @workspace.bytes[..used],
+                                @workspace.audit.records[..entries],
+                                @mutable workspace.catalog[..]
+                            );
                             stage(
                                 host,
                                 first,
                                 end - first,
                                 @identity,
+                                @verified,
                                 @workspace.bytes[..used],
                                 @workspace.audit.records[..entries],
-                                @mutable workspace.catalog[..],
+                                @workspace.catalog[..],
                                 @mutable workspace.batch,
                                 0,
                                 0
                             )
+                        }
                     }
                 },
                 _ -> Result::LibraryUnavailable
@@ -201,9 +209,10 @@ machine stage(
     first: u64,
     total: u64,
     library: @[u8; 32],
+    verified: @|member|::VerifiedLibrary,
     bytes: @[u8],
     entries: @[|member|::Entry],
-    scratch: @mutable [|catalog|::Entry],
+    catalog_index: @[|catalog|::Entry],
     batch: @mutable Batch,
     index: u64,
     start: u64
@@ -223,15 +232,16 @@ machine stage(
             let identity: u64 = host.issued[request].marker.opaque_identity;
             let kind: u64 = host.issued[request].marker.structural_type;
             let limits: |member|::Limits = |member|::Limits { entries: MAX_MEMBERS, bytes: 268435456, depth: 64 };
-            let acquired: |bundled|::Acquisition = |bundled|::acquire(
+            let acquired: |bundled|::Acquisition = |bundled|::acquire_verified(
                 host,
                 identity,
                 kind,
                 library,
+                verified,
                 bytes,
                 entries,
                 limits,
-                scratch,
+                catalog_index,
                 @mutable batch.members[start..]
             );
             transition acquired {
@@ -251,7 +261,7 @@ machine stage(
                                 content: content,
                                 entry: entry
                             };
-                            stage(host, first, total, library, bytes, entries, scratch, batch, index + 1, start + count)
+                            stage(host, first, total, library, verified, bytes, entries, catalog_index, batch, index + 1, start + count)
                         }
                     }
                 },

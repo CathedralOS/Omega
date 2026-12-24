@@ -1276,3 +1276,44 @@ public machine test_service_catalog_unbounded_slices_and_id_index()
     check(|reflection|::lookup_slot_indexed(@small_ids[..], @three_slots[..], 10u64) == 3u64);
     check(|reflection|::identity_indexed(@small_ids[..], @small_svcs[..], @three_slots[..], 10u64) == 0u32);
 }
+
+public machine test_aud5_boundary_acceptance_and_representation_selection_tickets()
+    satisfies BindingTests::run
+    crashes? Trap {
+    mutable host: |tickets|::Activation;
+    mutable fp: [u8; 32];
+    fp[0] = 5u8;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9u64, fingerprint: fp };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 2u64, record_type: 7u64 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    |tickets|::begin(@mutable host, owner, original);
+
+    let ba_prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 1u64, boundary_id: 10u64 };
+    let ba_sel: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 2u64, boundary_id: 11u64 };
+    let rp_prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 3u64, boundary_id: 12u64 };
+    let rp_sel: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 4u64, boundary_id: 13u64 };
+
+    // Negative twins: zero occurrence and empty path refused.
+    check(!|tickets|::install_boundary_acceptance(@mutable host, ba_prep, ba_sel, 0u32, "pkg::Boundary"));
+    check(!|tickets|::install_representation_selection(@mutable host, rp_prep, rp_sel, 2u32, ""));
+
+    // Positive twins: install both pairs cleanly.
+    check(|tickets|::install_boundary_acceptance(@mutable host, ba_prep, ba_sel, 1u32, "pkg::Boundary"));
+    check(|tickets|::install_representation_selection(@mutable host, rp_prep, rp_sel, 2u32, "pkg::Opaque"));
+
+    let t0: |tickets|::Result = |tickets|::dispatch(@mutable host, owner, ba_prep, receiver);
+    check(t0 in |tickets|::Result::Ticket);
+    // Negative twin: cross-pair commit refused.
+    check(|tickets|::dispatch(@mutable host, owner, rp_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Refused);
+    // Positive twin: matching commit consumes ticket.
+    check(|tickets|::dispatch(@mutable host, owner, ba_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Unit);
+    // Negative twin: double-consume refused.
+    check(|tickets|::dispatch(@mutable host, owner, ba_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Refused);
+
+    let t1: |tickets|::Result = |tickets|::dispatch(@mutable host, owner, rp_prep, receiver);
+    check(t1 in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, rp_sel, |tickets|::Arguments::Unsigned { ticket: 1u64 }) in |tickets|::Result::Unit);
+    check(host.boundary_acceptances == 1u64 && host.representation_selections == 1u64);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    check(|tickets|::returned_to(@host, owner));
+}

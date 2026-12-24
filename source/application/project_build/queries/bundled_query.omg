@@ -137,14 +137,20 @@ machine populate_deps<'bytes, 'members>(
                                 true -> false,
                                 false -> {
                                     mutable catalog_scratch: [|catalog|::Entry; 256];
-                                    let ok: bool8 = acquire_deps(
+                                    let verified: |member|::VerifiedLibrary = |member|::verify_library(
                                         @identity,
+                                        @library.bytes[..used],
+                                        @library.audit.records[..entries],
+                                        @mutable catalog_scratch[..]
+                                    );
+                                    let ok: bool8 = acquire_deps(
+                                        @verified,
                                         @library.bytes[..used],
                                         @library.audit.records[..entries],
                                         host,
                                         dep_count,
                                         issuer_key,
-                                        @mutable catalog_scratch[..],
+                                        @catalog_scratch[..],
                                         work,
                                         0
                                     );
@@ -278,13 +284,13 @@ machine populate_deps<'bytes, 'members>(
     }
 
     machine acquire_deps(
-        library_digest: @[u8; 32],
+        verified: @|member|::VerifiedLibrary,
         payload: @[u8],
         entries: @[|member|::Entry],
         host: @|requests|::Host,
         dep_count: u64,
         issuer_key: |graph|::PackageKeyDigest,
-        catalog_scratch: @mutable [|catalog|::Entry],
+        catalog_index: @[|catalog|::Entry],
         work: @mutable |core|::Workspace,
         slot: u64
     ) -> bool8
@@ -313,13 +319,13 @@ machine populate_deps<'bytes, 'members>(
                                 let name: @[u8] = @host.text[name_span.offset..name_span.offset + name_span.length];
                                 let alias: @[u8] = @host.text[alias_span.offset..alias_span.offset + alias_span.length];
                                 let limits: |member|::Limits = |member|::Limits { entries: 4096u64, bytes: 268435456u64, depth: 64u64 };
-                                transition |member|::acquire(
-                                        library_digest,
+                                transition |member|::acquire_verified(
+                                        verified,
                                         payload,
                                         entries,
+                                        catalog_index,
                                         name,
                                         limits,
-                                        catalog_scratch,
                                         @mutable work.dep_members[start..]
                                     ) {
                                     |member|::Result::Acquired { package_key, count,.. } -> {
@@ -344,17 +350,7 @@ machine populate_deps<'bytes, 'members>(
                                                     true -> false,
                                                     false -> {
                                                         work.dep_used = start + count;
-                                                        acquire_deps(
-                                                            library_digest,
-                                                            payload,
-                                                            entries,
-                                                            host,
-                                                            dep_count,
-                                                            issuer_key,
-                                                            catalog_scratch,
-                                                            work,
-                                                            slot + 1
-                                                        )
+                                                        acquire_deps(verified, payload, entries, host, dep_count, issuer_key, catalog_index, work, slot + 1)
                                                     }
                                                 }
                                             }

@@ -32,15 +32,16 @@ public data Acquisition [copy] {
     );
 }
 
-public machine acquire(
+public machine acquire_verified(
     host: @|requests|::Host,
     identity: u64,
     structural_type: u64,
     library: @[u8; 32],
+    verified: @|member|::VerifiedLibrary,
     payload: @[u8],
     entries: @[|member|::Entry],
     limits: |member|::Limits,
-    scratch: @mutable [|catalog|::Entry],
+    catalog_index: @[|catalog|::Entry],
     output: @mutable [|member|::Entry]
 ) -> Acquisition {
     let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, @host.issued[..], identity, structural_type);
@@ -69,7 +70,15 @@ public machine acquire(
                             transition |declarations|::project_name_is_valid(requested) {
                                 false -> Acquisition::InvalidRequest,
                                 true -> {
-                                    let result: |member|::Result = |member|::acquire(library, payload, entries, requested, limits, scratch, output);
+                                    let result: |member|::Result = |member|::acquire_verified(
+                                        verified,
+                                        payload,
+                                        entries,
+                                        catalog_index,
+                                        requested,
+                                        limits,
+                                        output
+                                    );
                                     match result {
                                         |member|::Result::Acquired { package_key, directory, count, byte_count, content, entry } ->
                                             Acquisition::Acquired {
@@ -99,4 +108,19 @@ public machine acquire(
         },
         _ -> Acquisition::InvalidRequest
     }
+}
+
+public machine acquire(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    library: @[u8; 32],
+    payload: @[u8],
+    entries: @[|member|::Entry],
+    limits: |member|::Limits,
+    scratch: @mutable [|catalog|::Entry],
+    output: @mutable [|member|::Entry]
+) -> Acquisition {
+    let verified: |member|::VerifiedLibrary = |member|::verify_library(library, payload, entries, scratch);
+    acquire_verified(host, identity, structural_type, library, @verified, payload, entries, limits, @scratch[..], output)
 }

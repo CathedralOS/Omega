@@ -160,6 +160,7 @@ public machine install_reason(
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> 11u8,
         rows.native_preparations != rows.native_commits || rows.native_commits > session.host.native_bindings.selections.length -> 12u8,
         rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> 13u8,
+        rows.boundary_preparations != rows.boundary_selections || rows.repr_preparations != rows.repr_selections -> 17u8,
         !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> 14u8,
         !|selected|::collect_providers(@companion.providers, @mutable session.calls[..], count + roots * 2, 0) -> 15u8,
         !|groups|::collect(@companion.groups, @mutable session.calls[..], count + (roots + providers) * 2, 0) -> 16u8,
@@ -183,6 +184,10 @@ data RowCounts {
     product_descriptions: u64;
     unsafe_preparations: u64;
     unsafe_selections: u64;
+    boundary_preparations: u64;
+    boundary_selections: u64;
+    repr_preparations: u64;
+    repr_selections: u64;
     native_preparations: u64;
     native_commits: u64;
     extends: bool8;
@@ -251,6 +256,22 @@ machine collect(
                         },
                         |source|::Request::EnableUnsafe { .. } -> {
                             rows.unsafe_selections = rows.unsafe_selections +| 1;
+                            true
+                        },
+                        |source|::Request::PrepareBoundaryAcceptance { .. } -> {
+                            rows.boundary_preparations = rows.boundary_preparations +| 1;
+                            true
+                        },
+                        |source|::Request::SelectBoundaryAcceptance { .. } -> {
+                            rows.boundary_selections = rows.boundary_selections +| 1;
+                            true
+                        },
+                        |source|::Request::PrepareRepresentation { .. } -> {
+                            rows.repr_preparations = rows.repr_preparations +| 1;
+                            true
+                        },
+                        |source|::Request::SelectRepresentation { .. } -> {
+                            rows.repr_selections = rows.repr_selections +| 1;
                             true
                         },
                         |source|::Request::ConfigureTestTag -> true,
