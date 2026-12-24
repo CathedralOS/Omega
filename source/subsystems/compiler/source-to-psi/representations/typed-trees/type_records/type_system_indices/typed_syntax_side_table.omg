@@ -110,6 +110,9 @@ public const TY_KIND_CONST_IMPLEMENTATION: u8 = 21u8;
 // A signature may index a result by an ordinary input. The symbol keeps
 // distinct binders apart. The zero-based position selects the call operand.
 public const TY_KIND_INPUT_INDEX: u8 = 22u8;
+// An atomic cell wrapping its resident value type in `data_a`. Kept distinct
+// from the unwrapped scalar so `AtomicU32` cannot pass silently as `u32`.
+public const TY_KIND_ATOMIC: u8 = 23u8;
 
 public data IndexValue [copy] {
     case Unknown;
@@ -1460,16 +1463,30 @@ public data PrimitiveGeometry [copy] {
     case Known(size: u64, align: u64);
 }
 
+public machine atomic_element(
+    pool: @TypePool,
+    type_id: u32
+) -> u32 {
+    transition type_kind(pool, type_id) == TY_KIND_ATOMIC {
+        true -> type_data_a(pool, type_id),
+        false -> TYPE_NONE
+    }
+}
+
 public machine primitive_geometry(
     pool: @TypePool,
     subject: u32,
     field: bool8
 ) -> PrimitiveGeometry {
-    let wrapper: u8 = type_kind(pool, subject);
-    let wrapped: bool8 = wrapper == TY_KIND_POLICY_INTEGER || wrapper == TY_KIND_CONST_INTEGER;
-    let carrier: u32 = match wrapped {
+    let base_subject: u32 = match type_kind(pool, subject) == TY_KIND_ATOMIC {
         true -> type_data_a(pool, subject),
         false -> subject
+    };
+    let wrapper: u8 = type_kind(pool, base_subject);
+    let wrapped: bool8 = wrapper == TY_KIND_POLICY_INTEGER || wrapper == TY_KIND_CONST_INTEGER;
+    let carrier: u32 = match wrapped {
+        true -> type_data_a(pool, base_subject),
+        false -> base_subject
     };
     let kind: u8 = type_kind(pool, carrier);
     let bits: u64 = match kind == TY_KIND_BOOL {
@@ -2518,7 +2535,7 @@ public machine substitute_param_bindings(
                     false -> type_id
                 }
             },
-            kind == TY_KIND_REFERENCE || kind == TY_KIND_SLICE -> {
+            kind == TY_KIND_REFERENCE || kind == TY_KIND_SLICE || kind == TY_KIND_ATOMIC -> {
                 let inner: u32 = type_data_a(pool, type_id);
                 let bound: u32 = match type_kind(pool, inner) == TY_KIND_GENERIC_PARAM {
                     true -> lookup_binding(param_symbols, replacements, type_data_a(pool, inner), 0u64, limit),
@@ -2852,7 +2869,7 @@ machine closed_argument(
     let kind: u8 = type_kind(pool, ty);
     let limit: u64 = ty as u64;
     transition {
-        limit == 0 || limit > MAX_TYPES || (kind != TY_KIND_REFERENCE && kind != TY_KIND_SLICE && kind != TY_KIND_ARRAY && kind != TY_KIND_GENERIC_INSTANCE) ->
+        limit == 0 || limit > MAX_TYPES || (kind != TY_KIND_REFERENCE && kind != TY_KIND_SLICE && kind != TY_KIND_ARRAY && kind != TY_KIND_ATOMIC && kind != TY_KIND_GENERIC_INSTANCE) ->
             TYPE_NONE,
         _ -> {
             mutable closed: [bool8; MAX_TYPES];
@@ -2882,7 +2899,7 @@ machine scan_closed_argument(
     };
     let valid: bool8 = match {
         kind == TY_KIND_REFERENCE -> !boundary && child && (b == REF_ACCESS_SHARED || b == REF_ACCESS_MUTABLE),
-        kind == TY_KIND_SLICE -> child,
+        kind == TY_KIND_SLICE || kind == TY_KIND_ATOMIC -> child,
         kind == TY_KIND_CONST_INTEGER -> a == (TYPE_U64 as u64) && slot + 1 < limit,
         kind == TY_KIND_ARRAY -> child && (array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal),
         kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE ->

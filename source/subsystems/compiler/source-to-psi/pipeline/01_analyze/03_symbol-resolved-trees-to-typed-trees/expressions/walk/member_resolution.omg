@@ -139,7 +139,7 @@ machine atomic_call_return_type(
                     // The member was typed before its call. Reuse that application,
                     // including its exact owner and element argument.
                     let operation: |atomic_ops|::AtomicCellMember = atomic_member(source, @tables.expressions.path_text, value.member);
-                    match operation.found && (recv_kind == |tside|::TY_KIND_INT || recv == |tside|::TYPE_BOOL) {
+                    match operation.found && recv_kind == |tside|::TY_KIND_ATOMIC {
                         true -> |queries|::get_expr_type(typed, callee),
                         false -> |tside|::TYPE_NONE
                     }

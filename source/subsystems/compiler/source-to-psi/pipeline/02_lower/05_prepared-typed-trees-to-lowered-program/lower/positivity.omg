@@ -123,6 +123,7 @@ machine leaf(
         |types|::TY_KIND_CONST_INTEGER -> true,
         |types|::TY_KIND_CONST_IMPLEMENTATION -> true,
         |types|::TY_KIND_INPUT_INDEX -> true,
+        |types|::TY_KIND_ATOMIC -> true,
         _ -> false
     }
 }
@@ -158,6 +159,7 @@ machine visit(
                 |types|::TY_KIND_REFERENCE -> enqueue(rows, pending, first, input),
                 |types|::TY_KIND_SLICE -> enqueue(rows, pending, first, input),
                 |types|::TY_KIND_ARRAY -> enqueue(rows, pending, first, input),
+                |types|::TY_KIND_ATOMIC -> enqueue(rows, pending, first, input),
                 _ -> leaf(kind)
             };
             match valid {

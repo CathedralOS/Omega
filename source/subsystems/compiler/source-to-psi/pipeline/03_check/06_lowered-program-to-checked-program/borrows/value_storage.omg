@@ -137,7 +137,7 @@ machine next(
     let owner: u32 = |types|::type_data_a(@facts.pool, carrier);
     transition {
         scalar(@facts.pool, carrier) || |types|::is_erased_data_type(facts, carrier) -> Step::Finished,
-        kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER -> {
+        kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_ATOMIC || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER -> {
             transition cursor.field == 0 {
                 false -> Step::Finished,
                 true -> {

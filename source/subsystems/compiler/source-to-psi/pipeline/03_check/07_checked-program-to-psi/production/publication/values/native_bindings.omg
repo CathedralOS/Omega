@@ -174,7 +174,7 @@ machine parameter_kinds(
                     true -> |typed_table|::type_kind(pool, |typed_table|::type_data_a(pool, parameter)),
                     false -> kind
                 };
-                transition referent < |typed_table|::TY_KIND_UNIT || referent > |typed_table|::TY_KIND_INPUT_INDEX {
+                transition referent < |typed_table|::TY_KIND_UNIT || referent > |typed_table|::TY_KIND_ATOMIC {
                     true -> 9u64,
                     false -> {
                         kinds[index] = match {

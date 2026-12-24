@@ -569,6 +569,7 @@ machine zero_available(
                 _ -> false
             }
         },
+        kind == |types|::TY_KIND_ATOMIC && depth > 0 -> zero_available(pool, program, |types|::type_data_a(pool, value), depth - 1),
         kind == |types|::TY_KIND_DATA -> |ir|::can_zero_record(program, |types|::type_data_a(pool, value)),
         kind == |types|::TY_KIND_GENERIC_INSTANCE -> |ir|::can_zero_application(program, |types|::type_data_a(pool, value), value),
         _ -> kind == |types|::TY_KIND_POLICY_INTEGER || plain_scalar(pool, value)
