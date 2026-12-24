@@ -1493,7 +1493,6 @@
 76 source/subsystems/package-manager/review/evidence/validation/signature_and_declaration_validation/declaration_and_boundary_validation.omg
 60 source/subsystems/package-manager/review/inspect/inspect_packages.omg
 56 source/subsystems/package-manager/review/inspect/policy/policy_rendering.omg
-128 source/subsystems/package-manager/review/inspect/policy/restricted_build_grants.omg
 64 source/subsystems/package-manager/review/inspect/reports/package_change.omg
 52 source/subsystems/package-manager/review/inspect/reports/package_report.omg
 68 source/subsystems/package-manager/review/inspect/reports/rendering.omg
