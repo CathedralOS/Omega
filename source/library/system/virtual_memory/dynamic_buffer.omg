@@ -1,0 +1,976 @@
+use virtual_memory/pages.omg;
+use virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/memory/each.omg;
+use {omega}/language/core/memory/region.omg;
+use {omega}/language/core/memory/resident.omg;
+
+// Growable, OS-page-backed typed buffer (`DynamicBuffer<T [copy]> [linear]`).
+// Starts at one 4 KiB page (or one element when `size_of::<T>() > 4096`),
+// grows geometrically on demand via `pages::allocate_zeroed::<T>`, preserves
+// live elements across reallocations, retires old mappings in O(1), and keeps
+// an exact `high_water` mark so `clear()` is O(1) while `resize_zeroed()`
+// guarantees zeroed elements without touching fresh demand-zeroed OS pages.
+
+const MAX_PAGE_ROUNDED_BYTES: u64 = 18446744073709547520u64;
+const PAGE_BYTES: u64 = 4096u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+
+public data DynamicBuffer<T [copy]> [linear]
+    requires self.length <= self.high_water, self.high_water <= self.run.count {
+    run: |pages|::PageBuffer<T>;
+    length: u64;
+    high_water: u64;
+}
+
+public data CreateOutcome<T [copy]> {
+    case Ok(buffer: DynamicBuffer<T>);
+    case Failed;
+}
+
+public data GrowOutcome<T [copy]> {
+    case Ok(buffer: DynamicBuffer<T>);
+    case Failed(buffer: DynamicBuffer<T>);
+}
+
+data CheckedProduct [copy] {
+    ok: bool8;
+    total: u64;
+}
+
+machine min_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+    ensures result <= left, result <= right {
+    transition left <= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+    ensures result >= left, result >= right {
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine lemma_mul_pred(
+    remaining: u64,
+    next_remaining: u64,
+    step: u64
+)
+    requires embed(next_remaining) + 1 == embed(remaining)
+    ensures embed(remaining) * embed(step) == embed(next_remaining) * embed(step) + embed(step)
+    reaches none {
+}
+
+machine lemma_mul_twice_left(
+    remaining: u64,
+    half: u64,
+    step: u64
+)
+    requires embed(remaining) == embed(half) + embed(half)
+    ensures embed(remaining) * embed(step) == embed(half) * embed(step) + embed(half) * embed(step)
+    reaches none {
+}
+
+machine lemma_mul_twice_right(
+    half: u64,
+    step: u64,
+    doubled: u64
+)
+    requires embed(doubled) == embed(step) + embed(step)
+    ensures embed(half) * embed(doubled) == embed(half) * embed(step) + embed(half) * embed(step)
+    reaches none {
+}
+
+machine lemma_base_plus_mul(
+    base: address,
+    shifted: address,
+    offset_bytes: u64,
+    delta: u64,
+    stride: u64
+)
+    requires embed(offset_bytes) == embed(delta) * embed(stride), embed(shifted) == embed(base) + embed(offset_bytes)
+    ensures embed(shifted) == embed(base) + embed(delta) * embed(stride)
+    reaches none {
+}
+
+machine lemma_no_wrap_from_u64_bound(
+    base: address,
+    length: u64
+)
+    requires (base as u64) <= MAX_U64 - length
+    ensures |region|::no_wrap(base, length)
+    reaches none {
+}
+
+machine checked_mul_accum(
+    count: u64,
+    stride: u64,
+    remaining: u64,
+    step: u64,
+    accumulator: u64
+) -> CheckedProduct
+    reaches none
+    requires embed(accumulator) + embed(remaining) * embed(step) == embed(count) * embed(stride)
+    ensures !result.ok || embed(result.total) == embed(count) * embed(stride)
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> CheckedProduct { ok: true, total: accumulator },
+        false -> {
+            let half: u64 = remaining / 2u64;
+            transition remaining == half + half {
+                true -> {
+                    transition step > MAX_U64 - step {
+                        true -> CheckedProduct { ok: false, total: 0u64 },
+                        false -> {
+                            let doubled: u64 = step + step;
+                            lemma_mul_twice_left(remaining, half, step);
+                            lemma_mul_twice_right(half, step, doubled);
+                            checked_mul_accum(count, stride, half, doubled, accumulator)
+                        }
+                    }
+                },
+                false -> {
+                    transition step > MAX_U64 - accumulator {
+                        true -> CheckedProduct { ok: false, total: 0u64 },
+                        false -> {
+                            let next_accumulator: u64 = accumulator + step;
+                            let next_remaining: u64 = remaining - 1u64;
+                            lemma_mul_pred(remaining, next_remaining, step);
+                            checked_mul_accum(count, stride, next_remaining, step, next_accumulator)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine round_capacity_to_page(
+    requested: u64,
+    stride: u64
+) -> u64
+    reaches none {
+    transition stride == 0u64 {
+        true -> 0u64,
+        false -> {
+            let product: CheckedProduct = checked_mul_accum(requested, stride, requested, stride, 0u64);
+            transition product.ok {
+                false -> 0u64,
+                true -> {
+                    let rounded_bytes: u64 = |vm|::page_round_up_4k(product.total);
+                    transition rounded_bytes == 0u64 || rounded_bytes < product.total {
+                        true -> 0u64,
+                        false -> max_u64(requested, rounded_bytes / stride)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compute_initial_capacity(
+    initial_capacity: u64,
+    stride: u64
+) -> u64
+    reaches none {
+    transition stride == 0u64 {
+        true -> 0u64,
+        false -> {
+            let one_page_elements: u64 = match stride <= PAGE_BYTES {
+                true -> PAGE_BYTES / stride,
+                false -> 1u64
+            };
+            let target: u64 = max_u64(initial_capacity, max_u64(one_page_elements, 1u64));
+            round_capacity_to_page(target, stride)
+        }
+    }
+}
+
+machine compute_growth_capacity(
+    current_capacity: u64,
+    required_capacity: u64,
+    stride: u64
+) -> u64
+    reaches none {
+    transition stride == 0u64 {
+        true -> 0u64,
+        false -> {
+            let max_elements: u64 = MAX_PAGE_ROUNDED_BYTES / stride;
+            transition required_capacity > max_elements {
+                true -> 0u64,
+                false -> {
+                    let half_limit: u64 = max_elements / 2u64;
+                    let doubled: u64 = match current_capacity <= half_limit && current_capacity <= 9223372036854773760u64 {
+                        true -> current_capacity + current_capacity,
+                        false -> max_elements
+                    };
+                    let target: u64 = max_u64(doubled, required_capacity);
+                    round_capacity_to_page(target, stride)
+                }
+            }
+        }
+    }
+}
+
+// Fast word-at-a-time copy for disjoint byte slices. Validates both extents
+// before writing so a refused copy leaves `output` unchanged.
+public machine copy_bytes_range(
+    input: @[u8],
+    output: @mutable [u8],
+    input_offset: u64,
+    output_offset: u64,
+    byte_count: u64
+) -> bool8
+    reaches none {
+    transition {
+        input_offset > input.length || byte_count > input.length - input_offset -> false,
+        output_offset > output.length || byte_count > output.length - output_offset -> false,
+        byte_count == 0u64 -> true,
+        _ -> {
+            copy_bytes_step(@input[input_offset..input_offset + byte_count], @mutable output[output_offset..output_offset + byte_count], 0u64, byte_count);
+            true
+        }
+    }
+
+    machine copy_bytes_step(
+        source_window: @[u8],
+        destination_window: @mutable [u8],
+        offset: u64,
+        total: u64
+    )
+        requires total <= source_window.length, total <= destination_window.length, offset <= total
+        reaches none
+        terminates by total - offset {
+        transition {
+            total >= 32u64 && offset <= total - 32u64 -> {
+                |byte_obs|::store_u64_le(destination_window, offset, |byte_obs|::load_u64_le(source_window, offset));
+                |byte_obs|::store_u64_le(destination_window, offset + 8u64, |byte_obs|::load_u64_le(source_window, offset + 8u64));
+                |byte_obs|::store_u64_le(destination_window, offset + 16u64, |byte_obs|::load_u64_le(source_window, offset + 16u64));
+                |byte_obs|::store_u64_le(destination_window, offset + 24u64, |byte_obs|::load_u64_le(source_window, offset + 24u64));
+                copy_bytes_step(source_window, destination_window, offset + 32u64, total)
+            },
+            total >= 8u64 && offset <= total - 8u64 -> {
+                |byte_obs|::store_u64_le(destination_window, offset, |byte_obs|::load_u64_le(source_window, offset));
+                copy_bytes_step(source_window, destination_window, offset + 8u64, total)
+            },
+            offset < total -> {
+                destination_window[offset] = source_window[offset];
+                copy_bytes_step(source_window, destination_window, offset + 1u64, total)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Allocates a growable buffer starting at one 4 KiB OS page (or `initial_capacity`
+// rounded up to fill its page). Never allocates giant upfront arrays.
+public machine allocate<T [copy]>(
+    initial_capacity: u64
+) -> CreateOutcome<T>
+    reaches |vm|::OsPageMemory {
+    let stride: u64 = size_of::<T>();
+    let target_capacity: u64 = compute_initial_capacity(initial_capacity, stride);
+    transition target_capacity == 0u64 {
+        true -> CreateOutcome::<T>::Failed,
+        false -> {
+            transition |pages|::allocate_zeroed::<T>(target_capacity) {
+                |pages|::ZeroedAllocation::Failed -> CreateOutcome::<T>::Failed,
+                |pages|::ZeroedAllocation::Ready { storage } ->
+                    CreateOutcome::<T>::Ok {
+                        buffer: DynamicBuffer::<T> { run: move storage, length: 0u64, high_water: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+// Ensures capacity for at least `required_capacity` elements, growing
+// geometrically (at least 2x current capacity, page-filled). On overflow or
+// allocation failure, returns the original buffer intact with zero leak.
+machine copy_slice_into_buffer<T [copy]>(
+    source: @[T],
+    destination: @mutable DynamicBuffer<T>,
+    count: u64
+) -> bool8
+    reaches none {
+    let destination_slice: @mutable [T] = |pages|::as_mut_slice::<T>(@mutable destination.run);
+    |slice_ops|::copy_range::<T>(source, destination_slice, 0u64, 0u64, count)
+}
+
+machine copy_bytes_into_buffer(
+    source: @[u8],
+    destination: @mutable DynamicBuffer<u8>,
+    count: u64
+) -> bool8
+    reaches none {
+    let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable destination.run);
+    copy_bytes_range(source, destination_slice, 0u64, 0u64, count)
+}
+
+public machine ensure_capacity<T [copy]>(
+    buffer: DynamicBuffer<T>,
+    required_capacity: u64
+) -> GrowOutcome<T>
+    reaches |vm|::OsPageMemory {
+    transition required_capacity <= buffer.run.count {
+        true -> GrowOutcome::<T>::Ok { buffer: move buffer },
+        false -> {
+            let stride: u64 = size_of::<T>();
+            let next_capacity: u64 = compute_growth_capacity(buffer.run.count, required_capacity, stride);
+            match next_capacity == 0u64 || next_capacity < required_capacity {
+                true -> GrowOutcome::<T>::Failed { buffer: move buffer },
+                false ->
+                    match |pages|::allocate_zeroed::<T>(next_capacity) {
+                        |pages|::ZeroedAllocation::Failed -> GrowOutcome::<T>::Failed { buffer: move buffer },
+                        |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> {
+                            let live_count: u64 = buffer.length;
+                            let next_capacity_actual: u64 = fresh_run.count;
+                            match live_count <= next_capacity_actual {
+                                false -> {
+                                    |pages|::release_plain::<T>(move fresh_run);
+                                    GrowOutcome::<T>::Failed { buffer: move buffer }
+                                },
+                                true -> {
+                                    mutable next_buffer: DynamicBuffer<T> = DynamicBuffer::<T> { run: move fresh_run, length: 0u64, high_water: 0u64 };
+                                    let source_slice: @[T] = |pages|::as_slice::<T>(@buffer.run);
+                                    let copied: bool8 = copy_slice_into_buffer::<T>(source_slice, @mutable next_buffer, live_count);
+                                    match copied {
+                                        false -> {
+                                            release::<T>(move next_buffer);
+                                            GrowOutcome::<T>::Failed { buffer: move buffer }
+                                        },
+                                        true -> {
+                                            let { run as next_run, length as _, high_water as _ } = move next_buffer;
+                                            let { run as old_run, length as old_length, high_water as old_hw } = move buffer;
+                                            match old_length <= next_run.count {
+                                                false -> {
+                                                    |pages|::release_plain::<T>(move next_run);
+                                                    GrowOutcome::<T>::Failed {
+                                                        buffer: DynamicBuffer::<T> { run: move old_run, length: old_length, high_water: old_hw }
+                                                    }
+                                                },
+                                                true -> {
+                                                    |pages|::release_plain::<T>(move old_run);
+                                                    GrowOutcome::<T>::Ok {
+                                                        buffer: DynamicBuffer::<T> {
+                                                            run: move next_run,
+                                                            length: old_length,
+                                                            high_water: old_length
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Byte-specialized `ensure_capacity` using 64-bit word-at-a-time copying.
+public machine ensure_capacity_bytes(
+    buffer: DynamicBuffer<u8>,
+    required_capacity: u64
+) -> GrowOutcome<u8>
+    reaches |vm|::OsPageMemory {
+    transition required_capacity <= buffer.run.count {
+        true -> GrowOutcome::<u8>::Ok { buffer: move buffer },
+        false -> {
+            let next_capacity: u64 = compute_growth_capacity(buffer.run.count, required_capacity, 1u64);
+            match next_capacity == 0u64 || next_capacity < required_capacity {
+                true -> GrowOutcome::<u8>::Failed { buffer: move buffer },
+                false ->
+                    match |pages|::allocate_zeroed::<u8>(next_capacity) {
+                        |pages|::ZeroedAllocation::Failed -> GrowOutcome::<u8>::Failed { buffer: move buffer },
+                        |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> {
+                            let live_count: u64 = buffer.length;
+                            let next_capacity_actual: u64 = fresh_run.count;
+                            match live_count <= next_capacity_actual {
+                                false -> {
+                                    |pages|::release_plain::<u8>(move fresh_run);
+                                    GrowOutcome::<u8>::Failed { buffer: move buffer }
+                                },
+                                true -> {
+                                    mutable next_buffer: DynamicBuffer<u8> = DynamicBuffer::<u8> { run: move fresh_run, length: 0u64, high_water: 0u64 };
+                                    let source_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
+                                    let copied: bool8 = copy_bytes_into_buffer(source_slice, @mutable next_buffer, live_count);
+                                    match copied {
+                                        false -> {
+                                            release::<u8>(move next_buffer);
+                                            GrowOutcome::<u8>::Failed { buffer: move buffer }
+                                        },
+                                        true -> {
+                                            let { run as next_run, length as _, high_water as _ } = move next_buffer;
+                                            let { run as old_run, length as old_length, high_water as _ } = move buffer;
+                                            |pages|::release_plain::<u8>(move old_run);
+                                            GrowOutcome::<u8>::Ok {
+                                                buffer: DynamicBuffer::<u8> {
+                                                    run: move next_run,
+                                                    length: old_length,
+                                                    high_water: old_length
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Appends one element, growing geometrically when `length == capacity`.
+public machine push<T [copy]>(
+    buffer: DynamicBuffer<T>,
+    value: T
+) -> GrowOutcome<T>
+    reaches |vm|::OsPageMemory {
+    transition buffer.length == MAX_U64 {
+        true -> GrowOutcome::<T>::Failed { buffer: move buffer },
+        false -> {
+            let needed_length: u64 = buffer.length + 1u64;
+            match ensure_capacity::<T>(move buffer, needed_length) {
+                GrowOutcome::Failed { buffer as unchanged } -> GrowOutcome::<T>::Failed { buffer: move unchanged },
+                GrowOutcome::Ok { buffer as grown } -> {
+                    mutable working: DynamicBuffer<T> = move grown;
+                    let slot_index: u64 = working.length;
+                    let destination: @mutable [T] = |pages|::as_mut_slice::<T>(@mutable working.run);
+                    match slot_index < destination.length {
+                        false -> GrowOutcome::<T>::Failed { buffer: move working },
+                        true -> {
+                            store_element::<T>(destination, slot_index, value);
+                            let updated_length: u64 = slot_index + 1u64;
+                            let next_high_water: u64 = max_u64(working.high_water, updated_length);
+                            let { run as updated_run, length as _, high_water as _ } = move working;
+                            match updated_length <= next_high_water && next_high_water <= updated_run.count {
+                                false ->
+                                    GrowOutcome::<T>::Failed {
+                                        buffer: DynamicBuffer::<T> {
+                                            run: move updated_run,
+                                            length: slot_index,
+                                            high_water: slot_index
+                                        }
+                                    },
+                                true ->
+                                    GrowOutcome::<T>::Ok {
+                                        buffer: DynamicBuffer::<T> {
+                                            run: move updated_run,
+                                            length: updated_length,
+                                            high_water: next_high_water
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine store_element<Value [copy]>(
+        destination: @mutable [Value],
+        index: u64,
+        item: Value
+    )
+        requires index < destination.length
+        reaches none {
+        destination[index] = item;
+    }
+}
+
+// Appends all elements from `items`, growing once up front if needed.
+public machine extend_from_slice<T [copy]>(
+    buffer: DynamicBuffer<T>,
+    items: @[T]
+) -> GrowOutcome<T>
+    reaches |vm|::OsPageMemory {
+    transition items.length == 0u64 {
+        true -> GrowOutcome::<T>::Ok { buffer: move buffer },
+        false ->
+            match items.length > MAX_U64 - buffer.length {
+                true -> GrowOutcome::<T>::Failed { buffer: move buffer },
+                false -> {
+                    let needed_length: u64 = buffer.length + items.length;
+                    match ensure_capacity::<T>(move buffer, needed_length) {
+                        GrowOutcome::Failed { buffer as unchanged } -> GrowOutcome::<T>::Failed { buffer: move unchanged },
+                        GrowOutcome::Ok { buffer as grown } -> {
+                            mutable working: DynamicBuffer<T> = move grown;
+                            let write_offset: u64 = working.length;
+                            let destination_slice: @mutable [T] = |pages|::as_mut_slice::<T>(@mutable working.run);
+                            let copied: bool8 = |slice_ops|::copy_range::<T>(items, destination_slice, 0u64, write_offset, items.length);
+                            match copied {
+                                false -> GrowOutcome::<T>::Failed { buffer: move working },
+                                true -> {
+                                    let next_high_water: u64 = max_u64(working.high_water, needed_length);
+                                    let { run as updated_run, length as old_len, high_water as old_hw } = move working;
+                                    match needed_length <= next_high_water && next_high_water <= updated_run.count {
+                                        false ->
+                                            GrowOutcome::<T>::Failed {
+                                                buffer: DynamicBuffer::<T> { run: move updated_run, length: old_len, high_water: old_hw }
+                                            },
+                                        true ->
+                                            GrowOutcome::<T>::Ok {
+                                                buffer: DynamicBuffer::<T> {
+                                                    run: move updated_run,
+                                                    length: needed_length,
+                                                    high_water: next_high_water
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Byte-specialized append using 64-bit word-at-a-time copying.
+public machine extend_bytes(
+    buffer: DynamicBuffer<u8>,
+    bytes: @[u8]
+) -> GrowOutcome<u8>
+    reaches |vm|::OsPageMemory {
+    transition bytes.length == 0u64 {
+        true -> GrowOutcome::<u8>::Ok { buffer: move buffer },
+        false ->
+            match bytes.length > MAX_U64 - buffer.length {
+                true -> GrowOutcome::<u8>::Failed { buffer: move buffer },
+                false -> {
+                    let needed_length: u64 = buffer.length + bytes.length;
+                    match ensure_capacity_bytes(move buffer, needed_length) {
+                        GrowOutcome::Failed { buffer as unchanged } -> GrowOutcome::<u8>::Failed { buffer: move unchanged },
+                        GrowOutcome::Ok { buffer as grown } -> {
+                            mutable working: DynamicBuffer<u8> = move grown;
+                            let write_offset: u64 = working.length;
+                            let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable working.run);
+                            let copied: bool8 = copy_bytes_range(bytes, destination_slice, 0u64, write_offset, bytes.length);
+                            match copied {
+                                false -> GrowOutcome::<u8>::Failed { buffer: move working },
+                                true -> {
+                                    let next_high_water: u64 = max_u64(working.high_water, needed_length);
+                                    let { run as updated_run, length as old_len, high_water as old_hw } = move working;
+                                    match needed_length <= next_high_water && next_high_water <= updated_run.count {
+                                        false ->
+                                            GrowOutcome::<u8>::Failed {
+                                                buffer: DynamicBuffer::<u8> { run: move updated_run, length: old_len, high_water: old_hw }
+                                            },
+                                        true ->
+                                            GrowOutcome::<u8>::Ok {
+                                                buffer: DynamicBuffer::<u8> {
+                                                    run: move updated_run,
+                                                    length: needed_length,
+                                                    high_water: next_high_water
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Reserves capacity for `additional` more elements beyond `length`, keeping
+// `length` unchanged. Fresh OS pages beyond `high_water` are already zeroed.
+public machine reserve_zeroed<T [copy]>(
+    buffer: DynamicBuffer<T>,
+    additional: u64
+) -> GrowOutcome<T>
+    reaches |vm|::OsPageMemory {
+    transition additional > MAX_U64 - buffer.length {
+        true -> GrowOutcome::<T>::Failed { buffer: move buffer },
+        false -> {
+            let required_capacity: u64 = buffer.length + additional;
+            ensure_capacity::<T>(move buffer, required_capacity)
+        }
+    }
+}
+
+machine zero_checked_subrange<Element [copy]>(
+    run: |pages|::PageBuffer<Element>,
+    start: u64,
+    end: u64,
+    span_count: u64,
+    start_bytes: u64,
+    span_bytes: u64,
+    mid_base: address
+) -> |pages|::PageBuffer<Element>
+    requires start < end, end <= run.count, embed(span_count) + embed(start) == embed(end), embed(run.stride) == embed(size_of::<Element>()), embed(start_bytes) == embed(start) * embed(run.stride), embed(span_bytes) == embed(span_count) * embed(run.stride), embed(mid_base) == embed(run.base) + embed(start) * embed(run.stride), embed(mid_base) % embed(align_of::<Element>()) == 0, |region|::no_wrap(mid_base, span_bytes)
+    ensures result.count == run.count
+    reaches none {
+    let {
+        base,
+        count,
+        stride,
+        live_bytes,
+        byte_length,
+        tail_base,
+        tail_length,
+        live,
+        tail,
+        ticket
+    } = move run;
+    let outer_parts: |each|::EachAtParts<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, end, count> = |each|::split_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count, end>(move live);
+    let { left as prefix_and_mid, right as suffix } = move outer_parts;
+    let inner_parts: |each|::EachAtParts<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, start, end> = |each|::split_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, end, start>(move prefix_and_mid);
+    let { left as prefix, right as mid } = move inner_parts;
+    let shifted_mid: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, mid_base> in |resident|::Resident::Live<|resident|::Movable>, mid_base, stride, 0u64, span_count> in |each|::EachAt::Custody = |each|::shift_left_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, mid_base> in |resident|::Resident::Live<|resident|::Movable>, base, mid_base, stride, start, end, start, 0u64, span_count>(move mid);
+    let vacated: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, mid_base, span_bytes> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, Element, mid_base, stride, span_count, span_bytes>(move shifted_mid);
+    let zeroed_mid: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, mid_base> in |resident|::Resident::Live<|resident|::Movable>, mid_base, stride, 0u64, span_count> in |each|::EachAt::Custody = |resident|::zero_initialize::<|region|::UnknownFill, Element, mid_base, stride, span_count, span_bytes>(
+        mid_base,
+        span_bytes,
+        move vacated
+    );
+    let restored_mid: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, start, end> in |each|::EachAt::Custody = |each|::shift_right_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, mid_base> in |resident|::Resident::Live<|resident|::Movable>, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, mid_base, base, stride, 0u64, span_count, start, start, end>(move zeroed_mid);
+    let merged_prefix_mid: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, end> in |each|::EachAt::Custody = |each|::merge_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, start, start, end, 0u64, end>(
+        move prefix,
+        move restored_mid
+    );
+    let merged_all: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody = |each|::merge_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, end, end, count, 0u64, count>(
+        move merged_prefix_mid,
+        move suffix
+    );
+    |pages|::PageBuffer::<Element> {
+        base: base,
+        count: count,
+        stride: stride,
+        live_bytes: live_bytes,
+        byte_length: byte_length,
+        tail_base: tail_base,
+        tail_length: tail_length,
+        live: move merged_all,
+        tail: move tail,
+        ticket: move ticket
+    }
+}
+
+machine zero_prefix<Element [copy]>(
+    run: |pages|::PageBuffer<Element>,
+    end: u64,
+    stride: u64,
+    end_bytes: u64
+) -> |pages|::PageBuffer<Element>
+    requires 0u64 < end, end <= run.count, embed(stride) == embed(size_of::<Element>()), embed(run.stride) == embed(stride), embed(end_bytes) == embed(end) * embed(stride), |region|::no_wrap(run.base, end_bytes)
+    ensures result.count == run.count
+    reaches none {
+    let {
+        base,
+        count,
+        stride as run_stride,
+        live_bytes,
+        byte_length,
+        tail_base,
+        tail_length,
+        live,
+        tail,
+        ticket
+    } = move run;
+    let parts: |each|::EachAtParts<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, run_stride, 0u64, end, count> = |each|::split_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, run_stride, 0u64, count, end>(move live);
+    let { left as prefix, right as suffix } = move parts;
+    let vacated: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, end_bytes> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, Element, base, run_stride, end, end_bytes>(move prefix);
+    let zeroed_prefix: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, run_stride, 0u64, end> in |each|::EachAt::Custody = |resident|::zero_initialize::<|region|::UnknownFill, Element, base, run_stride, end, end_bytes>(
+        base,
+        end_bytes,
+        move vacated
+    );
+    let merged: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, run_stride, 0u64, count> in |each|::EachAt::Custody = |each|::merge_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Element, base> in |resident|::Resident::Live<|resident|::Movable>, base, run_stride, 0u64, end, end, count, 0u64, count>(
+        move zeroed_prefix,
+        move suffix
+    );
+    |pages|::PageBuffer::<Element> {
+        base: base,
+        count: count,
+        stride: run_stride,
+        live_bytes: live_bytes,
+        byte_length: byte_length,
+        tail_base: tail_base,
+        tail_length: tail_length,
+        live: move merged,
+        tail: move tail,
+        ticket: move ticket
+    }
+}
+
+machine zero_subrange<T [copy]>(
+    run: |pages|::PageBuffer<T>,
+    start: u64,
+    end: u64
+) -> |pages|::PageBuffer<T>
+    requires start < end, end <= run.count
+    ensures result.count == run.count
+    reaches none {
+    let stride: u64 = size_of::<T>();
+    let align: u64 = align_of::<T>();
+    let span_count: u64 = end - start;
+    transition start == 0u64 {
+        true -> {
+            let end_product: CheckedProduct = checked_mul_accum(end, stride, end, stride, 0u64);
+            match stride != 0u64 && align != 0u64 && run.stride == stride && end_product.ok {
+                false -> move run,
+                true -> {
+                    let end_bytes: u64 = end_product.total;
+                    match (run.base as u64) <= MAX_U64 - end_bytes {
+                        false -> move run,
+                        true -> {
+                            lemma_no_wrap_from_u64_bound(run.base, end_bytes);
+                            zero_prefix::<T>(move run, end, stride, end_bytes)
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let start_product: CheckedProduct = checked_mul_accum(start, stride, start, stride, 0u64);
+            match stride != 0u64 && align != 0u64 && run.stride == stride && start_product.ok {
+                false -> move run,
+                true -> {
+                    let start_bytes: u64 = start_product.total;
+                    let span_product: CheckedProduct = checked_mul_accum(span_count, stride, span_count, stride, 0u64);
+                    match span_product.ok {
+                        false -> move run,
+                        true -> {
+                            let span_bytes: u64 = span_product.total;
+                            match (run.base as u64) <= MAX_U64 - start_bytes {
+                                false -> move run,
+                                true -> {
+                                    let mid_base: address = ((run.base as u64) + start_bytes) as address;
+                                    lemma_base_plus_mul(run.base, mid_base, start_bytes, start, stride);
+                                    match (mid_base as u64) <= MAX_U64 - span_bytes {
+                                        false -> move run,
+                                        true -> {
+                                            lemma_no_wrap_from_u64_bound(mid_base, span_bytes);
+                                            match (mid_base as u64) % align == 0u64 {
+                                                false -> move run,
+                                                true -> zero_checked_subrange::<T>(move run, start, end, span_count, start_bytes, span_bytes, mid_base)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resizes `buffer` to `new_length`. Shrinking truncates in O(1). Growing
+// ensures capacity, zeros only previously dirtied slots in `[old_length ..
+// min(new_length, high_water)]`, and leaves fresh demand-zeroed OS pages
+// untouched.
+public machine resize_zeroed<T [copy]>(
+    buffer: DynamicBuffer<T>,
+    new_length: u64
+) -> GrowOutcome<T>
+    reaches |vm|::OsPageMemory {
+    transition new_length <= buffer.length {
+        true -> {
+            mutable working: DynamicBuffer<T> = move buffer;
+            working.length = new_length;
+            GrowOutcome::<T>::Ok { buffer: move working }
+        },
+        false ->
+            match ensure_capacity::<T>(move buffer, new_length) {
+                GrowOutcome::Failed { buffer as unchanged } -> GrowOutcome::<T>::Failed { buffer: move unchanged },
+                GrowOutcome::Ok { buffer as grown } -> {
+                    let {
+                        run as grown_run,
+                        length as old_length,
+                        high_water as old_high_water
+                    } = move grown;
+                    let dirty_end: u64 = min_u64(new_length, old_high_water);
+                    let cleaned_run: |pages|::PageBuffer<T> = match old_length < dirty_end {
+                        true -> zero_subrange::<T>(move grown_run, old_length, dirty_end),
+                        false -> move grown_run
+                    };
+                    let next_high_water: u64 = max_u64(old_high_water, new_length);
+                    match new_length <= next_high_water && next_high_water <= cleaned_run.count {
+                        false ->
+                            GrowOutcome::<T>::Failed {
+                                buffer: DynamicBuffer::<T> {
+                                    run: move cleaned_run,
+                                    length: old_length,
+                                    high_water: old_high_water
+                                }
+                            },
+                        true -> GrowOutcome::<T>::Ok {
+                                buffer: DynamicBuffer::<T> {
+                                    run: move cleaned_run,
+                                    length: new_length,
+                                    high_water: next_high_water
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Resizes `buffer` to `new_length`, filling any newly exposed slots with
+// `fill_value`.
+public machine resize_fill<T [copy]>(
+    buffer: DynamicBuffer<T>,
+    new_length: u64,
+    fill_value: T
+) -> GrowOutcome<T>
+    reaches |vm|::OsPageMemory {
+    transition new_length <= buffer.length {
+        true -> {
+            mutable working: DynamicBuffer<T> = move buffer;
+            working.length = new_length;
+            GrowOutcome::<T>::Ok { buffer: move working }
+        },
+        false ->
+            match ensure_capacity::<T>(move buffer, new_length) {
+                GrowOutcome::Failed { buffer as unchanged } -> GrowOutcome::<T>::Failed { buffer: move unchanged },
+                GrowOutcome::Ok { buffer as grown } -> {
+                    mutable working: DynamicBuffer<T> = move grown;
+                    let old_length: u64 = working.length;
+                    let destination: @mutable [T] = |pages|::as_mut_slice::<T>(@mutable working.run);
+                    match old_length <= new_length && new_length <= destination.length {
+                        false -> GrowOutcome::<T>::Failed { buffer: move working },
+                        true -> {
+                            fill_slice_step::<T>(destination, old_length, new_length, fill_value);
+                            let next_high_water: u64 = max_u64(working.high_water, new_length);
+                            let {
+                                run as updated_run,
+                                length as saved_len,
+                                high_water as saved_hw
+                            } = move working;
+                            match new_length <= next_high_water && next_high_water <= updated_run.count {
+                                false ->
+                                    GrowOutcome::<T>::Failed {
+                                        buffer: DynamicBuffer::<T> {
+                                            run: move updated_run,
+                                            length: saved_len,
+                                            high_water: saved_hw
+                                        }
+                                    },
+                                true ->
+                                    GrowOutcome::<T>::Ok {
+                                        buffer: DynamicBuffer::<T> {
+                                            run: move updated_run,
+                                            length: new_length,
+                                            high_water: next_high_water
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine fill_slice_step<Value [copy]>(
+        destination: @mutable [Value],
+        cursor: u64,
+        limit: u64,
+        item: Value
+    )
+        requires cursor <= limit, limit <= destination.length
+        reaches none
+        terminates by limit - cursor {
+        transition cursor < limit {
+            false -> {},
+            true -> {
+                destination[cursor] = item;
+                fill_slice_step::<Value>(destination, cursor + 1u64, limit, item)
+            }
+        }
+    }
+}
+
+public machine truncate<T [copy]>(
+    buffer: @mutable DynamicBuffer<T>,
+    new_length: u64
+)
+    reaches none {
+    transition new_length < buffer.length {
+        true -> {
+            buffer.length = new_length;
+        },
+        false -> {}
+    }
+}
+
+public machine clear<T [copy]>(
+    buffer: @mutable DynamicBuffer<T>
+)
+    reaches none
+    ensures buffer.length == 0u64 {
+    buffer.length = 0u64;
+}
+
+public machine len<T [copy]>(
+    buffer: @DynamicBuffer<T>
+) -> u64
+    reaches none
+    ensures result == buffer.length {
+    buffer.length
+}
+
+public machine is_empty<T [copy]>(
+    buffer: @DynamicBuffer<T>
+) -> bool8
+    reaches none {
+    buffer.length == 0u64
+}
+
+public machine capacity<T [copy]>(
+    buffer: @DynamicBuffer<T>
+) -> u64
+    reaches none
+    ensures result == buffer.run.count {
+    buffer.run.count
+}
+
+public machine as_slice<'view, T [copy]>(
+    buffer: @'view DynamicBuffer<T>
+) -> @'view [T]
+    reaches none
+    ensures result.length == buffer.length {
+    let full: @'view [T] = |pages|::as_slice::<T>(@buffer.run);
+    @full[0..buffer.length]
+}
+
+public machine as_mut_slice<'view, T [copy]>(
+    buffer: @'view mutable DynamicBuffer<T>
+) -> @'view mutable [T]
+    reaches none
+    ensures result.length == buffer.length {
+    let active_length: u64 = buffer.length;
+    let full: @'view mutable [T] = |pages|::as_mut_slice::<T>(@mutable buffer.run);
+    @mutable full[0..active_length]
+}
+
+// Retires the buffer and returns its OS virtual-memory pages immediately.
+public machine release<T [copy]>(
+    buffer: DynamicBuffer<T>
+)
+    reaches |vm|::OsPageMemory {
+    let { run, length as _, high_water as _ } = move buffer;
+    |pages|::release_plain::<T>(move run);
+}

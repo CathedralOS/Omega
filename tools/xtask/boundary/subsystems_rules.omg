@@ -102,19 +102,19 @@ machine rule_allows_first_half(
     reaches none {
     transition rule_index {
         0u64 ->
-            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
                 package_name,
-                "omega_arena"
-            ) || |byte_buffers|::slice_equal(package_name, "compiler_build_manifest_planner") || |byte_buffers|::slice_equal(package_name, "build_inputs")
-                || |byte_buffers|::slice_equal(package_name, "psi_artifact_codec") || |byte_buffers|::slice_equal(package_name, "psi_artifact_wire")
-                || |byte_buffers|::slice_equal(package_name, "psi_publication_records") || |byte_buffers|::slice_equal(package_name, "backend_target")
-                || |byte_buffers|::slice_equal(package_name, "native_driver_saved_psi_to_native"),
+                "wire"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_arena") || |byte_buffers|::slice_equal(package_name, "compiler_build_manifest_planner")
+                || |byte_buffers|::slice_equal(package_name, "build_inputs") || |byte_buffers|::slice_equal(package_name, "psi_artifact_codec")
+                || |byte_buffers|::slice_equal(package_name, "psi_artifact_wire") || |byte_buffers|::slice_equal(package_name, "psi_publication_records")
+                || |byte_buffers|::slice_equal(package_name, "backend_target") || |byte_buffers|::slice_equal(package_name, "native_driver_saved_psi_to_native"),
         1u64 ->
-            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
                 package_name,
-                "omega_arena"
-            ) || |byte_buffers|::slice_equal(package_name, "omega_record_storage") || |byte_buffers|::slice_equal(package_name, "omega_source_text")
-                || |byte_buffers|::slice_equal(package_name, "compiler_foundation"),
+                "wire"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_arena") || |byte_buffers|::slice_equal(package_name, "omega_record_storage")
+                || |byte_buffers|::slice_equal(package_name, "omega_source_text") || |byte_buffers|::slice_equal(package_name, "compiler_foundation"),
         2u64 ->
             |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "omega_source_text") || |byte_buffers|::slice_equal(
                 package_name,
@@ -230,31 +230,30 @@ machine rule_allows_second_half(
                 || |byte_buffers|::slice_equal(package_name, "source_declarations") || |byte_buffers|::slice_equal(package_name, "psi_descriptor_locations")
                 || |byte_buffers|::slice_equal(package_name, "psi_tokens") || |byte_buffers|::slice_equal(package_name, "syntax_trees_text"),
         24u64 ->
-            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
                 package_name,
-                "omega_arena"
-            ) || |byte_buffers|::slice_equal(package_name, "omega_bignum") || |byte_buffers|::slice_equal(package_name, "omega_source_text") || |byte_buffers|::slice_equal(
+                "wire"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_arena") || |byte_buffers|::slice_equal(package_name, "omega_bignum") || |byte_buffers|::slice_equal(
                 package_name,
-                "omega_record_storage"
-            ) || |byte_buffers|::slice_equal(package_name, "omega_diagnostics") || |byte_buffers|::slice_equal(package_name, "compiler_foundation")
-                || |byte_buffers|::slice_equal(package_name, "compiler_psi") || |byte_buffers|::slice_equal(package_name, "psi_program_identity")
-                || |byte_buffers|::slice_equal(package_name, "psi_interfaces_boundary_machines") || |byte_buffers|::slice_equal(package_name, "backend_target")
-                || |byte_buffers|::slice_equal(package_name, "backend_register_model") || |byte_buffers|::slice_equal(
+                "omega_source_text"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_record_storage") || |byte_buffers|::slice_equal(package_name, "omega_diagnostics")
+                || |byte_buffers|::slice_equal(package_name, "compiler_foundation") || |byte_buffers|::slice_equal(package_name, "compiler_psi")
+                || |byte_buffers|::slice_equal(package_name, "psi_program_identity") || |byte_buffers|::slice_equal(
                 package_name,
-                "backend_calling_conventions"
-            ) || |byte_buffers|::slice_equal(package_name, "backend_target_x86_64") || |byte_buffers|::slice_equal(package_name, "backend_target_aarch64")
-                || |byte_buffers|::slice_equal(package_name, "backend_x86_64_encoding") || |byte_buffers|::slice_equal(package_name, "backend_isa_x86_64")
-                || |byte_buffers|::slice_equal(package_name, "backend_isa_aarch64") || |byte_buffers|::slice_equal(package_name, "backend_isa_alpha")
-                || |byte_buffers|::slice_equal(package_name, "native_selected_instructions") || |byte_buffers|::slice_equal(
+                "psi_interfaces_boundary_machines"
+            ) || |byte_buffers|::slice_equal(package_name, "backend_target") || |byte_buffers|::slice_equal(package_name, "backend_register_model")
+                || |byte_buffers|::slice_equal(package_name, "backend_calling_conventions") || |byte_buffers|::slice_equal(
                 package_name,
-                "bound_framed_machine"
-            ) || |byte_buffers|::slice_equal(package_name, "selected_instruction_operations") || |byte_buffers|::slice_equal(
+                "backend_target_x86_64"
+            ) || |byte_buffers|::slice_equal(package_name, "backend_target_aarch64") || |byte_buffers|::slice_equal(package_name, "backend_x86_64_encoding")
+                || |byte_buffers|::slice_equal(package_name, "backend_isa_x86_64") || |byte_buffers|::slice_equal(package_name, "backend_isa_aarch64")
+                || |byte_buffers|::slice_equal(package_name, "backend_isa_alpha") || |byte_buffers|::slice_equal(package_name, "native_selected_instructions")
+                || |byte_buffers|::slice_equal(package_name, "bound_framed_machine") || |byte_buffers|::slice_equal(
                 package_name,
-                "selected_aegraph_dp_extract"
-            ) || |byte_buffers|::slice_equal(package_name, "allocate_ipra") || |byte_buffers|::slice_equal(package_name, "frame_admission") || |byte_buffers|::slice_equal(
-                package_name,
-                "native_encoding_admission"
-            ) || |byte_buffers|::slice_equal(package_name, "backend_target_abi_driver") || |byte_buffers|::slice_equal(package_name, "backend_target_layout")
+                "selected_instruction_operations"
+            ) || |byte_buffers|::slice_equal(package_name, "selected_aegraph_dp_extract") || |byte_buffers|::slice_equal(package_name, "allocate_ipra")
+                || |byte_buffers|::slice_equal(package_name, "frame_admission") || |byte_buffers|::slice_equal(package_name, "native_encoding_admission")
+                || |byte_buffers|::slice_equal(package_name, "backend_target_abi_driver") || |byte_buffers|::slice_equal(package_name, "backend_target_layout")
                 || |byte_buffers|::slice_equal(package_name, "native_intrinsics") || |byte_buffers|::slice_equal(package_name, "optimization_core")
                 || |byte_buffers|::slice_equal(package_name, "operation_evidence") || |byte_buffers|::slice_equal(package_name, "image_macho")
                 || |byte_buffers|::slice_equal(package_name, "image_pe") || |byte_buffers|::slice_equal(package_name, "native_image") || |byte_buffers|::slice_equal(
@@ -262,13 +261,12 @@ machine rule_allows_second_half(
                 "native_image_elf"
             ) || |byte_buffers|::slice_equal(package_name, "backend_wasm"),
         25u64 ->
-            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
                 package_name,
-                "compiler_foundation"
-            ) || |byte_buffers|::slice_equal(package_name, "compiler_psi") || |byte_buffers|::slice_equal(package_name, "omega_bignum") || |byte_buffers|::slice_equal(
-                package_name,
-                "interpreter_byte_sequences"
-            ) || |byte_buffers|::slice_equal(package_name, "interpreter_memory_extents") || |byte_buffers|::slice_equal(
+                "wire"
+            ) || |byte_buffers|::slice_equal(package_name, "compiler_foundation") || |byte_buffers|::slice_equal(package_name, "compiler_psi")
+                || |byte_buffers|::slice_equal(package_name, "omega_bignum") || |byte_buffers|::slice_equal(package_name, "interpreter_byte_sequences")
+                || |byte_buffers|::slice_equal(package_name, "interpreter_memory_extents") || |byte_buffers|::slice_equal(
                 package_name,
                 "interpreter_storage_access"
             ) || |byte_buffers|::slice_equal(package_name, "interpreter_host_numerics") || |byte_buffers|::slice_equal(
@@ -276,33 +274,38 @@ machine rule_allows_second_half(
                 "interpreter_numeric_imports"
             ) || |byte_buffers|::slice_equal(package_name, "interpreter_atomics_and_call_args"),
         26u64 ->
-            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
                 package_name,
-                "omega_arena"
-            ) || |byte_buffers|::slice_equal(package_name, "compiler_foundation") || |byte_buffers|::slice_equal(package_name, "omega_source")
-                || |byte_buffers|::slice_equal(package_name, "package_manager_local_capture_policy_and_identity") || |byte_buffers|::slice_equal(
+                "wire"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_arena") || |byte_buffers|::slice_equal(package_name, "compiler_foundation")
+                || |byte_buffers|::slice_equal(package_name, "omega_source") || |byte_buffers|::slice_equal(
                 package_name,
-                "package_manager_lockfile_primitives"
-            ) || |byte_buffers|::slice_equal(package_name, "package_manager_review_build_session") || |byte_buffers|::slice_equal(
+                "package_manager_local_capture_policy_and_identity"
+            ) || |byte_buffers|::slice_equal(package_name, "package_manager_lockfile_primitives") || |byte_buffers|::slice_equal(
                 package_name,
-                "package_manager_review_compare"
-            ) || |byte_buffers|::slice_equal(package_name, "package_manager_review_inspect") || |byte_buffers|::slice_equal(
+                "package_manager_review_build_session"
+            ) || |byte_buffers|::slice_equal(package_name, "package_manager_review_compare") || |byte_buffers|::slice_equal(
                 package_name,
-                "package_manager_subject_text_framing"
-            ) || |byte_buffers|::slice_equal(package_name, "package_manager_transaction_review_and_state") || |byte_buffers|::slice_equal(
+                "package_manager_review_inspect"
+            ) || |byte_buffers|::slice_equal(package_name, "package_manager_subject_text_framing") || |byte_buffers|::slice_equal(
                 package_name,
-                "package_review_decision"
-            ) || |byte_buffers|::slice_equal(package_name, "pm_dependency_declarations_edit") || |byte_buffers|::slice_equal(
+                "package_manager_transaction_review_and_state"
+            ) || |byte_buffers|::slice_equal(package_name, "package_review_decision") || |byte_buffers|::slice_equal(
                 package_name,
-                "pm_dependency_graph_reconcile"
-            ) || |byte_buffers|::slice_equal(package_name, "pm_lockfile_compilation_text") || |byte_buffers|::slice_equal(package_name, "pm_lockfile_decisions")
-                || |byte_buffers|::slice_equal(package_name, "pm_lockfile_target_and_acceptance") || |byte_buffers|::slice_equal(
+                "pm_dependency_declarations_edit"
+            ) || |byte_buffers|::slice_equal(package_name, "pm_dependency_graph_reconcile") || |byte_buffers|::slice_equal(
                 package_name,
-                "pm_lockfile_text_and_framing"
-            ) || |byte_buffers|::slice_equal(package_name, "pm_project_services_and_command_state") || |byte_buffers|::slice_equal(
+                "pm_lockfile_compilation_text"
+            ) || |byte_buffers|::slice_equal(package_name, "pm_lockfile_decisions") || |byte_buffers|::slice_equal(
                 package_name,
-                "pm_publication_transaction"
-            ) || |byte_buffers|::slice_equal(package_name, "source_acquisition_selection"),
+                "pm_lockfile_target_and_acceptance"
+            ) || |byte_buffers|::slice_equal(package_name, "pm_lockfile_text_and_framing") || |byte_buffers|::slice_equal(
+                package_name,
+                "pm_project_services_and_command_state"
+            ) || |byte_buffers|::slice_equal(package_name, "pm_publication_transaction") || |byte_buffers|::slice_equal(
+                package_name,
+                "source_acquisition_selection"
+            ),
         _ -> false
     }
 }
