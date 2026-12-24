@@ -1009,19 +1009,34 @@ machine clear_first_file_alias(
 machine clear_result_owner(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    resolved.result_owner = zero_value::<[u32; MAX_EXPR_SYMS]>();
+    clear_u32_rows(@mutable resolved.result_owner[..], MAX_EXPR_SYMS);
 }
 
 machine clear_expr_syms(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    resolved.expr_syms = zero_value::<[u32; MAX_EXPR_SYMS]>();
+    clear_u32_rows(@mutable resolved.expr_syms[..], MAX_EXPR_SYMS);
 }
 
 machine clear_call_routes(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    resolved.call_routes = zero_value::<[CallRoute; MAX_EXPR_SYMS]>();
+    clear_call_route_rows(resolved, MAX_EXPR_SYMS);
+
+    machine clear_call_route_rows(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        end: u64
+    )
+        requires end <= MAX_EXPR_SYMS
+        terminates by end {
+        transition end > 0u64 {
+            true -> {
+                resolved.call_routes[end - 1u64] = CallRoute { .. };
+                clear_call_route_rows(resolved, end - 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 machine bump_name_epoch(
