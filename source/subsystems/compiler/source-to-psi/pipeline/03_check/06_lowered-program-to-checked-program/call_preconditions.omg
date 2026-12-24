@@ -1720,7 +1720,18 @@ machine guarded_equal(
         left_length,
         false
     );
-    direct_eq || antisymmetric_eq
+    let win_branch_eq: bool8 = block < workspace.dominators.length && (branch_matches_window_eq(
+        program,
+        facts,
+        workspace,
+        verdict,
+        block,
+        left,
+        left_length,
+        right,
+        right_length
+    ) || branch_matches_window_eq(program, facts, workspace, verdict, block, right, right_length, left, left_length));
+    direct_eq || antisymmetric_eq || win_branch_eq
 }
 
 // A dominating edge can order the two arguments even when their
@@ -2570,6 +2581,230 @@ machine matches_window_length(
                                 && |index_bounds|::same_collection_source(program, facts, workspace, program.insts[lhs_init - 1u64].arg_a, win.arg_a)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine matches_branch_operand(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    branch_val: u32,
+    target_arg: u32,
+    target_is_length: bool8
+) -> bool8 {
+    match target_is_length {
+        false -> same_window_bound(program, facts, workspace, verdict, branch_val, target_arg),
+        true -> {
+            let vi: u64 = |branch_bounds|::unique_immutable_init(program, branch_val) as u64;
+            (vi > 0u64 && vi <= program.insts.length && program.insts[vi - 1u64].op == |lpir|::OP_COLLECTION_LENGTH && |index_bounds|::same_collection_source(
+                program,
+                facts,
+                workspace,
+                program.insts[vi - 1u64].arg_a,
+                target_arg
+            )) || matches_window_length(program, facts, workspace, verdict, branch_val, vi, target_arg)
+        }
+    }
+}
+
+machine branch_expr_proves_window_eq(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    op: u8,
+    lhs: u32,
+    rhs: u32,
+    truth: bool8,
+    win_arg: u32,
+    other_arg: u32,
+    other_is_length: bool8
+) -> bool8 {
+    let direct: bool8 = ((op == |lpir|::OP_EQ && truth && rhs != 0u32) || (op == |lpir|::OP_NE && !truth && rhs != 0u32)) && pair_proves_window_eq(
+        program,
+        facts,
+        workspace,
+        verdict,
+        lhs,
+        rhs,
+        win_arg,
+        other_arg,
+        other_is_length
+    );
+    transition {
+        direct -> true,
+        (op == |lpir|::OP_LOG_AND && truth) || (op == |lpir|::OP_LOG_OR && !truth) -> {
+            mutable ids: [u32; 16];
+            mutable dirs: [bool8; 16];
+            ids[0] = lhs;
+            dirs[0] = truth;
+            ids[1] = rhs;
+            dirs[1] = truth;
+            worklist(program, facts, workspace, verdict, @mutable ids, @mutable dirs, 2u64, win_arg, other_arg, other_is_length, 32u64)
+        },
+        op == |lpir|::OP_EQ && rhs == 0u32 && lhs != 0u32 -> {
+            let init: u32 = |branch_bounds|::unique_immutable_init(program, lhs);
+            transition init != 0u32 && init != lhs {
+                false -> false,
+                true -> {
+                    mutable ids: [u32; 16];
+                    mutable dirs: [bool8; 16];
+                    ids[0] = init;
+                    dirs[0] = truth;
+                    worklist(program, facts, workspace, verdict, @mutable ids, @mutable dirs, 1u64, win_arg, other_arg, other_is_length, 32u64)
+                }
+            }
+        },
+        _ -> false
+    }
+
+    machine pair_proves_window_eq(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        lhs: u32,
+        rhs: u32,
+        win_arg: u32,
+        other_arg: u32,
+        other_is_length: bool8
+    ) -> bool8 {
+        let lhs_init: u64 = |branch_bounds|::unique_immutable_init(program, lhs) as u64;
+        let rhs_init: u64 = |branch_bounds|::unique_immutable_init(program, rhs) as u64;
+        (matches_window_length(program, facts, workspace, verdict, lhs, lhs_init, win_arg) && matches_branch_operand(
+            program,
+            facts,
+            workspace,
+            verdict,
+            rhs,
+            other_arg,
+            other_is_length
+        )) || (matches_window_length(program, facts, workspace, verdict, rhs, rhs_init, win_arg) && matches_branch_operand(
+            program,
+            facts,
+            workspace,
+            verdict,
+            lhs,
+            other_arg,
+            other_is_length
+        ))
+    }
+
+    machine worklist(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        ids: @mutable [u32; 16],
+        dirs: @mutable [bool8; 16],
+        count: u64,
+        win_arg: u32,
+        other_arg: u32,
+        other_is_length: bool8,
+        remaining: u64
+    ) -> bool8
+        requires count <= 16u64
+        terminates by remaining {
+        transition count == 0u64 || remaining == 0u64 {
+            true -> false,
+            false -> {
+                let top: u64 = count - 1u64;
+                let raw_id: u32 = ids[top];
+                let dir: bool8 = dirs[top];
+                let id: u64 = |branch_bounds|::unique_immutable_init(program, raw_id) as u64;
+                transition id == 0u64 || id > program.insts.length {
+                    true -> worklist(program, facts, workspace, verdict, ids, dirs, top, win_arg, other_arg, other_is_length, remaining - 1u64),
+                    false -> {
+                        let inst: |lpir|::LoweredInst = program.insts[id - 1u64];
+                        transition {
+                            ((inst.op == |lpir|::OP_EQ && dir && inst.arg_b != 0u32) || (inst.op == |lpir|::OP_NE && !dir && inst.arg_b != 0u32)) && pair_proves_window_eq(program, facts, workspace, verdict, inst.arg_a, inst.arg_b, win_arg, other_arg, other_is_length) ->
+                                true,
+                            ((inst.op == |lpir|::OP_LOG_AND && dir) || (inst.op == |lpir|::OP_LOG_OR && !dir)) && top + 2u64 <= 16u64 -> {
+                                ids[top] = inst.arg_a;
+                                dirs[top] = dir;
+                                ids[top + 1u64] = inst.arg_b;
+                                dirs[top + 1u64] = dir;
+                                worklist(program, facts, workspace, verdict, ids, dirs, top + 2u64, win_arg, other_arg, other_is_length, remaining - 1u64)
+                            },
+                            _ -> worklist(program, facts, workspace, verdict, ids, dirs, top, win_arg, other_arg, other_is_length, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine branch_matches_window_eq(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block: u64,
+    win_arg: u32,
+    win_is_length: bool8,
+    other_arg: u32,
+    other_is_length: bool8
+) -> bool8
+    requires block < workspace.dominators.length {
+    let win_init: u64 = |branch_bounds|::unique_immutable_init(program, win_arg) as u64;
+    transition !win_is_length || win_init == 0u64 || win_init > program.insts.length || program.insts[win_init - 1u64].op != |lpir|::OP_COLLECTION_WINDOW {
+        true -> false,
+        false -> scan(program, facts, workspace, verdict, block, win_arg, other_arg, other_is_length, 0u64)
+    }
+
+    machine scan(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block: u64,
+        win_arg: u32,
+        other_arg: u32,
+        other_is_length: bool8,
+        slot: u64
+    ) -> bool8
+        requires block < workspace.dominators.length && slot <= workspace.branches.length
+        terminates by workspace.branches.length - slot {
+        let pos: @|branch_bounds|::BlockSet = @workspace.dominators[block].positive;
+        let neg: @|branch_bounds|::BlockSet = @workspace.dominators[block].negative;
+        transition slot >= workspace.branches.length || (slot >= pos.limit && slot >= neg.limit) {
+            true -> false,
+            false -> {
+                let branch: |branch_bounds|::Branch = workspace.branches[slot];
+                let hit_pos: bool8 = |branch_bounds|::has_block(pos, slot) && branch_expr_proves_window_eq(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    branch.op,
+                    branch.left_value,
+                    branch.right_value,
+                    true,
+                    win_arg,
+                    other_arg,
+                    other_is_length
+                );
+                let hit_neg: bool8 = !hit_pos && |branch_bounds|::has_block(neg, slot) && branch_expr_proves_window_eq(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    branch.op,
+                    branch.left_value,
+                    branch.right_value,
+                    false,
+                    win_arg,
+                    other_arg,
+                    other_is_length
+                );
+                transition hit_pos || hit_neg {
+                    true -> true,
+                    false -> scan(program, facts, workspace, verdict, block, win_arg, other_arg, other_is_length, slot + 1u64)
                 }
             }
         }
