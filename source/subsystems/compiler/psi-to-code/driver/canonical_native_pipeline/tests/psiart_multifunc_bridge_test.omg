@@ -220,10 +220,9 @@ public machine test_checked_integer_helper_keeps_seals_after_dense_value_renamin
     require_ok(add.psi_operation == 3 && add.obligation == 1 && add.overflow_policy == |integer|::OVERFLOW_EXACT);
     require_ok(shift.psi_operation == 4 && shift.obligation == 2 && shift.overflow_policy == |integer|::SHIFT_POLICY_EXACT);
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.facts.count == 2);
-    require_ok(!|publication|::digest32_eq(
-        @bufs.bridge_workspace.input_program.evidence[5].proof_bundle_fp,
-        @bufs.bridge_workspace.input_program.evidence[6].proof_bundle_fp
-    ));
+    let ev5: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(@bufs.bridge_workspace.input_program, 5u64);
+    let ev6: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(@bufs.bridge_workspace.input_program, 6u64);
+    require_ok(!|publication|::digest32_eq(@ev5.proof_bundle_fp, @ev6.proof_bundle_fp));
 
     // Reuse the same storage with both keys present and the goals swapped.
     bufs.publish_input.struct_ops[0].id_c = 2;
@@ -419,8 +418,9 @@ public machine test_mutable_record_call_binds_one_address_on_both_sides(
     let call: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
     require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.arguments.count == 1);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == address.result_value_id);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 1);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[0] == |abstract_ir|::SCALAR_TYPE_U64);
+    let fn1_p1: |abstract_calls|::ScalarTypeSpan = bufs.bridge_workspace.input_program.functions[1].parameter_types;
+    require_ok(fn1_p1.count == 1u32);
+    require_ok((fn1_p1.start as u64) < bufs.bridge_workspace.input_program.scalar_types.types.length && bufs.bridge_workspace.input_program.scalar_types.types[fn1_p1.start as u64] == |abstract_ir|::SCALAR_TYPE_U64);
     let read: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[6];
     require_ok(read.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && read.left_value_id == 1 && read.storage_access_bytes == 8);
     // Rust separates construction and the first loan with a jump.
@@ -462,9 +462,10 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     let call: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
     require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.arguments.start == 0 && call.arguments.count == 2);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == 1 && bufs.bridge_workspace.input_program.arguments.values[1] == 2);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 2);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[0] == |abstract_ir|::SCALAR_TYPE_U64);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[1] == |abstract_ir|::SCALAR_TYPE_U8);
+    let fn1_p2: |abstract_calls|::ScalarTypeSpan = bufs.bridge_workspace.input_program.functions[1].parameter_types;
+    require_ok(fn1_p2.count == 2u32);
+    require_ok((fn1_p2.start as u64) + 1u64 < bufs.bridge_workspace.input_program.scalar_types.types.length && bufs.bridge_workspace.input_program.scalar_types.types[fn1_p2.start as u64] == |abstract_ir|::SCALAR_TYPE_U64
+        && bufs.bridge_workspace.input_program.scalar_types.types[(fn1_p2.start as u64) + 1u64] == |abstract_ir|::SCALAR_TYPE_U8);
     require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 0);
     require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_value_id == 1);
 
@@ -504,11 +505,12 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     bufs.publish_input.struct_ops[2].id_b = 22;
     require_ok(compile_helper(bufs));
     require_ok(bufs.bridge_workspace.input_program.operations[2].arguments.count == 16);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 16);
+    let fn1_p16: |abstract_calls|::ScalarTypeSpan = bufs.bridge_workspace.input_program.functions[1].parameter_types;
+    require_ok(fn1_p16.count == 16u32);
     require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 0);
     require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_value_id == 16);
     require_ok(compile_for_profile(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64));
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[15] == |abstract_ir|::SCALAR_TYPE_U64);
+    require_ok((fn1_p16.start as u64) + 15u64 < bufs.bridge_workspace.input_program.scalar_types.types.length && bufs.bridge_workspace.input_program.scalar_types.types[(fn1_p16.start as u64) + 15u64] == |abstract_ir|::SCALAR_TYPE_U64);
     bufs.publish_input.struct_ops[2].id_b = 23;
     require_ok(!compile_helper(bufs));
 
@@ -518,7 +520,7 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     owned_record(@mutable bufs.publish_input, 2);
     helper_first(@mutable bufs.publish_input);
     require_ok(compile_helper(bufs));
-    require_ok(bufs.bridge_workspace.input_program.functions[0].parameter_count == 2);
+    require_ok(bufs.bridge_workspace.input_program.functions[0].parameter_types.count == 2u32);
     require_ok(bufs.bridge_workspace.input_program.blocks[0].operations_len == 0);
     require_ok(bufs.bridge_workspace.input_program.blocks[0].terminator_value_id == 1);
     require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
@@ -650,7 +652,7 @@ public machine test_two_shared_record_inputs_bind_independent_field_ranges(
     require_ok(bufs.bridge_workspace.input_program.operations[2].arguments.count == 4);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == 1 && bufs.bridge_workspace.input_program.arguments.values[1] == 2);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[2] == 1 && bufs.bridge_workspace.input_program.arguments.values[3] == 2);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 4);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types.count == 4u32);
     // ValueId 1 is a projection of the second record. Its register is
     // 3, not the colliding first field, and the read emits no copy.
     require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 0);
@@ -698,9 +700,10 @@ public machine test_structural_call_binds_scalar_arguments_in_wire_order(
     require_ok(bufs.bridge_workspace.input_program.operations[2].arguments.count == 4);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == 1 && bufs.bridge_workspace.input_program.arguments.values[1] == 2);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[2] == 2 && bufs.bridge_workspace.input_program.arguments.values[3] == 1);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 4);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[2] == |abstract_ir|::SCALAR_TYPE_U8);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[3] == |abstract_ir|::SCALAR_TYPE_U64);
+    let fn1_p4: |abstract_calls|::ScalarTypeSpan = bufs.bridge_workspace.input_program.functions[1].parameter_types;
+    require_ok(fn1_p4.count == 4u32);
+    require_ok((fn1_p4.start as u64) + 3u64 < bufs.bridge_workspace.input_program.scalar_types.types.length && bufs.bridge_workspace.input_program.scalar_types.types[(fn1_p4.start as u64) + 2u64] == |abstract_ir|::SCALAR_TYPE_U8
+        && bufs.bridge_workspace.input_program.scalar_types.types[(fn1_p4.start as u64) + 3u64] == |abstract_ir|::SCALAR_TYPE_U64);
     require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 0);
     require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_value_id == 1);
     // CallUnit has the same input lists. Neither caller nor callee
@@ -771,8 +774,9 @@ public machine test_record_identity_returns_the_carrier_and_checks_result_owners
     let returned: |abstract_ir|::CallArgumentSpan = bufs.bridge_workspace.input_program.blocks[1].returned_fields;
     require_ok(returned.start == 2 && returned.count == 2);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[2] == 1 && bufs.bridge_workspace.input_program.arguments.values[3] == 2);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].result_fields.types[0] == |abstract_ir|::SCALAR_TYPE_U32);
-    require_ok(bufs.bridge_workspace.input_program.functions[1].result_fields.types[1] == |abstract_ir|::SCALAR_TYPE_U8);
+    let fn1_rf: |abstract_calls|::ScalarTypeSpan = bufs.bridge_workspace.input_program.functions[1].result_fields;
+    require_ok((fn1_rf.start as u64) + 1u64 < bufs.bridge_workspace.input_program.scalar_types.types.length && bufs.bridge_workspace.input_program.scalar_types.types[fn1_rf.start as u64] == |abstract_ir|::SCALAR_TYPE_U32
+        && bufs.bridge_workspace.input_program.scalar_types.types[(fn1_rf.start as u64) + 1u64] == |abstract_ir|::SCALAR_TYPE_U8);
     require_ok(compile_for_profile(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64));
 
     machine identity(

@@ -819,13 +819,11 @@ machine call_parameters(
     widths: @mutable [u16]
 ) -> bool8 {
     let row: |calls|::AbstractCallSignature = signature(program, machine_id, 0);
-    let count: u64 = row.scalar_params_len;
-    transition row.kind == |calls|::SIG_MACHINE && count <= row.scalar_params.length && count == widths.length && |lowering|::scalar_call_arity(
-            count,
-            row.structural_params_len,
-            widths.length
-        ) {
-        true -> fill(@row.scalar_params[..count], widths, 0),
+    let start: u64 = row.scalar_params.start as u64;
+    let count: u64 = row.scalar_params.count as u64;
+    transition row.kind == |calls|::SIG_MACHINE && |abstract_ir|::scalar_type_span_valid(@program.scalar_types, row.scalar_params) && count == widths.length
+            && |lowering|::scalar_call_arity(count, row.structural_params_len, widths.length) {
+        true -> fill(@program.scalar_types.types[start..start + count], widths, 0),
         false -> false
     }
 
@@ -862,11 +860,13 @@ machine result_layout(
     fields: u64
 ) -> |record|::Layout {
     let row: |calls|::AbstractCallSignature = signature(program, machine_id, 0);
+    let rf_start: u64 = row.result_fields.start as u64;
+    let rf_count: u64 = row.result_fields.count as u64;
     let missing: |record|::Layout = |record|::Layout { .. };
-    transition row.result_structural_type != 0 && fields == row.result_fields.count && fields <= row.result_fields.types.length {
+    transition row.result_structural_type != 0 && fields == rf_count && |abstract_ir|::scalar_type_span_valid(@program.scalar_types, row.result_fields) {
         false -> missing,
         true -> {
-            mutable plan: |record|::Layout = |record|::layout(@row.result_fields.types[..fields]);
+            mutable plan: |record|::Layout = |record|::layout(@program.scalar_types.types[rf_start..rf_start + rf_count]);
             match program.entry {
                 |publication|::AdmittedEntry::Published { entry } -> {
                     let placement: |abi|::IntegerResult = |abi|::integer_result(entry.target_profile, plan.bytes);
@@ -2521,11 +2521,15 @@ machine select_functions_loop(
             let index: u64 = out_selected.function_count;
             let start: u64 = out_selected.block_count;
             let fn_entry: @|abstract_ir|::AbstractFunctionEntry = @abstract_program.functions[function_cursor];
-            let count: u64 = fn_entry.signature.scalar_params_len;
+            let param_start: u64 = fn_entry.signature.scalar_params.start as u64;
+            let count: u64 = fn_entry.signature.scalar_params.count as u64;
             let blocks_start: u64 = fn_entry.row.blocks_start;
             let blocks_len: u64 = fn_entry.row.blocks_len;
-            transition index < |selected_ir|::MAX_SELECTED_FUNCTIONS && count <= fn_entry.signature.scalar_params.length && blocks_len > 0u64
-                    && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start {
+            transition index < |selected_ir|::MAX_SELECTED_FUNCTIONS && |abstract_ir|::scalar_type_span_valid(
+                    @abstract_program.scalar_types,
+                    fn_entry.signature.scalar_params
+                ) && param_start <= abstract_program.scalar_types.types.length && count <= abstract_program.scalar_types.types.length - param_start
+                    && blocks_len > 0u64 && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
                 true -> {
                     match |sel_funcs|::functions_table_push_slice(fn_header, fn_pages, fn_entries, fn_entry.row.machine_id) {
@@ -2537,7 +2541,7 @@ machine select_functions_loop(
                             collect_use_owners(abstract_program, state, blocks_start, blocks_start + blocks_len);
                             state.entry_block = fn_entry.row.entry_block_id;
                             state.result_pointer = 0;
-                            let fields: u64 = fn_entry.signature.result_fields.count;
+                            let fields: u64 = fn_entry.signature.result_fields.count as u64;
                             match fields > 1 && result_layout(abstract_program, fn_entry.row.machine_id, fields).indirect {
                                 true -> {
                                     let pointer: u64 = match
@@ -2575,7 +2579,7 @@ machine select_functions_loop(
                                         ..
                                     };
                                     transition select_parameter_carriers(
-                                            @abstract_program.functions[function_cursor].signature.scalar_params[..count],
+                                            @abstract_program.scalar_types.types[param_start..param_start + count],
                                             @mutable out_selected.functions[index],
                                             0
                                         ) {

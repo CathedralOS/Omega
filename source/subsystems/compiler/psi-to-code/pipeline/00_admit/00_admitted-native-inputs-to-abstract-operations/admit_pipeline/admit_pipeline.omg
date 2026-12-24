@@ -72,6 +72,7 @@ machine record_refusal(
     out_program.facts.count = 0;
     out_program.bindings.count = 0;
     out_program.arguments.count = 0;
+    out_program.scalar_types.count = 0;
     out_program.literals.count = 0;
     refusal_code
 }
@@ -634,7 +635,7 @@ machine retain_operation_fact(
             match input.entry {
                 |abstract_ir|::EntryInput::Declared { .. } -> false,
                 |abstract_ir|::EntryInput::Published { entry } -> {
-                    let evidence: |abstract_ir|::IntegerEvidence = input.evidence[index];
+                    let evidence: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(input, index);
                     let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(
                         entry.terminal,
                         evidence.proof_bundle_fp,
@@ -1013,19 +1014,26 @@ machine valid_parameters(
 }
 
 machine validate_function_header(
+    scalar_types: @|abstract_ir|::ScalarTypePool,
     function_input: @|abstract_ir|::AdmittedFunctionInput,
     scope_arch: u8,
     function_cursor: u64,
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32 {
+    let rf_start: u64 = function_input.result_fields.start as u64;
+    let rf_count: u64 = function_input.result_fields.count as u64;
+    let pt_start: u64 = function_input.parameter_types.start as u64;
+    let pt_count: u64 = function_input.parameter_types.count as u64;
     transition {
         !|exec_scope|::scope_target_accepts(function_input.assembly_target_req, scope_arch) ->
             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, function_cursor),
         function_input.result_kind > |abstract_calls|::RESULT_STRUCTURAL || (function_input.result_kind == |abstract_calls|::RESULT_STRUCTURAL) != (function_input.result_structural_type != 0) ->
             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
-        (function_input.result_fields.count != 0 && function_input.result_kind != |abstract_calls|::RESULT_STRUCTURAL) || !valid_parameters(@function_input.result_fields.types[..], function_input.result_fields.count, 0) ->
+        !|abstract_ir|::scalar_type_span_valid(scalar_types, function_input.result_fields) || !|abstract_ir|::scalar_type_span_valid(scalar_types, function_input.parameter_types) || rf_start > scalar_types.types.length || rf_count > scalar_types.types.length - rf_start || pt_start > scalar_types.types.length || pt_count > scalar_types.types.length - pt_start ->
             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
-        valid_parameters(@function_input.parameter_types[..], function_input.parameter_count, 0) -> |abstract_ir|::ADMIT_OK,
+        (rf_count != 0 && function_input.result_kind != |abstract_calls|::RESULT_STRUCTURAL) || !valid_parameters(@scalar_types.types[rf_start..rf_start + rf_count], rf_count, 0) ->
+            record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
+        valid_parameters(@scalar_types.types[pt_start..pt_start + pt_count], pt_count, 0) -> |abstract_ir|::ADMIT_OK,
         _ -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor)
     }
 }
@@ -1059,7 +1067,7 @@ machine emit_function_with_lookup(
                 slots,
                 input,
                 function_input.result_kind,
-                function_input.result_fields.count,
+                function_input.result_fields.count as u64,
                 blocks_start,
                 blocks_start,
                 blocks_end,
@@ -1070,29 +1078,43 @@ machine emit_function_with_lookup(
             match block_status != |abstract_ir|::ADMIT_OK {
                 true -> block_status,
                 false -> {
-                    out_program.functions[function_cursor] = |abstract_ir|::AbstractFunctionEntry {
-                        row: |abstract_cf|::AbstractFunctionRow {
-                            machine_id: function_input.machine_id,
-                            entry_block_id: entry_id,
-                            struct_params_start: 0u64,
-                            struct_params_len: 0u64,
-                            blocks_start: blocks_start,
-                            blocks_len: blocks_len
-                        },
-                        signature: |abstract_calls|::AbstractCallSignature {
-                            kind: |abstract_calls|::SIG_MACHINE,
-                            scalar_params: function_input.parameter_types,
-                            scalar_params_len: function_input.parameter_count,
-                            structural_params_start: 0u64,
-                            structural_params_len: 0u64,
-                            result_kind: function_input.result_kind,
-                            result_fields: function_input.result_fields,
-                            result_scalar_type: function_input.result_scalar_type,
-                            result_structural_type: function_input.result_structural_type
-                        },
-                        assembly_target_req: function_input.assembly_target_req
-                    };
-                    |abstract_ir|::ADMIT_OK
+                    let copied_params: |abstract_ir|::ScalarTypeSpanResult = |abstract_ir|::copy_scalar_type_span(
+                        @input.scalar_types,
+                        function_input.parameter_types,
+                        @mutable out_program.scalar_types
+                    );
+                    let copied_results: |abstract_ir|::ScalarTypeSpanResult = |abstract_ir|::copy_scalar_type_span(
+                        @input.scalar_types,
+                        function_input.result_fields,
+                        @mutable out_program.scalar_types
+                    );
+                    transition !copied_params.ok || !copied_results.ok {
+                        true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
+                        false -> {
+                            out_program.functions[function_cursor] = |abstract_ir|::AbstractFunctionEntry {
+                                row: |abstract_cf|::AbstractFunctionRow {
+                                    machine_id: function_input.machine_id,
+                                    entry_block_id: entry_id,
+                                    struct_params_start: 0u64,
+                                    struct_params_len: 0u64,
+                                    blocks_start: blocks_start,
+                                    blocks_len: blocks_len
+                                },
+                                signature: |abstract_calls|::AbstractCallSignature {
+                                    kind: |abstract_calls|::SIG_MACHINE,
+                                    scalar_params: copied_params.span,
+                                    structural_params_start: 0u64,
+                                    structural_params_len: 0u64,
+                                    result_kind: function_input.result_kind,
+                                    result_fields: copied_results.span,
+                                    result_scalar_type: function_input.result_scalar_type,
+                                    result_structural_type: function_input.result_structural_type
+                                },
+                                assembly_target_req: function_input.assembly_target_req
+                            };
+                            |abstract_ir|::ADMIT_OK
+                        }
+                    }
                 }
             }
         }
@@ -1120,7 +1142,7 @@ machine lower_functions_with_index(
         false -> |abstract_ir|::ADMIT_OK,
         true -> {
             let function_input: |abstract_ir|::AdmittedFunctionInput = input.functions[function_cursor];
-            let header_status: u32 = validate_function_header(@function_input, scope_arch, function_cursor, out_program);
+            let header_status: u32 = validate_function_header(@input.scalar_types, @function_input, scope_arch, function_cursor, out_program);
             match header_status != |abstract_ir|::ADMIT_OK {
                 true -> header_status,
                 false -> {
@@ -1255,7 +1277,7 @@ machine lower_functions_loop(
         false -> |abstract_ir|::ADMIT_OK,
         true -> {
             let function_input: |abstract_ir|::AdmittedFunctionInput = input.functions[function_cursor];
-            let header_status: u32 = validate_function_header(@function_input, scope_arch, function_cursor, out_program);
+            let header_status: u32 = validate_function_header(@input.scalar_types, @function_input, scope_arch, function_cursor, out_program);
             match header_status != |abstract_ir|::ADMIT_OK {
                 true -> header_status,
                 false -> {
@@ -1407,6 +1429,7 @@ machine admit_entry(
     out_program.facts.count = 0;
     out_program.bindings.count = 0;
     out_program.arguments.count = 0;
+    out_program.scalar_types.count = 0;
     match input.entry {
         |abstract_ir|::EntryInput::Declared { custody, policy } -> resolve_declaration(custody, policy, input.target_arch, policy_arch, out_program),
         |abstract_ir|::EntryInput::Published { entry } -> {

@@ -241,6 +241,85 @@ public const MAX_ABSTRACT_VREGS: u64 = 2049u64;
 public const MAX_ABSTRACT_OPERATIONS: u64 = |publication|::MAX_PROGRAM_OPERATIONS;
 public const MAX_ABSTRACT_BLOCKS: u64 = |publication|::MAX_PROGRAM_BLOCKS;
 public const MAX_ABSTRACT_CALL_ARGS: u64 = |call_defs|::MAX_SCALAR_PARAMETERS;
+// Checked integer operations are a sparse subset of all program operations.
+public const MAX_INTEGER_EVIDENCE: u64 = 8192u64;
+public const MAX_ABSTRACT_FACTS: u64 = 8192u64;
+
+public data ScalarTypePool {
+    count: u64;
+    types: [u8; |call_defs|::MAX_SCALAR_TYPES];
+}
+
+public machine scalar_type_span(
+    start: u32,
+    count: u32
+) -> |call_defs|::ScalarTypeSpan {
+    |call_defs|::ScalarTypeSpan { start: start, count: count }
+}
+
+public data ScalarTypeSpanResult [copy] {
+    ok: bool8;
+    span: |call_defs|::ScalarTypeSpan;
+}
+
+public machine scalar_type_span_valid(
+    pool: @ScalarTypePool,
+    span: |call_defs|::ScalarTypeSpan
+) -> bool8
+    ensures !result || ((span.start as u64) <= pool.types.length && (span.count as u64) <= pool.types.length - (span.start as u64)) {
+    let start: u64 = span.start as u64;
+    let count: u64 = span.count as u64;
+    count <= MAX_ABSTRACT_CALL_ARGS && start <= pool.types.length && count <= pool.types.length - start && pool.count <= pool.types.length && start <= pool.count
+        && count <= pool.count - start
+}
+
+public machine append_scalar_types(
+    dest: @mutable ScalarTypePool,
+    source: @[u8]
+) -> ScalarTypeSpanResult {
+    let start: u64 = dest.count;
+    let count: u64 = source.length;
+    transition count <= MAX_ABSTRACT_CALL_ARGS && start <= dest.types.length && count <= dest.types.length - start {
+        false -> ScalarTypeSpanResult { ok: false, span: |call_defs|::ScalarTypeSpan { .. } },
+        true -> {
+            copy_bytes(source, @mutable dest.types[start..start + count], 0u64);
+            dest.count = start + count;
+            ScalarTypeSpanResult {
+                ok: true,
+                span: |call_defs|::ScalarTypeSpan { start: start as u32, count: count as u32 }
+            }
+        }
+    }
+
+    machine copy_bytes(
+        src: @[u8],
+        dst: @mutable [u8],
+        index: u64
+    )
+        requires index <= src.length && src.length <= dst.length
+        terminates by src.length - index {
+        transition index < src.length {
+            true -> {
+                dst[index] = src[index];
+                copy_bytes(src, dst, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine copy_scalar_type_span(
+    source: @ScalarTypePool,
+    span: |call_defs|::ScalarTypeSpan,
+    dest: @mutable ScalarTypePool
+) -> ScalarTypeSpanResult {
+    let start: u64 = span.start as u64;
+    let count: u64 = span.count as u64;
+    transition scalar_type_span_valid(source, span) && start <= source.types.length && count <= source.types.length - start {
+        false -> ScalarTypeSpanResult { ok: false, span: |call_defs|::ScalarTypeSpan { .. } },
+        true -> append_scalar_types(dest, @source.types[start..start + count])
+    }
+}
 
 public data AdmittedCallingPolicyInput [copy] {
     has_declaration: bool8;
@@ -285,17 +364,16 @@ public data AdmittedEntryCustodyInput [copy] {
 public data AdmittedFunctionInput [copy] {
     machine_id: u64;
     entry_block_id: u64;
-    assembly_target_req: u8;
-    parameter_count: u64;
-    parameter_types: [u8; MAX_ABSTRACT_CALL_ARGS];
-    result_kind: u8;
-    result_scalar_type: u8;
     // The declaration's storage identity is shared with callers. Its
     // place and any register carrying the value are machine-local.
     result_structural_type: u64;
-    result_fields: |call_defs|::RecordFields;
     blocks_start: u64;
     blocks_len: u64;
+    parameter_types: |call_defs|::ScalarTypeSpan;
+    result_fields: |call_defs|::ScalarTypeSpan;
+    assembly_target_req: u8;
+    result_kind: u8;
+    result_scalar_type: u8;
 }
 
 // Bindings are simultaneous assignments on a particular successor.
@@ -327,14 +405,14 @@ public data AdmittedBlockInput [copy] {
     structural_param_count: u64;
     operations_start: u64;
     operations_len: u64;
-    terminator_kind: u8;
     terminator_value_id: u64;
-    terminator_return_kind: u8;
     returned_fields: CallArgumentSpan;
     true_target_block: u64;
     false_target_block: u64;
     scalar_edges: ScalarSuccessors;
     edge_structural_arg_count: u64;
+    terminator_kind: u8;
+    terminator_return_kind: u8;
 }
 
 public const COMPARE_EQUAL: u64 = 0;
@@ -402,42 +480,42 @@ public machine copy_call_arguments(
 public data AdmittedOpInput [copy] {
     literal: |literals|::Span;
     comparison: ScalarComparison;
-    operation_kind: u8;
     // Original machine-local Psi site. Auxiliary instructions have no site.
     psi_machine: u64;
     psi_operation: u64;
     result_value_id: u64;
-    result_scalar_type: u8;
-    register_class: u8;
     left_value_id: u64;
     right_value_id: u64;
-    has_immediate: bool8;
-    immediate_negative: bool8;
     immediate_magnitude: u64;
-    overflow_policy: u8;
-    conversion_source_type: u8;
-    shift_site: IntegerShiftSite;
-    trapping: TrappingInteger;
     obligation: u64;
     call_target_id: u64;
     result_field_count: u64;
     arguments: CallArgumentSpan;
+    storage_byte_offset: u32;
+    storage_path_0: u32;
+    storage_path_1: u32;
+    alias_other_path_0: u32;
+    alias_other_path_1: u32;
+    local_storage_bytes: u16;
+    shift_site: IntegerShiftSite;
+    trapping: TrappingInteger;
+    operation_kind: u8;
+    result_scalar_type: u8;
+    register_class: u8;
+    has_immediate: bool8;
+    immediate_negative: bool8;
+    overflow_policy: u8;
+    conversion_source_type: u8;
     storage_required_access: u8;
     storage_actual_access: u8;
     storage_multiplicity: u8;
     storage_place_kind: u8;
     storage_has_unique_decl: bool8;
-    local_storage_bytes: u16;
-    storage_byte_offset: u32;
     storage_access_bytes: u8;
     storage_direct_offset_required: bool8;
     storage_path_len: u8;
-    storage_path_0: u32;
-    storage_path_1: u32;
     alias_check_active: bool8;
     alias_other_path_len: u8;
-    alias_other_path_0: u32;
-    alias_other_path_1: u32;
 }
 
 // A declaration awaiting resolution and a published entry cannot supply
@@ -457,14 +535,18 @@ public data IntegerEvidence [copy] {
 // Sorted by (machine, owner, obligation) once for all selection batches.
 public data OperationFacts {
     count: u64;
-    rows: [|proof|::AcceptedObligationFactRecord; MAX_ABSTRACT_OPERATIONS];
+    rows: [|proof|::AcceptedObligationFactRecord; MAX_ABSTRACT_FACTS];
 }
 
 public data AdmittedNativeInputProgram {
     literals: |literals|::Pool;
+    scalar_types: ScalarTypePool;
     bindings: ScalarBindings;
     arguments: CallArguments;
-    evidence: [IntegerEvidence; MAX_ABSTRACT_OPERATIONS];
+    // Sparse 1-based slot map indexed by operation offset (0 = absent).
+    evidence_count: u64;
+    evidence_indices: [u16; MAX_ABSTRACT_OPERATIONS];
+    evidence_rows: [IntegerEvidence; MAX_INTEGER_EVIDENCE];
     target_arch: u8;
     entry_machine_id: u64;
     entry: EntryInput;
@@ -475,6 +557,70 @@ public data AdmittedNativeInputProgram {
     functions: [AdmittedFunctionInput; MAX_ABSTRACT_FUNCTIONS];
     blocks: [AdmittedBlockInput; MAX_ABSTRACT_BLOCKS];
     operations: [AdmittedOpInput; MAX_ABSTRACT_OPERATIONS];
+}
+
+public machine set_integer_evidence(
+    program: @mutable AdmittedNativeInputProgram,
+    op_index: u64,
+    evidence: IntegerEvidence
+) -> bool8 {
+    transition op_index >= program.evidence_indices.length {
+        true -> false,
+        false -> {
+            let existing: u64 = program.evidence_indices[op_index] as u64;
+            transition {
+                existing != 0u64 && existing <= program.evidence_rows.length -> {
+                    program.evidence_rows[existing - 1u64] = evidence;
+                    true
+                },
+                existing != 0u64 || program.evidence_count >= program.evidence_rows.length -> false,
+                _ -> {
+                    let slot: u64 = program.evidence_count;
+                    program.evidence_rows[slot] = evidence;
+                    program.evidence_indices[op_index] = (slot + 1u64) as u16;
+                    program.evidence_count = slot + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine get_integer_evidence(
+    program: @AdmittedNativeInputProgram,
+    op_index: u64
+) -> IntegerEvidence {
+    transition op_index >= program.evidence_indices.length {
+        true -> IntegerEvidence { .. },
+        false -> {
+            let slot: u64 = program.evidence_indices[op_index] as u64;
+            transition slot > 0u64 && slot <= program.evidence_count && slot <= program.evidence_rows.length {
+                true -> program.evidence_rows[slot - 1u64],
+                false -> IntegerEvidence { .. }
+            }
+        }
+    }
+}
+
+public machine copy_integer_evidence(
+    source: @AdmittedNativeInputProgram,
+    source_index: u64,
+    dest: @mutable AdmittedNativeInputProgram,
+    dest_index: u64
+) -> bool8 {
+    transition source_index >= source.evidence_indices.length || dest_index >= dest.evidence_indices.length {
+        true -> false,
+        false -> {
+            let slot: u64 = source.evidence_indices[source_index] as u64;
+            transition slot == 0u64 {
+                true -> {
+                    dest.evidence_indices[dest_index] = 0u16;
+                    true
+                },
+                false -> set_integer_evidence(dest, dest_index, get_integer_evidence(source, source_index))
+            }
+        }
+    }
 }
 
 public data AbstractFunctionEntry [copy] {
@@ -494,46 +640,47 @@ public data AbstractBlockEntry [copy] {
 public data AbstractOperationEntry [copy] {
     literal: |literals|::Span;
     comparison: ScalarComparison;
-    operation_kind: u8;
     // Original machine-local Psi site. Auxiliary instructions have no site.
     psi_machine: u64;
     psi_operation: u64;
     result_value_id: u64;
-    result_scalar_type: u8;
-    register_class: u8;
     left_value_id: u64;
     right_value_id: u64;
-    has_immediate: bool8;
-    immediate_negative: bool8;
     immediate_magnitude: u64;
     arithmetic: |integer|::IntegerArithmetic;
     conversion: IntegerConversion;
     shift: |integer|::IntegerShiftPolicy;
-    shift_site: IntegerShiftSite;
-    trapping: TrappingInteger;
     call_target_id: u64;
     result_field_count: u64;
     arguments: CallArgumentSpan;
-    local_storage_bytes: u16;
     storage_byte_offset: u32;
+    local_storage_bytes: u16;
+    shift_site: IntegerShiftSite;
+    trapping: TrappingInteger;
+    operation_kind: u8;
+    result_scalar_type: u8;
+    register_class: u8;
+    has_immediate: bool8;
+    immediate_negative: bool8;
     storage_access_bytes: u8;
     storage_direct_offset_required: bool8;
     storage_window_root_kind: u8;
 }
 
 public data AbstractTerminatorEntry [copy] {
-    terminator_kind: u8;
     value_id: u64;
-    return_kind: u8;
     returned_fields: CallArgumentSpan;
     true_target_block: u64;
     false_target_block: u64;
     scalar_edges: ScalarSuccessors;
     edge_structural_arg_count: u64;
+    terminator_kind: u8;
+    return_kind: u8;
 }
 
 public data AbstractOperationProgram {
     literals: |literals|::Pool;
+    scalar_types: ScalarTypePool;
     bindings: ScalarBindings;
     arguments: CallArguments;
     facts: OperationFacts;
@@ -556,28 +703,23 @@ public data AbstractOperationProgram {
 public machine abstract_program_total_operations(
     program: @AbstractOperationProgram
 ) -> u64 {
-    mutable block_rows: [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS];
     let bounded_blocks: u64 = match program.block_count <= MAX_ABSTRACT_BLOCKS {
         true -> program.block_count,
         false -> MAX_ABSTRACT_BLOCKS
     };
-    copy_block_rows(program, @mutable block_rows[..], 0u64, bounded_blocks);
-    |control_defs|::plan_operation_count(@block_rows[0u64..bounded_blocks])
+    sum_block_ops(program, 0u64, bounded_blocks, 0u64)
 
-    machine copy_block_rows(
+    machine sum_block_ops(
         source_program: @AbstractOperationProgram,
-        destination_rows: @mutable [|control_defs|::AbstractBlockRow],
         block_index: u64,
-        limit: u64
-    )
-        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS && limit <= destination_rows.length
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS
         terminates by limit - block_index {
         transition block_index < limit {
-            true -> {
-                destination_rows[block_index] = source_program.blocks[block_index].row;
-                copy_block_rows(source_program, destination_rows, block_index + 1u64, limit)
-            },
-            false -> {}
+            true -> sum_block_ops(source_program, block_index + 1u64, limit, acc +| source_program.blocks[block_index].row.op_count),
+            false -> acc
         }
     }
 }
@@ -586,28 +728,37 @@ public machine abstract_program_find_function(
     program: @AbstractOperationProgram,
     machine_id: u64
 ) -> |control_defs|::OptIndex {
-    mutable function_rows: [|control_defs|::AbstractFunctionRow; MAX_ABSTRACT_FUNCTIONS];
     let bounded_functions: u64 = match program.function_count <= MAX_ABSTRACT_FUNCTIONS {
         true -> program.function_count,
         false -> MAX_ABSTRACT_FUNCTIONS
     };
-    copy_function_rows(program, @mutable function_rows[..], 0u64, bounded_functions);
-    |control_defs|::find_function_dense(@function_rows[0u64..bounded_functions], machine_id)
+    transition machine_id >= 1u64 {
+        true -> {
+            let guess: u64 = machine_id - 1u64;
+            transition guess < bounded_functions && program.functions[guess].row.machine_id == machine_id {
+                true -> |control_defs|::OptIndex { found: true, index: guess },
+                false -> scan_functions(program, machine_id, 0u64, bounded_functions)
+            }
+        },
+        false -> |control_defs|::OptIndex { found: false, index: 0u64 }
+    }
 
-    machine copy_function_rows(
+    machine scan_functions(
         source_program: @AbstractOperationProgram,
-        destination_rows: @mutable [|control_defs|::AbstractFunctionRow],
+        target_machine: u64,
         function_index: u64,
         limit: u64
-    )
-        requires function_index <= limit && limit <= MAX_ABSTRACT_FUNCTIONS && limit <= destination_rows.length
+    ) -> |control_defs|::OptIndex
+        requires function_index <= limit && limit <= MAX_ABSTRACT_FUNCTIONS
         terminates by limit - function_index {
         transition function_index < limit {
             true -> {
-                destination_rows[function_index] = source_program.functions[function_index].row;
-                copy_function_rows(source_program, destination_rows, function_index + 1u64, limit)
+                transition source_program.functions[function_index].row.machine_id == target_machine {
+                    true -> |control_defs|::OptIndex { found: true, index: function_index },
+                    false -> scan_functions(source_program, target_machine, function_index + 1u64, limit)
+                }
             },
-            false -> {}
+            false -> |control_defs|::OptIndex { found: false, index: 0u64 }
         }
     }
 }
@@ -616,28 +767,37 @@ public machine abstract_program_find_block(
     program: @AbstractOperationProgram,
     block_id: u64
 ) -> |control_defs|::OptIndex {
-    mutable block_rows: [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS];
     let bounded_blocks: u64 = match program.block_count <= MAX_ABSTRACT_BLOCKS {
         true -> program.block_count,
         false -> MAX_ABSTRACT_BLOCKS
     };
-    copy_block_rows(program, @mutable block_rows[..], 0u64, bounded_blocks);
-    |control_defs|::find_block_dense(@block_rows[0u64..bounded_blocks], block_id)
+    transition block_id >= 1u64 {
+        true -> {
+            let guess: u64 = block_id - 1u64;
+            transition guess < bounded_blocks && program.blocks[guess].row.block_id == block_id {
+                true -> |control_defs|::OptIndex { found: true, index: guess },
+                false -> scan_blocks(program, block_id, 0u64, bounded_blocks)
+            }
+        },
+        false -> |control_defs|::OptIndex { found: false, index: 0u64 }
+    }
 
-    machine copy_block_rows(
+    machine scan_blocks(
         source_program: @AbstractOperationProgram,
-        destination_rows: @mutable [|control_defs|::AbstractBlockRow],
+        target_block: u64,
         block_index: u64,
         limit: u64
-    )
-        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS && limit <= destination_rows.length
+    ) -> |control_defs|::OptIndex
+        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS
         terminates by limit - block_index {
         transition block_index < limit {
             true -> {
-                destination_rows[block_index] = source_program.blocks[block_index].row;
-                copy_block_rows(source_program, destination_rows, block_index + 1u64, limit)
+                transition source_program.blocks[block_index].row.block_id == target_block {
+                    true -> |control_defs|::OptIndex { found: true, index: block_index },
+                    false -> scan_blocks(source_program, target_block, block_index + 1u64, limit)
+                }
             },
-            false -> {}
+            false -> |control_defs|::OptIndex { found: false, index: 0u64 }
         }
     }
 }

@@ -165,6 +165,7 @@ machine bindings(
 
 // Bind all parameters on one edge so that swaps are simultaneous.
 machine transfer(
+    scalar_types: @|ir|::ScalarTypePool,
     source: @|ir|::CallArguments,
     output: @mutable |ir|::ScalarBindings,
     target: |ir|::AdmittedFunctionInput,
@@ -174,13 +175,16 @@ machine transfer(
     base: u64,
     index: u64
 ) -> bool8
-    requires index <= target.parameter_types.length
-    terminates by target.parameter_types.length - index {
+    requires index <= |ir|::MAX_ABSTRACT_CALL_ARGS
+    terminates by |ir|::MAX_ABSTRACT_CALL_ARGS - index {
+    let param_start: u64 = target.parameter_types.start as u64;
+    let param_count: u64 = target.parameter_types.count as u64;
     let slot: u64 = span.start +| index;
     let next: u64 = output.count;
     transition {
-        index == target.parameter_count -> true,
-        index >= target.parameter_types.length || next >= output.rows.length -> false,
+        index == param_count -> true,
+        index > param_count || index >= |ir|::MAX_ABSTRACT_CALL_ARGS || !|ir|::scalar_type_span_valid(scalar_types, target.parameter_types) || param_start >= scalar_types.types.length || index >= scalar_types.types.length - param_start || next >= output.rows.length ->
+            false,
         !initial && (slot >= source.values.length || slot >= source.count) -> false,
         _ -> {
             let argument: u64 = match initial {
@@ -190,10 +194,10 @@ machine transfer(
             output.rows[next] = |ir|::ScalarBinding {
                 argument: argument,
                 parameter: destination +| (index + 1),
-                scalar_type: target.parameter_types[index]
+                scalar_type: scalar_types.types[param_start + index]
             };
             output.count = next + 1;
-            transfer(source, output, target, destination, initial, span, base, index + 1)
+            transfer(scalar_types, source, output, target, destination, initial, span, base, index + 1)
         }
     }
 }
@@ -213,7 +217,7 @@ machine jump(
         _ -> {
             let function: |ir|::AdmittedFunctionInput = source.functions[target];
             transition {
-                function.blocks_start >= source.blocks.length || (!initial && span.count != function.parameter_count) -> false,
+                function.blocks_start >= source.blocks.length || (!initial && span.count != (function.parameter_types.count as u64)) -> false,
                 _ -> {
                     let entry: u64 = label(source, function, function.entry_block_id, function.blocks_start);
                     let start: u64 = output.bindings.count;
@@ -224,10 +228,20 @@ machine jump(
                     block.true_target_block = entry;
                     block.false_target_block = 0;
                     block.scalar_edges = |ir|::ScalarSuccessors {
-                        taken: |ir|::ScalarEdge { start: start, count: function.parameter_count },
+                        taken: |ir|::ScalarEdge { start: start, count: function.parameter_types.count as u64 },
                         ..
                     };
-                    entry != 0 && transfer(@source.arguments, @mutable output.bindings, function, plan.rows[target].base, initial, span, base, 0)
+                    entry != 0 && transfer(
+                        @source.scalar_types,
+                        @source.arguments,
+                        @mutable output.bindings,
+                        function,
+                        plan.rows[target].base,
+                        initial,
+                        span,
+                        base,
+                        0
+                    )
                 }
             }
         }
@@ -296,9 +310,11 @@ machine operations(
                     item.right_value_id = shifted(item.right_value_id, member.base);
                     item.psi_machine = owner;
                     output.operations[next] = item;
-                    output.evidence[next] = source.evidence[index];
                     output.operation_count = next + 1;
-                    operations(source, output, plan, member, owner, block, index + 1, end)
+                    transition |ir|::copy_integer_evidence(source, index, output, next) {
+                        false -> false,
+                        true -> operations(source, output, plan, member, owner, block, index + 1, end)
+                    }
                 }
             }
         }
@@ -330,7 +346,7 @@ machine
                             block.true_target_block = label(source, function, block.true_target_block, function.blocks_start);
                             block.false_target_block = label(source, function, block.false_target_block, function.blocks_start);
                             block.scalar_param_count = match header {
-                                true -> function.parameter_count,
+                                true -> function.parameter_types.count as u64,
                                 false -> block.scalar_param_count
                             };
                         },
@@ -396,7 +412,7 @@ machine functions(
             transition {
                 function.blocks_start >= source.blocks.length -> false,
                 group == 0 && !blocks (source, output, plan, plan.rows[index], function, function.blocks_start) -> false,
-                group != 0 && (!layout(plan, group, 0, function.parameter_count) || !jump(source, output, plan, index, @mutable stub, true, |ir|::CallArgumentSpan { .. }, 0)) ->
+                group != 0 && (!layout(plan, group, 0, function.parameter_types.count as u64) || !jump(source, output, plan, index, @mutable stub, true, |ir|::CallArgumentSpan { .. }, 0)) ->
                     false,
                 _ -> {
                     match group != 0 {
@@ -433,6 +449,7 @@ public machine fold(
     output.operation_count = 0;
     output.arguments.count = 0;
     output.bindings.count = 0;
+    output.evidence_count = 0;
     transition discover(input, plan, 0, 0) && functions(input, @mutable output, plan, 0) {
         false -> false,
         true -> {
@@ -442,7 +459,9 @@ public machine fold(
             input.functions = output.functions;
             input.blocks = output.blocks;
             input.operations = output.operations;
-            input.evidence = output.evidence;
+            input.evidence_count = output.evidence_count;
+            input.evidence_indices = output.evidence_indices;
+            input.evidence_rows = output.evidence_rows;
             input.arguments = move output.arguments;
             input.bindings = move output.bindings;
             true
