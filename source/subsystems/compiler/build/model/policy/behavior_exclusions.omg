@@ -242,3 +242,396 @@ public machine publish_behavior_exclusions_span_batch(
         }
     }
 }
+
+// Exact crash-cause tags (`wiki/spec/build/behavior_exclusions.md:24`).
+public const CRASH_CAUSE_TRAP: u8 = 0u8;
+public const CRASH_CAUSE_ABORT: u8 = 1u8;
+
+// Exact compiler-owned `PhysicalAuthorityClass` tags (16 payload-free cases,
+// `wiki/spec/build/behavior_exclusions.md:55-60`).
+public const PHYSICAL_AUTH_FILESYSTEM_CONTENT_READ: u8 = 0u8;
+public const PHYSICAL_AUTH_FILESYSTEM_CONTENT_WRITE: u8 = 1u8;
+public const PHYSICAL_AUTH_FILESYSTEM_METADATA_QUERY: u8 = 2u8;
+public const PHYSICAL_AUTH_DIRECTORY_ENUMERATION: u8 = 3u8;
+public const PHYSICAL_AUTH_FILESYSTEM_NAMESPACE_MUTATION: u8 = 4u8;
+public const PHYSICAL_AUTH_FILESYSTEM_METADATA_MUTATION: u8 = 5u8;
+public const PHYSICAL_AUTH_PROCESS_OUTPUT: u8 = 6u8;
+public const PHYSICAL_AUTH_PROCESS_TERMINATION: u8 = 7u8;
+public const PHYSICAL_AUTH_MACHINE_CONTROL: u8 = 8u8;
+public const PHYSICAL_AUTH_PORT_IO: u8 = 9u8;
+public const PHYSICAL_AUTH_INTERRUPT_CONTROL: u8 = 10u8;
+public const PHYSICAL_AUTH_INTERRUPT_ENTRY: u8 = 11u8;
+public const PHYSICAL_AUTH_ROOT_MEMORY_ACCESS: u8 = 12u8;
+public const PHYSICAL_AUTH_PROCESS_INPUT: u8 = 13u8;
+public const PHYSICAL_AUTH_HOST_NETWORK_STACK: u8 = 14u8;
+public const PHYSICAL_AUTH_OFF_MACHINE_NETWORK_TRANSMIT: u8 = 15u8;
+
+// Product-admission exclusion outcomes (`wiki/spec/build/behavior_exclusions.md:86`).
+// Distinguishes satisfied, prohibited, and unproved absence explicitly.
+public const EXCLUSION_OUTCOME_SATISFIED: u8 = 0u8;
+public const EXCLUSION_OUTCOME_PROHIBITED: u8 = 1u8;
+public const EXCLUSION_OUTCOME_UNPROVED: u8 = 2u8;
+public const EXCLUSION_OUTCOME_INVALID_EXCLUSION: u8 = 3u8;
+public const EXCLUSION_OUTCOME_CAPACITY: u8 = 4u8;
+
+// Evidence states for one reachable behavior item in a composed executable.
+public const BEHAVIOR_EVIDENCE_ABSENT_PROVED: u8 = 0u8;
+public const BEHAVIOR_EVIDENCE_POSSIBLE: u8 = 1u8;
+public const BEHAVIOR_EVIDENCE_UNPROVED: u8 = 2u8;
+
+public data ExecutableBehaviorEvidence [copy] {
+    kind: u8;
+    tag: u8;
+    service_identity_start: u64;
+    service_identity_len: u64;
+    state: u8;
+    source_site_id: u32;
+}
+
+public data BehaviorExclusionCheckResult [copy] {
+    status: u8;
+    exclusion_index: u64;
+    evidence_index: u64;
+    source_site_id: u32;
+}
+
+public machine validate_behavior_exclusion_tag(
+    kind: u8,
+    tag: u8
+) -> bool8
+    reaches none {
+    match kind {
+        0u8 -> tag <= CRASH_CAUSE_ABORT,
+        1u8 -> tag <= PHYSICAL_AUTH_OFF_MACHINE_NETWORK_TRANSMIT,
+        2u8 -> tag == 0u8,
+        _ -> false
+    }
+}
+
+machine exclusion_present_in_slice(
+    pool: @[u8],
+    items: @[PublishedBehaviorExclusionSpan],
+    count: u64,
+    needle: @PublishedBehaviorExclusionSpan,
+    index: u64
+) -> bool8
+    requires count <= items.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> false,
+        true ->
+            match published_exclusion_span_kind_eq(pool, @items[index], pool, needle) {
+                true -> true,
+                false -> exclusion_present_in_slice(pool, items, count, needle, index + 1u64)
+            }
+    }
+}
+
+machine copy_published_exclusions_loop(
+    src: @[PublishedBehaviorExclusionSpan],
+    dst: @mutable [PublishedBehaviorExclusionSpan],
+    count: u64,
+    index: u64
+)
+    requires count <= src.length && count <= dst.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            dst[index] = src[index];
+            copy_published_exclusions_loop(src, dst, count, index + 1u64)
+        }
+    }
+}
+
+machine union_incoming_exclusions_loop(
+    pool: @[u8],
+    incoming: @[PublishedBehaviorExclusionSpan],
+    out: @mutable [PublishedBehaviorExclusionSpan],
+    index: u64,
+    written: u64
+) -> PublishBatchResult
+    requires index <= incoming.length && written <= out.length
+    terminates by incoming.length - index {
+    transition index < incoming.length {
+        false -> PublishBatchResult { ok: true, count: written },
+        true -> {
+            let item: PublishedBehaviorExclusionSpan = incoming[index];
+            let valid_tag: bool8 = validate_behavior_exclusion_tag(item.kind, item.tag);
+            let valid_service: bool8 = match item.kind == EXCLUSION_SERVICE {
+                false -> true,
+                true ->
+                    item.service_identity_len >= 1u64 && item.service_identity_start <= pool.length && item.service_identity_len <= pool.length - item.service_identity_start
+            };
+            match !valid_tag || !valid_service {
+                true -> PublishBatchResult { ok: false, count: 0u64 },
+                false ->
+                    match exclusion_present_in_slice(pool, @out[0u64..written], written, @item, 0u64) {
+                        true -> union_incoming_exclusions_loop(pool, incoming, out, index + 1u64, written),
+                        false ->
+                            match written < out.length {
+                                false -> PublishBatchResult { ok: false, count: 0u64 },
+                                true -> {
+                                    out[written] = item;
+                                    union_incoming_exclusions_loop(pool, incoming, out, index + 1u64, written + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+/// Idempotent set-union merge for build-level exclusions.
+/// Preserves every existing exclusion (later calls can never lift earlier bans)
+/// and rejects invalid crash/physical tags or out-of-bounds service identities.
+public machine merge_behavior_exclusions_union(
+    pool: @[u8],
+    existing: @[PublishedBehaviorExclusionSpan],
+    existing_count: u64,
+    incoming: @[PublishedBehaviorExclusionSpan],
+    out: @mutable [PublishedBehaviorExclusionSpan]
+) -> PublishBatchResult
+    requires existing_count <= existing.length {
+    match existing_count > out.length {
+        true -> PublishBatchResult { ok: false, count: 0u64 },
+        false -> {
+            copy_published_exclusions_loop(existing, out, existing_count, 0u64);
+            let res: PublishBatchResult = union_incoming_exclusions_loop(pool, incoming, out, 0u64, existing_count);
+            res
+        }
+    }
+}
+
+machine evidence_matches_exclusion(
+    pool: @[u8],
+    exclusion: @PublishedBehaviorExclusionSpan,
+    evidence: @ExecutableBehaviorEvidence
+) -> bool8 {
+    match exclusion.kind != evidence.kind {
+        true -> false,
+        false ->
+            match exclusion.kind {
+                0u8 -> exclusion.tag == evidence.tag,
+                1u8 -> exclusion.tag == evidence.tag,
+                2u8 -> {
+                    let len: u64 = exclusion.service_identity_len;
+                    let ex_start: u64 = exclusion.service_identity_start;
+                    let ev_start: u64 = evidence.service_identity_start;
+                    match len == evidence.service_identity_len && len >= 1u64 && ex_start <= pool.length && len <= pool.length - ex_start && ev_start <= pool.length
+                            && len <= pool.length - ev_start {
+                        true -> span_bytes_eq(pool, ex_start, pool, ev_start, len, 0u64),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
+machine scan_evidence_for_exclusion(
+    pool: @[u8],
+    exclusion: @PublishedBehaviorExclusionSpan,
+    exclusion_index: u64,
+    evidence: @[ExecutableBehaviorEvidence],
+    evidence_index: u64,
+    saw_unproved: bool8,
+    unproved_index: u64,
+    unproved_site: u32
+) -> BehaviorExclusionCheckResult
+    requires evidence_index <= evidence.length
+    terminates by evidence.length - evidence_index {
+    transition evidence_index < evidence.length {
+        false ->
+            match saw_unproved {
+                true ->
+                    BehaviorExclusionCheckResult {
+                        status: EXCLUSION_OUTCOME_UNPROVED,
+                        exclusion_index: exclusion_index,
+                        evidence_index: unproved_index,
+                        source_site_id: unproved_site
+                    },
+                false ->
+                    BehaviorExclusionCheckResult {
+                        status: EXCLUSION_OUTCOME_SATISFIED,
+                        exclusion_index: exclusion_index,
+                        evidence_index: 0u64,
+                        source_site_id: 0u32
+                    }
+            },
+        true -> {
+            let item: ExecutableBehaviorEvidence = evidence[evidence_index];
+            match evidence_matches_exclusion(pool, exclusion, @item) {
+                false ->
+                    scan_evidence_for_exclusion(pool, exclusion, exclusion_index, evidence, evidence_index + 1u64, saw_unproved, unproved_index, unproved_site),
+                true ->
+                    match item.state {
+                        0u8 ->
+                            scan_evidence_for_exclusion(
+                                pool,
+                                exclusion,
+                                exclusion_index,
+                                evidence,
+                                evidence_index + 1u64,
+                                saw_unproved,
+                                unproved_index,
+                                unproved_site
+                            ),
+                        1u8 ->
+                            BehaviorExclusionCheckResult {
+                                status: EXCLUSION_OUTCOME_PROHIBITED,
+                                exclusion_index: exclusion_index,
+                                evidence_index: evidence_index,
+                                source_site_id: item.source_site_id
+                            },
+                        _ ->
+                            scan_evidence_for_exclusion(
+                                pool,
+                                exclusion,
+                                exclusion_index,
+                                evidence,
+                                evidence_index + 1u64,
+                                true,
+                                match saw_unproved {
+                                    true -> unproved_index,
+                                    false -> evidence_index
+                                },
+                                match saw_unproved {
+                                    true -> unproved_site,
+                                    false -> item.source_site_id
+                                }
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine eval_exclusions_loop(
+    pool: @[u8],
+    exclusions: @[PublishedBehaviorExclusionSpan],
+    evidence: @[ExecutableBehaviorEvidence],
+    evidence_complete: bool8,
+    index: u64,
+    first_unproved: bool8,
+    unproved_excl: u64,
+    unproved_ev: u64,
+    unproved_site: u32
+) -> BehaviorExclusionCheckResult
+    requires index <= exclusions.length
+    terminates by exclusions.length - index {
+    transition index < exclusions.length {
+        false ->
+            match first_unproved {
+                true ->
+                    BehaviorExclusionCheckResult {
+                        status: EXCLUSION_OUTCOME_UNPROVED,
+                        exclusion_index: unproved_excl,
+                        evidence_index: unproved_ev,
+                        source_site_id: unproved_site
+                    },
+                false -> BehaviorExclusionCheckResult {
+                        status: EXCLUSION_OUTCOME_SATISFIED,
+                        exclusion_index: 0u64,
+                        evidence_index: 0u64,
+                        source_site_id: 0u32
+                    }
+            },
+        true -> {
+            let ex: PublishedBehaviorExclusionSpan = exclusions[index];
+            let valid_tag: bool8 = validate_behavior_exclusion_tag(ex.kind, ex.tag);
+            let valid_service: bool8 = match ex.kind == EXCLUSION_SERVICE {
+                false -> true,
+                true ->
+                    ex.service_identity_len >= 1u64 && ex.service_identity_start <= pool.length && ex.service_identity_len <= pool.length - ex.service_identity_start
+            };
+            match !valid_tag || !valid_service {
+                true ->
+                    BehaviorExclusionCheckResult {
+                        status: EXCLUSION_OUTCOME_INVALID_EXCLUSION,
+                        exclusion_index: index,
+                        evidence_index: 0u64,
+                        source_site_id: 0u32
+                    },
+                false -> {
+                    let row: BehaviorExclusionCheckResult = scan_evidence_for_exclusion(pool, @ex, index, evidence, 0u64, false, 0u64, 0u32);
+                    match row.status == EXCLUSION_OUTCOME_PROHIBITED {
+                        true -> row,
+                        false ->
+                            match row.status == EXCLUSION_OUTCOME_UNPROVED {
+                                true ->
+                                    eval_exclusions_loop(
+                                        pool,
+                                        exclusions,
+                                        evidence,
+                                        evidence_complete,
+                                        index + 1u64,
+                                        true,
+                                        match first_unproved {
+                                            true -> unproved_excl,
+                                            false -> row.exclusion_index
+                                        },
+                                        match first_unproved {
+                                            true -> unproved_ev,
+                                            false -> row.evidence_index
+                                        },
+                                        match first_unproved {
+                                            true -> unproved_site,
+                                            false -> row.source_site_id
+                                        }
+                                    ),
+                                false ->
+                                    match evidence_complete {
+                                        true ->
+                                            eval_exclusions_loop(
+                                                pool,
+                                                exclusions,
+                                                evidence,
+                                                evidence_complete,
+                                                index + 1u64,
+                                                first_unproved,
+                                                unproved_excl,
+                                                unproved_ev,
+                                                unproved_site
+                                            ),
+                                        false ->
+                                            eval_exclusions_loop(
+                                                pool,
+                                                exclusions,
+                                                evidence,
+                                                evidence_complete,
+                                                index + 1u64,
+                                                true,
+                                                match first_unproved {
+                                                    true -> unproved_excl,
+                                                    false -> index
+                                                },
+                                                match first_unproved {
+                                                    true -> unproved_ev,
+                                                    false -> 0u64
+                                                },
+                                                match first_unproved {
+                                                    true -> unproved_site,
+                                                    false -> 0u32
+                                                }
+                                            )
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Evaluates composed-executable closure evidence against every selected
+/// exclusion. Prohibitions always take precedence over unproved rows so a
+/// witnessed prohibited path is never masked by incomplete coverage.
+public machine evaluate_behavior_exclusions(
+    pool: @[u8],
+    exclusions: @[PublishedBehaviorExclusionSpan],
+    evidence: @[ExecutableBehaviorEvidence],
+    evidence_complete: bool8
+) -> BehaviorExclusionCheckResult {
+    eval_exclusions_loop(pool, exclusions, evidence, evidence_complete, 0u64, false, 0u64, 0u64, 0u32)
+}

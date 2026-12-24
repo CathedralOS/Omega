@@ -105,3 +105,30 @@ public machine bm_unsponsored_meter(
 ) -> |wk|::EvaluationWorkMeter {
     |wk|::unsponsored_meter(has_quantum, quantum)
 }
+
+public machine bm_validate_behavior_exclusion_tag(
+    kind: u8,
+    tag: u8
+) -> bool8 {
+    |be|::validate_behavior_exclusion_tag(kind, tag)
+}
+
+public machine bm_merge_behavior_exclusions_union(
+    pool: @[u8],
+    existing: @[|be|::PublishedBehaviorExclusionSpan],
+    existing_count: u64,
+    incoming: @[|be|::PublishedBehaviorExclusionSpan],
+    out: @mutable [|be|::PublishedBehaviorExclusionSpan]
+) -> |be|::PublishBatchResult
+    requires existing_count <= existing.length {
+    |be|::merge_behavior_exclusions_union(pool, existing, existing_count, incoming, out)
+}
+
+public machine bm_evaluate_behavior_exclusions(
+    pool: @[u8],
+    exclusions: @[|be|::PublishedBehaviorExclusionSpan],
+    evidence: @[|be|::ExecutableBehaviorEvidence],
+    evidence_complete: bool8
+) -> |be|::BehaviorExclusionCheckResult {
+    |be|::evaluate_behavior_exclusions(pool, exclusions, evidence, evidence_complete)
+}

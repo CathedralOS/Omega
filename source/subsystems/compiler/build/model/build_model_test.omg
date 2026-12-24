@@ -1024,3 +1024,74 @@ public machine test_unbounded_behavior_exclusions_span_above_128(
     mutable tiny_out: [|be|::PublishedBehaviorExclusionSpan; 1];
     require_true(!|bm_ep|::bm_publish_behavior_exclusions_span_batch(@pool[..], @batch_ok_in[..], @mutable tiny_out[..]).ok);
 }
+
+public machine test_behavior_exclusion_union_and_evaluation(
+    _bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap {
+    let pool: [u8; 16] = [
+        67u8, 111u8, 110u8, 115u8, 111u8, 108u8, 101u8, 0u8, 67u8, 111u8, 110u8, 115u8, 111u8, 108u8, 101u8, 0u8
+    ];
+    let span: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 0u32, end_byte: 4u32 };
+    let ex_trap: |be|::PublishedBehaviorExclusionSpan = |be|::PublishedBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_CRASH_CAUSE,
+        tag: |be|::CRASH_CAUSE_TRAP,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        source_span: span
+    };
+    let ex_out: |be|::PublishedBehaviorExclusionSpan = |be|::PublishedBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+        tag: |be|::PHYSICAL_AUTH_PROCESS_OUTPUT,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        source_span: span
+    };
+    let ex_console: |be|::PublishedBehaviorExclusionSpan = |be|::PublishedBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_SERVICE,
+        tag: 0u8,
+        service_identity_start: 0u64,
+        service_identity_len: 7u64,
+        source_span: span
+    };
+    let ex_bad_phys: |be|::PublishedBehaviorExclusionSpan = |be|::PublishedBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+        tag: 16u8,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        source_span: span
+    };
+
+    require_true(|bm_ep|::bm_validate_behavior_exclusion_tag(|be|::EXCLUSION_CRASH_CAUSE, |be|::CRASH_CAUSE_TRAP));
+    require_true(|bm_ep|::bm_validate_behavior_exclusion_tag(|be|::EXCLUSION_CRASH_CAUSE, |be|::CRASH_CAUSE_ABORT));
+    require_true(!|bm_ep|::bm_validate_behavior_exclusion_tag(|be|::EXCLUSION_CRASH_CAUSE, 2u8));
+    require_true(|bm_ep|::bm_validate_behavior_exclusion_tag(|be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS, |be|::PHYSICAL_AUTH_OFF_MACHINE_NETWORK_TRANSMIT));
+    require_true(!|bm_ep|::bm_validate_behavior_exclusion_tag(|be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS, 16u8));
+    require_true(!|bm_ep|::bm_validate_behavior_exclusion_tag(9u8, 0u8));
+
+    // Idempotent set-union merge keeps existing bans and deduplicates duplicates.
+    let existing: [|be|::PublishedBehaviorExclusionSpan; 2] = [ex_trap, ex_console];
+    let incoming: [|be|::PublishedBehaviorExclusionSpan; 2] = [ex_trap, ex_out];
+    mutable merged: [|be|::PublishedBehaviorExclusionSpan; 4];
+    let merged_res: |be|::PublishBatchResult = |bm_ep|::bm_merge_behavior_exclusions_union(@pool[..], @existing[..], 2u64, @incoming[..], @mutable merged[..]);
+    require_true(merged_res.ok && merged_res.count == 3u64);
+
+    // Invalid physical authority class rejects fail-closed.
+    let bad_in: [|be|::PublishedBehaviorExclusionSpan; 1] = [ex_bad_phys];
+    require_true(!|bm_ep|::bm_merge_behavior_exclusions_union(@pool[..], @existing[..], 2u64, @bad_in[..], @mutable merged[..]).ok);
+
+    // Satisfied when closure is complete and matching evidence is proved absent.
+    let absent_ev: [|be|::ExecutableBehaviorEvidence; 1] = [|be|::ExecutableBehaviorEvidence { kind: |be|::EXCLUSION_SERVICE, tag: 0u8, service_identity_start: 8u64, service_identity_len: 7u64, state: |be|::BEHAVIOR_EVIDENCE_ABSENT_PROVED, source_site_id: 11u32 }];
+    let sat_res: |be|::BehaviorExclusionCheckResult = |bm_ep|::bm_evaluate_behavior_exclusions(@pool[..], @merged[0u64..3u64], @absent_ev[..], true);
+    require_true(sat_res.status == |be|::EXCLUSION_OUTCOME_SATISFIED);
+
+    // Incomplete evidence produces UNPROVED (distinct from PROHIBITED).
+    let inc_res: |be|::BehaviorExclusionCheckResult = |bm_ep|::bm_evaluate_behavior_exclusions(@pool[..], @merged[0u64..3u64], @absent_ev[..], false);
+    require_true(inc_res.status == |be|::EXCLUSION_OUTCOME_UNPROVED);
+
+    // Prohibited path overrides incomplete evidence so violations stay visible.
+    let hit_ev: [|be|::ExecutableBehaviorEvidence; 1] = [|be|::ExecutableBehaviorEvidence { kind: |be|::EXCLUSION_SERVICE, tag: 0u8, service_identity_start: 8u64, service_identity_len: 7u64, state: |be|::BEHAVIOR_EVIDENCE_POSSIBLE, source_site_id: 42u32 }];
+    let bad_res: |be|::BehaviorExclusionCheckResult = |bm_ep|::bm_evaluate_behavior_exclusions(@pool[..], @merged[0u64..3u64], @hit_ev[..], false);
+    require_true(bad_res.status == |be|::EXCLUSION_OUTCOME_PROHIBITED && bad_res.source_site_id == 42u32);
+}

@@ -39,3 +39,58 @@ public machine classify_outgoing_boundary(
         service_reach_is_installation_bound
     )
 }
+
+public machine check_wire_compatibility(
+    demand: |checked_product|::WireCompatibilityDemand,
+    candidate_schema_id: u64,
+    candidate_subject_hash: u64,
+    candidate_major: u32,
+    exact_layout_matches: bool8
+) -> u8 {
+    |checked_product|::check_wire_compatibility(demand, candidate_schema_id, candidate_subject_hash, candidate_major, exact_layout_matches)
+}
+
+public machine validate_opaque_representation_selections(
+    selections: @[|checked_product|::OpaqueRepresentationSelection],
+    required_by_value_opaques: @[u64],
+    active_activation_id: u64,
+    target_profile: u8
+) -> |checked_product|::RepresentationValidationResult {
+    |checked_product|::validate_opaque_representation_selections(selections, required_by_value_opaques, active_activation_id, target_profile)
+}
+
+public machine require_artifact_transition(
+    rows: @mutable [|checked_product|::RequiredArtifactRow],
+    count: @mutable u64,
+    artifact_id: u64
+) -> u8 {
+    |checked_product|::require_artifact_transition(rows, count, artifact_id)
+}
+
+public machine complete_artifact_transition(
+    rows: @mutable [|checked_product|::RequiredArtifactRow],
+    count: u64,
+    artifact_id: u64,
+    digest_lo: u64,
+    digest_hi: u64
+) -> u8 {
+    |checked_product|::complete_artifact_transition(rows, count, artifact_id, digest_lo, digest_hi)
+}
+
+public machine fail_artifact_transition(
+    rows: @mutable [|checked_product|::RequiredArtifactRow],
+    count: u64,
+    artifact_id: u64
+) -> u8 {
+    |checked_product|::fail_artifact_transition(rows, count, artifact_id)
+}
+
+public machine validate_artifact_only_completion(
+    is_artifact_only: bool8,
+    executable_root_count: u64,
+    provider_selection_count: u64,
+    rows: @[|checked_product|::RequiredArtifactRow],
+    count: u64
+) -> u8 {
+    |checked_product|::validate_artifact_only_completion(is_artifact_only, executable_root_count, provider_selection_count, rows, count)
+}

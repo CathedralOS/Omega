@@ -2032,3 +2032,319 @@ public machine resolve_registration_options(
             }
     }
 }
+
+// Delegated `program_launch` grant validation & child directory remapping
+// (`wiki/spec/build/program_launch.md:103-110`), plus delegated filesystem scope
+// narrowing (`wiki/spec/build/scoped_execution.md`).
+public const DELEG_OK: u8 = 0u8;
+public const DELEG_ERR_PARENT_MISSING_GRANT: u8 = 1u8;
+public const DELEG_ERR_READ_ONLY_NOT_EXECUTABLE: u8 = 2u8;
+public const DELEG_ERR_TIMEOUT_EXCEEDS_PARENT: u8 = 3u8;
+public const DELEG_ERR_INVALID_PATH: u8 = 4u8;
+public const DELEG_ERR_DUPLICATE_CHILD_PATH: u8 = 5u8;
+public const DELEG_ERR_CAPACITY: u8 = 6u8;
+
+public const FS_SCOPE_READ_ONLY: u8 = 0u8;
+public const FS_SCOPE_SUBTREE: u8 = 1u8;
+public const FS_SCOPE_SNAPSHOT: u8 = 2u8;
+public const FS_SCOPE_COPY_ON_WRITE: u8 = 3u8;
+
+public const FS_DELEG_OK: u8 = 0u8;
+public const FS_DELEG_ERR_INVALID_SCOPE: u8 = 1u8;
+public const FS_DELEG_ERR_WIDENS_WRITABILITY: u8 = 2u8;
+public const FS_DELEG_ERR_ESCAPES_PARENT_ROOT: u8 = 3u8;
+public const FS_DELEG_ERR_SNAPSHOT_CLAIMS_HOST: u8 = 4u8;
+
+public data DelegatedProgramGrant [copy] {
+    logical_path: |wc|::PathSpan;
+    executable_digest_lo: u64;
+    executable_digest_hi: u64;
+    max_timeout_ms: u64;
+    read_only_mapping: bool8;
+}
+
+public data RemappedProgramGrant [copy] {
+    source_path: |wc|::PathSpan;
+    remap_from: |wc|::PathSpan;
+    remap_to: |wc|::PathSpan;
+    executable_digest_lo: u64;
+    executable_digest_hi: u64;
+    max_timeout_ms: u64;
+}
+
+public data DelegatedProgramValidationResult [copy] {
+    status: u8;
+    count: u64;
+    failing_index: u64;
+}
+
+machine path_matches_dir_prefix(
+    pool: @[u8],
+    path: |wc|::PathSpan,
+    prefix: |wc|::PathSpan
+) -> bool8 {
+    let p_off: u64 = path.offset;
+    let p_len: u64 = path.len;
+    let pr_off: u64 = prefix.offset;
+    let pr_len: u64 = prefix.len;
+    match pr_len == 0u64 || p_len < pr_len || p_off > pool.length || pr_len > pool.length - p_off || pr_off > pool.length || pr_len > pool.length - pr_off {
+        true -> false,
+        false ->
+            match slices_eq_loop(@pool[p_off..p_off + pr_len], @pool[pr_off..pr_off + pr_len], 0u64) {
+                false -> false,
+                true ->
+                    match path.len == prefix.len {
+                        true -> true,
+                        false -> {
+                            let sep_pos: u64 = path.offset + prefix.len;
+                            match sep_pos < pool.length {
+                                true -> pool[sep_pos] == 47u8,
+                                false -> false
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine find_parent_grant(
+    pool: @[u8],
+    parent_grants: @[DelegatedProgramGrant],
+    target: |wc|::PathSpan,
+    index: u64
+) -> u64
+    requires index <= parent_grants.length
+    terminates by parent_grants.length - index {
+    transition index < parent_grants.length {
+        false -> NO_PRIOR_SET,
+        true ->
+            match span_eq(pool, parent_grants[index].logical_path, target) {
+                true -> index,
+                false -> find_parent_grant(pool, parent_grants, target, index + 1u64)
+            }
+    }
+}
+
+machine find_matching_remap(
+    pool: @[u8],
+    remaps: @[DirectoryRemapSpan],
+    path: |wc|::PathSpan,
+    index: u64
+) -> u64
+    requires index <= remaps.length
+    terminates by remaps.length - index {
+    transition index < remaps.length {
+        false -> NO_PRIOR_SET,
+        true ->
+            match path_matches_dir_prefix(pool, path, remaps[index].from_span) {
+                true -> index,
+                false -> find_matching_remap(pool, remaps, path, index + 1u64)
+            }
+    }
+}
+
+machine remapped_path_eq(
+    pool: @[u8],
+    left: @RemappedProgramGrant,
+    right: @RemappedProgramGrant
+) -> bool8 {
+    let l_from: u64 = left.remap_from.len;
+    let r_from: u64 = right.remap_from.len;
+    let l_to: u64 = left.remap_to.len;
+    let r_to: u64 = right.remap_to.len;
+    match l_from == 0u64 && r_from == 0u64 {
+        true -> span_eq(pool, left.source_path, right.source_path),
+        false ->
+            match l_from > 0u64 && r_from > 0u64 && l_to == r_to && span_eq(pool, left.remap_to, right.remap_to) && left.source_path.len >= l_from
+                    && right.source_path.len >= r_from && left.source_path.len - l_from == right.source_path.len - r_from {
+                false -> false,
+                true -> {
+                    let tail_len: u64 = left.source_path.len - l_from;
+                    let l_src_off: u64 = left.source_path.offset;
+                    let r_src_off: u64 = right.source_path.offset;
+                    match l_src_off <= pool.length && l_from <= pool.length - l_src_off && r_src_off <= pool.length && r_from <= pool.length - r_src_off {
+                        false -> false,
+                        true -> {
+                            let l_off: u64 = l_src_off + l_from;
+                            let r_off: u64 = r_src_off + r_from;
+                            span_eq(pool, |wc|::PathSpan { offset: l_off, len: tail_len }, |wc|::PathSpan { offset: r_off, len: tail_len })
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine dup_remapped_grant(
+    pool: @[u8],
+    out: @[RemappedProgramGrant],
+    count: u64,
+    candidate: @RemappedProgramGrant,
+    index: u64
+) -> bool8
+    requires count <= out.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> false,
+        true ->
+            match remapped_path_eq(pool, @out[index], candidate) {
+                true -> true,
+                false -> dup_remapped_grant(pool, out, count, candidate, index + 1u64)
+            }
+    }
+}
+
+machine validate_delegated_loop(
+    pool: @[u8],
+    delegated_paths: @[|wc|::PathSpan],
+    requested_timeout_ms: @[u64],
+    parent_grants: @[DelegatedProgramGrant],
+    remaps: @[DirectoryRemapSpan],
+    out_child_grants: @mutable [RemappedProgramGrant],
+    index: u64
+) -> DelegatedProgramValidationResult
+    requires index <= delegated_paths.length && delegated_paths.length == requested_timeout_ms.length
+    terminates by delegated_paths.length - index {
+    transition index < delegated_paths.length {
+        false -> DelegatedProgramValidationResult {
+                status: DELEG_OK,
+                count: delegated_paths.length,
+                failing_index: 0u64
+            },
+        true -> {
+            let path: |wc|::PathSpan = delegated_paths[index];
+            match path.len == 0u64 || !span_in_bounds(pool, path) {
+                true -> DelegatedProgramValidationResult {
+                        status: DELEG_ERR_INVALID_PATH,
+                        count: 0u64,
+                        failing_index: index
+                    },
+                false -> {
+                    let parent_idx: u64 = find_parent_grant(pool, parent_grants, path, 0u64);
+                    match parent_idx >= parent_grants.length {
+                        true -> DelegatedProgramValidationResult {
+                                status: DELEG_ERR_PARENT_MISSING_GRANT,
+                                count: 0u64,
+                                failing_index: index
+                            },
+                        false -> {
+                            let parent: DelegatedProgramGrant = parent_grants[parent_idx];
+                            match parent.read_only_mapping {
+                                true -> DelegatedProgramValidationResult {
+                                        status: DELEG_ERR_READ_ONLY_NOT_EXECUTABLE,
+                                        count: 0u64,
+                                        failing_index: index
+                                    },
+                                false ->
+                                    match requested_timeout_ms[index] > parent.max_timeout_ms {
+                                        true -> DelegatedProgramValidationResult {
+                                                status: DELEG_ERR_TIMEOUT_EXCEEDS_PARENT,
+                                                count: 0u64,
+                                                failing_index: index
+                                            },
+                                        false ->
+                                            match index >= out_child_grants.length {
+                                                true -> DelegatedProgramValidationResult {
+                                                        status: DELEG_ERR_CAPACITY,
+                                                        count: 0u64,
+                                                        failing_index: index
+                                                    },
+                                                false -> {
+                                                    let remap_idx: u64 = find_matching_remap(pool, remaps, path, 0u64);
+                                                    let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
+                                                    let entry: RemappedProgramGrant = match remap_idx < remaps.length {
+                                                        true ->
+                                                            RemappedProgramGrant {
+                                                                source_path: path,
+                                                                remap_from: remaps[remap_idx].from_span,
+                                                                remap_to: remaps[remap_idx].to_span,
+                                                                executable_digest_lo: parent.executable_digest_lo,
+                                                                executable_digest_hi: parent.executable_digest_hi,
+                                                                max_timeout_ms: requested_timeout_ms[index]
+                                                            },
+                                                        false ->
+                                                            RemappedProgramGrant {
+                                                                source_path: path,
+                                                                remap_from: empty,
+                                                                remap_to: empty,
+                                                                executable_digest_lo: parent.executable_digest_lo,
+                                                                executable_digest_hi: parent.executable_digest_hi,
+                                                                max_timeout_ms: requested_timeout_ms[index]
+                                                            }
+                                                    };
+                                                    match dup_remapped_grant(pool, @out_child_grants[0u64..index], index, @entry, 0u64) {
+                                                        true ->
+                                                            DelegatedProgramValidationResult {
+                                                                status: DELEG_ERR_DUPLICATE_CHILD_PATH,
+                                                                count: 0u64,
+                                                                failing_index: index
+                                                            },
+                                                        false -> {
+                                                            out_child_grants[index] = entry;
+                                                            validate_delegated_loop(
+                                                                pool,
+                                                                delegated_paths,
+                                                                requested_timeout_ms,
+                                                                parent_grants,
+                                                                remaps,
+                                                                out_child_grants,
+                                                                index + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Validates delegated `program_launch` paths against the parent's grant table
+/// and applies exact segment-boundary child directory remaps. Rejects missing
+/// grants, read-only mappings, timeouts exceeding the parent's ceiling, and
+/// duplicate child paths after remapping.
+public machine validate_and_remap_delegated_programs(
+    pool: @[u8],
+    delegated_paths: @[|wc|::PathSpan],
+    requested_timeout_ms: @[u64],
+    parent_grants: @[DelegatedProgramGrant],
+    remaps: @[DirectoryRemapSpan],
+    out_child_grants: @mutable [RemappedProgramGrant]
+) -> DelegatedProgramValidationResult
+    requires delegated_paths.length == requested_timeout_ms.length {
+    validate_delegated_loop(pool, delegated_paths, requested_timeout_ms, parent_grants, remaps, out_child_grants, 0u64)
+}
+
+/// Enforces `with_filesystem` delegation narrowing rules: read-only parents
+/// cannot grant writable children, subtrees stay inside the parent root, and
+/// virtual snapshots remain distinct from real-host views.
+public machine validate_filesystem_delegation_scope(
+    parent_writable: bool8,
+    child_scope: u8,
+    child_writable: bool8,
+    within_parent_root: bool8,
+    claims_real_host_view: bool8
+) -> u8
+    reaches none {
+    match child_scope > FS_SCOPE_COPY_ON_WRITE {
+        true -> FS_DELEG_ERR_INVALID_SCOPE,
+        false ->
+            match !within_parent_root {
+                true -> FS_DELEG_ERR_ESCAPES_PARENT_ROOT,
+                false ->
+                    match (child_scope == FS_SCOPE_READ_ONLY && child_writable) || (!parent_writable && child_writable && child_scope != FS_SCOPE_COPY_ON_WRITE) {
+                        true -> FS_DELEG_ERR_WIDENS_WRITABILITY,
+                        false ->
+                            match child_scope == FS_SCOPE_SNAPSHOT && claims_real_host_view {
+                                true -> FS_DELEG_ERR_SNAPSHOT_CLAIMS_HOST,
+                                false -> FS_DELEG_OK
+                            }
+                    }
+            }
+    }
+}

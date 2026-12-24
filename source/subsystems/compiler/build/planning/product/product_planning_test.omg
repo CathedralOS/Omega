@@ -432,3 +432,58 @@ public machine test_wired_product_planning_entrypoints()
     require_true(b_imp.binding_kind == |outgoing_operations|::OUTGOING_BINDING_REPLACEABLE && b_imp.records_assumption);
     require_true(b_unres.binding_kind == |outgoing_operations|::OUTGOING_BINDING_UNRESOLVED);
 }
+
+public machine test_wire_compat_opaque_repr_and_artifacts()
+    satisfies BuildPlanningProductTests::run
+    crashes? Trap {
+    // 1. Wire compatibility
+    let demand: |checked_product|::WireCompatibilityDemand = |checked_product|::WireCompatibilityDemand {
+        schema_id: 10u64,
+        subject_hash: 20u64,
+        min_major: 2u32,
+        max_major: 3u32,
+        require_exact_layout: true
+    };
+    require_true(|entrypoints|::check_wire_compatibility(demand, 10u64, 20u64, 2u32, true) == |checked_product|::WIRE_COMPAT_OK);
+    require_true(|entrypoints|::check_wire_compatibility(demand, 11u64, 20u64, 2u32, true) == |checked_product|::WIRE_COMPAT_ERR_SCHEMA_MISMATCH);
+    require_true(|entrypoints|::check_wire_compatibility(demand, 10u64, 21u64, 2u32, true) == |checked_product|::WIRE_COMPAT_ERR_SUBJECT_MISMATCH);
+    require_true(|entrypoints|::check_wire_compatibility(demand, 10u64, 20u64, 4u32, true) == |checked_product|::WIRE_COMPAT_ERR_VERSION_OUT_OF_RANGE);
+    require_true(|entrypoints|::check_wire_compatibility(demand, 10u64, 20u64, 2u32, false) == |checked_product|::WIRE_COMPAT_ERR_LAYOUT_MISMATCH);
+
+    // 2. Opaque representation selection
+    let ok_sel: [|checked_product|::OpaqueRepresentationSelection; 1] = [|checked_product|::OpaqueRepresentationSelection { opaque_decl_id: 1u64, conformance_id: 2u64, carrier_id: 3u64, target_profile: |catalog|::PROFILE_MACOS_ARM64, activation_id: 7u64, is_compiler_owned_trait: true, lifecycle_role: |checked_product|::LIFECYCLE_INERT, carrier_has_cleanup: false, opaque_is_copyable: true, carrier_is_copyable: true, source_site_id: 99u32 }];
+    let needed: [u64; 1] = [1u64];
+    let missing_needed: [u64; 1] = [5u64];
+    let empty_needed: [u64; 0] = [];
+    require_true(|entrypoints|::validate_opaque_representation_selections(@ok_sel[..], @needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_OK);
+    // Valid unused selection stays accepted without a demand row.
+    require_true(|entrypoints|::validate_opaque_representation_selections(@ok_sel[..], @empty_needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_OK);
+    require_true(|entrypoints|::validate_opaque_representation_selections(@ok_sel[..], @missing_needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_MISSING_DEMAND_SELECTION);
+
+    mutable bad_cleanup: [|checked_product|::OpaqueRepresentationSelection; 1] = ok_sel;
+    bad_cleanup[0u64].carrier_has_cleanup = true;
+    require_true(|entrypoints|::validate_opaque_representation_selections(@bad_cleanup[..], @empty_needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_CARRIER_HAS_CLEANUP);
+
+    mutable bad_copy: [|checked_product|::OpaqueRepresentationSelection; 1] = ok_sel;
+    bad_copy[0u64].carrier_is_copyable = false;
+    require_true(|entrypoints|::validate_opaque_representation_selections(@bad_copy[..], @needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_COPY_MISMATCH);
+
+    mutable bad_trait: [|checked_product|::OpaqueRepresentationSelection; 1] = ok_sel;
+    bad_trait[0u64].is_compiler_owned_trait = false;
+    require_true(|entrypoints|::validate_opaque_representation_selections(@bad_trait[..], @needed[..], 7u64, |catalog|::PROFILE_MACOS_ARM64).status == |checked_product|::REPR_ERR_LOOKALIKE_TRAIT);
+
+    // 3. Required artifact lifecycle & artifact_only completion
+    mutable rows: [|checked_product|::RequiredArtifactRow; 2];
+    mutable count: u64 = 0u64;
+    require_true(|entrypoints|::require_artifact_transition(@mutable rows[..], @mutable count, 100u64) == |checked_product|::ARTIFACT_OK);
+    require_true(|entrypoints|::require_artifact_transition(@mutable rows[..], @mutable count, 100u64) == |checked_product|::ARTIFACT_ERR_DUPLICATE_REQUIRE);
+    require_true(|entrypoints|::validate_artifact_only_completion(true, 0u64, 0u64, @rows[..], count) == |checked_product|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
+    require_true(|entrypoints|::complete_artifact_transition(@mutable rows[..], count, 100u64, 1u64, 2u64) == |checked_product|::ARTIFACT_OK);
+    require_true(|entrypoints|::validate_artifact_only_completion(true, 0u64, 0u64, @rows[..], count) == |checked_product|::ARTIFACT_OK);
+    require_true(|entrypoints|::validate_artifact_only_completion(true, 1u64, 0u64, @rows[..], count) == |checked_product|::ARTIFACT_ERR_ONLY_HAS_EXEC_ROOT);
+    require_true(|entrypoints|::validate_artifact_only_completion(true, 0u64, 1u64, @rows[..], count) == |checked_product|::ARTIFACT_ERR_ONLY_HAS_PROVIDER_SELECTION);
+    // Sticky failure refuses subsequent completion.
+    require_true(|entrypoints|::require_artifact_transition(@mutable rows[..], @mutable count, 200u64) == |checked_product|::ARTIFACT_OK);
+    require_true(|entrypoints|::fail_artifact_transition(@mutable rows[..], count, 200u64) == |checked_product|::ARTIFACT_OK);
+    require_true(|entrypoints|::complete_artifact_transition(@mutable rows[..], count, 200u64, 3u64, 4u64) == |checked_product|::ARTIFACT_ERR_STICKY_FAILED);
+}

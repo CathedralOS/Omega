@@ -4210,3 +4210,44 @@ public machine test_review_static_type_params_and_write_free_helpers(
     // Unknown access tag fails closed (treated as writable -> missing frame is non-empty).
     require_true(|pp|::helper_writes_nonempty(false, @unknown_params[..], false, 0u64));
 }
+
+public machine test_critical_audit_service_policy(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap {
+    let existing: [u64; 1] = [10u64];
+    let incoming_ok: [|pp|::CriticalAuditRegistration; 2] = [
+        |pp|::CriticalAuditRegistration {
+            service_identity_id: 10u64,
+            is_boundary_trait: true,
+            is_resolved: true,
+            is_root_activation: true
+        },
+        |pp|::CriticalAuditRegistration {
+            service_identity_id: 20u64,
+            is_boundary_trait: true,
+            is_resolved: true,
+            is_root_activation: true
+        }
+    ];
+    mutable out_ids: [u64; 4];
+    let merged: |pp|::AuditMergeResult = |pp|::merge_critical_audit_services(@existing[..], 1u64, @incoming_ok[..], @mutable out_ids[..]);
+    require_true(merged.status == |pp|::AUDIT_MERGE_OK && merged.count == 2u64 && out_ids[0u64] == 10u64 && out_ids[1u64] == 20u64);
+
+    let dep_attempt: [|pp|::CriticalAuditRegistration; 1] = [|pp|::CriticalAuditRegistration { service_identity_id: 30u64, is_boundary_trait: true, is_resolved: true, is_root_activation: false }];
+    require_true(|pp|::merge_critical_audit_services(@existing[..], 1u64, @dep_attempt[..], @mutable out_ids[..]).status == |pp|::AUDIT_MERGE_ERR_NOT_ROOT);
+
+    let ordinary_trait: [|pp|::CriticalAuditRegistration; 1] = [|pp|::CriticalAuditRegistration { service_identity_id: 30u64, is_boundary_trait: false, is_resolved: true, is_root_activation: true }];
+    require_true(|pp|::merge_critical_audit_services(@existing[..], 1u64, @ordinary_trait[..], @mutable out_ids[..]).status == |pp|::AUDIT_MERGE_ERR_NOT_BOUNDARY_TRAIT);
+
+    require_true(|pp|::classify_critical_service_delta(20u64, @out_ids[..], merged.count, false, false, false) == |pp|::AUDIT_DELTA_UNKNOWN_BASELINE);
+    require_true(|pp|::classify_critical_service_delta(20u64, @out_ids[..], merged.count, true, false, false) == |pp|::AUDIT_DELTA_NEW);
+    require_true(|pp|::classify_critical_service_delta(20u64, @out_ids[..], merged.count, true, true, true) == |pp|::AUDIT_DELTA_WIDENED);
+    require_true(|pp|::classify_critical_service_delta(20u64, @out_ids[..], merged.count, true, true, false) == |pp|::AUDIT_DELTA_UNCHANGED);
+    require_true(|pp|::classify_critical_service_delta(99u64, @out_ids[..], merged.count, true, false, false) == |pp|::AUDIT_DELTA_NOT_CRITICAL);
+
+    let shrunk: [u64; 1] = [10u64];
+    require_true(|pp|::audit_policy_invalidated_by_removal(@out_ids[0u64..2u64], @shrunk[..]));
+    require_true(!|pp|::audit_policy_invalidated_by_removal(@shrunk[..], @out_ids[0u64..2u64]));
+}

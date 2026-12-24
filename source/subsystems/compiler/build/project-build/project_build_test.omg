@@ -1819,3 +1819,49 @@ public machine test_fail_closed_atomicity_and_tag_validation()
     let bad_purpose_reqs: [|project_build|::IssuedBuildRequestSummary; 1] = [|project_build|::IssuedBuildRequestSummary { is_dependency_request: true, purpose: 2u8, has_explicit_alias: true, explicit_alias_hash: 1234u64 }];
     require_true(!|project_build|::find_registered_dependency_alias(@bad_purpose_reqs[..], 1u64, 2u8, 0u64).found);
 }
+
+public machine test_register_validation_subject()
+    satisfies CompilerProjectBuildTests::run
+    crashes? Trap {
+    mutable subjects: [|project_build|::ValidationSubjectEntry; 4];
+    mutable count: u64 = 0u64;
+    let reg_prod: |project_build|::ValidationSubjectEntry = |project_build|::ValidationSubjectEntry {
+        handle_kind: |project_build|::VAL_HANDLE_REGISTRATION,
+        owning_activation_id: 5u64,
+        is_root_activation: true,
+        resolved_instance_id: 100u64,
+        purpose: |project_build|::DEPENDENCY_PURPOSE_PRODUCT,
+        profile_or_target: 3u8
+    };
+    let r1: |project_build|::ValidationSubjectMergeResult = |project_build|::register_validation_subject(@mutable subjects[..], @mutable count, 5u64, reg_prod);
+    require_true(r1.status == |project_build|::VAL_SUBJECT_OK && r1.added_new && count == 1u64);
+    // Duplicate same (instance, purpose, profile) is idempotent.
+    let r2: |project_build|::ValidationSubjectMergeResult = |project_build|::register_validation_subject(@mutable subjects[..], @mutable count, 5u64, reg_prod);
+    require_true(r2.status == |project_build|::VAL_SUBJECT_OK && !r2.added_new && count == 1u64);
+    // Same instance in Build purpose scope stays distinct!
+    let binding_build: |project_build|::ValidationSubjectEntry = |project_build|::ValidationSubjectEntry {
+        handle_kind: |project_build|::VAL_HANDLE_INPUT_BINDING,
+        owning_activation_id: 5u64,
+        is_root_activation: true,
+        resolved_instance_id: 100u64,
+        purpose: |project_build|::DEPENDENCY_PURPOSE_BUILD,
+        profile_or_target: 3u8
+    };
+    let r3: |project_build|::ValidationSubjectMergeResult = |project_build|::register_validation_subject(
+        @mutable subjects[..],
+        @mutable count,
+        5u64,
+        binding_build
+    );
+    require_true(r3.status == |project_build|::VAL_SUBJECT_OK && r3.added_new && count == 2u64);
+    // Expired activation rejects.
+    require_true(|project_build|::register_validation_subject(@mutable subjects[..], @mutable count, 6u64, binding_build).status == |project_build|::VAL_SUBJECT_ERR_EXPIRED_ACTIVATION);
+    // Non-root dependency cannot widen consumer's subject set.
+    mutable dep_req: |project_build|::ValidationSubjectEntry = reg_prod;
+    dep_req.is_root_activation = false;
+    require_true(|project_build|::register_validation_subject(@mutable subjects[..], @mutable count, 5u64, dep_req).status == |project_build|::VAL_SUBJECT_ERR_NOT_ROOT);
+    // Purpose mismatch rejects.
+    mutable bad_purpose: |project_build|::ValidationSubjectEntry = binding_build;
+    bad_purpose.purpose = |project_build|::DEPENDENCY_PURPOSE_PRODUCT;
+    require_true(|project_build|::register_validation_subject(@mutable subjects[..], @mutable count, 5u64, bad_purpose).status == |project_build|::VAL_SUBJECT_ERR_PURPOSE_MISMATCH);
+}

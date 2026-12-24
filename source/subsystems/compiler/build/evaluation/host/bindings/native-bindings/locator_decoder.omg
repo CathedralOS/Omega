@@ -563,3 +563,267 @@ public machine decode_foreign_export_locator(
             }
     }
 }
+
+// Target object-format families for import/export exclusivity checks
+// (`wiki/spec/build/foreign_bindings.md:453`).
+public const TARGET_FAMILY_PE: u8 = 0u8;
+public const TARGET_FAMILY_ELF: u8 = 1u8;
+public const TARGET_FAMILY_MACHO: u8 = 2u8;
+public const TARGET_FAMILY_WASM: u8 = 3u8;
+
+public const EXPORT_TABLE_OK: u8 = 0u8;
+public const EXPORT_TABLE_ERR_NOT_SHARED_LIBRARY: u8 = 1u8;
+public const EXPORT_TABLE_ERR_TARGET_MISMATCH: u8 = 2u8;
+public const EXPORT_TABLE_ERR_INVALID_LOCATOR: u8 = 3u8;
+public const EXPORT_TABLE_ERR_DUPLICATE_SYMBOL: u8 = 4u8;
+public const EXPORT_TABLE_ERR_DUPLICATE_ORDINAL: u8 = 5u8;
+public const EXPORT_TABLE_ERR_CALLBACK_OWNER_OOB: u8 = 6u8;
+public const EXPORT_TABLE_ERR_CALLBACK_UNBOUND: u8 = 7u8;
+public const EXPORT_TABLE_ERR_CALLBACK_NOT_PINNED: u8 = 8u8;
+public const EXPORT_TABLE_ERR_CALLBACK_DUPLICATE_SLOT: u8 = 9u8;
+
+public data ExportTableValidationResult [copy] {
+    status: u8;
+    failing_index: u64;
+}
+
+public data PrivateCallbackSlotBinding [copy] {
+    owner_export_index: u64;
+    field_offset: u64;
+    callback_id: u64;
+    process_lifetime_pinned: bool8;
+}
+
+public machine import_kind_matches_target(
+    binding_kind: u8,
+    import_kind: u8,
+    target_family: u8
+) -> bool8
+    reaches none {
+    match binding_kind == BINDING_SYSCALL {
+        true -> target_family == TARGET_FAMILY_ELF || target_family == TARGET_FAMILY_MACHO,
+        false ->
+            match binding_kind == BINDING_DLL_IMPORT {
+                false -> false,
+                true ->
+                    match import_kind {
+                        0u8 -> target_family == TARGET_FAMILY_PE,
+                        1u8 -> target_family == TARGET_FAMILY_PE,
+                        2u8 -> target_family == TARGET_FAMILY_ELF,
+                        3u8 -> target_family == TARGET_FAMILY_MACHO,
+                        4u8 -> target_family == TARGET_FAMILY_WASM,
+                        _ -> false
+                    }
+            }
+    }
+}
+
+public machine export_kind_matches_target(
+    export_kind: u8,
+    target_family: u8
+) -> bool8
+    reaches none {
+    match export_kind {
+        0u8 -> target_family == TARGET_FAMILY_PE,
+        1u8 -> target_family == TARGET_FAMILY_PE,
+        2u8 -> target_family == TARGET_FAMILY_ELF,
+        3u8 -> target_family == TARGET_FAMILY_MACHO,
+        4u8 -> target_family == TARGET_FAMILY_WASM,
+        _ -> false
+    }
+}
+
+machine span_bytes_equal(
+    pool: @[u8],
+    left: LocatorSpan,
+    right: LocatorSpan,
+    index: u64
+) -> bool8
+    requires left.offset <= pool.length && left.len <= pool.length - left.offset
+    requires right.offset <= pool.length && right.len <= pool.length - right.offset
+    requires left.len == right.len && index <= left.len
+    terminates by left.len - index {
+    transition index < left.len {
+        false -> true,
+        true ->
+            match pool[left.offset + index] == pool[right.offset + index] {
+                true -> span_bytes_equal(pool, left, right, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine export_conflicts_with_prior(
+    pool: @[u8],
+    exports: @[DecodedExportLocator],
+    current_index: u64,
+    prior_index: u64
+) -> u8
+    requires current_index < exports.length && prior_index <= current_index
+    terminates by current_index - prior_index {
+    transition prior_index < current_index {
+        false -> EXPORT_TABLE_OK,
+        true -> {
+            let cur: DecodedExportLocator = exports[current_index];
+            let prev: DecodedExportLocator = exports[prior_index];
+            let same_ord: bool8 = cur.export_kind == EXPORT_PE_BY_ORDINAL && prev.export_kind == EXPORT_PE_BY_ORDINAL && cur.ordinal == prev.ordinal;
+            match same_ord {
+                true -> EXPORT_TABLE_ERR_DUPLICATE_ORDINAL,
+                false -> {
+                    let both_named: bool8 = cur.symbol.len > 0u64 && prev.symbol.len > 0u64 && cur.symbol.len == prev.symbol.len;
+                    let same_sym: bool8 = match both_named && cur.symbol.offset <= pool.length && cur.symbol.len <= pool.length - cur.symbol.offset
+                            && prev.symbol.offset <= pool.length && prev.symbol.len <= pool.length - prev.symbol.offset {
+                        true -> span_bytes_equal(pool, cur.symbol, prev.symbol, 0u64),
+                        false -> false
+                    };
+                    match same_sym {
+                        true -> EXPORT_TABLE_ERR_DUPLICATE_SYMBOL,
+                        false -> export_conflicts_with_prior(pool, exports, current_index, prior_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_exports_loop(
+    pool: @[u8],
+    target_family: u8,
+    exports: @[DecodedExportLocator],
+    index: u64
+) -> ExportTableValidationResult
+    requires index <= exports.length
+    terminates by exports.length - index {
+    transition index < exports.length {
+        false -> ExportTableValidationResult { status: EXPORT_TABLE_OK, failing_index: 0u64 },
+        true -> {
+            let entry: DecodedExportLocator = exports[index];
+            match entry.status != LOC_OK || !span_in_bounds(pool.length, entry.symbol) {
+                true -> ExportTableValidationResult {
+                        status: EXPORT_TABLE_ERR_INVALID_LOCATOR,
+                        failing_index: index
+                    },
+                false ->
+                    match !export_kind_matches_target(entry.export_kind, target_family) {
+                        true -> ExportTableValidationResult {
+                                status: EXPORT_TABLE_ERR_TARGET_MISMATCH,
+                                failing_index: index
+                            },
+                        false ->
+                            match entry.export_kind == EXPORT_WASM_EXPORT && (entry.symbol.len == 0u64 || !span_valid_utf8(pool, entry.symbol)) {
+                                true -> ExportTableValidationResult {
+                                        status: EXPORT_TABLE_ERR_INVALID_LOCATOR,
+                                        failing_index: index
+                                    },
+                                false -> {
+                                    let dup: u8 = export_conflicts_with_prior(pool, exports, index, 0u64);
+                                    match dup != EXPORT_TABLE_OK {
+                                        true -> ExportTableValidationResult { status: dup, failing_index: index },
+                                        false -> validate_exports_loop(pool, target_family, exports, index + 1u64)
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+/// Validates a target's foreign export table (`Build::export_native`):
+/// enforces `BuildProduct::SharedLibrary` (or WebAssembly module/component),
+/// target-family exclusivity, valid UTF-8 for Wasm exports, and uniqueness of
+/// export names and PE ordinals per emitted image.
+public machine validate_foreign_export_table(
+    pool: @[u8],
+    target_family: u8,
+    is_shared_library: bool8,
+    exports: @[DecodedExportLocator]
+) -> ExportTableValidationResult {
+    match !is_shared_library && target_family != TARGET_FAMILY_WASM {
+        true -> ExportTableValidationResult {
+                status: EXPORT_TABLE_ERR_NOT_SHARED_LIBRARY,
+                failing_index: 0u64
+            },
+        false ->
+            match target_family > TARGET_FAMILY_WASM {
+                true -> ExportTableValidationResult {
+                        status: EXPORT_TABLE_ERR_TARGET_MISMATCH,
+                        failing_index: 0u64
+                    },
+                false -> validate_exports_loop(pool, target_family, exports, 0u64)
+            }
+    }
+}
+
+machine slot_dup_prior(
+    slots: @[PrivateCallbackSlotBinding],
+    current_index: u64,
+    prior_index: u64
+) -> bool8
+    requires current_index < slots.length && prior_index <= current_index
+    terminates by current_index - prior_index {
+    transition prior_index < current_index {
+        false -> false,
+        true -> {
+            let cur: PrivateCallbackSlotBinding = slots[current_index];
+            let prev: PrivateCallbackSlotBinding = slots[prior_index];
+            match cur.owner_export_index == prev.owner_export_index && cur.field_offset == prev.field_offset {
+                true -> true,
+                false -> slot_dup_prior(slots, current_index, prior_index + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_callback_slots_loop(
+    slots: @[PrivateCallbackSlotBinding],
+    export_count: u64,
+    index: u64
+) -> ExportTableValidationResult
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
+        false -> ExportTableValidationResult { status: EXPORT_TABLE_OK, failing_index: 0u64 },
+        true -> {
+            let slot: PrivateCallbackSlotBinding = slots[index];
+            match slot.owner_export_index >= export_count {
+                true -> ExportTableValidationResult {
+                        status: EXPORT_TABLE_ERR_CALLBACK_OWNER_OOB,
+                        failing_index: index
+                    },
+                false ->
+                    match slot.callback_id == 0u64 {
+                        true -> ExportTableValidationResult {
+                                status: EXPORT_TABLE_ERR_CALLBACK_UNBOUND,
+                                failing_index: index
+                            },
+                        false ->
+                            match !slot.process_lifetime_pinned {
+                                true -> ExportTableValidationResult {
+                                        status: EXPORT_TABLE_ERR_CALLBACK_NOT_PINNED,
+                                        failing_index: index
+                                    },
+                                false ->
+                                    match slot_dup_prior(slots, index, 0u64) {
+                                        true -> ExportTableValidationResult {
+                                                status: EXPORT_TABLE_ERR_CALLBACK_DUPLICATE_SLOT,
+                                                failing_index: index
+                                            },
+                                        false -> validate_callback_slots_loop(slots, export_count, index + 1u64)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+/// Verifies that every `PrivateCallbackSlot` inside an exported `LayoutStorage`
+/// record binds a checked inbound callback pinned as a process-lifetime root
+/// without duplicate `(owner_export_index, field_offset)` assignments.
+public machine validate_private_callback_slot_bindings(
+    slots: @[PrivateCallbackSlotBinding],
+    export_count: u64
+) -> ExportTableValidationResult {
+    validate_callback_slots_loop(slots, export_count, 0u64)
+}
