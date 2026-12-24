@@ -1351,7 +1351,20 @@ public machine test_claim_bearing_types_reverse_parent_bfs()
         |clm|::ClaimTypeEdge { child_slot: 7u64, parent_slot: 6u64 }
     ];
     mutable needs: [bool8; 8] = [false, false, false, false, false, true, false, false];
-    |clm|::propagate_claim_bearing_types_bfs(8u64, @edges[..], @mutable needs[..]);
+    mutable offsets: [u64; 9];
+    mutable cursors: [u64; 8];
+    mutable parent_targets: [u64; 7];
+    mutable worklist: [u64; 8];
+    let bfs_ok: bool8 = |clm|::propagate_claim_bearing_types_bfs_csr(
+        8u64,
+        @edges[..],
+        @mutable needs[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable parent_targets[..],
+        @mutable worklist[..]
+    );
+    fail_if(!bfs_ok);
     fail_if(!needs[0u64] || !needs[1u64] || !needs[2u64] || !needs[3u64] || !needs[4u64] || !needs[5u64]);
     fail_if(needs[6u64] || needs[7u64]);
 }
@@ -1808,8 +1821,20 @@ public machine test_wired_publication_sibling_modules()
     // claims.omg
     let edges: [|clm|::ClaimTypeEdge; 1] = [|clm|::ClaimTypeEdge { parent_slot: 0u64, child_slot: 1u64 }];
     mutable walk_flags: [bool8; 3] = [false, true, false];
-    |pub_ep|::publication_propagate_claim_bearing_types_bfs(3u64, @edges[..], @mutable walk_flags[..]);
-    fail_if(!walk_flags[0u64] || !walk_flags[1u64] || walk_flags[2u64]);
+    mutable walk_offsets: [u64; 4];
+    mutable walk_cursors: [u64; 3];
+    mutable walk_targets: [u64; 1];
+    mutable walk_worklist: [u64; 3];
+    let walk_ok: bool8 = |pub_ep|::publication_propagate_claim_bearing_types_bfs_csr(
+        3u64,
+        @edges[..],
+        @mutable walk_flags[..],
+        @mutable walk_offsets[..],
+        @mutable walk_cursors[..],
+        @mutable walk_targets[..],
+        @mutable walk_worklist[..]
+    );
+    fail_if(!walk_ok || !walk_flags[0u64] || !walk_flags[1u64] || walk_flags[2u64]);
 
     // proof_scope.omg
     let roster_a: [u64; 2] = [3u64, 8u64];
