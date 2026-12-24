@@ -2284,3 +2284,390 @@ public machine test_aud3_09_static_termination_premises_twins()
     require_ok(|s6_calls|::calls_validate_static_termination_premises(@out_of_range[..], 1u64, @decl_domains[..], 2u64, @formals_structural[..], 2u64) == |s6_calls|::TERM_PREMISE_PARAMETER_OUT_OF_RANGE);
     require_ok(|s6_calls|::calls_validate_static_termination_premises(@non_structural[..], 1u64, @decl_domains[..], 2u64, @formals_structural[..], 2u64) == |s6_calls|::TERM_PREMISE_NON_STRUCTURAL_PARAMETER);
 }
+
+// ---------------------------------------------------------------------------
+// Batch 2 positive + fail-closed negative twin tests:
+//   - guarded_exact_inst_below_length (`!(a +| b >= s.length) -> s[a +| b]`)
+//   - guarded_sum_lt_len_sub (`a <= s.length && b < s.length - a -> s[a + b]`)
+//   - param_offset_below_length (`SubConstUpper` & `Window` CSR offsets)
+//   - field_restoration (`ordered_field` depth 1 & depth 2)
+// ---------------------------------------------------------------------------
+
+machine build_guarded_exact_inst_program(
+    program: @mutable |ir|::LoweredProgram,
+    use_ge_guard: bool8
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    let slice_ty: u32 = init_bytes_slice_type(@mutable program.types);
+    let buf_loc: u32 = |ir|::append_local(program, 10u32, slice_ty, true, false);
+    let a_loc: u32 = |ir|::append_local(program, 11u32, |types|::TYPE_U64, true, false);
+    let b_loc: u32 = |ir|::append_local(program, 12u32, |types|::TYPE_U64, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    let b1: u32 = |ir|::append_block(program);
+    let b2: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    let v_buf: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, slice_ty, buf_loc, 0u32, 0u64);
+    let v_a: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, a_loc, 0u32, 0u64);
+    let v_b: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, b_loc, 0u32, 0u64);
+    let v_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_buf, 0u32, 0u64);
+    let v_sum0: u32 = |ir|::append_inst(program, b0, |ir|::OP_ADD, |types|::TYPE_U64, v_a, v_b, 1u64);
+    let cmp_op: u8 = match use_ge_guard {
+        true -> |ir|::OP_GE,
+        false -> |ir|::OP_GT
+    };
+    let v_cmp: u32 = |ir|::append_inst(program, b0, cmp_op, |types|::TYPE_BOOL, v_sum0, v_len, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, v_cmp, 0u32, b2, b1);
+
+    |ir|::begin_block_insts(program, b1);
+    let v_buf1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, slice_ty, buf_loc, 0u32, 0u64);
+    let v_a1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, a_loc, 0u32, 0u64);
+    let v_b1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, b_loc, 0u32, 0u64);
+    let v_sum1: u32 = |ir|::append_inst(program, b1, |ir|::OP_ADD, |types|::TYPE_U64, v_a1, v_b1, 1u64);
+    let v_elem: u32 = |ir|::append_inst(program, b1, |ir|::OP_INDEX_READ, |types|::TYPE_U8, v_buf1, v_sum1, 0u64);
+    let v_ret1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CAST, |types|::TYPE_U64, v_elem, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, v_ret1, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b2);
+    let v_zero: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, v_zero, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 3u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_guarded_exact_inst_below_length_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    mutable pos: |ir|::LoweredProgram;
+    build_guarded_exact_inst_program(@mutable pos, true);
+    mutable v_pos: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@pos, @mutable v_pos);
+    require_ok(|checks|::is_ok(@v_pos));
+
+    mutable neg: |ir|::LoweredProgram;
+    build_guarded_exact_inst_program(@mutable neg, false);
+    mutable v_neg: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@neg, @mutable v_neg);
+    require_ok(!|checks|::is_ok(@v_neg) && v_neg.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+machine build_guarded_sum_lt_len_sub_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    // mode 0: positive (`!(a >= len || b >= len - a)`)
+    // mode 1: negative (`!(a >= len || b > len - a)`)
+    // mode 2: negative (`!(b >= len - a)` — missing `a <= len` guard)
+    |ir|::init_lowered_program(program);
+    let slice_ty: u32 = init_bytes_slice_type(@mutable program.types);
+    let buf_loc: u32 = |ir|::append_local(program, 10u32, slice_ty, true, false);
+    let a_loc: u32 = |ir|::append_local(program, 11u32, |types|::TYPE_U64, true, false);
+    let b_loc: u32 = |ir|::append_local(program, 12u32, |types|::TYPE_U64, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    let b1: u32 = |ir|::append_block(program);
+    let b2: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    let v_buf: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, slice_ty, buf_loc, 0u32, 0u64);
+    let v_a: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, a_loc, 0u32, 0u64);
+    let v_b: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, b_loc, 0u32, 0u64);
+    let v_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_buf, 0u32, 0u64);
+    let v_rem: u32 = |ir|::append_inst(program, b0, |ir|::OP_SUB, |types|::TYPE_U64, v_len, v_a, 0u64);
+    let cmp_b_op: u8 = match mode == 1u8 {
+        true -> |ir|::OP_GT,
+        false -> |ir|::OP_GE
+    };
+    let v_c2: u32 = |ir|::append_inst(program, b0, cmp_b_op, |types|::TYPE_BOOL, v_b, v_rem, 0u64);
+    let v_cond: u32 = match mode == 2u8 {
+        true -> v_c2,
+        false -> {
+            let v_c1: u32 = |ir|::append_inst(program, b0, |ir|::OP_GE, |types|::TYPE_BOOL, v_a, v_len, 0u64);
+            |ir|::append_inst(program, b0, |ir|::OP_LOG_OR, |types|::TYPE_BOOL, v_c1, v_c2, 0u64)
+        }
+    };
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, v_cond, 0u32, b2, b1);
+
+    |ir|::begin_block_insts(program, b1);
+    let v_buf1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, slice_ty, buf_loc, 0u32, 0u64);
+    let v_a1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, a_loc, 0u32, 0u64);
+    let v_b1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, b_loc, 0u32, 0u64);
+    let v_sum: u32 = |ir|::append_inst(program, b1, |ir|::OP_ADD, |types|::TYPE_U64, v_a1, v_b1, 0u64);
+    let v_elem: u32 = |ir|::append_inst(program, b1, |ir|::OP_INDEX_READ, |types|::TYPE_U8, v_buf1, v_sum, 0u64);
+    let v_ret1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CAST, |types|::TYPE_U64, v_elem, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, v_ret1, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b2);
+    let v_zero: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, v_zero, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 3u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_guarded_sum_lt_len_sub_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    mutable pos: |ir|::LoweredProgram;
+    build_guarded_sum_lt_len_sub_program(@mutable pos, 0u8);
+    mutable v_pos: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@pos, @mutable v_pos);
+    require_ok(|checks|::is_ok(@v_pos));
+
+    mutable neg1: |ir|::LoweredProgram;
+    build_guarded_sum_lt_len_sub_program(@mutable neg1, 1u8);
+    mutable v_neg1: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@neg1, @mutable v_neg1);
+    require_ok(!|checks|::is_ok(@v_neg1) && v_neg1.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    mutable neg2: |ir|::LoweredProgram;
+    build_guarded_sum_lt_len_sub_program(@mutable neg2, 2u8);
+    mutable v_neg2: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@neg2, @mutable v_neg2);
+    require_ok(!|checks|::is_ok(@v_neg2) && v_neg2.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+machine build_param_offset_program(
+    program: @mutable |ir|::LoweredProgram,
+    use_window: bool8,
+    strict_cmp: bool8,
+    add_one: bool8
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    let slice_ty: u32 = init_bytes_slice_type(@mutable program.types);
+    let buf_loc: u32 = |ir|::append_local(program, 10u32, slice_ty, true, false);
+    let lim_loc: u32 = |ir|::append_local(program, 11u32, |types|::TYPE_U64, true, false);
+    let idx_loc: u32 = |ir|::append_local(program, 12u32, |types|::TYPE_U64, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    let b1: u32 = |ir|::append_block(program);
+    let b2: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, slice_ty, buf_loc, 0u32, 0u64);
+    let v_lim: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, lim_loc, 0u32, 0u64);
+    let v_idx: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, idx_loc, 0u32, 0u64);
+    let cmp_op: u8 = match strict_cmp {
+        true -> |ir|::OP_LT,
+        false -> |ir|::OP_LE
+    };
+    let v_cmp: u32 = |ir|::append_inst(program, b0, cmp_op, |types|::TYPE_BOOL, v_idx, v_lim, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, v_cmp, 0u32, b1, b2);
+
+    |ir|::begin_block_insts(program, b1);
+    let v_buf1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, slice_ty, buf_loc, 0u32, 0u64);
+    let v_idx1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, idx_loc, 0u32, 0u64);
+    let v_access: u32 = match add_one {
+        true -> {
+            let v_one: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+            |ir|::append_inst(program, b1, |ir|::OP_ADD, |types|::TYPE_U64, v_idx1, v_one, 0u64)
+        },
+        false -> v_idx1
+    };
+    let v_elem: u32 = |ir|::append_inst(program, b1, |ir|::OP_INDEX_READ, |types|::TYPE_U8, v_buf1, v_access, 0u64);
+    let v_ret1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CAST, |types|::TYPE_U64, v_elem, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, v_ret1, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b2);
+    let v_zero: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, v_zero, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 3u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    let guard_pred: |ir|::ScalarGuard = match use_window {
+        true -> |ir|::ScalarGuard::Window { start: lim_loc, buffer: buf_loc, count: 1u64 },
+        false ->
+            |ir|::ScalarGuard::SubConstUpper {
+                value: |ir|::GuardSubject { local: lim_loc, field: 0u32, is_length: false },
+                upper: |ir|::GuardSubject { local: buf_loc, field: 0u32, is_length: true },
+                delta: 1u64
+            }
+    };
+    require_ok(|ir|::append_guard(program, |ir|::EntryGuard { machine_id: 1u32, carrier: |types|::TYPE_U64, predicate: guard_pred }, 1u32));
+}
+
+public machine test_param_offset_below_length_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    mutable p1: |ir|::LoweredProgram;
+    build_param_offset_program(@mutable p1, false, true, true);
+    mutable v1: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p1, @mutable v1);
+    require_ok(|checks|::is_ok(@v1));
+
+    mutable p2: |ir|::LoweredProgram;
+    build_param_offset_program(@mutable p2, false, false, false);
+    mutable v2: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p2, @mutable v2);
+    require_ok(|checks|::is_ok(@v2));
+
+    mutable p3: |ir|::LoweredProgram;
+    build_param_offset_program(@mutable p3, true, true, true);
+    mutable v3: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p3, @mutable v3);
+    require_ok(|checks|::is_ok(@v3));
+
+    mutable neg: |ir|::LoweredProgram;
+    build_param_offset_program(@mutable neg, false, false, true);
+    mutable vn: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@neg, @mutable vn);
+    require_ok(!|checks|::is_ok(@vn) && vn.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+machine build_ordered_field_init_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    // Inner { count: u64 } (sym 100), Outer { run: Inner, len: u64, hw: u64 } (sym 101)
+    // mode 0: positive depth-1 (`len=0 <= hw=0`) & depth-2 (`hw=0 <= run.count`)
+    // mode 1: positive depth-2 with dominating branch (`old_len <= run.count`)
+    // mode 2: negative depth-1 (`len=5 <= hw=2` fails)
+    // mode 3: negative depth-2 (`old_len <= run.count` unguarded fails)
+    |fixture_types|::seed(@mutable program.types);
+    let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 100u32, 0u32, 0u32);
+    let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 101u32, 0u32, 0u32);
+    program.types.sym_types[100] = test_type_u16(inner_ty);
+    program.types.sym_types[101] = test_type_u16(outer_ty);
+    |ir|::init_lowered_program(program);
+    |ir|::set_record_at(program, 99u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |ir|::set_record_at(program, 100u64, |ir|::SourceRecord::Fields { first: 1u32, count: 3u32 });
+    program.fields[0] = |ir|::SourceField { symbol: 200u32, type_id: |types|::TYPE_U64, .. };
+    program.fields[1] = |ir|::SourceField { symbol: 201u32, type_id: inner_ty, .. };
+    program.fields[2] = |ir|::SourceField { symbol: 202u32, type_id: |types|::TYPE_U64, .. };
+    program.fields[3] = |ir|::SourceField { symbol: 203u32, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 4u64;
+
+    mutable b_len_hw: |ir|::FieldBound = |ir|::FieldBound { owner: 101u32, depth: 1u64, ordered_field: 3u64, .. };
+    b_len_hw.offsets[0] = 1u32;
+    require_ok(|ir|::append_field_bound(program, b_len_hw));
+
+    mutable b_hw_run_count: |ir|::FieldBound = |ir|::FieldBound {
+        owner: 101u32,
+        depth: 1u64,
+        ordered_field: 1u64 | (1u64 << 16u64),
+        ..
+    };
+    b_hw_run_count.offsets[0] = 2u32;
+    require_ok(|ir|::append_field_bound(program, b_hw_run_count));
+
+    let run_loc: u32 = |ir|::append_local(program, 10u32, inner_ty, true, false);
+    let old_loc: u32 = |ir|::append_local(program, 11u32, |types|::TYPE_U64, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    let b1: u32 = |ir|::append_block(program);
+    let b2: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    let v_run0: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, inner_ty, run_loc, 0u32, 0u64);
+    let v_old0: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, old_loc, 0u32, 0u64);
+    match mode == 1u8 {
+        true -> {
+            let v_cnt: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, |types|::TYPE_U64, v_run0, 0u32, 0u64);
+            let v_le: u32 = |ir|::append_inst(program, b0, |ir|::OP_LE, |types|::TYPE_BOOL, v_old0, v_cnt, 0u64);
+            |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, v_le, 0u32, b1, b2);
+        },
+        false -> {
+            |ir|::set_block_terminator(program, b0, |ir|::TERM_JUMP, 0u32, 0u32, b1, 0u32);
+        }
+    };
+
+    |ir|::begin_block_insts(program, b1);
+    let v_run1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, inner_ty, run_loc, 0u32, 0u64);
+    let v_old1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, old_loc, 0u32, 0u64);
+    let v_len: u32 = match mode {
+        0u8 -> |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64),
+        2u8 -> |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 5u64),
+        _ -> v_old1
+    };
+    let v_hw: u32 = match mode {
+        0u8 -> v_len,
+        2u8 -> |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 2u64),
+        _ -> v_old1
+    };
+    let a0: u32 = program.arg_count as u32;
+    require_ok(|ir|::append_arg(program, v_run1));
+    require_ok(|ir|::append_arg(program, v_len));
+    require_ok(|ir|::append_arg(program, v_hw));
+    let v_out: u32 = |ir|::append_inst(program, b1, |ir|::OP_STRUCT_INIT, outer_ty, a0, 3u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, v_out, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b2);
+    let v_run2: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, inner_ty, run_loc, 0u32, 0u64);
+    let z2: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let a2: u32 = program.arg_count as u32;
+    require_ok(|ir|::append_arg(program, v_run2));
+    require_ok(|ir|::append_arg(program, z2));
+    require_ok(|ir|::append_arg(program, z2));
+    let v_out2: u32 = |ir|::append_inst(program, b2, |ir|::OP_STRUCT_INIT, outer_ty, a2, 3u32, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, v_out2, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 2u32,
+        local_count: 2u32,
+        return_type: outer_ty,
+        entry_block: b0,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_field_restoration_ordered_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    mutable p0: |ir|::LoweredProgram;
+    build_ordered_field_init_program(@mutable p0, 0u8);
+    mutable v0: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p0, @mutable v0);
+    require_ok(|checks|::is_ok(@v0));
+
+    mutable p1: |ir|::LoweredProgram;
+    build_ordered_field_init_program(@mutable p1, 1u8);
+    mutable v1: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p1, @mutable v1);
+    require_ok(|checks|::is_ok(@v1));
+
+    mutable p2: |ir|::LoweredProgram;
+    build_ordered_field_init_program(@mutable p2, 2u8);
+    mutable v2: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p2, @mutable v2);
+    require_ok(!|checks|::is_ok(@v2) && v2.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    mutable p3: |ir|::LoweredProgram;
+    build_ordered_field_init_program(@mutable p3, 3u8);
+    mutable v3: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@p3, @mutable v3);
+    require_ok(!|checks|::is_ok(@v3) && v3.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+}
