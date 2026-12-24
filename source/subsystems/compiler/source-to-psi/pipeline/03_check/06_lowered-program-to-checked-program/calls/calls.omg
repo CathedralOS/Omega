@@ -14,6 +14,7 @@ use {stage06_arrivals_and_captured_contracts}/captured.omg as c_captured;
 use generic_storage.omg as c_gen;
 use machine_inputs.omg as c_min;
 use nominal_calls.omg as c_nom;
+use contract_validation.omg as c_val;
 
 public machine arrival_block_exists_in_dense_table(
     block_count: u64,
@@ -1402,4 +1403,67 @@ public machine boundary_result_memberships_admitted(
                 projected_quals
             )
     }
+}
+
+// Re-exports for `contract_validation` (AUD3-07 and AUD3-09).
+public const BOUNDARY_CONTRACT_OK: u8 = |c_val|::BOUNDARY_CONTRACT_OK;
+public const BOUNDARY_CONTRACT_UNKNOWN_STRUCTURAL_DOMAIN: u8 = |c_val|::BOUNDARY_CONTRACT_UNKNOWN_STRUCTURAL_DOMAIN;
+public const BOUNDARY_CONTRACT_UNKNOWN_SCALAR_DOMAIN: u8 = |c_val|::BOUNDARY_CONTRACT_UNKNOWN_SCALAR_DOMAIN;
+public const BOUNDARY_CONTRACT_REF_OUTPUT_OUT_OF_RANGE: u8 = |c_val|::BOUNDARY_CONTRACT_REF_OUTPUT_OUT_OF_RANGE;
+public const BOUNDARY_CONTRACT_REGION_PARAM_OUT_OF_RANGE: u8 = |c_val|::BOUNDARY_CONTRACT_REGION_PARAM_OUT_OF_RANGE;
+public const BOUNDARY_CONTRACT_REGION_UNKNOWN_CARRIER: u8 = |c_val|::BOUNDARY_CONTRACT_REGION_UNKNOWN_CARRIER;
+public const BOUNDARY_CONTRACT_INVALID_ORIGIN_KIND: u8 = |c_val|::BOUNDARY_CONTRACT_INVALID_ORIGIN_KIND;
+public const BOUNDARY_CONTRACT_CAPACITY: u8 = |c_val|::BOUNDARY_CONTRACT_CAPACITY;
+public const REGION_ORIGIN_PARAMETER: u8 = |c_val|::REGION_ORIGIN_PARAMETER;
+public const REGION_ORIGIN_INVOCATION: u8 = |c_val|::REGION_ORIGIN_INVOCATION;
+
+public const TERM_PREMISE_OK: u8 = |c_val|::TERM_PREMISE_OK;
+public const TERM_PREMISE_DUPLICATE: u8 = |c_val|::TERM_PREMISE_DUPLICATE;
+public const TERM_PREMISE_UNKNOWN_DOMAIN: u8 = |c_val|::TERM_PREMISE_UNKNOWN_DOMAIN;
+public const TERM_PREMISE_PARAMETER_OUT_OF_RANGE: u8 = |c_val|::TERM_PREMISE_PARAMETER_OUT_OF_RANGE;
+public const TERM_PREMISE_NON_STRUCTURAL_PARAMETER: u8 = |c_val|::TERM_PREMISE_NON_STRUCTURAL_PARAMETER;
+public const TERM_PREMISE_CAPACITY: u8 = |c_val|::TERM_PREMISE_CAPACITY;
+
+public data ResultRefRegion = |c_val|::ResultRefRegion;
+public data StructuralBoundaryContractInput = |c_val|::StructuralBoundaryContractInput;
+public data StaticTerminationPremise = |c_val|::StaticTerminationPremise;
+
+public machine calls_validate_structural_boundary_contract(
+    input: @|c_val|::StructuralBoundaryContractInput,
+    normal_qualification_domains: @[u32],
+    scalar_requirement_domains: @[u32],
+    reference_output_params: @[u64],
+    result_regions: @[|c_val|::ResultRefRegion],
+    declared_structural_domains: @[u32],
+    declared_scalar_domains: @[u32],
+    declared_structural_types: @[u32]
+) -> u8 {
+    |c_val|::validate_structural_boundary_contract(
+        input,
+        normal_qualification_domains,
+        scalar_requirement_domains,
+        reference_output_params,
+        result_regions,
+        declared_structural_domains,
+        declared_scalar_domains,
+        declared_structural_types
+    )
+}
+
+public machine calls_validate_static_termination_premises(
+    premises: @[|c_val|::StaticTerminationPremise],
+    premise_count: u64,
+    declared_structural_domains: @[u32],
+    declared_domain_count: u64,
+    runtime_formal_is_structural: @[bool8],
+    runtime_formal_count: u64
+) -> u8 {
+    |c_val|::validate_static_termination_premises(
+        premises,
+        premise_count,
+        declared_structural_domains,
+        declared_domain_count,
+        runtime_formal_is_structural,
+        runtime_formal_count
+    )
 }
