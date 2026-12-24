@@ -486,8 +486,11 @@ public machine compound(
             let scalars: bool8 = value.field == 0 && lower.field == 0;
             let span: bool8 = diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && upper.is_length && value.local == lower.local
                 && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(program, typed, value);
+            let left_const: i128 = natural(prepared, diff.left);
             let max_const: bool8 = upper.local == 0 && scalars && value.local != 0 && lower.local != 0 && !value.is_length && !lower.is_length
-                && natural(prepared, diff.left) == 18446744073709551615i128;
+                && left_const == 18446744073709551615i128;
+            let const_upper: bool8 = diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && upper.local == 0 && scalars && value.local != 0
+                && lower.local != 0 && left_const > 0 && left_const < 18446744073709551615i128;
             let count: i128 = natural(prepared, diff.right);
             match {
                 diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && scalars && value.local != 0 && !value.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && count > 0 && count <= 18446744073709551615i128 ->
@@ -496,6 +499,19 @@ public machine compound(
                     retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::SubConstUpper { value: value, upper: upper, delta: count as u64 }),
                 max_const ->
                     retain_guard(program, target, typed.expr_types[test.left], |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
+                const_upper ->
+                    retain_guard(
+                        program,
+                        target,
+                        |tside|::TYPE_U64,
+                        |ir|::ScalarGuard::LinearRelation {
+                            left_a: value,
+                            left_b: lower,
+                            right: |ir|::GuardSubject { .. },
+                            right_const: left_const as u64,
+                            equal: false
+                        }
+                    ),
                 _ ->
                     value.local != 0 && lower.local != 0 && upper.local != 0 && upper.field == 0 && (scalars || span) && retain_guard(
                         program,
@@ -514,8 +530,11 @@ public machine compound(
             let scalars: bool8 = value.field == 0 && lower.field == 0;
             let span: bool8 = diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && upper.is_length && value.local == lower.local
                 && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(program, typed, value);
+            let left_const: i128 = natural(prepared, diff.left);
             let max_const: bool8 = upper.local == 0 && scalars && value.local != 0 && lower.local != 0 && !value.is_length && !lower.is_length
-                && natural(prepared, diff.left) == 18446744073709551615i128;
+                && left_const == 18446744073709551615i128;
+            let const_upper: bool8 = diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && upper.local == 0 && scalars && value.local != 0
+                && lower.local != 0 && left_const > 0 && left_const < 18446744073709551615i128;
             match {
                 diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && rhs_const > 0 && rhs_const <= 18446744073709551615i128 ->
                     retain_guard(
@@ -532,6 +551,19 @@ public machine compound(
                     retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::SubConstUpper { value: lower, upper: upper, delta: rhs_const as u64 }),
                 max_const ->
                     retain_guard(program, target, typed.expr_types[test.left], |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
+                const_upper ->
+                    retain_guard(
+                        program,
+                        target,
+                        |tside|::TYPE_U64,
+                        |ir|::ScalarGuard::LinearRelation {
+                            left_a: value,
+                            left_b: lower,
+                            right: |ir|::GuardSubject { .. },
+                            right_const: left_const as u64,
+                            equal: false
+                        }
+                    ),
                 _ ->
                     value.local != 0 && lower.local != 0 && upper.local != 0 && upper.field == 0 && (scalars || span) && retain_guard(
                         program,

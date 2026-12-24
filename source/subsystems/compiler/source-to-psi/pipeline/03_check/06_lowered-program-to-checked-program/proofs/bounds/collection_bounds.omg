@@ -277,29 +277,57 @@ machine branch_stop_at_most_length(
             let no: bool8 = |bounds|::has_block(negative, slot);
             let b: |bounds|::Branch = branches[slot];
             let minuend: u32 = nonwrapping_u64_sub_minuend(program, verdict, stop_val);
-            let ok: bool8 = yes != no && (side_stop_at_most_length(
-                program,
-                facts,
-                history,
-                stop_val,
-                minuend,
-                collection_val,
-                collection_local,
-                b.left_value,
-                b.right_value,
-                |bounds|::order(b.op, yes, true)
-            ) || side_stop_at_most_length(
-                program,
-                facts,
-                history,
-                stop_val,
-                minuend,
-                collection_val,
-                collection_local,
-                b.right_value,
-                b.left_value,
-                |bounds|::order(b.op, yes, false)
-            ));
+            let ok: bool8 = match yes != no {
+                false -> false,
+                true ->
+                    match (yes && b.op == |ir|::OP_LOG_AND) || (!yes && b.op == |ir|::OP_LOG_OR) {
+                        true -> {
+                            mutable ids: [u32; 16];
+                            mutable dirs: [bool8; 16];
+                            ids[0] = b.left_value;
+                            dirs[0] = yes;
+                            ids[1] = b.right_value;
+                            dirs[1] = yes;
+                            stop_le_len_worklist(
+                                program,
+                                facts,
+                                history,
+                                stop_val,
+                                minuend,
+                                collection_val,
+                                collection_local,
+                                @mutable ids[..],
+                                @mutable dirs[..],
+                                2u64,
+                                32u64
+                            )
+                        },
+                        false ->
+                            side_stop_at_most_length(
+                                program,
+                                facts,
+                                history,
+                                stop_val,
+                                minuend,
+                                collection_val,
+                                collection_local,
+                                b.left_value,
+                                b.right_value,
+                                |bounds|::order(b.op, yes, true)
+                            ) || side_stop_at_most_length(
+                                program,
+                                facts,
+                                history,
+                                stop_val,
+                                minuend,
+                                collection_val,
+                                collection_local,
+                                b.right_value,
+                                b.left_value,
+                                |bounds|::order(b.op, yes, false)
+                            )
+                    }
+            };
             transition ok {
                 true -> true,
                 false ->
@@ -316,6 +344,67 @@ machine branch_stop_at_most_length(
                         negative,
                         slot + 1u64
                     )
+            }
+        }
+    }
+}
+
+machine stop_le_len_worklist(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    stop_val: u32,
+    minuend: u32,
+    collection_val: u32,
+    collection_local: u32,
+    ids: @mutable [u32],
+    dirs: @mutable [bool8],
+    count: u64,
+    fuel: u64
+) -> bool8
+    requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
+    terminates by fuel {
+    transition count == 0u64 || fuel == 0u64 {
+        true -> false,
+        false -> {
+            let top: u64 = count - 1u64;
+            let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+            let want_true: bool8 = dirs[top];
+            let idx: u64 = init as u64;
+            transition idx == 0u64 || idx > program.insts.length {
+                true -> stop_le_len_worklist(program, facts, history, stop_val, minuend, collection_val, collection_local, ids, dirs, top, fuel - 1u64),
+                false -> {
+                    let row: |ir|::LoweredInst = program.insts[idx - 1u64];
+                    transition {
+                        row.op == |ir|::OP_LOG_NOT -> {
+                            ids[top] = row.arg_a;
+                            dirs[top] = !want_true;
+                            stop_le_len_worklist(program, facts, history, stop_val, minuend, collection_val, collection_local, ids, dirs, count, fuel - 1u64)
+                        },
+                        ((want_true && row.op == |ir|::OP_LOG_AND) || (!want_true && row.op == |ir|::OP_LOG_OR)) && top + 2u64 <= 16u64 -> {
+                            ids[top] = row.arg_a;
+                            dirs[top] = want_true;
+                            ids[top + 1u64] = row.arg_b;
+                            dirs[top + 1u64] = want_true;
+                            stop_le_len_worklist(
+                                program,
+                                facts,
+                                history,
+                                stop_val,
+                                minuend,
+                                collection_val,
+                                collection_local,
+                                ids,
+                                dirs,
+                                top + 2u64,
+                                fuel - 1u64
+                            )
+                        },
+                        side_stop_at_most_length(program, facts, history, stop_val, minuend, collection_val, collection_local, row.arg_a, row.arg_b, |bounds|::order(row.op, want_true, true)) || side_stop_at_most_length(program, facts, history, stop_val, minuend, collection_val, collection_local, row.arg_b, row.arg_a, |bounds|::order(row.op, want_true, false)) ->
+                            true,
+                        _ -> stop_le_len_worklist(program, facts, history, stop_val, minuend, collection_val, collection_local, ids, dirs, top, fuel - 1u64)
+                    }
+                }
             }
         }
     }
@@ -340,6 +429,53 @@ machine side_start_at_most_stop(
     )
 }
 
+machine start_le_stop_worklist(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    start_val: u32,
+    stop_val: u32,
+    ids: @mutable [u32],
+    dirs: @mutable [bool8],
+    count: u64,
+    fuel: u64
+) -> bool8
+    requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
+    terminates by fuel {
+    transition count == 0u64 || fuel == 0u64 {
+        true -> false,
+        false -> {
+            let top: u64 = count - 1u64;
+            let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+            let want_true: bool8 = dirs[top];
+            let idx: u64 = init as u64;
+            transition idx == 0u64 || idx > program.insts.length {
+                true -> start_le_stop_worklist(program, facts, history, start_val, stop_val, ids, dirs, top, fuel - 1u64),
+                false -> {
+                    let row: |ir|::LoweredInst = program.insts[idx - 1u64];
+                    transition {
+                        row.op == |ir|::OP_LOG_NOT -> {
+                            ids[top] = row.arg_a;
+                            dirs[top] = !want_true;
+                            start_le_stop_worklist(program, facts, history, start_val, stop_val, ids, dirs, count, fuel - 1u64)
+                        },
+                        ((want_true && row.op == |ir|::OP_LOG_AND) || (!want_true && row.op == |ir|::OP_LOG_OR)) && top + 2u64 <= 16u64 -> {
+                            ids[top] = row.arg_a;
+                            dirs[top] = want_true;
+                            ids[top + 1u64] = row.arg_b;
+                            dirs[top + 1u64] = want_true;
+                            start_le_stop_worklist(program, facts, history, start_val, stop_val, ids, dirs, top + 2u64, fuel - 1u64)
+                        },
+                        side_start_at_most_stop(program, facts, history, start_val, stop_val, row.arg_a, row.arg_b, |bounds|::order(row.op, want_true, true)) || side_start_at_most_stop(program, facts, history, start_val, stop_val, row.arg_b, row.arg_a, |bounds|::order(row.op, want_true, false)) ->
+                            true,
+                        _ -> start_le_stop_worklist(program, facts, history, start_val, stop_val, ids, dirs, top, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine branch_start_at_most_stop(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -359,16 +495,33 @@ machine branch_start_at_most_stop(
             let yes: bool8 = |bounds|::has_block(positive, slot);
             let no: bool8 = |bounds|::has_block(negative, slot);
             let b: |bounds|::Branch = branches[slot];
-            let ok: bool8 = yes != no && (side_start_at_most_stop(
-                program,
-                facts,
-                history,
-                start_val,
-                stop_val,
-                b.left_value,
-                b.right_value,
-                |bounds|::order(b.op, yes, true)
-            ) || side_start_at_most_stop(program, facts, history, start_val, stop_val, b.right_value, b.left_value, |bounds|::order(b.op, yes, false)));
+            let ok: bool8 = match yes != no {
+                false -> false,
+                true ->
+                    match (yes && b.op == |ir|::OP_LOG_AND) || (!yes && b.op == |ir|::OP_LOG_OR) {
+                        true -> {
+                            mutable ids: [u32; 16];
+                            mutable dirs: [bool8; 16];
+                            ids[0] = b.left_value;
+                            dirs[0] = yes;
+                            ids[1] = b.right_value;
+                            dirs[1] = yes;
+                            start_le_stop_worklist(program, facts, history, start_val, stop_val, @mutable ids[..], @mutable dirs[..], 2u64, 32u64)
+                        },
+                        false ->
+                            side_start_at_most_stop(program, facts, history, start_val, stop_val, b.left_value, b.right_value, |bounds|::order(b.op, yes, true))
+                                || side_start_at_most_stop(
+                                program,
+                                facts,
+                                history,
+                                start_val,
+                                stop_val,
+                                b.right_value,
+                                b.left_value,
+                                |bounds|::order(b.op, yes, false)
+                            )
+                    }
+            };
             transition ok {
                 true -> true,
                 false -> branch_start_at_most_stop(program, facts, history, start_val, stop_val, branches, positive, negative, slot + 1u64)
@@ -489,8 +642,36 @@ public machine window(
     let branch_diff_ok: bool8 = branch_diff_direct.proved || branch_diff_val_ok || (branch_diff_any.proved && ((branch_diff_any.upper_local != 0u32
         && ordered(parameter_order(program, machine_idx, branch_diff_any.upper_local, branch_diff_any.upper_is_length, length.local, true))) || (branch_diff_any.upper_range.known
         && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
+    let col_init_id: u64 = |bounds|::unique_immutable_init(program, instruction.arg_a) as u64;
+    let col_prefix_end: u32 = match col_init_id > 0u64 && col_init_id <= program.insts.length && program.insts[col_init_id - 1u64].op == |ir|::OP_COLLECTION_WINDOW {
+        false -> 0u32,
+        true -> {
+            let parent_win: |ir|::LoweredInst = program.insts[col_init_id - 1u64];
+            let p_start: u64 = parent_win.arg_b as u64;
+            let p_start_zero: bool8 = p_start == 0u64 || (p_start <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, p_start - 1u64)
+                && |checks|::value_range_at(verdict, p_start - 1u64).minimum == 0i128 && |checks|::value_range_at(verdict, p_start - 1u64).maximum == 0i128);
+            match p_start_zero && parent_win.imm_u64 > 0u64 && parent_win.imm_u64 <= program.insts.length && parent_win.imm_u64 <= 4294967295u64
+                    && program.insts[parent_win.imm_u64 - 1u64].type_id == |types|::TYPE_U64 {
+                true -> parent_win.imm_u64 as u32,
+                false -> 0u32
+            }
+        }
+    };
+    let stop_le_prefix: bool8 = col_prefix_end != 0u32 && stop_unwrapped > 0u64 && stop_unwrapped <= 4294967295u64 && (ordered(order(
+        program,
+        facts,
+        verdict,
+        machine_idx,
+        stop,
+        stop_length,
+        endpoint(program, facts, verdict, col_prefix_end as u64, |bounds|::zero()),
+        false,
+        branches,
+        positive,
+        negative
+    )) || branch_start_at_most_stop(program, facts, history, stop_unwrapped as u32, col_prefix_end, branches, positive, negative, 0u64));
     let returned: ReturnedOrder = result_order(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32, length.local);
-    let stop_le_length: bool8 = instruction.imm_u64 == 0 || returned.bounded || scalar_result_bounded(
+    let stop_le_length: bool8 = instruction.imm_u64 == 0 || stop_le_prefix || returned.bounded || scalar_result_bounded(
         program,
         facts,
         machine_idx,
@@ -502,10 +683,27 @@ public machine window(
         stop,
         length.local,
         0
-    ) || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative)) || (sum_upper.local != 0u32 && ((sum_upper.is_length
-        && sum_upper.local == length.local) || ordered(parameter_order(program, machine_idx, sum_upper.local, sum_upper.is_length, length.local, true))))
-        || branch_diff_ok || peer_length_bound(program, facts, history, verdict, stop_unwrapped as u32, machine_idx, stop, length, branches, positive, negative)
-        || |projection|::guarded_field_length(
+    ) || ordered(order(program, facts, verdict, machine_idx, stop, stop_length, length, true, branches, positive, negative)) || (sum_upper.local != 0u32
+        && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(
+        program,
+        machine_idx,
+        sum_upper.local,
+        sum_upper.is_length,
+        length.local,
+        true
+    )))) || branch_diff_ok || peer_length_bound(
+        program,
+        facts,
+        history,
+        verdict,
+        stop_unwrapped as u32,
+        machine_idx,
+        stop,
+        length,
+        branches,
+        positive,
+        negative
+    ) || |projection|::guarded_field_length(
         program,
         facts,
         history,
@@ -566,7 +764,7 @@ public machine window(
                 false -> |checks|::unsigned_interval(0u64, 18446744073709551615u64)
             },
         _ -> {
-            let relation: |bounds|::Order = order(program, machine_idx, start, start_length, stop, stop_length, branches, positive, negative);
+            let relation: |bounds|::Order = order(program, facts, verdict, machine_idx, start, start_length, stop, stop_length, branches, positive, negative);
             let difference: u64 = (stop.range.minimum as u64) -| (start.range.maximum as u64);
             let minimum: u64 = match difference == 0 && relation.less && !relation.equal {
                 true -> 1,
@@ -594,19 +792,30 @@ public machine window(
                 true -> |bounds|::unique_immutable_init(program, instruction.arg_b),
                 false -> 0u32
             };
-            let start_le_length: bool8 = stop_length && stop.local == length.local && stop.delta == 0 && start_unwrapped != 0u32 && (fits_window(
-                program,
-                machine_idx,
-                start,
-                length.local,
-                0
-            ) || result_order(program, facts, machine_idx, 0u32, start_unwrapped, length.local).bounded || scalar_result_bounded(
+            let start_le_prefix: bool8 = stop_length && stop.local == length.local && stop.delta == 0 && col_prefix_end != 0u32 && start_unwrapped != 0u32
+                && (ordered(order(
                 program,
                 facts,
+                verdict,
+                machine_idx,
+                start,
+                start_length,
+                endpoint(program, facts, verdict, col_prefix_end as u64, |bounds|::zero()),
+                false,
+                branches,
+                positive,
+                negative
+            )) || branch_start_at_most_stop(program, facts, history, start_unwrapped, col_prefix_end, branches, positive, negative, 0u64));
+            let start_le_length: bool8 = start_le_prefix || (stop_length && stop.local == length.local && stop.delta == 0 && start_unwrapped != 0u32
+                && (fits_window(program, machine_idx, start, length.local, 0) || result_order(program, facts, machine_idx, 0u32, start_unwrapped, length.local).bounded
+                || scalar_result_bounded(program, facts, machine_idx, start_unwrapped, length.local) || join_result_bounded(
+                program,
+                facts,
+                verdict,
                 machine_idx,
                 start_unwrapped,
                 length.local
-            ) || join_result_bounded(program, facts, verdict, machine_idx, start_unwrapped, length.local) || |projection|::guarded_field_length(
+            ) || |projection|::guarded_field_length(
                 program,
                 facts,
                 history,
@@ -629,7 +838,7 @@ public machine window(
                 positive,
                 negative,
                 0u64
-            ) || guard_bounds_stop_length(program, facts, machine_idx, start_unwrapped, length.local));
+            ) || guard_bounds_stop_length(program, facts, machine_idx, start_unwrapped, length.local)));
             let proven: bool8 = returned.ordered || ordered(relation) || start_sub_at_most_stop(program, facts, verdict, instruction.arg_b, stop, stop_length)
                 || start_sum_at_most_stop(program, facts, verdict, machine_idx, instruction.arg_b, stop, stop_length, history, branches, positive, negative)
                 || start_le_length || start_le_call_result_lower_bound(program, instruction.arg_b, stop_unwrapped as u32) || |projection_order|::at_most(
@@ -1312,6 +1521,8 @@ machine ordered(
 
 machine order(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
     machine_idx: u32,
     left: |bounds|::Operand,
     left_length: bool8,
@@ -1325,7 +1536,7 @@ machine order(
         left.range.maximum < right.range.minimum -> |bounds|::Order { less: true, .. },
         left.range.minimum > right.range.maximum -> |bounds|::Order { greater: true, .. },
         _ -> {
-            let edge: |bounds|::Order = |bounds|::relative(branches, positive, negative, left, right);
+            let edge: |bounds|::Order = |bounds|::relative_in_program(program, facts, verdict, branches, positive, negative, left, right);
             let entry: |bounds|::Order = match left.delta == 0i128 && right.delta == 0i128 {
                 true -> parameter_order(program, machine_idx, left.local, left_length, right.local, right_length),
                 false -> |bounds|::Order { less: true, equal: true, greater: true }
@@ -1564,9 +1775,32 @@ machine field_or_param_subject(
             let inst: |ir|::LoweredInst = program.insts[slot];
             transition {
                 inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.type_id == |types|::TYPE_U64 && inst.arg_b < 4294967295u32 -> {
-                    let rec: u32 = |records|::stable_record(program, facts, inst.arg_a);
-                    match rec != 0u32 {
-                        true -> |ir|::GuardSubject { local: rec, field: inst.arg_b + 1u32, is_length: false },
+                    let direct_rec: u32 = |records|::stable_record(program, facts, inst.arg_a);
+                    let ref_rec: u32 = match direct_rec != 0u32 {
+                        true -> direct_rec,
+                        false -> {
+                            let loc: u32 = |bounds|::stable_local(program, inst.arg_a);
+                            let lid: u64 = loc as u64;
+                            match lid > 0u64 && lid <= (program.local_count as u64) && lid <= program.locals.length {
+                                false -> 0u32,
+                                true -> {
+                                    let lty: u32 = program.locals[lid - 1u64].type_id as u32;
+                                    let carrier: u32 = |types|::reference_carrier(@facts.pool, lty);
+                                    let ckind: u8 = |types|::type_kind(@facts.pool, carrier);
+                                    let shared_ref: bool8 = |types|::type_kind(@facts.pool, lty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                                        @facts.pool,
+                                        lty
+                                    ) == |types|::REF_ACCESS_SHARED;
+                                    match shared_ref && (ckind == |types|::TY_KIND_DATA || ckind == |types|::TY_KIND_GENERIC_INSTANCE) {
+                                        true -> loc,
+                                        false -> 0u32
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match ref_rec != 0u32 {
+                        true -> |ir|::GuardSubject { local: ref_rec, field: inst.arg_b + 1u32, is_length: false },
                         false -> |ir|::GuardSubject { .. }
                     }
                 },

@@ -3889,10 +3889,13 @@ machine length_argument(
 // permitting unmodified mutable local loads across the branch.
 machine branch_sum_at_most_const(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     history: @|projections|::History,
     verdict: @|checks|::CheckedProgramVerdict,
     a_val: u32,
+    a_is_length: bool8,
     b_val: u32,
+    b_is_length: bool8,
     right_const: u64,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
@@ -3906,7 +3909,7 @@ machine branch_sum_at_most_const(
         true -> raw_limit,
         false -> branches.length
     };
-    scan(program, history, verdict, a_val, b_val, right_const, branches, positive, negative, 0u64, capped)
+    scan(program, facts, history, verdict, a_val, a_is_length, b_val, b_is_length, right_const, branches, positive, negative, 0u64, capped)
 
     machine same_leaf(
         program: @|ir|::LoweredProgram,
@@ -3930,17 +3933,26 @@ machine branch_sum_at_most_const(
         }
     }
 
-    machine same_val(
+    machine same_term(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         history: @|projections|::History,
         observed: u32,
-        actual: u32
+        actual: u32,
+        actual_is_length: bool8
     ) -> bool8 {
-        let oid: u64 = observed as u64;
+        let obs_init: u32 = |bounds|::unique_immutable_init(program, observed);
+        let oid: u64 = obs_init as u64;
         let aid: u64 = actual as u64;
         transition {
-            same_leaf(program, history, observed, actual) -> true,
-            observed == 0u32 || actual == 0u32 || oid > program.insts.length || aid > program.insts.length -> false,
+            obs_init == 0u32 || actual == 0u32 || oid > program.insts.length || aid > program.insts.length -> false,
+            actual_is_length -> {
+                let oi: |ir|::LoweredInst = program.insts[oid - 1u64];
+                let acol: u32 = |bounds|::stable_collection_local(program, facts, actual);
+                oi.op == |ir|::OP_COLLECTION_LENGTH && ((acol != 0u32 && |bounds|::stable_collection_local(program, facts, oi.arg_a) == acol)
+                    || |projections|::same_path(program, history, oi.arg_a, actual, 0u64, 16u64))
+            },
+            same_leaf(program, history, observed, actual) || same_leaf(program, history, obs_init, actual) -> true,
             _ -> {
                 let oi: |ir|::LoweredInst = program.insts[oid - 1u64];
                 let ai: |ir|::LoweredInst = program.insts[aid - 1u64];
@@ -3956,12 +3968,15 @@ machine branch_sum_at_most_const(
 
     machine matches_sub_le(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         low_val: u32,
         high_val: u32,
         a_val: u32,
+        a_is_length: bool8,
         b_val: u32,
+        b_is_length: bool8,
         right_const: u64
     ) -> bool8 {
         let sub: |ir|::LoweredInst = exact(program, verdict, high_val, |ir|::OP_SUB);
@@ -3971,22 +3986,131 @@ machine branch_sum_at_most_const(
                 let min_id: u64 = sub.arg_a as u64;
                 let min_ok: bool8 = min_id > 0u64 && min_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, min_id - 1u64)
                     && |checks|::value_range_at(verdict, min_id - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, min_id - 1u64).maximum <= (right_const as i128);
-                min_ok && ((same_val(program, history, low_val, a_val) && same_val(program, history, sub.arg_b, b_val)) || (same_val(
-                    program,
-                    history,
-                    low_val,
-                    b_val
-                ) && same_val(program, history, sub.arg_b, a_val)))
+                min_ok && ((same_term(program, facts, history, low_val, a_val, a_is_length) && same_term(program, facts, history, sub.arg_b, b_val, b_is_length))
+                    || (same_term(program, facts, history, low_val, b_val, b_is_length) && same_term(program, facts, history, sub.arg_b, a_val, a_is_length)))
+            }
+        }
+    }
+
+    machine cmp_hits(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        yes: bool8,
+        a_val: u32,
+        a_is_length: bool8,
+        b_val: u32,
+        b_is_length: bool8,
+        right_const: u64
+    ) -> bool8 {
+        let ord: |bounds|::Order = |bounds|::order(op, yes, true);
+        let fwd: bool8 = !ord.greater && (ord.less || ord.equal) && matches_sub_le(
+            program,
+            facts,
+            history,
+            verdict,
+            lhs,
+            rhs,
+            a_val,
+            a_is_length,
+            b_val,
+            b_is_length,
+            right_const
+        );
+        let rev: bool8 = !fwd && !ord.less && (ord.greater || ord.equal) && matches_sub_le(
+            program,
+            facts,
+            history,
+            verdict,
+            rhs,
+            lhs,
+            a_val,
+            a_is_length,
+            b_val,
+            b_is_length,
+            right_const
+        );
+        fwd || rev
+    }
+
+    machine worklist(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        ids: @mutable [u32],
+        dirs: @mutable [bool8],
+        count: u64,
+        a_val: u32,
+        a_is_length: bool8,
+        b_val: u32,
+        b_is_length: bool8,
+        right_const: u64,
+        fuel: u64
+    ) -> bool8
+        requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let top: u64 = count - 1u64;
+                let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+                let want_true: bool8 = dirs[top];
+                let idx: u64 = init as u64;
+                transition idx == 0u64 || idx > program.insts.length {
+                    true -> worklist(program, facts, history, verdict, ids, dirs, top, a_val, a_is_length, b_val, b_is_length, right_const, fuel - 1u64),
+                    false -> {
+                        let row: |ir|::LoweredInst = program.insts[idx - 1u64];
+                        transition {
+                            row.op == |ir|::OP_LOG_NOT -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = !want_true;
+                                worklist(program, facts, history, verdict, ids, dirs, count, a_val, a_is_length, b_val, b_is_length, right_const, fuel - 1u64)
+                            },
+                            ((want_true && row.op == |ir|::OP_LOG_AND) || (!want_true && row.op == |ir|::OP_LOG_OR)) && top + 2u64 <= 16u64 -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = want_true;
+                                ids[top + 1u64] = row.arg_b;
+                                dirs[top + 1u64] = want_true;
+                                worklist(
+                                    program,
+                                    facts,
+                                    history,
+                                    verdict,
+                                    ids,
+                                    dirs,
+                                    top + 2u64,
+                                    a_val,
+                                    a_is_length,
+                                    b_val,
+                                    b_is_length,
+                                    right_const,
+                                    fuel - 1u64
+                                )
+                            },
+                            cmp_hits(program, facts, history, verdict, row.op, row.arg_a, row.arg_b, want_true, a_val, a_is_length, b_val, b_is_length, right_const) ->
+                                true,
+                            _ -> worklist(program, facts, history, verdict, ids, dirs, top, a_val, a_is_length, b_val, b_is_length, right_const, fuel - 1u64)
+                        }
+                    }
+                }
             }
         }
     }
 
     machine scan(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         a_val: u32,
+        a_is_length: bool8,
         b_val: u32,
+        b_is_length: bool8,
         right_const: u64,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
@@ -4002,30 +4126,70 @@ machine branch_sum_at_most_const(
                 let yes: bool8 = |bounds|::has_block(positive, slot);
                 let no: bool8 = |bounds|::has_block(negative, slot);
                 let br: |bounds|::Branch = branches[slot];
-                let ord: |bounds|::Order = |bounds|::order(br.op, yes, true);
-                let fwd: bool8 = yes != no && !ord.greater && (ord.less || ord.equal) && matches_sub_le(
-                    program,
-                    history,
-                    verdict,
-                    br.left_value,
-                    br.right_value,
-                    a_val,
-                    b_val,
-                    right_const
-                );
-                let rev: bool8 = yes != no && !ord.less && (ord.greater || ord.equal) && matches_sub_le(
-                    program,
-                    history,
-                    verdict,
-                    br.right_value,
-                    br.left_value,
-                    a_val,
-                    b_val,
-                    right_const
-                );
-                transition fwd || rev {
+                let hit: bool8 = match yes != no {
+                    false -> false,
+                    true ->
+                        match (yes && br.op == |ir|::OP_LOG_AND) || (!yes && br.op == |ir|::OP_LOG_OR) {
+                            true -> {
+                                mutable ids: [u32; 16];
+                                mutable dirs: [bool8; 16];
+                                ids[0] = br.left_value;
+                                dirs[0] = yes;
+                                ids[1] = br.right_value;
+                                dirs[1] = yes;
+                                worklist(
+                                    program,
+                                    facts,
+                                    history,
+                                    verdict,
+                                    @mutable ids[..],
+                                    @mutable dirs[..],
+                                    2u64,
+                                    a_val,
+                                    a_is_length,
+                                    b_val,
+                                    b_is_length,
+                                    right_const,
+                                    32u64
+                                )
+                            },
+                            false ->
+                                cmp_hits(
+                                    program,
+                                    facts,
+                                    history,
+                                    verdict,
+                                    br.op,
+                                    br.left_value,
+                                    br.right_value,
+                                    yes,
+                                    a_val,
+                                    a_is_length,
+                                    b_val,
+                                    b_is_length,
+                                    right_const
+                                )
+                        }
+                };
+                transition hit {
                     true -> true,
-                    false -> scan(program, history, verdict, a_val, b_val, right_const, branches, positive, negative, slot + 1u64, capped)
+                    false ->
+                        scan(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            a_val,
+                            a_is_length,
+                            b_val,
+                            b_is_length,
+                            right_const,
+                            branches,
+                            positive,
+                            negative,
+                            slot + 1u64,
+                            capped
+                        )
                 }
             }
         }
@@ -4092,8 +4256,20 @@ machine linear_relation_call_holds(
                     a.range.minimum == a.range.maximum && b.range.minimum == b.range.maximum && r.range.minimum == r.range.maximum && a.range.maximum +% b.range.maximum == r.range.minimum +% (right_const as i128),
                 false -> a.range.maximum +% b.range.maximum <= r.range.minimum +% (right_const as i128)
             };
-            let by_branch_diff: bool8 = !by_range && !equal && !left_a.is_length && !left_b.is_length && right.local == 0u32 && a_val != 0u32
-                && b_val != 0u32 && branch_sum_at_most_const(program, history, verdict, a_val, b_val, right_const, branches, positive, negative);
+            let by_branch_diff: bool8 = !by_range && !equal && right.local == 0u32 && a_val != 0u32 && b_val != 0u32 && branch_sum_at_most_const(
+                program,
+                facts,
+                history,
+                verdict,
+                a_val,
+                left_a.is_length,
+                b_val,
+                left_b.is_length,
+                right_const,
+                branches,
+                positive,
+                negative
+            );
             transition {
                 by_range || by_branch_diff -> true,
                 !a.exact || !b.exact || !r.exact || !offsets_safe -> false,
@@ -5940,7 +6116,7 @@ machine sub_const_upper_call_holds(
             let u_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, u_arg);
             let u_minus_d: |bounds|::Operand = |bounds|::Operand { local: u_op.local, delta: u_op.delta -% (delta as i128), .. };
             let ord: |bounds|::Order = match u_op.local != 0u32 && v_op.local != 0u32 {
-                true -> |bounds|::relative(branches, positive, negative, v_op, u_minus_d),
+                true -> |bounds|::relative_in_program(program, facts, verdict, branches, positive, negative, v_op, u_minus_d),
                 false -> |bounds|::Order { less: true, equal: true, greater: true }
             };
             let by_branch: bool8 = !by_sub_of_u && !by_sub_step && !by_inherited && u_op.local != 0u32 && v_op.local != 0u32 && !ord.greater && (ord.less
