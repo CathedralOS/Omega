@@ -1855,14 +1855,21 @@ machine contains_root(
     }
 }
 
-machine retires(
-    scope: Retirement,
+machine has_prefix_ref(
+    path: @PathKey,
+    prefix: @PathKey
+) -> bool8 {
+    path.len >= prefix.len && path_has_prefix_ref_loop(path, prefix, 0u64)
+}
+
+machine retires_ref(
+    scope: @Retirement,
     backing: @[u64],
     root_id: u64,
-    path: PathKey
+    path: @PathKey
 ) -> bool8 {
     match scope {
-        Retirement::Subtree { root, prefix } -> root_id == root && has_prefix(path, prefix),
+        Retirement::Subtree { root, prefix } -> root_id == root && has_prefix_ref(path, prefix),
         Retirement::Locals { base, result } -> root_id > base && root_id != result && !contains_root(backing, root_id, 0)
     }
 }
@@ -1941,8 +1948,8 @@ machine retire_payload(
     let cells: u64 = vm.cell_count;
     let cases: u64 = vm.case_count;
     let views: u64 = vm.byte_field_count;
-    cells <= MAX_LEAF_CELLS && cases <= MAX_CASE_CELLS && views <= MAX_BYTE_FIELDS && prepare_cells(vm, scope, backing, replace, 0, 0, cells)
-        && prepare_cases(vm, scope, backing, replace, 0, 0, cases) && prepare_views(vm, scope, backing, replace, 0, 0, views)
+    cells <= MAX_LEAF_CELLS && cases <= MAX_CASE_CELLS && views <= MAX_BYTE_FIELDS && prepare_cells(vm, @scope, backing, replace, 0, 0, cells)
+        && prepare_cases(vm, @scope, backing, replace, 0, 0, cases) && prepare_views(vm, @scope, backing, replace, 0, 0, views)
 }
 
 // The embedding still owns the entry result and its input storage. A
@@ -1995,7 +2002,7 @@ public machine pop_frame(
 
 machine prepare_cells(
     vm: @mutable InterpreterState,
-    scope: Retirement,
+    scope: @Retirement,
     backing: @[u64],
     replace: bool8,
     cursor: u64,
@@ -2021,8 +2028,7 @@ machine prepare_cells(
             true
         },
         false -> {
-            let row: LeafCell = vm.cells[cursor];
-            transition retires(scope, backing, row.root_id, row.path) {
+            transition retires_ref(scope, backing, vm.cells[cursor].root_id, @vm.cells[cursor].path) {
                 true ->
                     match replace {
                         false -> false,
@@ -2031,7 +2037,7 @@ machine prepare_cells(
                 false -> {
                     match kept < cursor {
                         true -> {
-                            vm.cells[kept] = row;
+                            vm.cells[kept] = vm.cells[cursor];
                         },
                         false -> {}
                     };
@@ -2044,7 +2050,7 @@ machine prepare_cells(
 
 machine prepare_cases(
     vm: @mutable InterpreterState,
-    scope: Retirement,
+    scope: @Retirement,
     backing: @[u64],
     replace: bool8,
     cursor: u64,
@@ -2070,8 +2076,7 @@ machine prepare_cases(
             true
         },
         false -> {
-            let row: CaseCell = vm.cases[cursor];
-            transition retires(scope, backing, row.root_id, row.path) {
+            transition retires_ref(scope, backing, vm.cases[cursor].root_id, @vm.cases[cursor].path) {
                 true ->
                     match replace {
                         false -> false,
@@ -2080,7 +2085,7 @@ machine prepare_cases(
                 false -> {
                     match kept < cursor {
                         true -> {
-                            vm.cases[kept] = row;
+                            vm.cases[kept] = vm.cases[cursor];
                         },
                         false -> {}
                     };
@@ -2093,7 +2098,7 @@ machine prepare_cases(
 
 machine prepare_views(
     vm: @mutable InterpreterState,
-    scope: Retirement,
+    scope: @Retirement,
     backing: @[u64],
     replace: bool8,
     cursor: u64,
@@ -2119,8 +2124,7 @@ machine prepare_views(
             true
         },
         false -> {
-            let row: ByteFieldCell = vm.byte_fields[cursor];
-            transition retires(scope, backing, row.root_id, row.path) {
+            transition retires_ref(scope, backing, vm.byte_fields[cursor].root_id, @vm.byte_fields[cursor].path) {
                 true ->
                     match replace {
                         false -> false,
@@ -2129,7 +2133,7 @@ machine prepare_views(
                 false -> {
                     match kept < cursor {
                         true -> {
-                            vm.byte_fields[kept] = row;
+                            vm.byte_fields[kept] = vm.byte_fields[cursor];
                         },
                         false -> {}
                     };
