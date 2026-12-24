@@ -1,7 +1,6 @@
 // Lower the selected program to a validated core module. A component wraps
 // that same module and derives WIT from its exported function signature.
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
-use {native_abstract_operations}/operations/calls.omg;
 use {native_machine_forms}/entry.omg as publication;
 use integer_arithmetic.omg as arithmetic;
 use lowering/atomics_and_memory64.omg as atomics;
@@ -162,12 +161,14 @@ data OpCursorResult [copy] {
 
 machine copy_entry_params(
     pool: @|ir|::ScalarTypePool,
-    span: |calls|::ScalarTypeSpan
+    start_index: u32,
+    count_value: u32
 ) -> [u8; MAX_PARAMETERS] {
     mutable out: [u8; MAX_PARAMETERS];
-    let start: u64 = span.start as u64;
-    let count: u64 = span.count as u64;
-    transition |ir|::scalar_type_span_valid(pool, span) && count <= out.length {
+    let start: u64 = start_index as u64;
+    let count: u64 = count_value as u64;
+    transition |ir|::scalar_type_span_valid(pool, |ir|::scalar_type_span(start_index, count_value)) && start <= pool.types.length && count <= pool.types.length - start
+            && count <= out.length {
         true -> {
             copy_loop(@pool.types[start..start + count], @mutable out[..count], 0u64);
             out
@@ -2372,7 +2373,11 @@ public machine emit_program(
                                                         entry_result_val_type: entry_ret_map.val_type,
                                                         entry_result_scalar_type: entry_machine.signature.result_scalar_type,
                                                         entry_param_count: entry_machine.signature.scalar_params.count as u64,
-                                                        entry_parameters: copy_entry_params(@summary.scalar_types, entry_machine.signature.scalar_params),
+                                                        entry_parameters: copy_entry_params(
+                                                            @summary.scalar_types,
+                                                            entry_machine.signature.scalar_params.start,
+                                                            entry_machine.signature.scalar_params.count
+                                                        ),
                                                         program_fingerprint: match summary.entry {
                                                             |publication|::AdmittedEntry::Published { entry } -> entry.terminal.program_fingerprint,
                                                             _ -> zero_fingerprint()
