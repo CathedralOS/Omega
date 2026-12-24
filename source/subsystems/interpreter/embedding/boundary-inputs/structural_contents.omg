@@ -65,8 +65,6 @@ public const BYTE_STAGE_NONE: u8 = 0u8;
 public const BYTE_STAGE_DESCRIPTOR: u8 = 1u8;
 public const BYTE_STAGE_FIELD: u8 = 2u8;
 
-public const BYTE_ARRAY_PREFIX_CURSOR_CAPACITY: u64 = 64u64;
-
 public data ContentsPathSegment [copy] {
     kind: u8;
     value: u64;
@@ -92,13 +90,6 @@ public data SequenceElementGroup [copy] {
 public data ByteArrayValueSpan [copy] {
     start: u64;
     count: u64;
-}
-
-public data ByteArrayPrefixCursor [copy] {
-    sorted_indices: [u64; 64];
-    count: u64;
-    cursor: u64;
-    overflowed: bool8;
 }
 
 public data ByteArrayPrefixCursorHeader [copy] {
@@ -730,23 +721,6 @@ public machine init_byte_array_prefix_cursor_into(
     hdr
 }
 
-public machine init_byte_array_prefix_cursor(
-    leaves: @[ContentsLeafDescriptor],
-    leaf_count: u64,
-    leaf_segs: @[ContentsPathSegment]
-) -> ByteArrayPrefixCursor
-    requires leaf_count <= leaves.length
-    ensures result.count <= BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
-    ensures result.cursor == 0u64
-    reaches none {
-    mutable state: ByteArrayPrefixCursor = zero_value::<ByteArrayPrefixCursor>();
-    let hdr: ByteArrayPrefixCursorHeader = init_byte_array_prefix_cursor_into(leaves, leaf_count, leaf_segs, @mutable state.sorted_indices[..]);
-    state.count = hdr.count;
-    state.cursor = hdr.cursor;
-    state.overflowed = hdr.overflowed;
-    state
-}
-
 machine advance_byte_array_cursor_slice_loop(
     cursor_pos: u64,
     count: u64,
@@ -826,28 +800,6 @@ public machine advance_byte_array_prefix_cursor_slice(
     );
     hdr.cursor = stepped.cursor;
     stepped.overflowed
-}
-
-public machine advance_byte_array_prefix_cursor(
-    state: @mutable ByteArrayPrefixCursor,
-    leaves: @[ContentsLeafDescriptor],
-    leaf_count: u64,
-    leaf_segs: @[ContentsPathSegment],
-    query_segs: @[ContentsPathSegment],
-    query_span: ContentsPathSpan
-) -> bool8
-    requires leaf_count <= leaves.length
-    requires state.count <= BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
-    requires state.cursor <= state.count
-    reaches none {
-    mutable hdr: ByteArrayPrefixCursorHeader = ByteArrayPrefixCursorHeader {
-        count: state.count,
-        cursor: state.cursor,
-        overflowed: state.overflowed
-    };
-    let hit: bool8 = advance_byte_array_prefix_cursor_slice(@mutable hdr, @state.sorted_indices[..], leaves, leaf_count, leaf_segs, query_segs, query_span);
-    state.cursor = hdr.cursor;
-    hit
 }
 
 // Mirrors `stage_structural_contents` admission checks (`contents.rs:271-334`).
