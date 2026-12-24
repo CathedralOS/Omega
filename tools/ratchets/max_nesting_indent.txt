@@ -553,7 +553,6 @@
 60 source/subsystems/compiler/psi-to-code/targets/calling-conventions/plans/callback_materializations.omg
 64 source/subsystems/compiler/psi-to-code/targets/isa-aarch64/encoding/callback_field_encoding.omg
 80 source/subsystems/compiler/psi-to-code/targets/isa-aarch64/encoding/scalar_float_and_system_forms.omg
-120 source/subsystems/compiler/psi-to-code/targets/isa-aarch64/encoding/selected_form_encoding.omg
 96 source/subsystems/compiler/psi-to-code/targets/isa-aarch64/memory/byte_loops_and_ieee_float.omg
 72 source/subsystems/compiler/psi-to-code/targets/isa-aarch64/memory/frame_protocol.omg
 64 source/subsystems/compiler/psi-to-code/targets/isa-alpha/encoding.omg
