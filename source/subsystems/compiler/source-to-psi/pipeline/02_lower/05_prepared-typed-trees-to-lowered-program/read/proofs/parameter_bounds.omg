@@ -7956,6 +7956,25 @@ machine retain_linear_relation(
         }
     }
 
+    machine linear_const(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        expr_slot: u64
+    ) -> i128 {
+        let n: i128 = natural(prepared, expr_slot);
+        match n >= 0i128 {
+            true -> n,
+            false -> {
+                let fl: |pside|::ConstValue = fixed_length(tables, typed, expr_slot);
+                match fl.kind == |pside|::CONST_UINT {
+                    true -> fl.u64_val as i128,
+                    false -> -1i128
+                }
+            }
+        }
+    }
+
     machine plain_param_subject(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -7992,7 +8011,7 @@ machine retain_linear_relation(
         expr_slot: u64
     ) -> LinearTerm {
         let empty: |ir|::GuardSubject = |ir|::GuardSubject { .. };
-        let c_val: i128 = natural(prepared, expr_slot);
+        let c_val: i128 = linear_const(tables, typed, prepared, expr_slot);
         let direct: |ir|::GuardSubject = plain_param_subject(tables, resolved, typed, prepared, program, target, expr_slot);
         transition {
             c_val >= 0i128 && c_val <= 18446744073709551615i128 -> LinearTerm { valid: true, constant: c_val as u64, .. },
@@ -8024,8 +8043,8 @@ machine retain_linear_relation(
     ) -> LinearTerm {
         let lp: |ir|::GuardSubject = plain_param_subject(tables, resolved, typed, prepared, program, target, lhs);
         let rp: |ir|::GuardSubject = plain_param_subject(tables, resolved, typed, prepared, program, target, rhs);
-        let lc: i128 = natural(prepared, lhs);
-        let rc: i128 = natural(prepared, rhs);
+        let lc: i128 = linear_const(tables, typed, prepared, lhs);
+        let rc: i128 = linear_const(tables, typed, prepared, rhs);
         match {
             lp.local != 0u32 && rc >= 0i128 && rc <= 18446744073709551615i128 -> LinearTerm { valid: true, var_a: lp, constant: rc as u64, .. },
             rp.local != 0u32 && lc >= 0i128 && lc <= 18446744073709551615i128 -> LinearTerm { valid: true, var_a: rp, constant: lc as u64, .. },
@@ -8049,7 +8068,7 @@ machine retain_linear_relation(
         transition sub_p.local == 0u32 {
             true -> LinearTerm { .. },
             false -> {
-                let lc: i128 = natural(prepared, lhs);
+                let lc: i128 = linear_const(tables, typed, prepared, lhs);
                 // A collection length is a distinct base, never a scalar
                 // reference value. Moving the subtrahend to the other
                 // side preserves this subject on the right of the sum.
@@ -8121,8 +8140,12 @@ machine retain_linear_relation(
             true -> false,
             false ->
                 match {
-                    // Case 1: `a == (r + C) - b` or `a == C - b` (and symmetric `(r + C) - b == a`)
-                    is_eq && !lt.is_sub && lt.var_a.local != 0u32 && lt.var_b.local == 0u32 && lt.constant == 0u64 && rt.is_sub && rt.sub_var.local != 0u32 ->
+                    // Case 1: `a == / <= / < (r + C) - b` or `C - b` (and symmetric `(r + C) - b == a`)
+                    !lt.is_sub && lt.var_a.local != 0u32 && lt.var_b.local == 0u32 && lt.constant == 0u64 && rt.is_sub && rt.sub_var.local != 0u32 && (!strict || rt.constant >= 1u64) -> {
+                        let adj_const: u64 = match strict {
+                            true -> rt.constant -| 1u64,
+                            false -> rt.constant
+                        };
                         retain_guard(
                             program,
                             target,
@@ -8131,10 +8154,11 @@ machine retain_linear_relation(
                                 left_a: lt.var_a,
                                 left_b: rt.sub_var,
                                 right: rt.var_a,
-                                right_const: rt.constant,
-                                equal: true
+                                right_const: adj_const,
+                                equal: is_eq
                             }
-                        ),
+                        )
+                    },
                     is_eq && !rt.is_sub && rt.var_a.local != 0u32 && rt.var_b.local == 0u32 && rt.constant == 0u64 && lt.is_sub && lt.sub_var.local != 0u32 ->
                         retain_guard(
                             program,

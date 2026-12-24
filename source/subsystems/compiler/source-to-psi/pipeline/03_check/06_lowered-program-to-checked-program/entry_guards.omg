@@ -733,6 +733,7 @@ public machine admits(
                     program,
                     @workspace.collection_lengths[..],
                     facts,
+                    history,
                     verdict,
                     caller_machine_idx,
                     call,
@@ -3068,10 +3069,136 @@ machine length_argument(
     }
 }
 
+// Discharge `a_val + b_val <= right_const` from a dominating comparison branch
+// `a <= C - b` (or `b <= C - a`) with exact subtraction and `C <= right_const`,
+// permitting unmodified mutable local loads across the branch.
+machine branch_sum_at_most_const(
+    program: @|ir|::LoweredProgram,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    a_val: u32,
+    b_val: u32,
+    right_const: u64,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let raw_limit: u64 = match positive.limit > negative.limit {
+        true -> positive.limit,
+        false -> negative.limit
+    };
+    let capped: u64 = match raw_limit <= branches.length {
+        true -> raw_limit,
+        false -> branches.length
+    };
+    scan(program, history, verdict, a_val, b_val, right_const, branches, positive, negative, 0u64, capped)
+
+    machine same_val(
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        observed: u32,
+        actual: u32
+    ) -> bool8 {
+        let oid: u64 = observed as u64;
+        let aid: u64 = actual as u64;
+        transition {
+            observed == 0u32 || actual == 0u32 || oid > program.insts.length || aid > program.insts.length -> false,
+            observed == actual -> true,
+            |bounds|::stable_local(program, observed) != 0u32 && |bounds|::stable_local(program, observed) == |bounds|::stable_local(program, actual) -> true,
+            _ -> {
+                let oi: |ir|::LoweredInst = program.insts[oid - 1u64];
+                let ai: |ir|::LoweredInst = program.insts[aid - 1u64];
+                oi.op == |ir|::OP_LOAD_LOCAL && ai.op == |ir|::OP_LOAD_LOCAL && oi.arg_a == ai.arg_a && oi.type_id == ai.type_id && |projections|::unmodified(
+                    history,
+                    observed
+                ) && |projections|::unmodified(history, actual)
+            }
+        }
+    }
+
+    machine matches_sub_le(
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        low_val: u32,
+        high_val: u32,
+        a_val: u32,
+        b_val: u32,
+        right_const: u64
+    ) -> bool8 {
+        let sub: |ir|::LoweredInst = exact(program, verdict, high_val, |ir|::OP_SUB);
+        transition sub.op != |ir|::OP_SUB || instruction(program, low_val).type_id != |types|::TYPE_U64 {
+            true -> false,
+            false -> {
+                let min_id: u64 = sub.arg_a as u64;
+                let min_ok: bool8 = min_id > 0u64 && min_id <= verdict.ranges.length && verdict.ranges[min_id - 1u64].known && verdict.ranges[min_id - 1u64].minimum >= 0i128
+                    && verdict.ranges[min_id - 1u64].maximum <= (right_const as i128);
+                min_ok && ((same_val(program, history, low_val, a_val) && same_val(program, history, sub.arg_b, b_val)) || (same_val(
+                    program,
+                    history,
+                    low_val,
+                    b_val
+                ) && same_val(program, history, sub.arg_b, a_val)))
+            }
+        }
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        a_val: u32,
+        b_val: u32,
+        right_const: u64,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        slot: u64,
+        capped: u64
+    ) -> bool8
+        requires slot <= capped && capped <= branches.length
+        terminates by capped - slot {
+        transition slot >= capped {
+            true -> false,
+            false -> {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                let br: |bounds|::Branch = branches[slot];
+                let ord: |bounds|::Order = |bounds|::order(br.op, yes, true);
+                let fwd: bool8 = yes != no && !ord.greater && (ord.less || ord.equal) && matches_sub_le(
+                    program,
+                    history,
+                    verdict,
+                    br.left_value,
+                    br.right_value,
+                    a_val,
+                    b_val,
+                    right_const
+                );
+                let rev: bool8 = yes != no && !ord.less && (ord.greater || ord.equal) && matches_sub_le(
+                    program,
+                    history,
+                    verdict,
+                    br.right_value,
+                    br.left_value,
+                    a_val,
+                    b_val,
+                    right_const
+                );
+                transition fwd || rev {
+                    true -> true,
+                    false -> scan(program, history, verdict, a_val, b_val, right_const, branches, positive, negative, slot + 1u64, capped)
+                }
+            }
+        }
+    }
+}
+
 machine linear_relation_call_holds(
     program: @|ir|::LoweredProgram,
     lengths: @[|checks|::Interval],
     facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
     verdict: @|checks|::CheckedProgramVerdict,
     caller_machine_idx: u32,
     call: |ir|::LoweredInst,
@@ -3116,8 +3243,19 @@ machine linear_relation_call_holds(
                     a.range.minimum == a.range.maximum && b.range.minimum == b.range.maximum && r.range.minimum == r.range.maximum && a.range.maximum +% b.range.maximum == r.range.minimum +% (right_const as i128),
                 false -> a.range.maximum +% b.range.maximum <= r.range.minimum +% (right_const as i128)
             };
+            let by_branch_diff: bool8 = !by_range && !equal && right.local == 0u32 && a_val != 0u32 && b_val != 0u32 && branch_sum_at_most_const(
+                program,
+                history,
+                verdict,
+                a_val,
+                b_val,
+                right_const,
+                branches,
+                positive,
+                negative
+            );
             transition {
-                by_range -> true,
+                by_range || by_branch_diff -> true,
                 !a.exact || !b.exact || !r.exact || !offsets_safe -> false,
                 _ -> {
                     let lhs_c: i128 = a.offset +% b.offset;
