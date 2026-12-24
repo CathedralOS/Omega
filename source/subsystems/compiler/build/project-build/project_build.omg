@@ -1153,6 +1153,110 @@ public machine preparations_has_repeated_entry(
     }
 }
 
+machine finish_successor_err(
+    code: u8
+) -> FinishSuccessorOutcome
+    ensures result.successor.preparations.used_program_count == 0u64
+    ensures result.successor.preparations.stage_count == 0u64
+    ensures result.successor.preparations.entry_count == 0u64 {
+    FinishSuccessorOutcome {
+        failure: refusal(code),
+        successor: empty_prepared_successor()
+    }
+}
+
+machine finish_successor_commit(
+    stage: ReturnedPlanningStage,
+    successor_input: FinishSuccessorInput,
+    issuer_capture: CapturedLocalSourceSummary,
+    next_capture: CapturedLocalSourceSummary,
+    next_package_capture: u8,
+    switched_package_directory: bool8,
+    next_retained_file_count: u64,
+    evaluation_programs: @[ProgramLaunchGrantSummary],
+    evaluation_program_count: u64,
+    preparation_programs: @mutable [ProgramLaunchGrantSummary],
+    preparation_stages: @mutable [BuildStageRecord],
+    preparation_entries: @mutable [SuccessorEntryRecord]
+) -> FinishSuccessorOutcome
+    requires evaluation_program_count <= evaluation_programs.length
+    requires stage.preparations.used_program_count <= preparation_programs.length
+    requires stage.preparations.stage_count <= preparation_stages.length
+    requires stage.preparations.entry_count <= preparation_entries.length
+    ensures result.successor.preparations.used_program_count <= preparation_programs.length
+    ensures result.successor.preparations.stage_count <= preparation_stages.length
+    ensures result.successor.preparations.entry_count <= preparation_entries.length {
+    let enabled_atoms: u64 = stage.evaluation.enabled_unsafe_atoms;
+    let candidate_entry: SuccessorEntryRecord = SuccessorEntryRecord {
+        path_hash: successor_input.computed_path_hash,
+        content_identity: next_capture.content_identity,
+        libraries_digest: successor_input.libraries_digest,
+        providers_digest: successor_input.computed_providers_digest,
+        enabled_unsafe_atoms: enabled_atoms
+    };
+    let repeated: bool8 = preparations_has_repeated_entry(preparation_entries, stage.preparations.entry_count, candidate_entry);
+    match {
+        repeated -> finish_successor_err(BUILD_ERR_SUCCESSOR_REPEATED_INPUTS),
+        stage.preparations.stage_count >= preparation_stages.length || stage.preparations.entry_count >= preparation_entries.length ->
+            finish_successor_err(BUILD_ERR_CAPACITY_EXHAUSTED),
+        _ -> {
+            let merged_programs: MergeProgramsResult = merge_used_programs(
+                preparation_programs,
+                stage.preparations.used_program_count,
+                evaluation_programs,
+                evaluation_program_count
+            );
+            match !merged_programs.ok {
+                true -> finish_successor_err(BUILD_ERR_CAPACITY_EXHAUSTED),
+                false -> {
+                    let next_stage_count: u64 = stage.preparations.stage_count + 1u64;
+                    let next_entry_count: u64 = stage.preparations.entry_count + 1u64;
+                    let next_first_stage: u64 = match switched_package_directory {
+                        true -> next_stage_count,
+                        false -> stage.preparations.first_stage_in_package
+                    };
+                    preparation_stages[stage.preparations.stage_count] = BuildStageRecord {
+                        entry_path_hash: stage.returned.successor_entry_path_hash,
+                        configuration_digest: stage.evaluation.configuration_digest,
+                        dependency_validation_count: successor_input.stage_dependency_validation_count,
+                        has_independent_composition_request: successor_input.stage_has_independent_composition_request,
+                        validation_start: successor_input.stage_validation_start,
+                        validation_count: successor_input.stage_validation_count,
+                        restricted_start: successor_input.stage_restricted_start,
+                        restricted_count: successor_input.stage_restricted_count
+                    };
+                    preparation_entries[stage.preparations.entry_count] = candidate_entry;
+                    let updated_preparations: BuildPreparations = BuildPreparations {
+                        file_import_advisory_count: stage.source.file_import_advisory_count,
+                        declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
+                        package_capture: next_package_capture,
+                        first_stage_in_package: next_first_stage,
+                        used_program_count: merged_programs.count,
+                        stage_count: next_stage_count,
+                        retained_file_count: next_retained_file_count,
+                        entry_count: next_entry_count
+                    };
+                    FinishSuccessorOutcome {
+                        failure: build_ok(),
+                        successor: PreparedSuccessor {
+                            directories_digest: stage.returned.successor_directories_digest,
+                            issuer: issuer_capture,
+                            enabled_unsafe_atoms: enabled_atoms,
+                            has_source_owner: successor_input.has_source_owner,
+                            source_owner_digest: successor_input.source_owner_digest,
+                            providers_digest: successor_input.computed_providers_digest,
+                            capture: next_capture,
+                            path_hash: successor_input.computed_path_hash,
+                            libraries_digest: successor_input.libraries_digest,
+                            preparations: updated_preparations
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `ReturnedPlanningStage::finish_successor` (`project_build.rs:322-414`).
 public machine finish_successor(
     stage: ReturnedPlanningStage,
@@ -1170,147 +1274,45 @@ public machine finish_successor(
     ensures result.successor.preparations.used_program_count <= preparation_programs.length
     ensures result.successor.preparations.stage_count <= preparation_stages.length
     ensures result.successor.preparations.entry_count <= preparation_entries.length {
-    match !stage.returned.has_successor_source {
-        true -> FinishSuccessorOutcome {
-                failure: refusal(BUILD_ERR_SUCCESSOR_MISSING_SOURCE),
-                successor: empty_prepared_successor()
-            },
-        false ->
-            match !merge_used_programs_fits(@preparation_programs[..], stage.preparations.used_program_count, evaluation_programs, evaluation_program_count) {
-                true -> FinishSuccessorOutcome {
-                        failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
-                        successor: empty_prepared_successor()
-                    },
-                false ->
-                    match !stage.returned.complete_successor_ok {
-                        true -> FinishSuccessorOutcome {
-                                failure: refusal(BUILD_ERR_SUCCESSOR_COMPLETE_FAILED),
-                                successor: empty_prepared_successor()
-                            },
-                        false -> {
-                            let issuer_capture: CapturedLocalSourceSummary = stage.returned.successor_capture;
-                            let freeze_failed: bool8 = stage.returned.has_successor_directory && !successor_input.freeze_ok;
-                            match freeze_failed {
-                                true -> FinishSuccessorOutcome {
-                                        failure: refusal(BUILD_ERR_SUCCESSOR_FREEZE_FAILED),
-                                        successor: empty_prepared_successor()
-                                    },
-                                false -> {
-                                    let next_capture: CapturedLocalSourceSummary = match stage.returned.has_successor_directory {
-                                        true -> successor_input.frozen_capture,
-                                        false -> issuer_capture
-                                    };
-                                    let next_package_capture: u8 = match stage.returned.has_successor_directory {
-                                        true -> PACKAGE_CAPTURE_INVENTORY,
-                                        false -> stage.preparations.package_capture
-                                    };
-                                    let same_directory_capture: bool8 = captured_source_equals(next_capture, issuer_capture);
-                                    let switched_package_directory: bool8 = stage.returned.has_successor_directory && !same_directory_capture;
-                                    let next_retained_file_count: u64 = match switched_package_directory {
-                                        true -> 0u64,
-                                        false -> saturating_add_u64(stage.preparations.retained_file_count, successor_input.retained_build_file_count)
-                                    };
-                                    match !stage.source.successor_providers_ok {
-                                        true ->
-                                            FinishSuccessorOutcome {
-                                                failure: refusal(BUILD_ERR_SUCCESSOR_PROVIDERS_FAILED),
-                                                successor: empty_prepared_successor()
-                                            },
-                                        false -> {
-                                            let enabled_atoms: u64 = stage.evaluation.enabled_unsafe_atoms;
-                                            let candidate_entry: SuccessorEntryRecord = SuccessorEntryRecord {
-                                                path_hash: successor_input.computed_path_hash,
-                                                content_identity: next_capture.content_identity,
-                                                libraries_digest: successor_input.libraries_digest,
-                                                providers_digest: successor_input.computed_providers_digest,
-                                                enabled_unsafe_atoms: enabled_atoms
-                                            };
-                                            let repeated: bool8 = preparations_has_repeated_entry(
-                                                preparation_entries,
-                                                stage.preparations.entry_count,
-                                                candidate_entry
-                                            );
-                                            match repeated {
-                                                true ->
-                                                    FinishSuccessorOutcome {
-                                                        failure: refusal(BUILD_ERR_SUCCESSOR_REPEATED_INPUTS),
-                                                        successor: empty_prepared_successor()
-                                                    },
-                                                false ->
-                                                    match stage.preparations.stage_count >= preparation_stages.length || stage.preparations.entry_count >= preparation_entries.length {
-                                                        true ->
-                                                            FinishSuccessorOutcome {
-                                                                failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
-                                                                successor: empty_prepared_successor()
-                                                            },
-                                                        false -> {
-                                                            let merged_programs: MergeProgramsResult = merge_used_programs(
-                                                                preparation_programs,
-                                                                stage.preparations.used_program_count,
-                                                                evaluation_programs,
-                                                                evaluation_program_count
-                                                            );
-                                                            match !merged_programs.ok {
-                                                                true ->
-                                                                    FinishSuccessorOutcome {
-                                                                        failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
-                                                                        successor: empty_prepared_successor()
-                                                                    },
-                                                                false -> {
-                                                                    let next_stage_count: u64 = stage.preparations.stage_count + 1u64;
-                                                                    let next_entry_count: u64 = stage.preparations.entry_count + 1u64;
-                                                                    let next_first_stage: u64 = match switched_package_directory {
-                                                                        true -> next_stage_count,
-                                                                        false -> stage.preparations.first_stage_in_package
-                                                                    };
-                                                                    preparation_stages[stage.preparations.stage_count] = BuildStageRecord {
-                                                                        entry_path_hash: stage.returned.successor_entry_path_hash,
-                                                                        configuration_digest: stage.evaluation.configuration_digest,
-                                                                        dependency_validation_count: successor_input.stage_dependency_validation_count,
-                                                                        has_independent_composition_request: successor_input.stage_has_independent_composition_request,
-                                                                        validation_start: successor_input.stage_validation_start,
-                                                                        validation_count: successor_input.stage_validation_count,
-                                                                        restricted_start: successor_input.stage_restricted_start,
-                                                                        restricted_count: successor_input.stage_restricted_count
-                                                                    };
-                                                                    preparation_entries[stage.preparations.entry_count] = candidate_entry;
-                                                                    let updated_preparations: BuildPreparations = BuildPreparations {
-                                                                        file_import_advisory_count: stage.source.file_import_advisory_count,
-                                                                        declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
-                                                                        package_capture: next_package_capture,
-                                                                        first_stage_in_package: next_first_stage,
-                                                                        used_program_count: merged_programs.count,
-                                                                        stage_count: next_stage_count,
-                                                                        retained_file_count: next_retained_file_count,
-                                                                        entry_count: next_entry_count
-                                                                    };
-                                                                    FinishSuccessorOutcome {
-                                                                        failure: build_ok(),
-                                                                        successor: PreparedSuccessor {
-                                                                            directories_digest: stage.returned.successor_directories_digest,
-                                                                            issuer: issuer_capture,
-                                                                            enabled_unsafe_atoms: enabled_atoms,
-                                                                            has_source_owner: successor_input.has_source_owner,
-                                                                            source_owner_digest: successor_input.source_owner_digest,
-                                                                            providers_digest: successor_input.computed_providers_digest,
-                                                                            capture: next_capture,
-                                                                            path_hash: successor_input.computed_path_hash,
-                                                                            libraries_digest: successor_input.libraries_digest,
-                                                                            preparations: updated_preparations
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
+    let freeze_failed: bool8 = stage.returned.has_successor_directory && !successor_input.freeze_ok;
+    match {
+        !stage.returned.has_successor_source -> finish_successor_err(BUILD_ERR_SUCCESSOR_MISSING_SOURCE),
+        !merge_used_programs_fits(@preparation_programs[..], stage.preparations.used_program_count, evaluation_programs, evaluation_program_count) ->
+            finish_successor_err(BUILD_ERR_CAPACITY_EXHAUSTED),
+        !stage.returned.complete_successor_ok -> finish_successor_err(BUILD_ERR_SUCCESSOR_COMPLETE_FAILED),
+        freeze_failed -> finish_successor_err(BUILD_ERR_SUCCESSOR_FREEZE_FAILED),
+        !stage.source.successor_providers_ok -> finish_successor_err(BUILD_ERR_SUCCESSOR_PROVIDERS_FAILED),
+        _ -> {
+            let issuer_capture: CapturedLocalSourceSummary = stage.returned.successor_capture;
+            let next_capture: CapturedLocalSourceSummary = match stage.returned.has_successor_directory {
+                true -> successor_input.frozen_capture,
+                false -> issuer_capture
+            };
+            let next_package_capture: u8 = match stage.returned.has_successor_directory {
+                true -> PACKAGE_CAPTURE_INVENTORY,
+                false -> stage.preparations.package_capture
+            };
+            let same_directory_capture: bool8 = captured_source_equals(next_capture, issuer_capture);
+            let switched_package_directory: bool8 = stage.returned.has_successor_directory && !same_directory_capture;
+            let next_retained_file_count: u64 = match switched_package_directory {
+                true -> 0u64,
+                false -> saturating_add_u64(stage.preparations.retained_file_count, successor_input.retained_build_file_count)
+            };
+            finish_successor_commit(
+                stage,
+                successor_input,
+                issuer_capture,
+                next_capture,
+                next_package_capture,
+                switched_package_directory,
+                next_retained_file_count,
+                evaluation_programs,
+                evaluation_program_count,
+                preparation_programs,
+                preparation_stages,
+                preparation_entries
+            )
+        }
     }
 }
 
@@ -2395,6 +2397,268 @@ public machine find_registered_dependency_alias(
     }
 }
 
+data ActivationStepResult [copy] {
+    done: bool8;
+    outcome: ActivationRunOutcome;
+    next_interpret_us: u64;
+    next_context: u8;
+    next_recorded_count: u64;
+}
+
+machine make_activation_outcome(
+    failure: BuildFailureRecord,
+    context: u8,
+    interpret_us: u64,
+    recorded_count: u64,
+    steps_executed: u64
+) -> ActivationRunOutcome {
+    ActivationRunOutcome {
+        failure: failure,
+        diagnostic_context: context,
+        interpret_us: interpret_us,
+        recorded_dependency_count: recorded_count,
+        steps_executed: steps_executed
+    }
+}
+
+machine activation_step_done(
+    outcome: ActivationRunOutcome
+) -> ActivationStepResult {
+    ActivationStepResult {
+        done: true,
+        outcome: outcome,
+        next_interpret_us: 0u64,
+        next_context: 0u8,
+        next_recorded_count: 0u64
+    }
+}
+
+machine activation_step_continue(
+    next_interpret_us: u64,
+    next_context: u8,
+    next_recorded_count: u64
+) -> ActivationStepResult {
+    ActivationStepResult {
+        done: false,
+        outcome: make_activation_outcome(build_ok(), next_context, next_interpret_us, next_recorded_count, 0u64),
+        next_interpret_us: next_interpret_us,
+        next_context: next_context,
+        next_recorded_count: next_recorded_count
+    }
+}
+
+machine step_activation_query(
+    event: ActivationStepEvent,
+    granted_services: PlanningServiceGrants,
+    can_describe_product: bool8,
+    measure_timings: bool8,
+    after_step_us: u64,
+    current_context: u8,
+    recorded_count: u64,
+    next_executed: u64
+) -> ActivationStepResult {
+    let query_grant: BuildFailureRecord = default_services_query_dependencies(granted_services);
+    match {
+        query_grant.status != BUILD_STATUS_OK ->
+            activation_step_done(make_activation_outcome(query_grant, current_context, after_step_us, recorded_count, next_executed)),
+        !can_describe_product ->
+            activation_step_done(make_activation_outcome(
+                refusal(BUILD_ERR_QUERY_DESCRIBE_FAILED),
+                current_context,
+                after_step_us,
+                recorded_count,
+                next_executed
+            )),
+        !event.query_answer_ok ->
+            activation_step_done(make_activation_outcome(refusal(BUILD_ERR_QUERY_ANSWER_FAILED), current_context, after_step_us, recorded_count, next_executed)),
+        _ -> {
+            let after_answer_us: u64 = match measure_timings {
+                true -> saturating_add_u64(after_step_us, event.action_elapsed_us),
+                false -> after_step_us
+            };
+            activation_step_continue(after_answer_us, current_context, recorded_count)
+        }
+    }
+}
+
+machine step_activation_prepare(
+    event: ActivationStepEvent,
+    requests: @[IssuedBuildRequestSummary],
+    request_count: u64,
+    granted_services: PlanningServiceGrants,
+    after_step_us: u64,
+    out_dependencies: @mutable [RecordedDependencySelection],
+    recorded_count: u64,
+    next_executed: u64
+) -> ActivationStepResult
+    requires request_count <= requests.length
+    requires recorded_count <= out_dependencies.length {
+    let preparing_context: u8 = DIAGNOSTIC_CONTEXT_PREPARING_DEPENDENCY;
+    let dependency_grant: BuildFailureRecord = default_services_prepare_dependency(granted_services);
+    let registration: RegisteredAliasLookup = find_registered_dependency_alias(requests, request_count, event.prepare_purpose, event.prepare_request_ordinal);
+    let dependency: PreparedDependencyAnswer = event.prepared_dependency;
+    let alias_matches: bool8 = match registration.has_explicit_alias {
+        true -> registration.explicit_alias_hash == dependency.alias_hash,
+        false -> dependency.inputs.has_root_package_name && dependency.inputs.root_package_name_hash == dependency.alias_hash
+    };
+    match {
+        dependency_grant.status != BUILD_STATUS_OK ->
+            activation_step_done(make_activation_outcome(dependency_grant, preparing_context, after_step_us, recorded_count, next_executed)),
+        !event.prepare_service_ok ->
+            activation_step_done(make_activation_outcome(
+                refusal(BUILD_ERR_PREPARE_DEPENDENCY_FAILED),
+                preparing_context,
+                after_step_us,
+                recorded_count,
+                next_executed
+            )),
+        !registration.found ->
+            activation_step_done(make_activation_outcome(
+                refusal(BUILD_ERR_DEPENDENCY_NO_ISSUED_REGISTRATION),
+                preparing_context,
+                after_step_us,
+                recorded_count,
+                next_executed
+            )),
+        !alias_matches ->
+            activation_step_done(make_activation_outcome(
+                refusal(BUILD_ERR_DEPENDENCY_ALIAS_MISMATCH),
+                preparing_context,
+                after_step_us,
+                recorded_count,
+                next_executed
+            )),
+        !event.prepare_record_ok ->
+            activation_step_done(make_activation_outcome(
+                refusal(BUILD_ERR_DEPENDENCY_RECORD_FAILED),
+                preparing_context,
+                after_step_us,
+                recorded_count,
+                next_executed
+            )),
+        recorded_count >= out_dependencies.length ->
+            activation_step_done(make_activation_outcome(refusal(BUILD_ERR_CAPACITY_EXHAUSTED), preparing_context, after_step_us, recorded_count, next_executed)),
+        _ -> {
+            out_dependencies[recorded_count] = RecordedDependencySelection {
+                purpose: event.prepare_purpose,
+                request_ordinal: event.prepare_request_ordinal,
+                package_identity: dependency.inputs.root_package_identity,
+                inputs_digest: dependency.inputs.identity_digest,
+                has_child_build_source: dependency.has_child_build_source,
+                child_build_source_digest: dependency.child_build_source_digest,
+                has_generated_handoff: dependency.has_generated_handoff,
+                generated_handoff_digest: dependency.generated_handoff_digest
+            };
+            activation_step_continue(after_step_us, DIAGNOSTIC_CONTEXT_RESUMING_BUILD, recorded_count + 1u64)
+        }
+    }
+}
+
+machine run_activation_steps_loop(
+    events: @[ActivationStepEvent],
+    base_offset: u64,
+    total_steps: u64,
+    step_index: u64,
+    requests: @[IssuedBuildRequestSummary],
+    request_count: u64,
+    granted_services: PlanningServiceGrants,
+    can_describe_product: bool8,
+    measure_timings: bool8,
+    interpret_us: u64,
+    current_context: u8,
+    out_dependencies: @mutable [RecordedDependencySelection],
+    recorded_count: u64
+) -> ActivationRunOutcome
+    requires base_offset <= events.length
+    requires total_steps <= events.length - base_offset
+    requires step_index <= total_steps
+    requires request_count <= requests.length
+    requires recorded_count <= out_dependencies.length
+    terminates by total_steps - step_index {
+    match step_index < total_steps {
+        false -> make_activation_outcome(refusal(BUILD_ERR_ACTIVATION_NO_RETURN_STEP), current_context, interpret_us, recorded_count, total_steps),
+        true -> {
+            let event: ActivationStepEvent = events[base_offset + step_index];
+            let after_step_us: u64 = match measure_timings {
+                true -> saturating_add_u64(interpret_us, event.step_elapsed_us),
+                false -> interpret_us
+            };
+            let next_executed: u64 = step_index + 1u64;
+            let step: ActivationStepResult = match {
+                event.step_kind == TERMINAL_BUILD_STEP_ADVANCE_FAILED ->
+                    activation_step_done(make_activation_outcome(
+                        refusal(BUILD_ERR_ACTIVATION_ADVANCE_FAILED),
+                        current_context,
+                        interpret_us,
+                        recorded_count,
+                        step_index
+                    )),
+                event.step_kind == TERMINAL_BUILD_STEP_RETURNED ->
+                    activation_step_done(make_activation_outcome(build_ok(), current_context, after_step_us, recorded_count, next_executed)),
+                event.step_kind == TERMINAL_BUILD_STEP_NEEDS_WORK -> activation_step_continue(after_step_us, current_context, recorded_count),
+                event.step_kind == TERMINAL_BUILD_STEP_QUERY ->
+                    step_activation_query(
+                        event,
+                        granted_services,
+                        can_describe_product,
+                        measure_timings,
+                        after_step_us,
+                        current_context,
+                        recorded_count,
+                        next_executed
+                    ),
+                event.step_kind == TERMINAL_BUILD_STEP_PROVIDE ->
+                    match !event.provide_install_ok {
+                        true ->
+                            activation_step_done(make_activation_outcome(
+                                refusal(BUILD_ERR_PROVIDE_INSTALL_FAILED),
+                                current_context,
+                                after_step_us,
+                                recorded_count,
+                                next_executed
+                            )),
+                        false -> {
+                            let after_provide_us: u64 = match measure_timings {
+                                true -> saturating_add_u64(after_step_us, event.action_elapsed_us),
+                                false -> after_step_us
+                            };
+                            activation_step_continue(after_provide_us, current_context, recorded_count)
+                        }
+                    },
+                event.step_kind == TERMINAL_BUILD_STEP_PREPARE ->
+                    step_activation_prepare(event, requests, request_count, granted_services, after_step_us, out_dependencies, recorded_count, next_executed),
+                _ ->
+                    activation_step_done(make_activation_outcome(
+                        refusal(BUILD_ERR_UNKNOWN_ACTIVATION_STEP),
+                        current_context,
+                        after_step_us,
+                        recorded_count,
+                        next_executed
+                    ))
+            };
+            match step.done || step.next_recorded_count > out_dependencies.length {
+                true -> step.outcome,
+                false ->
+                    run_activation_steps_loop(
+                        events,
+                        base_offset,
+                        total_steps,
+                        next_executed,
+                        requests,
+                        request_count,
+                        granted_services,
+                        can_describe_product,
+                        measure_timings,
+                        step.next_interpret_us,
+                        step.next_context,
+                        out_dependencies,
+                        step.next_recorded_count
+                    )
+            }
+        }
+    }
+}
+
 // Mirrors `fn run` (`project_build.rs:665-752`): steps the activation loop through
 // `Returned`, `NeedsWork`, `Query`, `Provide`, and `Prepare`, updating diagnostic context,
 // checking registered dependency aliases, recording prepared selections, and accumulating
@@ -2414,7 +2678,7 @@ public machine run_activation_steps(
     requires step_start <= step_events.length
     requires step_count <= step_events.length - step_start
     requires issued_count <= issued_requests.length {
-    step_loop(
+    run_activation_steps_loop(
         step_events,
         step_start,
         step_count,
@@ -2429,301 +2693,115 @@ public machine run_activation_steps(
         recorded_dependencies,
         0u64
     )
+}
 
-    machine step_loop(
-        events: @[ActivationStepEvent],
-        base_offset: u64,
-        total_steps: u64,
-        step_index: u64,
-        requests: @[IssuedBuildRequestSummary],
-        request_count: u64,
-        granted_services: PlanningServiceGrants,
-        can_describe_product: bool8,
-        measure_timings: bool8,
-        interpret_us: u64,
-        current_context: u8,
-        out_dependencies: @mutable [RecordedDependencySelection],
-        recorded_count: u64
-    ) -> ActivationRunOutcome
-        requires base_offset <= events.length
-        requires total_steps <= events.length - base_offset
-        requires step_index <= total_steps
-        requires request_count <= requests.length
-        requires recorded_count <= out_dependencies.length
-        terminates by total_steps - step_index {
-        match step_index < total_steps {
-            true -> {
-                let event: ActivationStepEvent = events[base_offset + step_index];
-                match event.step_kind == TERMINAL_BUILD_STEP_ADVANCE_FAILED {
-                    true ->
-                        ActivationRunOutcome {
-                            failure: refusal(BUILD_ERR_ACTIVATION_ADVANCE_FAILED),
-                            diagnostic_context: current_context,
-                            interpret_us: interpret_us,
-                            recorded_dependency_count: recorded_count,
-                            steps_executed: step_index
-                        },
-                    false -> {
-                        let after_step_us: u64 = match measure_timings {
-                            true -> saturating_add_u64(interpret_us, event.step_elapsed_us),
-                            false -> interpret_us
-                        };
-                        let next_executed: u64 = step_index + 1u64;
-                        match event.step_kind == TERMINAL_BUILD_STEP_RETURNED {
-                            true ->
-                                ActivationRunOutcome {
-                                    failure: build_ok(),
-                                    diagnostic_context: current_context,
-                                    interpret_us: after_step_us,
-                                    recorded_dependency_count: recorded_count,
-                                    steps_executed: next_executed
-                                },
-                            false ->
-                                match event.step_kind == TERMINAL_BUILD_STEP_NEEDS_WORK {
-                                    true ->
-                                        step_loop(
-                                            events,
-                                            base_offset,
-                                            total_steps,
-                                            next_executed,
-                                            requests,
-                                            request_count,
-                                            granted_services,
-                                            can_describe_product,
-                                            measure_timings,
-                                            after_step_us,
-                                            current_context,
-                                            out_dependencies,
-                                            recorded_count
-                                        ),
-                                    false ->
-                                        match event.step_kind == TERMINAL_BUILD_STEP_QUERY {
-                                            true -> {
-                                                let query_grant: BuildFailureRecord = default_services_query_dependencies(granted_services);
-                                                match query_grant.status != BUILD_STATUS_OK {
-                                                    true ->
-                                                        ActivationRunOutcome {
-                                                            failure: query_grant,
-                                                            diagnostic_context: current_context,
-                                                            interpret_us: after_step_us,
-                                                            recorded_dependency_count: recorded_count,
-                                                            steps_executed: next_executed
-                                                        },
-                                                    false ->
-                                                        match !can_describe_product {
-                                                            true ->
-                                                                ActivationRunOutcome {
-                                                                    failure: refusal(BUILD_ERR_QUERY_DESCRIBE_FAILED),
-                                                                    diagnostic_context: current_context,
-                                                                    interpret_us: after_step_us,
-                                                                    recorded_dependency_count: recorded_count,
-                                                                    steps_executed: next_executed
-                                                                },
-                                                            false ->
-                                                                match !event.query_answer_ok {
-                                                                    true ->
-                                                                        ActivationRunOutcome {
-                                                                            failure: refusal(BUILD_ERR_QUERY_ANSWER_FAILED),
-                                                                            diagnostic_context: current_context,
-                                                                            interpret_us: after_step_us,
-                                                                            recorded_dependency_count: recorded_count,
-                                                                            steps_executed: next_executed
-                                                                        },
-                                                                    false -> {
-                                                                        let after_answer_us: u64 = match measure_timings {
-                                                                            true -> saturating_add_u64(after_step_us, event.action_elapsed_us),
-                                                                            false -> after_step_us
-                                                                        };
-                                                                        step_loop(
-                                                                            events,
-                                                                            base_offset,
-                                                                            total_steps,
-                                                                            next_executed,
-                                                                            requests,
-                                                                            request_count,
-                                                                            granted_services,
-                                                                            can_describe_product,
-                                                                            measure_timings,
-                                                                            after_answer_us,
-                                                                            current_context,
-                                                                            out_dependencies,
-                                                                            recorded_count
-                                                                        )
-                                                                    }
-                                                                }
-                                                        }
-                                                }
-                                            },
-                                            false ->
-                                                match event.step_kind == TERMINAL_BUILD_STEP_PROVIDE {
-                                                    true ->
-                                                        match !event.provide_install_ok {
-                                                            true ->
-                                                                ActivationRunOutcome {
-                                                                    failure: refusal(BUILD_ERR_PROVIDE_INSTALL_FAILED),
-                                                                    diagnostic_context: current_context,
-                                                                    interpret_us: after_step_us,
-                                                                    recorded_dependency_count: recorded_count,
-                                                                    steps_executed: next_executed
-                                                                },
-                                                            false -> {
-                                                                let after_provide_us: u64 = match measure_timings {
-                                                                    true -> saturating_add_u64(after_step_us, event.action_elapsed_us),
-                                                                    false -> after_step_us
-                                                                };
-                                                                step_loop(
-                                                                    events,
-                                                                    base_offset,
-                                                                    total_steps,
-                                                                    next_executed,
-                                                                    requests,
-                                                                    request_count,
-                                                                    granted_services,
-                                                                    can_describe_product,
-                                                                    measure_timings,
-                                                                    after_provide_us,
-                                                                    current_context,
-                                                                    out_dependencies,
-                                                                    recorded_count
-                                                                )
-                                                            }
-                                                        },
-                                                    false ->
-                                                        match event.step_kind != TERMINAL_BUILD_STEP_PREPARE {
-                                                            true ->
-                                                                ActivationRunOutcome {
-                                                                    failure: refusal(BUILD_ERR_UNKNOWN_ACTIVATION_STEP),
-                                                                    diagnostic_context: current_context,
-                                                                    interpret_us: after_step_us,
-                                                                    recorded_dependency_count: recorded_count,
-                                                                    steps_executed: next_executed
-                                                                },
-                                                            false -> {
-                                                                let preparing_context: u8 = DIAGNOSTIC_CONTEXT_PREPARING_DEPENDENCY;
-                                                                let dependency_grant: BuildFailureRecord = default_services_prepare_dependency(granted_services);
-                                                                match dependency_grant.status != BUILD_STATUS_OK {
-                                                                    true ->
-                                                                        ActivationRunOutcome {
-                                                                            failure: dependency_grant,
-                                                                            diagnostic_context: preparing_context,
-                                                                            interpret_us: after_step_us,
-                                                                            recorded_dependency_count: recorded_count,
-                                                                            steps_executed: next_executed
-                                                                        },
-                                                                    false ->
-                                                                        match !event.prepare_service_ok {
-                                                                            true ->
-                                                                                ActivationRunOutcome {
-                                                                                    failure: refusal(BUILD_ERR_PREPARE_DEPENDENCY_FAILED),
-                                                                                    diagnostic_context: preparing_context,
-                                                                                    interpret_us: after_step_us,
-                                                                                    recorded_dependency_count: recorded_count,
-                                                                                    steps_executed: next_executed
-                                                                                },
-                                                                            false -> {
-                                                                                let registration: RegisteredAliasLookup = find_registered_dependency_alias(
-                                                                                    requests,
-                                                                                    request_count,
-                                                                                    event.prepare_purpose,
-                                                                                    event.prepare_request_ordinal
-                                                                                );
-                                                                                match !registration.found {
-                                                                                    true ->
-                                                                                        ActivationRunOutcome {
-                                                                                            failure: refusal(BUILD_ERR_DEPENDENCY_NO_ISSUED_REGISTRATION),
-                                                                                            diagnostic_context: preparing_context,
-                                                                                            interpret_us: after_step_us,
-                                                                                            recorded_dependency_count: recorded_count,
-                                                                                            steps_executed: next_executed
-                                                                                        },
-                                                                                    false -> {
-                                                                                        let dependency: PreparedDependencyAnswer = event.prepared_dependency;
-                                                                                        let alias_matches: bool8 = match registration.has_explicit_alias {
-                                                                                            true -> registration.explicit_alias_hash == dependency.alias_hash,
-                                                                                            false ->
-                                                                                                dependency.inputs.has_root_package_name && dependency.inputs.root_package_name_hash == dependency.alias_hash
-                                                                                        };
-                                                                                        match !alias_matches {
-                                                                                            true ->
-                                                                                                ActivationRunOutcome {
-                                                                                                    failure: refusal(BUILD_ERR_DEPENDENCY_ALIAS_MISMATCH),
-                                                                                                    diagnostic_context: preparing_context,
-                                                                                                    interpret_us: after_step_us,
-                                                                                                    recorded_dependency_count: recorded_count,
-                                                                                                    steps_executed: next_executed
-                                                                                                },
-                                                                                            false ->
-                                                                                                match !event.prepare_record_ok {
-                                                                                                    true ->
-                                                                                                        ActivationRunOutcome {
-                                                                                                            failure: refusal(BUILD_ERR_DEPENDENCY_RECORD_FAILED),
-                                                                                                            diagnostic_context: preparing_context,
-                                                                                                            interpret_us: after_step_us,
-                                                                                                            recorded_dependency_count: recorded_count,
-                                                                                                            steps_executed: next_executed
-                                                                                                        },
-                                                                                                    false ->
-                                                                                                        match recorded_count >= out_dependencies.length {
-                                                                                                            true ->
-                                                                                                                ActivationRunOutcome {
-                                                                                                                    failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
-                                                                                                                    diagnostic_context: preparing_context,
-                                                                                                                    interpret_us: after_step_us,
-                                                                                                                    recorded_dependency_count: recorded_count,
-                                                                                                                    steps_executed: next_executed
-                                                                                                                },
-                                                                                                            false -> {
-                                                                                                                out_dependencies[recorded_count] = RecordedDependencySelection {
-                                                                                                                    purpose: event.prepare_purpose,
-                                                                                                                    request_ordinal: event.prepare_request_ordinal,
-                                                                                                                    package_identity: dependency.inputs.root_package_identity,
-                                                                                                                    inputs_digest: dependency.inputs.identity_digest,
-                                                                                                                    has_child_build_source: dependency.has_child_build_source,
-                                                                                                                    child_build_source_digest: dependency.child_build_source_digest,
-                                                                                                                    has_generated_handoff: dependency.has_generated_handoff,
-                                                                                                                    generated_handoff_digest: dependency.generated_handoff_digest
-                                                                                                                };
-                                                                                                                step_loop(
-                                                                                                                    events,
-                                                                                                                    base_offset,
-                                                                                                                    total_steps,
-                                                                                                                    next_executed,
-                                                                                                                    requests,
-                                                                                                                    request_count,
-                                                                                                                    granted_services,
-                                                                                                                    can_describe_product,
-                                                                                                                    measure_timings,
-                                                                                                                    after_step_us,
-                                                                                                                    DIAGNOSTIC_CONTEXT_RESUMING_BUILD,
-                                                                                                                    out_dependencies,
-                                                                                                                    recorded_count + 1u64
-                                                                                                                )
-                                                                                                            }
-                                                                                                        }
-                                                                                                }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                        }
-                                }
+machine planning_source_with_added_us(
+    source: PlanningSourceSummary,
+    measure: bool8,
+    added_us: u64
+) -> PlanningSourceSummary {
+    let recorded: u64 = match measure {
+        true -> saturating_add_u64(source.recorded_interpret_us, added_us),
+        false -> source.recorded_interpret_us
+    };
+    PlanningSourceSummary {
+        planning_source_id: source.planning_source_id,
+        file_import_advisory_count: source.file_import_advisory_count,
+        declaration_usage_advisory_count: source.declaration_usage_advisory_count,
+        timings_enabled: source.timings_enabled,
+        recorded_interpret_us: recorded,
+        open_product_ok: source.open_product_ok,
+        open_pending_ok: source.open_pending_ok,
+        describe_product_ok: source.describe_product_ok,
+        successor_providers_ok: source.successor_providers_ok
+    }
+}
+
+machine make_interpret_outcome(
+    failure: BuildFailureRecord,
+    stage: PreparedPlanningStage,
+    source: PlanningSourceSummary,
+    returned: ReturnedBuildSummary,
+    interpret_us: u64,
+    recorded_dependency_count: u64
+) -> InterpretOutcome
+    ensures result.returned_stage.preparations.stage_count == stage.preparations.stage_count {
+    InterpretOutcome {
+        failure: failure,
+        returned_stage: ReturnedPlanningStage {
+            evaluation: stage.evaluation,
+            source: source,
+            returned: returned,
+            preparations: stage.preparations
+        },
+        interpret_us: interpret_us,
+        recorded_dependency_count: recorded_dependency_count
+    }
+}
+
+machine finish_interpret_after_activation(
+    stage: PreparedPlanningStage,
+    returned_template: ReturnedBuildSummary,
+    services: PlanningServiceGrants,
+    run_outcome: ActivationRunOutcome,
+    measure: bool8,
+    source_accounting: u64,
+    helper_accounting: u64
+) -> InterpretOutcome
+    ensures result.returned_stage.preparations.stage_count == stage.preparations.stage_count {
+    match run_outcome.failure.status != BUILD_STATUS_OK {
+        true -> {
+            let failed_source: PlanningSourceSummary = planning_source_with_added_us(stage.source, measure, run_outcome.interpret_us);
+            let with_helper: BuildFailureRecord = failure_with_helper_accounting(run_outcome.failure, helper_accounting);
+            let with_context: BuildFailureRecord = failure_in_build_context(with_helper, run_outcome.diagnostic_context);
+            make_interpret_outcome(
+                failure_with_source_accounting(with_context, source_accounting),
+                stage,
+                failed_source,
+                empty_returned_build(),
+                run_outcome.interpret_us,
+                run_outcome.recorded_dependency_count
+            )
+        },
+        false -> {
+            let total_interpret_us: u64 = match measure {
+                true -> saturating_add_u64(run_outcome.interpret_us, stage.evaluation.complete_elapsed_us),
+                false -> 0u64
+            };
+            let updated_source: PlanningSourceSummary = planning_source_with_added_us(stage.source, measure, total_interpret_us);
+            match !stage.evaluation.complete_activation_ok {
+                true -> {
+                    let with_helper: BuildFailureRecord = failure_with_helper_accounting(refusal(BUILD_ERR_ACTIVATION_COMPLETE_FAILED), helper_accounting);
+                    let with_context: BuildFailureRecord = failure_in_build_context(with_helper, run_outcome.diagnostic_context);
+                    make_interpret_outcome(
+                        failure_with_source_accounting(with_context, source_accounting),
+                        stage,
+                        updated_source,
+                        empty_returned_build(),
+                        total_interpret_us,
+                        run_outcome.recorded_dependency_count
+                    )
+                },
+                false -> {
+                    let validation_error: BuildFailureRecord = match returned_template.validation_request_count > 0u64 {
+                        false -> build_ok(),
+                        true -> {
+                            let grant_check: BuildFailureRecord = default_services_validation_subject(services);
+                            match {
+                                grant_check.status != BUILD_STATUS_OK -> grant_check,
+                                !returned_template.validation_resolution_ok -> refusal(BUILD_ERR_VALIDATION_RESOLUTION_FAILED),
+                                _ -> build_ok()
+                            }
                         }
-                    }
+                    };
+                    let final_failure: BuildFailureRecord = match {
+                        validation_error.status != BUILD_STATUS_OK -> validation_error,
+                        !returned_template.record_return_ok -> refusal(BUILD_ERR_RECORD_RETURN_FAILED),
+                        _ -> build_ok()
+                    };
+                    make_interpret_outcome(final_failure, stage, updated_source, returned_template, total_interpret_us, run_outcome.recorded_dependency_count)
                 }
-            },
-            false ->
-                ActivationRunOutcome {
-                    failure: refusal(BUILD_ERR_ACTIVATION_NO_RETURN_STEP),
-                    diagnostic_context: current_context,
-                    interpret_us: interpret_us,
-                    recorded_dependency_count: recorded_count,
-                    steps_executed: total_steps
-                }
+            }
         }
     }
 }
@@ -2751,250 +2829,218 @@ public machine interpret(
     let measure: bool8 = stage.source.timings_enabled;
     let source_accounting: u64 = stage.evaluation.source_completion_accounting_steps;
     let helper_accounting: u64 = stage.evaluation.helper_evaluation_accounting_steps;
-
-    match !stage.evaluation.host_ok {
-        true -> {
-            let final_source: PlanningSourceSummary = PlanningSourceSummary {
-                planning_source_id: stage.source.planning_source_id,
-                file_import_advisory_count: stage.source.file_import_advisory_count,
-                declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
-                timings_enabled: stage.source.timings_enabled,
-                recorded_interpret_us: stage.source.recorded_interpret_us,
-                open_product_ok: stage.source.open_product_ok,
-                open_pending_ok: stage.source.open_pending_ok,
-                describe_product_ok: stage.source.describe_product_ok,
-                successor_providers_ok: stage.source.successor_providers_ok
-            };
-            InterpretOutcome {
-                failure: failure_with_source_accounting(refusal(BUILD_ERR_ACTIVATION_HOST_FAILED), source_accounting),
-                returned_stage: ReturnedPlanningStage {
-                    evaluation: stage.evaluation,
-                    source: final_source,
-                    returned: empty_returned_build(),
-                    preparations: stage.preparations
-                },
-                interpret_us: 0u64,
-                recorded_dependency_count: 0u64
-            }
-        },
-        false -> {
-            let after_host_us: u64 = match measure {
-                true -> stage.evaluation.host_elapsed_us,
+    let after_host_us: u64 = match measure {
+        true -> stage.evaluation.host_elapsed_us,
+        false -> 0u64
+    };
+    let provider_grant_check: BuildFailureRecord = match stage.evaluation.requires_provider_service {
+        true -> default_services_provider_product(services),
+        false -> build_ok()
+    };
+    match {
+        !stage.evaluation.host_ok ->
+            make_interpret_outcome(
+                failure_with_source_accounting(refusal(BUILD_ERR_ACTIVATION_HOST_FAILED), source_accounting),
+                stage,
+                stage.source,
+                empty_returned_build(),
+                0u64,
+                0u64
+            ),
+        provider_grant_check.status != BUILD_STATUS_OK ->
+            make_interpret_outcome(
+                failure_with_source_accounting(provider_grant_check, source_accounting),
+                stage,
+                planning_source_with_added_us(stage.source, measure, after_host_us),
+                empty_returned_build(),
+                after_host_us,
+                0u64
+            ),
+        !stage.evaluation.start_ok ->
+            make_interpret_outcome(
+                failure_with_source_accounting(refusal(BUILD_ERR_ACTIVATION_START_FAILED), source_accounting),
+                stage,
+                planning_source_with_added_us(stage.source, measure, after_host_us),
+                empty_returned_build(),
+                after_host_us,
+                0u64
+            ),
+        _ -> {
+            let net_start_us: u64 = saturating_sub_u64(stage.evaluation.start_elapsed_us, stage.evaluation.provide_elapsed_us);
+            let after_start_us: u64 = match measure {
+                true -> saturating_add_u64(after_host_us, net_start_us),
                 false -> 0u64
             };
-            let provider_grant_check: BuildFailureRecord = match stage.evaluation.requires_provider_service {
-                true -> default_services_provider_product(services),
+            let run_outcome: ActivationRunOutcome = run_activation_steps(
+                step_events,
+                step_start,
+                step_count,
+                issued_requests,
+                issued_count,
+                services,
+                stage.source.describe_product_ok,
+                measure,
+                after_start_us,
+                recorded_dependencies
+            );
+            finish_interpret_after_activation(stage, returned_template, services, run_outcome, measure, source_accounting, helper_accounting)
+        }
+    }
+}
+
+machine recursive_planning_outcome(
+    failure: BuildFailureRecord,
+    stages_completed: u64,
+    final_stage: ReturnedPlanningStage,
+    has_last_successor: bool8,
+    last_successor: PreparedSuccessor
+) -> RecursivePlanningOutcome
+    ensures result.final_stage.preparations.stage_count == final_stage.preparations.stage_count {
+    RecursivePlanningOutcome {
+        failure: failure,
+        stages_completed: stages_completed,
+        final_stage: final_stage,
+        has_last_successor: has_last_successor,
+        last_successor: last_successor
+    }
+}
+
+machine run_recursive_planning_chain_loop(
+    descriptors: @[RecursiveStageDescriptor],
+    total_descriptors: u64,
+    descriptor_index: u64,
+    carried_preparations: BuildPreparations,
+    has_previous_successor: bool8,
+    previous_successor: PreparedSuccessor,
+    all_step_events: @[ActivationStepEvent],
+    all_issued_requests: @[IssuedBuildRequestSummary],
+    all_issued_count: u64,
+    granted_services: PlanningServiceGrants,
+    eval_programs: @[ProgramLaunchGrantSummary],
+    eval_program_count: u64,
+    prep_programs: @mutable [ProgramLaunchGrantSummary],
+    prep_stages: @mutable [BuildStageRecord],
+    prep_entries: @mutable [SuccessorEntryRecord],
+    out_dependencies: @mutable [RecordedDependencySelection]
+) -> RecursivePlanningOutcome
+    requires total_descriptors <= descriptors.length
+    requires descriptor_index <= total_descriptors
+    requires all_issued_count <= all_issued_requests.length
+    requires eval_program_count <= eval_programs.length
+    requires carried_preparations.used_program_count <= prep_programs.length
+    requires carried_preparations.stage_count <= prep_stages.length
+    requires carried_preparations.entry_count <= prep_entries.length
+    ensures result.final_stage.preparations.stage_count <= prep_stages.length
+    terminates by total_descriptors - descriptor_index {
+    match descriptor_index < total_descriptors {
+        false -> recursive_planning_outcome(build_ok(), total_descriptors, empty_returned_planning_stage(), has_previous_successor, previous_successor),
+        true -> {
+            let descriptor: RecursiveStageDescriptor = descriptors[descriptor_index];
+            let issuer_check_failure: BuildFailureRecord = match has_previous_successor && descriptor.check_issuer {
+                true -> prepared_successor_capture_for(previous_successor, descriptor.expected_issuer).failure,
                 false -> build_ok()
             };
-            match provider_grant_check.status != BUILD_STATUS_OK {
-                true -> {
-                    let measured_us: u64 = match measure {
-                        true -> saturating_add_u64(stage.source.recorded_interpret_us, after_host_us),
-                        false -> stage.source.recorded_interpret_us
+            let steps_oob: bool8 = descriptor.step_start > all_step_events.length || descriptor.step_count > all_step_events.length - descriptor.step_start;
+            match {
+                issuer_check_failure.status != BUILD_STATUS_OK ->
+                    recursive_planning_outcome(
+                        issuer_check_failure,
+                        descriptor_index,
+                        empty_returned_planning_stage(),
+                        has_previous_successor,
+                        previous_successor
+                    ),
+                steps_oob ->
+                    recursive_planning_outcome(
+                        refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
+                        descriptor_index,
+                        empty_returned_planning_stage(),
+                        has_previous_successor,
+                        previous_successor
+                    ),
+                _ -> {
+                    let current_stage: PreparedPlanningStage = PreparedPlanningStage {
+                        preparations: carried_preparations,
+                        evaluation: descriptor.stage.evaluation,
+                        source: descriptor.stage.source
                     };
-                    let failed_source: PlanningSourceSummary = PlanningSourceSummary {
-                        planning_source_id: stage.source.planning_source_id,
-                        file_import_advisory_count: stage.source.file_import_advisory_count,
-                        declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
-                        timings_enabled: stage.source.timings_enabled,
-                        recorded_interpret_us: measured_us,
-                        open_product_ok: stage.source.open_product_ok,
-                        open_pending_ok: stage.source.open_pending_ok,
-                        describe_product_ok: stage.source.describe_product_ok,
-                        successor_providers_ok: stage.source.successor_providers_ok
-                    };
-                    InterpretOutcome {
-                        failure: failure_with_source_accounting(provider_grant_check, source_accounting),
-                        returned_stage: ReturnedPlanningStage {
-                            evaluation: stage.evaluation,
-                            source: failed_source,
-                            returned: empty_returned_build(),
-                            preparations: stage.preparations
-                        },
-                        interpret_us: after_host_us,
-                        recorded_dependency_count: 0u64
-                    }
-                },
-                false ->
-                    match !stage.evaluation.start_ok {
-                        true -> {
-                            let measured_us: u64 = match measure {
-                                true -> saturating_add_u64(stage.source.recorded_interpret_us, after_host_us),
-                                false -> stage.source.recorded_interpret_us
+                    let interpret_outcome: InterpretOutcome = interpret(
+                        current_stage,
+                        descriptor.returned_template,
+                        all_step_events,
+                        descriptor.step_start,
+                        descriptor.step_count,
+                        all_issued_requests,
+                        all_issued_count,
+                        granted_services,
+                        out_dependencies
+                    );
+                    let completed_count: u64 = descriptor_index + 1u64;
+                    match {
+                        interpret_outcome.failure.status != BUILD_STATUS_OK ->
+                            recursive_planning_outcome(
+                                interpret_outcome.failure,
+                                descriptor_index,
+                                interpret_outcome.returned_stage,
+                                has_previous_successor,
+                                previous_successor
+                            ),
+                        !descriptor.is_successor_stage ->
+                            recursive_planning_outcome(
+                                build_ok(),
+                                completed_count,
+                                interpret_outcome.returned_stage,
+                                has_previous_successor,
+                                previous_successor
+                            ),
+                        _ -> {
+                            let returned_for_successor: ReturnedPlanningStage = ReturnedPlanningStage {
+                                evaluation: interpret_outcome.returned_stage.evaluation,
+                                source: interpret_outcome.returned_stage.source,
+                                returned: interpret_outcome.returned_stage.returned,
+                                preparations: carried_preparations
                             };
-                            let failed_source: PlanningSourceSummary = PlanningSourceSummary {
-                                planning_source_id: stage.source.planning_source_id,
-                                file_import_advisory_count: stage.source.file_import_advisory_count,
-                                declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
-                                timings_enabled: stage.source.timings_enabled,
-                                recorded_interpret_us: measured_us,
-                                open_product_ok: stage.source.open_product_ok,
-                                open_pending_ok: stage.source.open_pending_ok,
-                                describe_product_ok: stage.source.describe_product_ok,
-                                successor_providers_ok: stage.source.successor_providers_ok
-                            };
-                            InterpretOutcome {
-                                failure: failure_with_source_accounting(refusal(BUILD_ERR_ACTIVATION_START_FAILED), source_accounting),
-                                returned_stage: ReturnedPlanningStage {
-                                    evaluation: stage.evaluation,
-                                    source: failed_source,
-                                    returned: empty_returned_build(),
-                                    preparations: stage.preparations
-                                },
-                                interpret_us: after_host_us,
-                                recorded_dependency_count: 0u64
-                            }
-                        },
-                        false -> {
-                            let net_start_us: u64 = saturating_sub_u64(stage.evaluation.start_elapsed_us, stage.evaluation.provide_elapsed_us);
-                            let after_start_us: u64 = match measure {
-                                true -> saturating_add_u64(after_host_us, net_start_us),
-                                false -> 0u64
-                            };
-                            let run_outcome: ActivationRunOutcome = run_activation_steps(
-                                step_events,
-                                step_start,
-                                step_count,
-                                issued_requests,
-                                issued_count,
-                                services,
-                                stage.source.describe_product_ok,
-                                measure,
-                                after_start_us,
-                                recorded_dependencies
+                            let successor_outcome: FinishSuccessorOutcome = finish_successor(
+                                returned_for_successor,
+                                descriptor.finish_input,
+                                eval_programs,
+                                eval_program_count,
+                                prep_programs,
+                                prep_stages,
+                                prep_entries
                             );
-                            match run_outcome.failure.status != BUILD_STATUS_OK {
-                                true -> {
-                                    let measured_us: u64 = match measure {
-                                        true -> saturating_add_u64(stage.source.recorded_interpret_us, run_outcome.interpret_us),
-                                        false -> stage.source.recorded_interpret_us
-                                    };
-                                    let failed_source: PlanningSourceSummary = PlanningSourceSummary {
-                                        planning_source_id: stage.source.planning_source_id,
-                                        file_import_advisory_count: stage.source.file_import_advisory_count,
-                                        declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
-                                        timings_enabled: stage.source.timings_enabled,
-                                        recorded_interpret_us: measured_us,
-                                        open_product_ok: stage.source.open_product_ok,
-                                        open_pending_ok: stage.source.open_pending_ok,
-                                        describe_product_ok: stage.source.describe_product_ok,
-                                        successor_providers_ok: stage.source.successor_providers_ok
-                                    };
-                                    let with_helper: BuildFailureRecord = failure_with_helper_accounting(run_outcome.failure, helper_accounting);
-                                    let with_context: BuildFailureRecord = failure_in_build_context(with_helper, run_outcome.diagnostic_context);
-                                    InterpretOutcome {
-                                        failure: failure_with_source_accounting(with_context, source_accounting),
-                                        returned_stage: ReturnedPlanningStage {
-                                            evaluation: stage.evaluation,
-                                            source: failed_source,
-                                            returned: empty_returned_build(),
-                                            preparations: stage.preparations
-                                        },
-                                        interpret_us: run_outcome.interpret_us,
-                                        recorded_dependency_count: run_outcome.recorded_dependency_count
-                                    }
-                                },
-                                false -> {
-                                    let total_interpret_us: u64 = match measure {
-                                        true -> saturating_add_u64(run_outcome.interpret_us, stage.evaluation.complete_elapsed_us),
-                                        false -> 0u64
-                                    };
-                                    let updated_recorded_us: u64 = match measure {
-                                        true -> saturating_add_u64(stage.source.recorded_interpret_us, total_interpret_us),
-                                        false -> stage.source.recorded_interpret_us
-                                    };
-                                    let updated_source: PlanningSourceSummary = PlanningSourceSummary {
-                                        planning_source_id: stage.source.planning_source_id,
-                                        file_import_advisory_count: stage.source.file_import_advisory_count,
-                                        declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
-                                        timings_enabled: stage.source.timings_enabled,
-                                        recorded_interpret_us: updated_recorded_us,
-                                        open_product_ok: stage.source.open_product_ok,
-                                        open_pending_ok: stage.source.open_pending_ok,
-                                        describe_product_ok: stage.source.describe_product_ok,
-                                        successor_providers_ok: stage.source.successor_providers_ok
-                                    };
-                                    match !stage.evaluation.complete_activation_ok {
-                                        true -> {
-                                            let with_helper: BuildFailureRecord = failure_with_helper_accounting(
-                                                refusal(BUILD_ERR_ACTIVATION_COMPLETE_FAILED),
-                                                helper_accounting
-                                            );
-                                            let with_context: BuildFailureRecord = failure_in_build_context(with_helper, run_outcome.diagnostic_context);
-                                            InterpretOutcome {
-                                                failure: failure_with_source_accounting(with_context, source_accounting),
-                                                returned_stage: ReturnedPlanningStage {
-                                                    evaluation: stage.evaluation,
-                                                    source: updated_source,
-                                                    returned: empty_returned_build(),
-                                                    preparations: stage.preparations
-                                                },
-                                                interpret_us: total_interpret_us,
-                                                recorded_dependency_count: run_outcome.recorded_dependency_count
-                                            }
-                                        },
-                                        false -> {
-                                            let validation_error: BuildFailureRecord = match returned_template.validation_request_count > 0u64 {
-                                                true -> {
-                                                    let grant_check: BuildFailureRecord = default_services_validation_subject(services);
-                                                    match grant_check.status != BUILD_STATUS_OK {
-                                                        true -> grant_check,
-                                                        false ->
-                                                            match !returned_template.validation_resolution_ok {
-                                                                true -> refusal(BUILD_ERR_VALIDATION_RESOLUTION_FAILED),
-                                                                false -> build_ok()
-                                                            }
-                                                    }
-                                                },
-                                                false -> build_ok()
-                                            };
-                                            match validation_error.status != BUILD_STATUS_OK {
-                                                true ->
-                                                    InterpretOutcome {
-                                                        failure: validation_error,
-                                                        returned_stage: ReturnedPlanningStage {
-                                                            evaluation: stage.evaluation,
-                                                            source: updated_source,
-                                                            returned: returned_template,
-                                                            preparations: stage.preparations
-                                                        },
-                                                        interpret_us: total_interpret_us,
-                                                        recorded_dependency_count: run_outcome.recorded_dependency_count
-                                                    },
-                                                false ->
-                                                    match !returned_template.record_return_ok {
-                                                        true ->
-                                                            InterpretOutcome {
-                                                                failure: refusal(BUILD_ERR_RECORD_RETURN_FAILED),
-                                                                returned_stage: ReturnedPlanningStage {
-                                                                    evaluation: stage.evaluation,
-                                                                    source: updated_source,
-                                                                    returned: returned_template,
-                                                                    preparations: stage.preparations
-                                                                },
-                                                                interpret_us: total_interpret_us,
-                                                                recorded_dependency_count: run_outcome.recorded_dependency_count
-                                                            },
-                                                        false ->
-                                                            InterpretOutcome {
-                                                                failure: build_ok(),
-                                                                returned_stage: ReturnedPlanningStage {
-                                                                    evaluation: stage.evaluation,
-                                                                    source: updated_source,
-                                                                    returned: returned_template,
-                                                                    preparations: stage.preparations
-                                                                },
-                                                                interpret_us: total_interpret_us,
-                                                                recorded_dependency_count: run_outcome.recorded_dependency_count
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
+                            match successor_outcome.failure.status != BUILD_STATUS_OK {
+                                true ->
+                                    recursive_planning_outcome(
+                                        successor_outcome.failure,
+                                        completed_count,
+                                        interpret_outcome.returned_stage,
+                                        has_previous_successor,
+                                        previous_successor
+                                    ),
+                                false ->
+                                    run_recursive_planning_chain_loop(
+                                        descriptors,
+                                        total_descriptors,
+                                        completed_count,
+                                        successor_outcome.successor.preparations,
+                                        true,
+                                        successor_outcome.successor,
+                                        all_step_events,
+                                        all_issued_requests,
+                                        all_issued_count,
+                                        granted_services,
+                                        eval_programs,
+                                        eval_program_count,
+                                        prep_programs,
+                                        prep_stages,
+                                        prep_entries,
+                                        out_dependencies
+                                    )
                             }
                         }
                     }
+                }
             }
         }
     }
@@ -3021,7 +3067,7 @@ public machine run_recursive_planning_chain(
     requires issued_count <= issued_requests.length
     requires evaluation_program_count <= evaluation_programs.length
     ensures result.final_stage.preparations.stage_count <= preparation_stages.length {
-    chain_loop(
+    run_recursive_planning_chain_loop(
         stage_descriptors,
         descriptor_count,
         0u64,
@@ -3039,160 +3085,6 @@ public machine run_recursive_planning_chain(
         preparation_entries,
         recorded_dependencies
     )
-
-    machine chain_loop(
-        descriptors: @[RecursiveStageDescriptor],
-        total_descriptors: u64,
-        descriptor_index: u64,
-        carried_preparations: BuildPreparations,
-        has_previous_successor: bool8,
-        previous_successor: PreparedSuccessor,
-        all_step_events: @[ActivationStepEvent],
-        all_issued_requests: @[IssuedBuildRequestSummary],
-        all_issued_count: u64,
-        granted_services: PlanningServiceGrants,
-        eval_programs: @[ProgramLaunchGrantSummary],
-        eval_program_count: u64,
-        prep_programs: @mutable [ProgramLaunchGrantSummary],
-        prep_stages: @mutable [BuildStageRecord],
-        prep_entries: @mutable [SuccessorEntryRecord],
-        out_dependencies: @mutable [RecordedDependencySelection]
-    ) -> RecursivePlanningOutcome
-        requires total_descriptors <= descriptors.length
-        requires descriptor_index <= total_descriptors
-        requires all_issued_count <= all_issued_requests.length
-        requires eval_program_count <= eval_programs.length
-        requires carried_preparations.used_program_count <= prep_programs.length
-        requires carried_preparations.stage_count <= prep_stages.length
-        requires carried_preparations.entry_count <= prep_entries.length
-        ensures result.final_stage.preparations.stage_count <= prep_stages.length
-        terminates by total_descriptors - descriptor_index {
-        match descriptor_index < total_descriptors {
-            true -> {
-                let descriptor: RecursiveStageDescriptor = descriptors[descriptor_index];
-                let issuer_check_failure: BuildFailureRecord = match has_previous_successor && descriptor.check_issuer {
-                    true -> prepared_successor_capture_for(previous_successor, descriptor.expected_issuer).failure,
-                    false -> build_ok()
-                };
-                match issuer_check_failure.status != BUILD_STATUS_OK {
-                    true ->
-                        RecursivePlanningOutcome {
-                            failure: issuer_check_failure,
-                            stages_completed: descriptor_index,
-                            final_stage: empty_returned_planning_stage(),
-                            has_last_successor: has_previous_successor,
-                            last_successor: previous_successor
-                        },
-                    false ->
-                        match descriptor.step_start > all_step_events.length || descriptor.step_count > all_step_events.length - descriptor.step_start {
-                            true ->
-                                RecursivePlanningOutcome {
-                                    failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
-                                    stages_completed: descriptor_index,
-                                    final_stage: empty_returned_planning_stage(),
-                                    has_last_successor: has_previous_successor,
-                                    last_successor: previous_successor
-                                },
-                            false -> {
-                                let current_stage: PreparedPlanningStage = PreparedPlanningStage {
-                                    preparations: carried_preparations,
-                                    evaluation: descriptor.stage.evaluation,
-                                    source: descriptor.stage.source
-                                };
-                                let interpret_outcome: InterpretOutcome = interpret(
-                                    current_stage,
-                                    descriptor.returned_template,
-                                    all_step_events,
-                                    descriptor.step_start,
-                                    descriptor.step_count,
-                                    all_issued_requests,
-                                    all_issued_count,
-                                    granted_services,
-                                    out_dependencies
-                                );
-                                match interpret_outcome.failure.status != BUILD_STATUS_OK {
-                                    true ->
-                                        RecursivePlanningOutcome {
-                                            failure: interpret_outcome.failure,
-                                            stages_completed: descriptor_index,
-                                            final_stage: interpret_outcome.returned_stage,
-                                            has_last_successor: has_previous_successor,
-                                            last_successor: previous_successor
-                                        },
-                                    false -> {
-                                        let completed_count: u64 = descriptor_index + 1u64;
-                                        match !descriptor.is_successor_stage {
-                                            true ->
-                                                RecursivePlanningOutcome {
-                                                    failure: build_ok(),
-                                                    stages_completed: completed_count,
-                                                    final_stage: interpret_outcome.returned_stage,
-                                                    has_last_successor: has_previous_successor,
-                                                    last_successor: previous_successor
-                                                },
-                                            false -> {
-                                                let returned_for_successor: ReturnedPlanningStage = ReturnedPlanningStage {
-                                                    evaluation: interpret_outcome.returned_stage.evaluation,
-                                                    source: interpret_outcome.returned_stage.source,
-                                                    returned: interpret_outcome.returned_stage.returned,
-                                                    preparations: carried_preparations
-                                                };
-                                                let successor_outcome: FinishSuccessorOutcome = finish_successor(
-                                                    returned_for_successor,
-                                                    descriptor.finish_input,
-                                                    eval_programs,
-                                                    eval_program_count,
-                                                    prep_programs,
-                                                    prep_stages,
-                                                    prep_entries
-                                                );
-                                                match successor_outcome.failure.status != BUILD_STATUS_OK {
-                                                    true ->
-                                                        RecursivePlanningOutcome {
-                                                            failure: successor_outcome.failure,
-                                                            stages_completed: completed_count,
-                                                            final_stage: interpret_outcome.returned_stage,
-                                                            has_last_successor: has_previous_successor,
-                                                            last_successor: previous_successor
-                                                        },
-                                                    false ->
-                                                        chain_loop(
-                                                            descriptors,
-                                                            total_descriptors,
-                                                            completed_count,
-                                                            successor_outcome.successor.preparations,
-                                                            true,
-                                                            successor_outcome.successor,
-                                                            all_step_events,
-                                                            all_issued_requests,
-                                                            all_issued_count,
-                                                            granted_services,
-                                                            eval_programs,
-                                                            eval_program_count,
-                                                            prep_programs,
-                                                            prep_stages,
-                                                            prep_entries,
-                                                            out_dependencies
-                                                        )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                }
-            },
-            false ->
-                RecursivePlanningOutcome {
-                    failure: build_ok(),
-                    stages_completed: total_descriptors,
-                    final_stage: empty_returned_planning_stage(),
-                    has_last_successor: has_previous_successor,
-                    last_successor: previous_successor
-                }
-        }
-    }
 }
 
 // Exact `Build::validate(builder, @registered/@binding)` admission and
@@ -3243,6 +3135,14 @@ machine validation_subject_exists(
     }
 }
 
+machine validation_subject_result(
+    status: u8,
+    count: u64,
+    added_new: bool8
+) -> ValidationSubjectMergeResult {
+    ValidationSubjectMergeResult { status: status, count: count, added_new: added_new }
+}
+
 /// Admits one `Build::validate` request for either a `DependencyRegistration`
 /// (product library) or incoming `PackageBinding` (build-host library).
 /// Deduplicates by resolved `(instance_id, purpose, profile_or_target)` so
@@ -3255,62 +3155,22 @@ public machine register_validation_subject(
     candidate: ValidationSubjectEntry
 ) -> ValidationSubjectMergeResult {
     let n: u64 = $count;
-    match !candidate.is_root_activation {
-        true -> ValidationSubjectMergeResult { status: VAL_SUBJECT_ERR_NOT_ROOT, count: n, added_new: false },
-        false ->
-            match candidate.owning_activation_id == 0u64 || candidate.owning_activation_id != current_activation_id {
-                true -> ValidationSubjectMergeResult {
-                        status: VAL_SUBJECT_ERR_EXPIRED_ACTIVATION,
-                        count: n,
-                        added_new: false
-                    },
-                false ->
-                    match candidate.handle_kind > VAL_HANDLE_INPUT_BINDING {
-                        true -> ValidationSubjectMergeResult {
-                                status: VAL_SUBJECT_ERR_INVALID_HANDLE_KIND,
-                                count: n,
-                                added_new: false
-                            },
-                        false ->
-                            match candidate.resolved_instance_id == 0u64 {
-                                true -> ValidationSubjectMergeResult {
-                                        status: VAL_SUBJECT_ERR_MISSING_INSTANCE,
-                                        count: n,
-                                        added_new: false
-                                    },
-                                false ->
-                                    match (candidate.handle_kind == VAL_HANDLE_INPUT_BINDING && candidate.purpose != DEPENDENCY_PURPOSE_BUILD)
-                                            || (candidate.handle_kind == VAL_HANDLE_REGISTRATION && candidate.purpose != DEPENDENCY_PURPOSE_PRODUCT) {
-                                        true -> ValidationSubjectMergeResult {
-                                                status: VAL_SUBJECT_ERR_PURPOSE_MISMATCH,
-                                                count: n,
-                                                added_new: false
-                                            },
-                                        false ->
-                                            match n > existing.length {
-                                                true -> ValidationSubjectMergeResult { status: VAL_SUBJECT_ERR_CAPACITY, count: n, added_new: false },
-                                                false ->
-                                                    match validation_subject_exists(@existing[0u64..n], n, candidate, 0u64) {
-                                                        true -> ValidationSubjectMergeResult { status: VAL_SUBJECT_OK, count: n, added_new: false },
-                                                        false ->
-                                                            match n == existing.length {
-                                                                true ->
-                                                                    ValidationSubjectMergeResult {
-                                                                        status: VAL_SUBJECT_ERR_CAPACITY,
-                                                                        count: n,
-                                                                        added_new: false
-                                                                    },
-                                                                false -> {
-                                                                    existing[n] = candidate;
-                                                                    $count = n + 1u64;
-                                                                    ValidationSubjectMergeResult { status: VAL_SUBJECT_OK, count: n + 1u64, added_new: true }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    let purpose_mismatch: bool8 = (candidate.handle_kind == VAL_HANDLE_INPUT_BINDING && candidate.purpose != DEPENDENCY_PURPOSE_BUILD) || (candidate.handle_kind == VAL_HANDLE_REGISTRATION
+        && candidate.purpose != DEPENDENCY_PURPOSE_PRODUCT);
+    match {
+        !candidate.is_root_activation -> validation_subject_result(VAL_SUBJECT_ERR_NOT_ROOT, n, false),
+        candidate.owning_activation_id == 0u64 || candidate.owning_activation_id != current_activation_id ->
+            validation_subject_result(VAL_SUBJECT_ERR_EXPIRED_ACTIVATION, n, false),
+        candidate.handle_kind > VAL_HANDLE_INPUT_BINDING -> validation_subject_result(VAL_SUBJECT_ERR_INVALID_HANDLE_KIND, n, false),
+        candidate.resolved_instance_id == 0u64 -> validation_subject_result(VAL_SUBJECT_ERR_MISSING_INSTANCE, n, false),
+        purpose_mismatch -> validation_subject_result(VAL_SUBJECT_ERR_PURPOSE_MISMATCH, n, false),
+        n > existing.length -> validation_subject_result(VAL_SUBJECT_ERR_CAPACITY, n, false),
+        validation_subject_exists(@existing[0u64..n], n, candidate, 0u64) -> validation_subject_result(VAL_SUBJECT_OK, n, false),
+        n == existing.length -> validation_subject_result(VAL_SUBJECT_ERR_CAPACITY, n, false),
+        _ -> {
+            existing[n] = candidate;
+            $count = n + 1u64;
+            validation_subject_result(VAL_SUBJECT_OK, n + 1u64, true)
+        }
     }
 }

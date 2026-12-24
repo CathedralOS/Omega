@@ -122,7 +122,6 @@
 80 source/subsystems/compiler/build/planning/registered-tests/file_observations.omg
 76 source/subsystems/compiler/build/planning/registered-tests/orchestration_contracts.omg
 60 source/subsystems/compiler/build/planning/source/source_and_successors.omg
-116 source/subsystems/compiler/build/project-build/project_build.omg
 60 source/subsystems/compiler/build/providers/acceptance-and-validation/schema_method_validation.omg
 88 source/subsystems/compiler/build/providers/settled-roster/settled_roster.omg
 56 source/subsystems/compiler/build/providers/validation/selections.omg
