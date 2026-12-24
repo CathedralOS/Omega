@@ -528,7 +528,9 @@ impl BodyLowerer<'_, '_> {
         let machine = self.machine_id;
         let fail = || unsupported(machine);
         let args = expressions.expression_handles(call.arguments);
-        let member_name = path.last().map(|member| member.as_str(self.context.syntax));
+        let member_name = path
+            .last()
+            .and_then(|member| member.as_str(self.context.syntax).rsplit("::").next());
         if member_name == Some("view_mut") && library_member(self.context, path, ACCESS, "view_mut")
         {
             if self.context.views.is_empty() {
