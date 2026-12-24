@@ -454,9 +454,19 @@ public machine guarded_range(
                 };
                 let literal: u64 = |crash_guards|::producer(ops, index, other);
                 let relation: u8 = edge_relation(op.kind, fact.expected);
+                let negated_equal: bool8 = op.kind == |scalar|::INTEGER_EQUAL && !fact.expected;
                 transition {
-                    relation == 0 || (!left && op.right != id) || literal >= index -> range,
+                    (relation == 0 && !negated_equal) || (!left && op.right != id) || literal >= index -> range,
                     ops[literal].kind != |scalar|::INTEGER_CONSTANT || !|scalar|::same_type(ops[literal].result.scalar_type, range.ty) -> range,
+                    negated_equal -> {
+                        let excluded: i128 = integer_literal(ops[literal].constant, range.ty.signed);
+                        transition {
+                            !range.valid || range.lo >= range.hi -> range,
+                            excluded == range.lo -> |ranges|::constrain(range, |proposition|::LESS, false, excluded),
+                            excluded == range.hi -> |ranges|::constrain(range, |proposition|::LESS, true, excluded),
+                            _ -> range
+                        }
+                    },
                     _ -> |ranges|::constrain(range, relation, left == fact.expected, integer_literal(ops[literal].constant, range.ty.signed))
                 }
             }

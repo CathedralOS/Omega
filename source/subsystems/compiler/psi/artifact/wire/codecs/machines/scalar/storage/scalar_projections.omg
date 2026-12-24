@@ -265,8 +265,12 @@ public machine read_scalar_projection(
                     path.len = path.len - 1;
                     |local_records|::field_position(locals, place, @path, field, true)
                 },
-                path.len == 2 && path.segments[0].tag == |paths|::SEG_FIELD && path.segments[1].tag == |paths|::SEG_FIXED_INDEX ->
-                    |local_records|::array_field_position(locals, place, path.segments[0].value, path.segments[1].value),
+                path.len >= 2 && path.segments[path.len - 1].tag == |paths|::SEG_FIXED_INDEX && path.segments[path.len - 2].tag == |paths|::SEG_FIELD -> {
+                    let field: u64 = path.segments[path.len - 2].value;
+                    let element: u64 = path.segments[path.len - 1].value;
+                    path.len = path.len - 2;
+                    |local_records|::array_field_path_position(locals, place, @path, field, element)
+                },
                 _ -> invalid
             };
             let ty: |scalar|::ScalarType = |field_layout|::local_field_type(layout, place, index);

@@ -3254,17 +3254,28 @@ public machine array_field_position(
     identity: u64,
     element: u64
 ) -> u64 {
+    let empty: FieldPath = FieldPath { identities: true, .. };
+    array_field_path_position(locals, place, @empty, identity, element)
+}
+
+public machine array_field_path_position(
+    locals: @Locals,
+    place: u64,
+    prefix: @FieldPath,
+    identity: u64,
+    element: u64
+) -> u64 {
     transition {
-        place == 0 || place > locals.slots.length || is_write_only(locals, place) || (!readable_record(locals, place) && (locals.closed || !owns_root(locals, place))) ->
+        place == 0 || place > locals.slots.length || prefix.len > prefix.segments.length || is_write_only(locals, place) || (!readable_record(locals, place) && (locals.closed || !owns_root(locals, place))) ->
             locals.scalars.length,
         _ -> {
             let home: Place = locals.slots[place - 1];
             transition home.first < locals.first_member.length && home.case_count == 0 && home.extent == 0 {
                 false -> locals.scalars.length,
                 true -> {
-                    let row: Member = find_member(locals, member_start(locals, home.first), home.first +| home.count, identity, true);
+                    let row: Member = locate(locals, prefix, identity, true, home.first, member_start(locals, home.first), home.first +| home.count, 0);
                     transition !row.nested && row.storage != 0 && element < row.width {
-                        true -> (row.first -| home.first) +| element,
+                        true -> row.first +| element,
                         false -> locals.scalars.length
                     }
                 }
