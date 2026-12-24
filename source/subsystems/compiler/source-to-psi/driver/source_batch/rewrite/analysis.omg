@@ -23,6 +23,10 @@ public data Workspace {
     line_starts: [u64; 256];
     effect_nodes: [|rw_analysis|::MachineEffectNode; |lowered_ir|::MAX_LOWERED_MACHINES];
     call_edges: [|rw_analysis|::CallEdge; 2048];
+    rev_offsets: [u64; |lowered_ir|::MAX_LOWERED_MACHINES + 1u64];
+    rev_callers: [u64; 2048];
+    worklist: [u64; |lowered_ir|::MAX_LOWERED_MACHINES];
+    in_queue: [bool8; |lowered_ir|::MAX_LOWERED_MACHINES];
     // One extra candidate distinguishes exact capacity from a truncated plan.
     candidates: [|rw_plan|::RewriteCandidateRow; MAX_REWRITE_CANDIDATES + 1u64];
 }
@@ -84,14 +88,33 @@ public machine plan(
                                 @mutable workspace.effect_nodes[..machine_count],
                                 @mutable table
                             );
-                            |rw_analysis|::run_effect_fixpoint(@mutable workspace.effect_nodes[..machine_count], @workspace.call_edges[..edge_count]);
-                            let nodes: @[|rw_analysis|::MachineEffectNode] = @workspace.effect_nodes[..machine_count];
-                            let clause_count: u64 = collect_headers(roots, @table, nodes, 0, rule_mask, @mutable workspace.candidates[..], 0);
-                            let candidate_count: u64 = match (rule_mask & |src|::REWRITE_MASK_CALL_MARKERS) != 0 {
-                                true -> |call_markers|::collect(roots, resolved, @table, nodes, @mutable workspace.candidates[..], clause_count),
-                                false -> clause_count
-                            };
-                            plan_candidates(source, tokens, @workspace.candidates[..candidate_count], @mutable workspace.line_starts[..], edits, replacement)
+                            let fixpoint: |rw_analysis|::EffectFixpointWorklistResult = |rw_analysis|::run_effect_fixpoint_worklist(
+                                @mutable workspace.effect_nodes[..machine_count],
+                                @workspace.call_edges[..edge_count],
+                                @mutable workspace.rev_offsets[..],
+                                @mutable workspace.rev_callers[..],
+                                @mutable workspace.worklist[..],
+                                @mutable workspace.in_queue[..]
+                            );
+                            transition fixpoint.ok && fixpoint.converged {
+                                false -> Outcome::Refused { reason: Refusal::Planning },
+                                true -> {
+                                    let nodes: @[|rw_analysis|::MachineEffectNode] = @workspace.effect_nodes[..machine_count];
+                                    let clause_count: u64 = collect_headers(roots, @table, nodes, 0, rule_mask, @mutable workspace.candidates[..], 0);
+                                    let candidate_count: u64 = match (rule_mask & |src|::REWRITE_MASK_CALL_MARKERS) != 0 {
+                                        true -> |call_markers|::collect(roots, resolved, @table, nodes, @mutable workspace.candidates[..], clause_count),
+                                        false -> clause_count
+                                    };
+                                    plan_candidates(
+                                        source,
+                                        tokens,
+                                        @workspace.candidates[..candidate_count],
+                                        @mutable workspace.line_starts[..],
+                                        edits,
+                                        replacement
+                                    )
+                                }
+                            }
                         }
                     }
                 }

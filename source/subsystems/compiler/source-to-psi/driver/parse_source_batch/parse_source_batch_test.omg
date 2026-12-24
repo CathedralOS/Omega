@@ -216,74 +216,78 @@ machine slot(
 }
 
 machine lookup(
-    store: @|toolchain_store|::RetainedParseStore,
+    entries: @[|toolchain_store|::RetainedParseSlot],
+    count: u64,
     number: u64
 ) -> u64
     requires number > 0, number <= 1025
-    requires store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS {
+    requires count <= entries.length {
     let entry: |toolchain_store|::RetainedParseSlot = slot(number);
-    |toolchain_store|::lookup_retained_parse(store, @entry.key, "-data Item {}-", "data Item {}")
+    |toolchain_store|::lookup_retained_parse_in_slice(@entries[0..count], @entry.key, "-data Item {}-", "data Item {}")
 }
 
 public machine test_sorted_store_checks_full_identity_and_evicts_only_the_old_minimum()
     satisfies CompilerDriverParseSourceBatchTests::run
     crashes? Trap {
-    mutable store: |toolchain_store|::RetainedParseStore;
-    require_true(store.count == 0);
-    require_true(lookup(@store, 2) == 0);
-    |toolchain_store|::insert_retained_parse_sorted(@mutable store, slot(4));
-    |toolchain_store|::insert_retained_parse_sorted(@mutable store, slot(2));
-    fill(@mutable store, 6);
-    require_true(store.count == 512);
+    mutable entries: [|toolchain_store|::RetainedParseSlot; 512];
+    mutable count: u64 = 0;
+    require_true(lookup(@entries[..], count, 2) == 0);
+    count = |toolchain_store|::insert_retained_parse_sorted_into(@mutable entries[..], count, slot(4));
+    count = |toolchain_store|::insert_retained_parse_sorted_into(@mutable entries[..], count, slot(2));
+    count = fill(@mutable entries[..], count, 6);
+    require_true(count == 512);
     mutable duplicate: |toolchain_store|::RetainedParseSlot = slot(512);
     duplicate.unit_id = 99;
-    |toolchain_store|::insert_retained_parse_sorted(@mutable store, duplicate);
-    require_true(lookup(@store, 2) == 2);
-    require_true(lookup(@store, 512) == 512);
-    require_true(lookup(@store, 513) == 0);
-    require_true(|toolchain_store|::lookup_retained_parse(@store, @duplicate.key, "-data Item {}-", "data Else {}") == 0);
-    require_true(|toolchain_store|::lookup_retained_parse(@store, @duplicate.key, "-data Item {}-", "data Item {") == 0);
-    require_true(|toolchain_store|::lookup_retained_parse(@store, @duplicate.key, "", "data Item {}") == 0);
-    evict(@mutable store, 513, 2);
-    evict(@mutable store, 1, 4);
-    evict(@mutable store, 3, 1);
-    evict(@mutable store, 1025, 3);
-    |toolchain_store|::clear_in_process_parses(@mutable store);
-    require_true(lookup(@store, 512) == 0);
-    |toolchain_store|::insert_retained_parse_sorted(@mutable store, slot(1));
-    require_true(store.count == 1 && lookup(@store, 1) == 1);
+    count = |toolchain_store|::insert_retained_parse_sorted_into(@mutable entries[..], count, duplicate);
+    require_true(lookup(@entries[..], count, 2) == 2);
+    require_true(lookup(@entries[..], count, 512) == 512);
+    require_true(lookup(@entries[..], count, 513) == 0);
+    require_true(|toolchain_store|::lookup_retained_parse_in_slice(@entries[0..count], @duplicate.key, "-data Item {}-", "data Else {}") == 0);
+    require_true(|toolchain_store|::lookup_retained_parse_in_slice(@entries[0..count], @duplicate.key, "-data Item {}-", "data Item {") == 0);
+    require_true(|toolchain_store|::lookup_retained_parse_in_slice(@entries[0..count], @duplicate.key, "", "data Item {}") == 0);
+    count = evict(@mutable entries[..], count, 513, 2);
+    count = evict(@mutable entries[..], count, 1, 4);
+    count = evict(@mutable entries[..], count, 3, 1);
+    count = evict(@mutable entries[..], count, 1025, 3);
+    count = 0;
+    require_true(lookup(@entries[..], count, 512) == 0);
+    count = |toolchain_store|::insert_retained_parse_sorted_into(@mutable entries[..], count, slot(1));
+    require_true(count == 1 && lookup(@entries[..], count, 1) == 1);
 
     machine fill(
-        store: @mutable |toolchain_store|::RetainedParseStore,
+        entries: @mutable [|toolchain_store|::RetainedParseSlot],
+        count: u64,
         number: u64
-    )
-        requires store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
+    ) -> u64
+        requires count <= entries.length
         requires number > 0, number <= 1026
-        ensures store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
+        ensures result <= entries.length
         terminates by 1026 - number {
         transition number <= 1024 {
-            false -> {},
+            false -> count,
             true -> {
-                |toolchain_store|::insert_retained_parse_sorted(store, slot(number));
-                fill(store, number + 2)
+                let next_count: u64 = |toolchain_store|::insert_retained_parse_sorted_into(entries, count, slot(number));
+                fill(entries, next_count, number + 2)
             }
         }
     }
 
     machine evict(
-        store: @mutable |toolchain_store|::RetainedParseStore,
+        entries: @mutable [|toolchain_store|::RetainedParseSlot],
+        count: u64,
         incoming: u64,
         evicted: u64
-    )
+    ) -> u64
         crashes? Trap
-        requires store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS
+        requires count <= entries.length
         requires incoming > 0, incoming <= 1025, evicted > 0, evicted <= 1025
-        ensures store.count <= |toolchain_store|::MAX_IN_PROCESS_UNITS {
-        |toolchain_store|::insert_retained_parse_sorted(store, slot(incoming));
-        require_true(store.count == 512);
-        require_true(lookup(store, incoming) == incoming);
-        require_true(lookup(store, evicted) == 0);
-        require_true(lookup(store, 512) == 512);
+        ensures result <= entries.length {
+        let next_count: u64 = |toolchain_store|::insert_retained_parse_sorted_into(entries, count, slot(incoming));
+        require_true(next_count == 512);
+        require_true(lookup(@entries[..], next_count, incoming) == incoming);
+        require_true(lookup(@entries[..], next_count, evicted) == 0);
+        require_true(lookup(@entries[..], next_count, 512) == 512);
+        next_count
     }
 }
 
@@ -400,140 +404,16 @@ public machine test_retained_parse_key_framing()
     crashes? Trap {
     mutable enc: |dde|::DomainDigestEncoder;
     let expected_1: [u8; 32] = [
-        196,
-        65,
-        81,
-        168,
-        129,
-        137,
-        172,
-        33,
-        39,
-        19,
-        41,
-        207,
-        212,
-        202,
-        80,
-        128,
-        38,
-        26,
-        108,
-        25,
-        229,
-        228,
-        111,
-        172,
-        121,
-        12,
-        25,
-        60,
-        91,
-        133,
-        209,
-        217
+        196, 65, 81, 168, 129, 137, 172, 33, 39, 19, 41, 207, 212, 202, 80, 128, 38, 26, 108, 25, 229, 228, 111, 172, 121, 12, 25, 60, 91, 133, 209, 217
     ];
     let expected_2: [u8; 32] = [
-        56,
-        149,
-        235,
-        189,
-        23,
-        86,
-        64,
-        55,
-        52,
-        43,
-        198,
-        196,
-        164,
-        3,
-        148,
-        118,
-        132,
-        139,
-        234,
-        53,
-        193,
-        57,
-        53,
-        188,
-        134,
-        208,
-        17,
-        73,
-        109,
-        255,
-        225,
-        222
+        56, 149, 235, 189, 23, 86, 64, 55, 52, 43, 198, 196, 164, 3, 148, 118, 132, 139, 234, 53, 193, 57, 53, 188, 134, 208, 17, 73, 109, 255, 225, 222
     ];
     let expected_3: [u8; 32] = [
-        220,
-        196,
-        200,
-        238,
-        25,
-        83,
-        126,
-        66,
-        255,
-        102,
-        85,
-        247,
-        117,
-        247,
-        125,
-        59,
-        217,
-        14,
-        66,
-        179,
-        20,
-        236,
-        138,
-        38,
-        46,
-        119,
-        158,
-        221,
-        235,
-        121,
-        235,
-        90
+        220, 196, 200, 238, 25, 83, 126, 66, 255, 102, 85, 247, 117, 247, 125, 59, 217, 14, 66, 179, 20, 236, 138, 38, 46, 119, 158, 221, 235, 121, 235, 90
     ];
     let expected_4: [u8; 32] = [
-        8,
-        176,
-        218,
-        53,
-        211,
-        28,
-        29,
-        60,
-        189,
-        23,
-        183,
-        90,
-        223,
-        126,
-        9,
-        250,
-        157,
-        95,
-        101,
-        141,
-        79,
-        79,
-        115,
-        49,
-        17,
-        40,
-        229,
-        12,
-        11,
-        141,
-        188,
-        237
+        8, 176, 218, 53, 211, 28, 29, 60, 189, 23, 183, 90, 223, 126, 9, 250, 157, 95, 101, 141, 79, 79, 115, 49, 17, 40, 229, 12, 11, 141, 188, 237
     ];
     let first: [u8; 32] = |toolchain_store|::parse_key_with_identities(@mutable enc, "cc", "lib", "data Item {}");
     let other: [u8; 32] = |toolchain_store|::parse_key_with_identities(@mutable enc, "cc", "lib", "data Else {}");
@@ -548,8 +428,7 @@ public machine test_retained_parse_key_framing()
 public machine test_load_and_store_retained_toolchain_sources()
     satisfies CompilerDriverParseSourceBatchTests::run
     crashes? Trap {
-    mutable store: |toolchain_store|::RetainedParseStore;
-    |toolchain_store|::clear_in_process_parses(@mutable store);
+    mutable entries: [|toolchain_store|::RetainedParseSlot; 16];
     mutable ids: |toolchain_store|::ParseIdentities = |toolchain_store|::ParseIdentities {
         toolchain_available: true,
         compiler: |files|::ByteSliceRange { offset: 0, len: 2 },
@@ -564,19 +443,19 @@ public machine test_load_and_store_retained_toolchain_sources()
     let original: [u64; 4] = [10, 20, 30, 0];
     let bytes: @[u8] = @loaded.text_bytes[0..48];
     let requests: @[|files|::LoadedSourceRecord] = @loaded.items[0..4];
-    |toolchain_store|::store_retained_parses(@mutable store, "cclib", ids, bytes, requests, @original[..]);
-    require_true(store.count == 2);
+    let count: u64 = |toolchain_store|::store_retained_parses_into(@mutable entries[..], 0, "cclib", ids, bytes, requests, @original[..]);
+    require_true(count == 2);
     mutable found: [u64; 4] = [0, 0, 99, 0];
-    |toolchain_store|::load_retained_parses(@store, "cclib", ids, bytes, requests, @mutable found[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, bytes, requests, @mutable found[..]);
     require_true(found[0] == 0 && found[1] == 20 && found[2] == 99 && found[3] == 20);
     mutable misses: [u64; 4];
-    |toolchain_store|::load_retained_parses(@store, "CCLib", ids, bytes, requests, @mutable misses[..]);
-    |toolchain_store|::load_retained_parses(@store, "cclib", ids, @bytes[..10], requests, @mutable misses[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "CCLib", ids, bytes, requests, @mutable misses[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, @bytes[..10], requests, @mutable misses[..]);
     ids.toolchain_available = false;
-    |toolchain_store|::load_retained_parses(@store, "cclib", ids, bytes, requests, @mutable misses[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, bytes, requests, @mutable misses[..]);
     ids.toolchain_available = true;
     ids.toolchain.offset = 18446744073709551615u64;
-    |toolchain_store|::load_retained_parses(@store, "cclib", ids, bytes, requests, @mutable misses[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, bytes, requests, @mutable misses[..]);
     require_true(misses[0] == 0 && misses[1] == 0 && misses[2] == 0 && misses[3] == 0);
 }
 
@@ -765,16 +644,15 @@ public machine test_paging_source_bytes_and_empty_store()
     |imports|::use_queried_file(@mutable empty_adv[..], 0u64, 0u64, 1u64);
     let cat: |units|::ForkedSourceCatalogue = |units|::fork_source_catalogue(5u64);
     require_true(cat.base_admitted_count == 5u64 && cat.admitted_count == 5u64);
-    mutable store: |toolchain_store|::RetainedParseStore;
-    store.count = 3u64;
-    |toolchain_store|::clear_in_process_parses(@mutable store);
-    require_true(store.count == 0u64);
+    let empty_entries: [|toolchain_store|::RetainedParseSlot; 0] = [];
+    let probe: |toolchain_store|::RetainedParseSlot = slot(1u64);
+    require_true(|toolchain_store|::lookup_retained_parse_in_slice(@empty_entries[..], @probe.key, "-data Item {}-", "data Item {}") == 0u64);
 }
 
 public machine test_slice_backed_retained_parse_store_above_512_units()
     satisfies CompilerDriverParseSourceBatchTests::run
     crashes? Trap {
-    // Caller-owned 600-slot slice stores > MAX_IN_PROCESS_UNITS (512) unique units.
+    // Caller-owned 600-slot slice stores > 512 unique units without fixed store cap.
     mutable entries: [|toolchain_store|::RetainedParseSlot; 600];
     let filled_count: u64 = fill_slice(@mutable entries[..], 0u64, 1u64, 600u64);
     require_true(filled_count == 600u64);
