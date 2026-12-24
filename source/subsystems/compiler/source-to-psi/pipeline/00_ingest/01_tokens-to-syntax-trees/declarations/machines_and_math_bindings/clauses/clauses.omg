@@ -853,7 +853,8 @@ machine take_clause(
     index: u32
 ) -> Step
     crashes? Trap {
-    transition take_non_service_clause(source, stream, cursor, item, page, table, stack, first, context, index) {
+    let step: Step = take_non_service_clause(source, stream, cursor, item, page, table, stack, first, context, index);
+    transition step {
         Step::NeedsServices -> {
             let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
             let refinement: bool8 = context.owner in Owner::Refinement;
@@ -878,7 +879,7 @@ machine take_clause(
                 }
             }
         },
-        other -> other
+        _ -> step
     }
 }
 
