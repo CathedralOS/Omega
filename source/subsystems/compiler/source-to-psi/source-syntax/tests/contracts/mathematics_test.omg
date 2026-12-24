@@ -1,4 +1,3 @@
-use {syntax_trees_text}/declarations.omg as decl;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/mathematics.omg as math;

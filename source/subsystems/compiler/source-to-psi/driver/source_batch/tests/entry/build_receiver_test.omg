@@ -15,7 +15,6 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {stage07_build_custody}/receiver.omg as admission;
 use {checked_program_to_psi}/production/build_requests.omg as requests;
 
