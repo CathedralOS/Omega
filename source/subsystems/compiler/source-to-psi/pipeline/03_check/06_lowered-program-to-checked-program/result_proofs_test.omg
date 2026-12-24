@@ -5715,3 +5715,164 @@ public machine test_nested_bool_phi_join_false_arm_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 }
+
+// Nested immutable record projection (`cur.path`) passed to a callee requiring
+// `b.start <= pool.length` and `b.len <= pool.length - b.start`:
+// mode 0: guards `cur.path.start <= pool.length` and `cur.path.len <= pool.length - cur.path.start` -> admits.
+// mode 1: guards `cur.other.start`/`cur.other.len` but passes `cur.path` -> refuses.
+// mode 2: `cur` is mutable -> refuses.
+machine build_nested_immutable_record_projection_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let span_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 70u32, 0u32, 0u32);
+    let entry_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 71u32, 0u32, 0u32);
+    let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let ref_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8_ty, |types|::REF_ACCESS_SHARED, 0u32);
+    |ir|::init_lowered_program(program);
+    |ir|::set_record_at(program, 69u64, |ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |ir|::set_record_at(program, 70u64, |ir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+    program.types.sym_types[185] = test_type_u16(|types|::TYPE_U64);
+    program.types.sym_types[186] = test_type_u16(|types|::TYPE_U64);
+    program.types.sym_types[187] = test_type_u16(span_ty);
+    program.types.sym_types[188] = test_type_u16(span_ty);
+    program.fields[0] = |ir|::SourceField { symbol: 186u32, type_id: |types|::TYPE_U64, .. };
+    program.fields[1] = |ir|::SourceField { symbol: 187u32, type_id: |types|::TYPE_U64, .. };
+    program.fields[2] = |ir|::SourceField { symbol: 188u32, type_id: span_ty, .. };
+    program.fields[3] = |ir|::SourceField { symbol: 189u32, type_id: span_ty, .. };
+    program.field_count = 4u64;
+
+    // Machine 0 (`compare`): (pool: @[u8], b: PathSpan) -> u64
+    let m0_pool: u32 = |ir|::append_local(program, 998u32, ref_slice_ty, true, false);
+    let m0_b: u32 = |ir|::append_local(program, 999u32, span_ty, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, ref_slice_ty, m0_pool, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, span_ty, m0_b, 0u32, 0u64);
+    let z0: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
+
+    // Machine 1 (`caller`): (pool: @[u8], cur: CaptureEntry) -> u64
+    let m1_pool: u32 = |ir|::append_local(program, 1000u32, ref_slice_ty, true, false);
+    let m1_cur: u32 = |ir|::append_local(program, 1001u32, entry_ty, true, mode == 2u8);
+    let guard_field: u32 = match mode == 1u8 {
+        true -> 1u32,
+        false -> 0u32
+    };
+
+    let b_entry: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, ref_slice_ty, m1_pool, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, entry_ty, m1_cur, 0u32, 0u64);
+    let lcur0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, entry_ty, m1_cur, 0u32, 0u64);
+    let gp0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, span_ty, lcur0, guard_field, 0u64);
+    let gstart0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, gp0, 0u32, 0u64);
+    let lpool0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, ref_slice_ty, m1_pool, 0u32, 0u64);
+    let plen0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, lpool0, 0u32, 0u64);
+    let cmp1: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LE, |types|::TYPE_BOOL, gstart0, plen0, 0u64);
+
+    let b_chk2: u32 = |ir|::append_block(program);
+    let lcur1: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_LOAD_LOCAL, entry_ty, m1_cur, 0u32, 0u64);
+    let gp1: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_FIELD_READ, span_ty, lcur1, guard_field, 0u64);
+    let glen1: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_FIELD_READ, |types|::TYPE_U64, gp1, 1u32, 0u64);
+    let lpool1: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_LOAD_LOCAL, ref_slice_ty, m1_pool, 0u32, 0u64);
+    let plen1: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, lpool1, 0u32, 0u64);
+    let lcur2: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_LOAD_LOCAL, entry_ty, m1_cur, 0u32, 0u64);
+    let gp2: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_FIELD_READ, span_ty, lcur2, guard_field, 0u64);
+    let gstart1: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_FIELD_READ, |types|::TYPE_U64, gp2, 0u32, 0u64);
+    let rem: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_SUB, |types|::TYPE_U64, plen1, gstart1, 0u64);
+    let cmp2: u32 = |ir|::append_inst(program, b_chk2, |ir|::OP_LE, |types|::TYPE_BOOL, glen1, rem, 0u64);
+
+    let b_call: u32 = |ir|::append_block(program);
+    let lpool2: u32 = |ir|::append_inst(program, b_call, |ir|::OP_LOAD_LOCAL, ref_slice_ty, m1_pool, 0u32, 0u64);
+    let lcur3: u32 = |ir|::append_inst(program, b_call, |ir|::OP_LOAD_LOCAL, entry_ty, m1_cur, 0u32, 0u64);
+    let cpath: u32 = |ir|::append_inst(program, b_call, |ir|::OP_FIELD_READ, span_ty, lcur3, 0u32, 0u64);
+    let cbase: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, lpool2) && |ir|::append_arg(program, cpath));
+    let cres: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 998u32, cbase, 2u64);
+    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, cres, 0u32, 0u32, 0u32);
+
+    let b_ret: u32 = |ir|::append_block(program);
+    let zr: u32 = |ir|::append_inst(program, b_ret, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_ret, |ir|::TERM_RETURN, zr, 0u32, 0u32, 0u32);
+
+    |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, cmp1, 0u32, b_chk2, b_ret);
+    |ir|::set_block_terminator(program, b_chk2, |ir|::TERM_BRANCH, cmp2, 0u32, b_call, b_ret);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 998u32,
+        spec_id: 998u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 999u32,
+        spec_id: 999u32,
+        param_start: 2u32,
+        param_count: 2u32,
+        local_start: 2u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b_entry,
+        block_start: 1u32,
+        block_count: 4u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    program.guards[0] = |ir|::EntryGuard {
+        machine_id: 1u32,
+        carrier: |types|::TYPE_U64,
+        predicate: |ir|::ScalarGuard::LengthBound {
+            value: |ir|::GuardSubject { local: m0_b, field: 1u32, is_length: false },
+            collection: |ir|::GuardSubject { local: m0_pool, field: 0u32, is_length: false }
+        }
+    };
+    program.guards[1] = |ir|::EntryGuard {
+        machine_id: 1u32,
+        carrier: |types|::TYPE_U64,
+        predicate: |ir|::ScalarGuard::DifferenceBound {
+            value: |ir|::GuardSubject { local: m0_b, field: 2u32, is_length: false },
+            lower: |ir|::GuardSubject { local: m0_b, field: 1u32, is_length: false },
+            upper: |ir|::GuardSubject { local: m0_pool, field: 0u32, is_length: true }
+        }
+    };
+    program.guard_count = 2u64;
+}
+
+public machine test_nested_immutable_record_projection_bounds_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_nested_immutable_record_projection_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_nested_immutable_record_projection_wrong_field_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_nested_immutable_record_projection_program(@mutable program, 1u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_nested_immutable_record_projection_mutable_outer_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_nested_immutable_record_projection_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}

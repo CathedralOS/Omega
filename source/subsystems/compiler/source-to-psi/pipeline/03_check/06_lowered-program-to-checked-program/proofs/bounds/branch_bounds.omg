@@ -1496,18 +1496,12 @@ public machine relative_in_program(
 
 // An integer field of a single immutable record value is stable across
 // calls and joins. An immutable reference can still point to changing data.
-machine fixed_field(
+public machine same_immutable_record(
     program: @|ir|::LoweredProgram,
-    left: |ir|::LoweredInst,
-    right: |ir|::LoweredInst
+    left: u32,
+    right: u32
 ) -> bool8 {
-    left.op == |ir|::OP_FIELD_READ && right.op == left.op && left.type_id == right.type_id && left.imm_u64 == right.imm_u64 && left.arg_b == right.arg_b
-        && |types|::type_kind(@program.types.pool, left.type_id as u32) == |types|::TY_KIND_INT && same_record(
-        program,
-        left.arg_a,
-        right.arg_a,
-        program.insts.length
-    )
+    same_record(program, left, right, program.insts.length)
 
     machine same_record(
         program: @|ir|::LoweredProgram,
@@ -1536,6 +1530,15 @@ machine fixed_field(
             }
         }
     }
+}
+
+machine fixed_field(
+    program: @|ir|::LoweredProgram,
+    left: |ir|::LoweredInst,
+    right: |ir|::LoweredInst
+) -> bool8 {
+    left.op == |ir|::OP_FIELD_READ && right.op == left.op && left.type_id == right.type_id && left.imm_u64 == right.imm_u64 && left.arg_b == right.arg_b
+        && |types|::type_kind(@program.types.pool, left.type_id as u32) == |types|::TY_KIND_INT && same_immutable_record(program, left.arg_a, right.arg_a)
 }
 
 // Normalize both operand orders and both edges to the possible orderings
