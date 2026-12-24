@@ -198,6 +198,140 @@ public machine find_nl_simd(
     }
 }
 
+// Fast 16-byte SIMD copy-and-validate for plain quoted string literals (no `\`,
+// no `\n`, no `\r`). Starts at `start` (pointing at opening `"`), writes decoded
+// bytes straight into `dest[0..]`, and returns `closing_quote_pos + 1` on success
+// (`decoded_len == result - start - 2`). Returns `0` whenever an escape, newline,
+// unterminated string, or capacity limit is hit so the caller falls back to
+// `quoted_bytes::scan_quoted` with 100% exact diagnostics.
+public machine copy_quoted_plain_neon(
+    src: @[u8],
+    start: u64,
+    dest: @mutable [u8]
+) -> u64
+    requires start < src.length && src.length <= 4294967295u64
+    ensures result == 0u64 || (result >= start + 2u64 && result <= src.length) {
+    let v_qt: |simd|::Lanes<u8, 16> = |u8x16|::splat(34u8);
+    let v_bs: |simd|::Lanes<u8, 16> = |u8x16|::splat(92u8);
+    let v_lf: |simd|::Lanes<u8, 16> = |u8x16|::splat(10u8);
+    let v_cr: |simd|::Lanes<u8, 16> = |u8x16|::splat(13u8);
+    let body_start: u64 = start + 1u64;
+    scan_loop(src, body_start, body_start, dest, 0u64, @v_qt, @v_bs, @v_lf, @v_cr)
+
+    machine first_eq16(
+        eq: @|mask|::Mask<u8, 16>
+    ) -> u64
+        ensures result <= 16u64 {
+        let lo: u64 = |u8x16|::low_u64(@|simd|::Lanes { values: eq.lanes });
+        transition lo != 0u64 {
+            true -> (|int_ops|::trailing_zeros_u64(lo) % 64u64) >> 3u64,
+            false -> {
+                let hi: u64 = |u8x16|::low_u64(@|u8x16|::zip_hi_u64(@|simd|::Lanes { values: eq.lanes }, @|simd|::Lanes { values: eq.lanes }));
+                transition hi != 0u64 {
+                    true -> 8u64 + ((|int_ops|::trailing_zeros_u64(hi) % 64u64) >> 3u64),
+                    false -> 16u64
+                }
+            }
+        }
+    }
+
+    machine scan_loop(
+        src: @[u8],
+        body_start: u64,
+        pos: u64,
+        dest: @mutable [u8],
+        out_pos: u64,
+        v_qt: @|simd|::Lanes<u8, 16>,
+        v_bs: @|simd|::Lanes<u8, 16>,
+        v_lf: @|simd|::Lanes<u8, 16>,
+        v_cr: @|simd|::Lanes<u8, 16>
+    ) -> u64
+        requires body_start >= 1u64
+            && src.length <= 4294967295u64
+            && pos >= body_start
+            && pos <= src.length
+            && out_pos == pos - body_start
+            && out_pos <= dest.length
+        ensures result == 0u64 || (result >= body_start + 1u64 && result <= src.length)
+        terminates by src.length - pos {
+        transition src.length >= 16u64 && pos <= src.length - 16u64 && dest.length >= 16u64 && out_pos <= dest.length - 16u64 {
+            true -> {
+                let chunk: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos);
+                let eq_qt: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@chunk, v_qt);
+                let eq_bs: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@chunk, v_bs);
+                let eq_lf: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@chunk, v_lf);
+                let eq_cr: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@chunk, v_cr);
+                let any_bad: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(
+                    @|u8x16|::bit_or(@|simd|::Lanes { values: eq_qt.lanes }, @|simd|::Lanes { values: eq_bs.lanes }),
+                    @|u8x16|::bit_or(@|simd|::Lanes { values: eq_lf.lanes }, @|simd|::Lanes { values: eq_cr.lanes })
+                );
+                transition |u8x16|::reduce_max(@any_bad) == 0u8 {
+                    true -> {
+                        |u8x16|::store_slice(dest, out_pos, @chunk);
+                        scan_loop(src, body_start, pos + 16u64, dest, out_pos + 16u64, v_qt, v_bs, v_lf, v_cr)
+                    },
+                    false -> {
+                        // Only accept plain closing quote with no backslash, LF, or CR in the 16-byte chunk.
+                        let any_esc_nl: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(
+                            @|simd|::Lanes { values: eq_bs.lanes },
+                            @|u8x16|::bit_or(@|simd|::Lanes { values: eq_lf.lanes }, @|simd|::Lanes { values: eq_cr.lanes })
+                        );
+                        transition |u8x16|::reduce_max(@any_esc_nl) != 0u8 {
+                            true -> 0u64,
+                            false -> {
+                                let q_lane: u64 = first_eq16(@eq_qt);
+                                transition q_lane < 16u64 {
+                                    true -> {
+                                        |u8x16|::store_slice(dest, out_pos, @chunk);
+                                        let end_pos: u64 = pos + (q_lane + 1u64);
+                                        transition end_pos >= body_start + 1u64 && end_pos <= src.length {
+                                            true -> end_pos,
+                                            false -> 0u64
+                                        }
+                                    },
+                                    false -> 0u64
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            false -> tail_copy(src, body_start, pos, dest, out_pos)
+        }
+    }
+
+    machine tail_copy(
+        src: @[u8],
+        body_start: u64,
+        pos: u64,
+        dest: @mutable [u8],
+        out_pos: u64
+    ) -> u64
+        requires body_start >= 1u64
+            && src.length <= 4294967295u64
+            && pos >= body_start
+            && pos <= src.length
+            && out_pos == pos - body_start
+            && out_pos <= dest.length
+        ensures result == 0u64 || (result >= body_start + 1u64 && result <= src.length)
+        terminates by src.length - pos {
+        transition pos < src.length {
+            false -> 0u64,
+            true -> {
+                let ch: u8 = src[pos];
+                transition {
+                    ch == 34u8 -> pos + 1u64,
+                    ch == 92u8 || ch == 10u8 || ch == 13u8 || out_pos >= dest.length -> 0u64,
+                    _ -> {
+                        dest[out_pos] = ch;
+                        tail_copy(src, body_start, pos + 1u64, dest, out_pos + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // 16-byte SIMD scan for `"`, `\`, or `\n` inside a string literal.
 public machine find_str_stop_avx2(
     src: @[u8],
