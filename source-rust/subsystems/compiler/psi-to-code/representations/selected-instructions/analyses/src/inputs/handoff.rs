@@ -13,7 +13,7 @@ use selected_analysis_facts::{
 };
 
 pub fn publish_live_ranges(ranges: StagedOptimizedLiveRanges) -> SelectedFactsParts {
-    let (liveness, ranges) = ranges.into_parts();
+    let (liveness, ranges, compact_flows) = ranges.into_parts_with_flows();
     let (selected, liveness) = liveness.into_parts();
     SelectedFactsParts {
         selected: selected.program,
@@ -32,6 +32,7 @@ pub fn publish_live_ranges(ranges: StagedOptimizedLiveRanges) -> SelectedFactsPa
             function_counts: ranges.function_counts,
         },
         legality: None,
+        compact_flows: compact_flows.map(crate::live_ranges::CompactFlows::into_snapshot),
     }
 }
 
@@ -72,13 +73,16 @@ fn decompose_facts(
             receipt: parts.liveness.receipt,
         },
     );
-    let ranges = StagedOptimizedLiveRanges::from_published(
+    let ranges = StagedOptimizedLiveRanges::from_published_with_flows(
         liveness,
         ValidatedLiveRanges {
             plan: parts.ranges.plan,
             receipt: parts.ranges.receipt,
             function_counts: parts.ranges.function_counts,
         },
+        parts
+            .compact_flows
+            .and_then(crate::live_ranges::CompactFlows::from_snapshot),
     );
     let required =
         required.unwrap_or(AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews);

@@ -473,17 +473,18 @@ fn rewrite_function_with_counts(
             }
             continue;
         }
-        let regs = registers.get_or_insert_with(|| function.virtual_registers.clone());
-        let mut new_instructions = Vec::with_capacity(block_inst_count + 4);
+        let mut new_instructions: Option<Vec<SelectedInstruction>> = None;
         let carries_settlements = !block_settlements.for_block(block_index).is_empty();
         let (mut boundaries, mut positions) =
             super::settlement_gaps::gap_tables(carries_settlements, block);
         let mut block_changed = false;
-        for original_inst in &block.instructions {
+        let mut new_terminator: Option<selected_instructions::SelectedTerminator> = None;
+        for (inst_index, original_inst) in block.instructions.iter().enumerate() {
+            let current_pos = new_instructions.as_ref().map_or(inst_index, Vec::len);
             super::settlement_gaps::push_position(
                 &mut boundaries,
                 carries_settlements,
-                new_instructions.len(),
+                current_pos,
             )
             .ok_or(FixedOccurrencesError::IdentityOverflow)?;
             let prepared = prepared_instructions
@@ -509,16 +510,19 @@ fn rewrite_function_with_counts(
                 super::settlement_gaps::push_position(
                     &mut positions,
                     carries_settlements,
-                    new_instructions.len(),
+                    current_pos,
                 )
                 .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-                new_instructions.push(original_inst.clone());
+                if let Some(vec) = new_instructions.as_mut() {
+                    vec.push(original_inst.clone());
+                }
                 continue;
             }
             let mut instruction = original_inst.clone();
-            materialize(
+            let inst_changed = materialize(
                 &mut instruction,
-                regs,
+                &function.virtual_registers,
+                &mut registers,
                 &occurrences,
                 prepared,
                 copy_rows,
@@ -526,57 +530,91 @@ fn rewrite_function_with_counts(
                 rewrite_scratch.before_buf,
                 rewrite_scratch.after_buf,
             )?;
-            if !rewrite_scratch.before_buf.is_empty()
-                || !rewrite_scratch.after_buf.is_empty()
-                || instruction.operands != original_inst.operands
-            {
+            let inst_changed = inst_changed
+                || !rewrite_scratch.before_buf.is_empty()
+                || !rewrite_scratch.after_buf.is_empty();
+            if inst_changed {
                 block_changed = true;
+                let vec = new_instructions.get_or_insert_with(|| {
+                    let mut vec = Vec::with_capacity(block_inst_count + 4);
+                    vec.extend_from_slice(&block.instructions[..inst_index]);
+                    vec
+                });
+                vec.append(rewrite_scratch.before_buf);
+                super::settlement_gaps::push_position(
+                    &mut positions,
+                    carries_settlements,
+                    vec.len(),
+                )
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+                vec.push(instruction);
+                vec.append(rewrite_scratch.after_buf);
+            } else {
+                super::settlement_gaps::push_position(
+                    &mut positions,
+                    carries_settlements,
+                    current_pos,
+                )
+                .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+                if let Some(vec) = new_instructions.as_mut() {
+                    vec.push(instruction);
+                }
             }
-            new_instructions.append(rewrite_scratch.before_buf);
-            super::settlement_gaps::push_position(
-                &mut positions,
-                carries_settlements,
-                new_instructions.len(),
-            )
+        }
+        let end_pos = new_instructions.as_ref().map_or(block_inst_count, Vec::len);
+        super::settlement_gaps::push_position(&mut boundaries, carries_settlements, end_pos)
             .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-            new_instructions.push(instruction);
-            new_instructions.append(rewrite_scratch.after_buf);
+        let term_prepared = prepared_instructions
+            .next()
+            .ok_or(FixedOccurrencesError::SourceMismatch)?;
+        let term_has_non_local =
+            occurrences
+                .instruction_operands(term_prepared)
+                .iter()
+                .any(|&slot| {
+                    slot != NO_ROSTER_INDEX
+                        && occurrences
+                            .registers
+                            .get(slot as usize)
+                            .is_none_or(|occ| !occ.instruction_local)
+                });
+        if term_has_non_local {
+            let mut candidate_terminator = block.terminator.clone();
+            let term_changed = materialize(
+                control_mut(&mut candidate_terminator),
+                &function.virtual_registers,
+                &mut registers,
+                &occurrences,
+                term_prepared,
+                copy_rows,
+                &mut copies,
+                rewrite_scratch.before_buf,
+                rewrite_scratch.after_buf,
+            )?;
+            if !rewrite_scratch.after_buf.is_empty() {
+                return Err(FixedOccurrencesError::ConstraintMismatch);
+            }
+            if term_changed || !rewrite_scratch.before_buf.is_empty() {
+                block_changed = true;
+                let vec = new_instructions.get_or_insert_with(|| {
+                    let mut vec = Vec::with_capacity(block_inst_count + 4);
+                    vec.extend_from_slice(&block.instructions);
+                    vec
+                });
+                vec.append(rewrite_scratch.before_buf);
+                new_terminator = Some(candidate_terminator);
+            }
+        } else {
+            let original_term = selected_instructions::terminator_instruction(&block.terminator);
+            if original_term.id != term_prepared.id
+                || original_term.operands.len() != term_prepared.operand_len as usize
+            {
+                return Err(FixedOccurrencesError::SourceMismatch);
+            }
         }
-        super::settlement_gaps::push_position(
-            &mut boundaries,
-            carries_settlements,
-            new_instructions.len(),
-        )
-        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
-        let mut new_terminator = block.terminator.clone();
-        materialize(
-            control_mut(&mut new_terminator),
-            regs,
-            &occurrences,
-            prepared_instructions
-                .next()
-                .ok_or(FixedOccurrencesError::SourceMismatch)?,
-            copy_rows,
-            &mut copies,
-            rewrite_scratch.before_buf,
-            rewrite_scratch.after_buf,
-        )?;
-        if !rewrite_scratch.after_buf.is_empty() {
-            return Err(FixedOccurrencesError::ConstraintMismatch);
-        }
-        if !rewrite_scratch.before_buf.is_empty()
-            || control_mut(&mut new_terminator).operands
-                != selected_instructions::terminator_instruction(&block.terminator).operands
-        {
-            block_changed = true;
-        }
-        new_instructions.append(rewrite_scratch.before_buf);
-        super::settlement_gaps::push_position(
-            &mut positions,
-            carries_settlements,
-            new_instructions.len(),
-        )
-        .ok_or(FixedOccurrencesError::IdentityOverflow)?;
+        let final_pos = new_instructions.as_ref().map_or(block_inst_count, Vec::len);
+        super::settlement_gaps::push_position(&mut positions, carries_settlements, final_pos)
+            .ok_or(FixedOccurrencesError::IdentityOverflow)?;
         for &settlement_idx in block_settlements.for_block(block_index) {
             let settlement_idx = settlement_idx as usize;
             let settlement = &function.boundary_settlements[settlement_idx];
@@ -599,7 +637,11 @@ fn rewrite_function_with_counts(
             }
         }
         if block_changed {
-            block_updates.push((block_index, new_instructions, new_terminator));
+            block_updates.push((
+                block_index,
+                new_instructions.unwrap_or_else(|| block.instructions.clone()),
+                new_terminator.unwrap_or_else(|| block.terminator.clone()),
+            ));
         }
     }
     if prepared_instructions.next().is_some() {
@@ -637,20 +679,22 @@ fn rewrite_function_with_counts(
 
 fn materialize(
     instruction: &mut SelectedInstruction,
-    registers: &mut Vec<VirtualRegister>,
+    base_registers: &[VirtualRegister],
+    registers: &mut Option<Vec<VirtualRegister>>,
     occurrences: &OccurrencePlan,
     prepared: &PreparedInstruction,
     copy_rows: CopyRows<'_>,
     copies: &mut FixedCopies,
     before: &mut Vec<SelectedInstruction>,
     after: &mut Vec<SelectedInstruction>,
-) -> Result<(), FixedOccurrencesError> {
+) -> Result<bool, FixedOccurrencesError> {
     let prepared_operands = occurrences.instruction_operands(prepared);
     if instruction.id != prepared.id || instruction.operands.len() != prepared_operands.len() {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
     before.clear();
     after.clear();
+    let mut changed = false;
     let instruction_id = instruction.id;
     let operations = &instruction.provenance.operations;
     for (operand, &roster_index) in instruction.operands.iter_mut().zip(prepared_operands) {
@@ -668,25 +712,25 @@ fn materialize(
             continue;
         }
         let original_index = occurrence.source_index;
-        let original = registers[original_index].clone();
+        let original_ref = &registers.as_deref().unwrap_or(base_registers)[original_index];
         // Selection can reuse an intermediate value in several argument slots.
         // Keep the defining instruction's scratch intact, but give each later
         // fixed read its own transport, just as for a named result.
-        if let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = original.origin
+        if let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = original_ref.origin
             && (instruction == instruction_id
                 || operand.access != RegisterOperandAccess::Use
                 || operand.fixed_view.is_none())
         {
             continue;
         }
-        if operand.class != original.class {
+        if operand.class != original_ref.class {
             return Err(FixedOccurrencesError::SourceMismatch);
         }
-        if original.origin == VirtualRegisterOrigin::ActivationOwner {
+        if original_ref.origin == VirtualRegisterOrigin::ActivationOwner {
             // A suspension crossing reads the worker pointer in its incoming
             // register. A copy would no longer identify that execution owner.
-            if original.entry_fixed_view.is_none()
-                || operand.fixed_view != original.entry_fixed_view
+            if original_ref.entry_fixed_view.is_none()
+                || operand.fixed_view != original_ref.entry_fixed_view
                 || operand.access != RegisterOperandAccess::Use
                 || operand.tied_to.is_some()
                 || operand.early_clobber
@@ -698,10 +742,12 @@ fn materialize(
         if copy_rows.i64_row.operands.is_empty() {
             return Err(FixedOccurrencesError::ConstraintMismatch);
         }
-        let Some((copy_kind, copy_row)) = select_copy_row(copy_rows, &original) else {
+        let Some((copy_kind, copy_row)) = select_copy_row(copy_rows, original_ref) else {
             continue;
         };
-        admit_copy_kind(copy_kind, copy_row, &original)?;
+        admit_copy_kind(copy_kind, copy_row, original_ref)?;
+        let regs = registers.get_or_insert_with(|| base_registers.to_vec());
+        let original = regs[original_index].clone();
         let fresh = VirtualRegisterId(take_identity(&mut copies.next_register)?);
         let mut temporary = original.clone();
         temporary.id = fresh;
@@ -756,12 +802,13 @@ fn materialize(
                 &original,
                 &[],
             ));
-            registers[original_index].origin = origin_at(original.origin, id)?;
+            regs[original_index].origin = origin_at(original.origin, id)?;
         }
-        registers.push(temporary);
+        regs.push(temporary);
         operand.virtual_register = fresh;
+        changed = true;
     }
-    Ok(())
+    Ok(changed)
 }
 
 // Resolves non-identity `tied_to` operand slot IDs: uses a dense flat table

@@ -48,6 +48,28 @@ pub struct AllocationLegalityFacts {
     pub availability_receipt: AllocatorAvailabilityValidationReceipt,
 }
 
+/// Opaque retained compact `FunctionFlow` snapshots passed from
+/// `stage_optimized_live_ranges_compact` to Stage 06 fixed-occurrence
+/// reanalysis so block-boundary liveness is reused without recomputing flow.
+#[derive(Clone)]
+pub struct CompactFlowSnapshot(Arc<dyn std::any::Any + Send + Sync>);
+
+impl std::fmt::Debug for CompactFlowSnapshot {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("CompactFlowSnapshot(..)")
+    }
+}
+
+impl CompactFlowSnapshot {
+    pub fn new<T: Send + Sync + 'static>(value: Arc<T>) -> Self {
+        Self(value)
+    }
+
+    pub fn downcast<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        Arc::clone(&self.0).downcast::<T>().ok()
+    }
+}
+
 /// Unissued records assembled by the producer after its analyses complete.
 #[derive(Debug)]
 pub struct SelectedFactsParts {
@@ -60,6 +82,7 @@ pub struct SelectedFactsParts {
     pub liveness: LivenessFacts,
     pub ranges: LiveRangeFacts,
     pub legality: Option<AllocationLegalityFacts>,
+    pub compact_flows: Option<CompactFlowSnapshot>,
 }
 
 /// Completed facts issued by selected optimization.
