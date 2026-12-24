@@ -917,41 +917,37 @@ impl SideTableTyper<'_> {
     }
 
     pub(super) fn domain_display_name(&self, domain_sym: super::SymbolId) -> Option<String> {
-        for &item_handle in &self.ast.roots.items {
-            if let super::Item::Domain(domain) = self.ast.items.item(item_handle)
-                && self.resolved.item_symbol(self.dense_index, item_handle) == Some(domain_sym)
-            {
-                let domain_name = domain.name.as_str(self.ast);
-                if domain_name.contains("::") {
-                    return Some(domain_name.to_owned());
-                }
-                let carrier_name = if domain.target_type.is_valid() {
-                    match self.ast.type_references.type_reference(domain.target_type) {
-                        super::TypeReferenceNode::Named(ident) => Some(ident.as_str(self.ast)),
-                        super::TypeReferenceNode::Generic { base_name, .. } => {
-                            Some(base_name.as_str(self.ast))
-                        }
-                        super::TypeReferenceNode::StaticSelection(path)
-                        | super::TypeReferenceNode::ConstructorCarrier(path) => {
-                            path.path.last().map(|part| part.as_str(self.ast))
-                        }
-                        super::TypeReferenceNode::Reference { .. }
-                        | super::TypeReferenceNode::Constrained { .. }
-                        | super::TypeReferenceNode::FixedArray { .. }
-                        | super::TypeReferenceNode::Slice { .. }
-                        | super::TypeReferenceNode::Callable { .. }
-                        | super::TypeReferenceNode::ConstExpression(_)
-                        | super::TypeReferenceNode::SomeOpening(_)
-                        | super::TypeReferenceNode::Unit => None,
-                    }
-                } else {
-                    None
-                };
-                return Some(match carrier_name {
-                    Some(carrier) if !carrier.is_empty() => format!("{carrier}::{domain_name}"),
-                    _ => domain_name.to_owned(),
-                });
+        if let Some(super::Item::Domain(domain)) = self.root_declaration(domain_sym) {
+            let domain_name = domain.name.as_str(self.ast);
+            if domain_name.contains("::") {
+                return Some(domain_name.to_owned());
             }
+            let carrier_name = if domain.target_type.is_valid() {
+                match self.ast.type_references.type_reference(domain.target_type) {
+                    super::TypeReferenceNode::Named(ident) => Some(ident.as_str(self.ast)),
+                    super::TypeReferenceNode::Generic { base_name, .. } => {
+                        Some(base_name.as_str(self.ast))
+                    }
+                    super::TypeReferenceNode::StaticSelection(path)
+                    | super::TypeReferenceNode::ConstructorCarrier(path) => {
+                        path.path.last().map(|part| part.as_str(self.ast))
+                    }
+                    super::TypeReferenceNode::Reference { .. }
+                    | super::TypeReferenceNode::Constrained { .. }
+                    | super::TypeReferenceNode::FixedArray { .. }
+                    | super::TypeReferenceNode::Slice { .. }
+                    | super::TypeReferenceNode::Callable { .. }
+                    | super::TypeReferenceNode::ConstExpression(_)
+                    | super::TypeReferenceNode::SomeOpening(_)
+                    | super::TypeReferenceNode::Unit => None,
+                }
+            } else {
+                None
+            };
+            return Some(match carrier_name {
+                Some(carrier) if !carrier.is_empty() => format!("{carrier}::{domain_name}"),
+                _ => domain_name.to_owned(),
+            });
         }
         self.resolved
             .domain_names

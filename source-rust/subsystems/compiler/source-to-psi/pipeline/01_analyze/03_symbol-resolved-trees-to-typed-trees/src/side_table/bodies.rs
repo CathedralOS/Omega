@@ -563,8 +563,14 @@ impl<'input> SideTableTyper<'input> {
                         });
                     } else if let Some(owner_ident) =
                         self.ast.items.identifier_path_members(measure.name).first()
-                        && let Some(owner_sym) =
-                            self.lookup_data_symbol_by_name(owner_ident.as_str(self.ast))
+                        && let Some(owner_sym) = self
+                            .lookup_data_symbol_by_name_in(
+                                owner_ident.as_str(self.ast),
+                                owner_ident.source_span().source_id,
+                            )
+                            .or_else(|| {
+                                self.lookup_data_symbol_by_name(owner_ident.as_str(self.ast))
+                            })
                     {
                         self.local_bindings.extend(
                             self.data_fields
