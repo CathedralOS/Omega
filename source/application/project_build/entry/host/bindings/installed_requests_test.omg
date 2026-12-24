@@ -1,3 +1,5 @@
+use {build_host_requests}/activation_handles.omg as handles;
+use {build_host_requests}/registrations.omg as reg_mod;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {lowered_program_names}/publication_facts.omg as published;
 use {checked_program_to_psi}/production/build_requests.omg as source;
@@ -611,4 +613,148 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
             false -> {}
         }
     }
+}
+
+public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    buffers.companion = |source|::Companions { .. };
+    buffers.companion.entry_id = 2;
+    buffers.companion.fingerprint[31] = 19;
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    // Negative twin: unwired ValidateBinding and FilesystemRequire remain fail-closed.
+    buffers.companion.count = 1;
+    buffers.companion.calls[0] = |source|::Call {
+        machine_id: 1,
+        operation_id: 1,
+        boundary_id: 1,
+        request: |source|::Request::ValidateBinding
+    };
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.calls[0].request = |source|::Request::FilesystemRequire;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+
+    // Positive twin: ArtifactOnly, InheritNetwork, RegisterBundled, and ValidateDependency install cleanly.
+    buffers.companion.count = 4;
+    buffers.companion.calls[0] = |source|::Call {
+        machine_id: 1,
+        operation_id: 1,
+        boundary_id: 1,
+        request: |source|::Request::ArtifactOnly
+    };
+    buffers.companion.calls[1] = |source|::Call {
+        machine_id: 1,
+        operation_id: 2,
+        boundary_id: 2,
+        request: |source|::Request::InheritNetwork
+    };
+    buffers.companion.calls[2] = |source|::Call {
+        machine_id: 1,
+        operation_id: 3,
+        boundary_id: 3,
+        request: |source|::Request::RegisterBundled
+    };
+    buffers.companion.calls[3] = |source|::Call {
+        machine_id: 1,
+        operation_id: 4,
+        boundary_id: 4,
+        request: |source|::Request::ValidateDependency
+    };
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.session.host.roots.active = true;
+    buffers.session.host.roots.owner.invocation = buffers.session.host.registrations.owner.activation_id;
+    buffers.session.host.roots.owner.fingerprint = fingerprint;
+    buffers.session.host.roots.original.root = 2;
+    buffers.session.host.roots.original.record_type = 7;
+    buffers.session.host.receiver_type = 7;
+    buffers.vm.next_root_id = 9;
+    buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
+    buffers.vm.frame_depth = 1;
+    buffers.vm.frames[0].place_base = 0;
+    buffers.vm.frames[0].place_count = 0;
+    buffers.vm.cell_count = 0;
+    buffers.vm.tmp_places[0] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        root_id: 2,
+        type_id: 7,
+        ..
+    };
+
+    // 1. ArtifactOnly succeeds on matching receiver and refuses wrong receiver.
+    buffers.vm.waiting.serial = 1;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 1,
+        receiver_root: 2,
+        site: buffers.session.calls[0],
+        scalar_count: 0,
+        structural_count: 1,
+        result_tag: |tags|::CALL_RESULT_UNIT,
+        ..
+    };
+    |fixtures|::check(|dependencies|::artifact_only(@mutable buffers.session.host, @buffers.vm));
+    |fixtures|::check(buffers.session.host.artifact_only_requests == 1u64);
+    buffers.vm.waiting.serial = 2;
+    buffers.vm.waiting.call.serial = 2;
+    buffers.vm.waiting.call.receiver_root = 3;
+    |fixtures|::check(!|dependencies|::artifact_only(@mutable buffers.session.host, @buffers.vm));
+    |fixtures|::check(buffers.session.host.artifact_only_requests == 1u64);
+
+    // 2. InheritNetwork issues an OPTION_NETWORK handle on zero args and refuses non-zero args.
+    buffers.vm.waiting.serial = 3;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 3,
+        receiver_root: 2,
+        site: buffers.session.calls[1],
+        scalar_count: 0,
+        structural_count: 0,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        result_place: 4,
+        result_type: 12,
+        ..
+    };
+    let net_reply: |requests|::Reply = |dependencies|::inherit_network(@mutable buffers.session.host, @buffers.vm);
+    |fixtures|::check(net_reply.identity != 0u64 && net_reply.result_type == 12u64 && buffers.session.host.roots.option_count == 1u64);
+    buffers.vm.waiting.serial = 4;
+    buffers.vm.waiting.call.serial = 4;
+    buffers.vm.waiting.call.scalar_count = 1;
+    |fixtures|::check(|dependencies|::inherit_network(@mutable buffers.session.host, @buffers.vm).identity == 0u64);
+
+    // 3. ValidateDependency authenticates an issued registration and rejects an authored zero marker.
+    buffers.vm.waiting.serial = 5;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 5,
+        receiver_root: 2,
+        site: buffers.session.calls[3],
+        scalar_count: 0,
+        structural_count: 2,
+        result_tag: |tags|::CALL_RESULT_UNIT,
+        ..
+    };
+    buffers.vm.tmp_places[1] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        root_id: 5,
+        type_id: 16,
+        ..
+    };
+    |fixtures|::check(!|dependencies|::validate_dependency(@mutable buffers.session.host, @buffers.vm));
+    |fixtures|::check(buffers.session.host.validation_count == 0u64);
+    let minted: |handles|::MintedMarker = |reg_mod|::issue(
+        @mutable buffers.session.host.registrations,
+        @mutable buffers.session.host.issued[..],
+        |reg_mod|::Purpose::Product,
+        16
+    );
+    |fixtures|::check(minted.status == |handles|::HANDLE_OK);
+    |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 16, minted.opaque_identity));
+    buffers.vm.tmp_places[1] = |storage|::frame_get_place(@buffers.vm, 11).binding;
+    |fixtures|::check(|dependencies|::validate_dependency(@mutable buffers.session.host, @buffers.vm));
+    |fixtures|::check(buffers.session.host.validation_count == 1u64 && buffers.session.host.validations[0].ordinal == 0u64);
 }

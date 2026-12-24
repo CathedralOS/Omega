@@ -143,6 +143,32 @@ machine response(
                 false -> |binding_response|::refuse()
             }
         },
+        call.result_tag == |tags|::CALL_RESULT_UNIT && host.site_count != count -> {
+            transition unit_request(@companion.calls[..count], host, vm, 0) {
+                UnitOutcome::Accepted -> |requests|::Response::Unit { serial: call.serial },
+                UnitOutcome::Refused -> |binding_response|::refuse(),
+                UnitOutcome::Other -> {
+                    transition host.native_bindings.count > 0 {
+                        true -> {
+                            let invocation: u64 = host.registrations.owner.activation_id;
+                            transition |native|::commit(@mutable host.native_bindings, @mutable host.roots, invocation, semantic, identities, types, vm) {
+                                |native|::Outcome::Other -> commit(@companion.providers.rows[..selections], host, artifact, vm, 0),
+                                |native|::Outcome::Refused -> |binding_response|::refuse(),
+                                |native|::Outcome::Committed -> {
+                                    host.last_serial = call.serial;
+                                    |requests|::Response::Unit { serial: call.serial }
+                                }
+                            }
+                        },
+                        false ->
+                            match selections > 0 {
+                                true -> commit(@companion.providers.rows[..selections], host, artifact, vm, 0),
+                                false -> |dependencies|::response(host, artifact, vm)
+                            }
+                    }
+                }
+            }
+        },
         call.result_tag == |tags|::CALL_RESULT_UNIT && host.native_bindings.count > 0 -> {
             let invocation: u64 = host.registrations.owner.activation_id;
             transition |native|::commit(@mutable host.native_bindings, @mutable host.roots, invocation, semantic, identities, types, vm) {
@@ -156,6 +182,48 @@ machine response(
         },
         call.result_tag == |tags|::CALL_RESULT_UNIT && selections > 0 -> commit(@companion.providers.rows[..selections], host, artifact, vm, 0),
         _ -> |dependencies|::response(host, artifact, vm)
+    }
+}
+
+data UnitOutcome [copy] {
+    case Other;
+    case Accepted;
+    case Refused;
+}
+
+machine unit_request(
+    rows: @[|source|::Call],
+    host: @mutable |dependencies|::Host,
+    vm: @|storage|::InterpreterState,
+    index: u64
+) -> UnitOutcome
+    requires index <= rows.length
+    terminates by rows.length - index {
+    let call: |requests|::Pending = vm.waiting.call;
+    transition index == rows.length {
+        true -> UnitOutcome::Other,
+        false -> {
+            let row: |source|::Call = rows[index];
+            transition {
+                row.machine_id != call.site.machine_id || row.operation_id != call.site.operation_id -> unit_request(rows, host, vm, index + 1),
+                row.boundary_id != call.site.boundary_id || call.result_scalar != 0 -> UnitOutcome::Refused,
+                row.request in |source|::Request::ArtifactOnly -> {
+                    host.last_serial = call.serial;
+                    match |dependencies|::artifact_only(host, vm) {
+                        true -> UnitOutcome::Accepted,
+                        false -> UnitOutcome::Refused
+                    }
+                },
+                row.request in |source|::Request::ValidateDependency -> {
+                    host.last_serial = call.serial;
+                    match |dependencies|::validate_dependency(host, vm) {
+                        true -> UnitOutcome::Accepted,
+                        false -> UnitOutcome::Refused
+                    }
+                },
+                _ -> UnitOutcome::Other
+            }
+        }
     }
 }
 
@@ -176,6 +244,10 @@ machine structural(
             transition {
                 row.machine_id != call.site.machine_id || row.operation_id != call.site.operation_id -> structural(rows, host, artifact, vm, index + 1),
                 row.boundary_id != call.site.boundary_id || call.result_scalar != 0 -> |binding_response|::refuse(),
+                row.request in |source|::Request::InheritNetwork -> {
+                    host.last_serial = call.serial;
+                    |requests|::Response::Opaque { reply: |dependencies|::inherit_network(host, vm) }
+                },
                 (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService) || (row.request in |source|::Request::ExtendReach) -> {
                     host.last_serial = call.serial;
                     let invocation: u64 = host.registrations.owner.activation_id;

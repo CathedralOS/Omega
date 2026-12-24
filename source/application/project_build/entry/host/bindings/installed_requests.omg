@@ -73,6 +73,8 @@ public machine clear(
     |tickets|::begin(@mutable session.host.roots, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
     session.host.receiver_type = 0;
     session.host.site_count = 0;
+    session.host.artifact_only_requests = 0;
+    session.host.validation_count = 0;
     session.host.used = 0;
     session.host.registrations = |registrations|::Registrations { .. };
 }
@@ -248,6 +250,9 @@ machine collect(
                         |source|::Request::ConfigureTestTag -> true,
                         |source|::Request::ConfigureTestEngine -> true,
                         |source|::Request::ConfigureTestFixture -> true,
+                        |source|::Request::ArtifactOnly -> true,
+                        |source|::Request::InheritNetwork -> true,
+                        |source|::Request::ValidateDependency -> true,
                         |source|::Request::ProductQuery { .. } -> true,
                         |source|::Request::ExtendReach -> {
                             rows.extends = true;
