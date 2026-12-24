@@ -123,6 +123,25 @@ public machine test_target_matrix_and_symbol_names()
     let hit_fn: |cb|::OptU64 = |nm|::find_unique_function_symbol(@fn_one[..], @syms[..], true, 42u64);
     require_true(hit_fn.some && hit_fn.value == 1u64);
     require_true(!|nm|::find_unique_function_symbol(@fn_one[..], @syms[..], false, 42u64).some);
+
+    mutable sym_out: [u8; 96];
+    let empty_name: [u8; 0] = [];
+    let r_empty: |tm|::WriteNameResult = |nm|::write_readable_machine_symbol_name(42u64, @empty_name[..], @mutable sym_out[..]);
+    let exp_empty: [u8; 10] = "_omega_m42";
+    require_true(r_empty.ok && r_empty.len == 10u64 && |tm|::bytes_eq(@sym_out[0u64..10u64], @exp_empty[..]));
+
+    let raw_punct: [u8; 18] = "::foo/bar--baz___!";
+    let r_punct: |tm|::WriteNameResult = |nm|::write_readable_machine_symbol_name(7u64, @raw_punct[..], @mutable sym_out[..]);
+    let exp_punct: [u8; 21] = "_omega_m7_foo_bar_baz";
+    require_true(r_punct.ok && r_punct.len == 21u64 && |tm|::bytes_eq(@sym_out[0u64..21u64], @exp_punct[..]));
+
+    let only_punct: [u8; 4] = "::/-";
+    let r_only: |tm|::WriteNameResult = |nm|::write_readable_machine_symbol_name(9u64, @only_punct[..], @mutable sym_out[..]);
+    let exp_only: [u8; 9] = "_omega_m9";
+    require_true(r_only.ok && r_only.len == 9u64 && |tm|::bytes_eq(@sym_out[0u64..9u64], @exp_only[..]));
+
+    mutable tiny_out: [u8; 4];
+    require_true(!|nm|::write_readable_machine_symbol_name(1u64, @empty_name[..], @mutable tiny_out[..]).ok);
 }
 
 public machine test_validate_relocation_free_object()

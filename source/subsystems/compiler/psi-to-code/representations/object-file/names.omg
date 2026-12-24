@@ -418,3 +418,109 @@ public machine find_unique_function_symbol(
         }
     }
 }
+
+public const READABLE_SYMBOL_MAX_SUFFIX_LEN: u64 = 64u64;
+
+machine is_ident_byte(
+    ch: u8
+) -> bool8 {
+    (ch >= 48u8 && ch <= 57u8) || (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8) || ch == 95u8
+}
+
+// Writes `_omega_m<machine_id>` or `_omega_m<machine_id>_<sanitized_name>` into `out`.
+// Non-`[A-Za-z0-9_]` bytes collapse to single `_` separators, leading/trailing `_` are
+// trimmed, and the sanitized suffix is capped at `READABLE_SYMBOL_MAX_SUFFIX_LEN` bytes.
+public machine write_readable_machine_symbol_name(
+    machine_id: u64,
+    raw_name: @[u8],
+    out: @mutable [u8]
+) -> |tm|::WriteNameResult {
+    let prefix: [u8; 8] = "_omega_m";
+    let cap: u64 = out.length;
+    transition cap < 9u64 {
+        true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+        false -> {
+            _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..8u64]);
+            let digits: |tm|::WriteNameResult = write_u64_decimal(machine_id, @mutable out[8u64..cap]);
+            transition !digits.ok || digits.len == 0u64 || digits.len > 20u64 || digits.len > cap - 8u64 {
+                true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
+                false -> {
+                    let base_len: u64 = 8u64 + digits.len;
+                    transition raw_name.length == 0u64 || base_len >= cap {
+                        true -> |tm|::WriteNameResult { ok: true, len: base_len },
+                        false -> {
+                            // Need room for optional `_` separator + sanitized suffix.
+                            let dst_base: u64 = base_len + 1u64;
+                            transition dst_base >= cap {
+                                true -> |tm|::WriteNameResult { ok: true, len: base_len },
+                                false -> {
+                                    let avail: u64 = cap - dst_base;
+                                    let max_suf: u64 = match avail < READABLE_SYMBOL_MAX_SUFFIX_LEN {
+                                        true -> avail,
+                                        false -> READABLE_SYMBOL_MAX_SUFFIX_LEN
+                                    };
+                                    let suf_len: u64 = sanitize_loop(raw_name, out, dst_base, 0u64, 0u64, false, max_suf);
+                                    transition suf_len == 0u64 {
+                                        true -> |tm|::WriteNameResult { ok: true, len: base_len },
+                                        false -> {
+                                            out[base_len] = 95u8;
+                                            |tm|::WriteNameResult { ok: true, len: dst_base + suf_len }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sanitize_loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        dst_base: u64,
+        src_idx: u64,
+        written: u64,
+        pending_sep: bool8,
+        max_len: u64
+    ) -> u64
+        requires src_idx <= src.length && written <= max_len && dst_base <= dst.length && max_len <= dst.length - dst_base
+        ensures result <= max_len
+        terminates by src.length - src_idx {
+        transition src_idx >= src.length || written >= max_len {
+            true -> written,
+            false -> {
+                let ch: u8 = src[src_idx];
+                transition is_ident_byte(ch) && ch != 95u8 {
+                    true -> {
+                        transition pending_sep && written > 0u64 {
+                            true -> {
+                                transition max_len - written < 2u64 {
+                                    true -> written,
+                                    false -> {
+                                        let pos_sep: u64 = dst_base + written;
+                                        let pos_ch: u64 = pos_sep + 1u64;
+                                        transition pos_ch >= dst.length {
+                                            true -> written,
+                                            false -> {
+                                                dst[pos_sep] = 95u8;
+                                                dst[pos_ch] = ch;
+                                                sanitize_loop(src, dst, dst_base, src_idx + 1u64, written + 2u64, false, max_len)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            false -> {
+                                dst[dst_base + written] = ch;
+                                sanitize_loop(src, dst, dst_base, src_idx + 1u64, written + 1u64, false, max_len)
+                            }
+                        }
+                    },
+                    false -> sanitize_loop(src, dst, dst_base, src_idx + 1u64, written, written > 0u64, max_len)
+                }
+            }
+        }
+    }
+}
