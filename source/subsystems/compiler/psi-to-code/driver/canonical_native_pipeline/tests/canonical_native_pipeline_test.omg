@@ -120,7 +120,7 @@ machine seed_constant_add_input(
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_count: 0u64,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
         result_kind: 1u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
@@ -190,9 +190,16 @@ machine seed_local_call(
     input.functions[1].machine_id = 2;
     input.functions[1].entry_block_id = 2;
     input.functions[1].blocks_start = 1;
-    input.functions[1].parameter_count = 2;
-    input.functions[1].parameter_types[0] = word;
-    input.functions[1].parameter_types[1] = word;
+    let param_start: u64 = input.scalar_types.count;
+    match param_start <= input.scalar_types.types.length - 2u64 {
+        true -> {
+            input.functions[1].parameter_types = |abstract_ir|::scalar_type_span(param_start as u32, 2u32);
+            input.scalar_types.types[param_start] = word;
+            input.scalar_types.types[param_start + 1u64] = word;
+            input.scalar_types.count = param_start + 2u64;
+        },
+        false -> {}
+    };
     input.blocks[1] = input.blocks[0];
     input.blocks[1].block_id = 2;
     input.blocks[1].operations_start = 3;
@@ -335,9 +342,10 @@ public machine test_full_operation_span_and_capacity_refusal(
     let blocks: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
     require_ok(count >= 8192u64 && count == blocks * 4u64);
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.bridge_workspace.input_program.functions[0].parameter_count = 2u64;
-    bufs.bridge_workspace.input_program.functions[0].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.bridge_workspace.input_program.functions[0].parameter_types[1] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.bridge_workspace.input_program.scalar_types.count = 2u64;
+    bufs.bridge_workspace.input_program.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.bridge_workspace.input_program.scalar_types.types[1] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.bridge_workspace.input_program.functions[0].parameter_types = |abstract_ir|::scalar_type_span(0u32, 2u32);
     bufs.bridge_workspace.input_program.functions[0].blocks_len = blocks;
     bufs.bridge_workspace.input_program.block_count = blocks;
     bufs.bridge_workspace.input_program.operation_count = count;
@@ -699,38 +707,8 @@ machine seed_published_sum(
     bufs.publish_input.blocks.count = 1u64;
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: [
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8,
-            1u8
+            1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
+            1u8, 1u8, 1u8
         ],
         promises: |canonical_publish|::ScalarPromises {
             termination: true,
@@ -1128,38 +1106,8 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
 
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: [
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8,
-            2u8
+            2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8,
+            2u8, 2u8, 2u8
         ],
         promises: |canonical_publish|::ScalarPromises {
             termination: true,
@@ -1249,38 +1197,8 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     };
     bufs.publish_input.blocks.count = 1u64;
     let pkg_key: [u8; 32] = [
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8,
-        21u8
+        21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8,
+        21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,

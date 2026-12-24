@@ -35,14 +35,14 @@ public data AcceptedObligationFactRecord [copy] {
 
     machine: u64;
 
-    owner_kind: u8;
     owner_id: u64;
     obligation: u64;
     prop_offset: u64;
     prop_len: u64;
-    has_scalar_receiving: bool8;
     recv_offset: u64;
     recv_len: u64;
+    owner_kind: u8;
+    has_scalar_receiving: bool8;
 }
 
 public data SourceOwnedCleanupRow [copy] {

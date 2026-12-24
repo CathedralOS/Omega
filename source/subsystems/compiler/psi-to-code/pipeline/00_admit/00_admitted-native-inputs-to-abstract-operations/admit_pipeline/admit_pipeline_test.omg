@@ -97,14 +97,15 @@ machine seed_valid_input(
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_count: 1u64,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
         result_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
         blocks_len: 1u64,
         ..
     };
-    input.functions[0u64].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.scalar_types.count = 1u64;
+    input.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
     input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 1u64,
@@ -196,12 +197,13 @@ public machine test_admits_valid_x86_64_and_aarch64_inputs(
     require_ok(declared(bufs.abstract_program.entry).application == 501u64);
     require_ok(declared(bufs.abstract_program.entry).declaration_hash == 222u64);
     require_ok(|abstract_ir|::abstract_program_total_operations(@bufs.abstract_program) == 2u64);
-    require_ok(bufs.abstract_program.functions[0].signature.scalar_params_len == 1);
-    require_ok(bufs.abstract_program.functions[0].signature.scalar_params[0] == |abstract_ir|::SCALAR_TYPE_U64);
-    bufs.input_program.functions[0].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_UNIT;
+    require_ok(bufs.abstract_program.functions[0].signature.scalar_params.count == 1u32);
+    let param0_start: u64 = bufs.abstract_program.functions[0].signature.scalar_params.start as u64;
+    require_ok(param0_start < bufs.abstract_program.scalar_types.types.length && bufs.abstract_program.scalar_types.types[param0_start] == |abstract_ir|::SCALAR_TYPE_U64);
+    bufs.input_program.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_UNIT;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
-    bufs.input_program.functions[0].parameter_count = 9;
-    bufs.input_program.functions[0].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.input_program.functions[0].parameter_types.count = 9u32;
+    bufs.input_program.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
@@ -387,7 +389,13 @@ public machine test_exact_cast_requires_a_bound_source_and_operation(
         obligation: fact.obligation,
         ..
     };
-    bufs.input_program.evidence[1] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity };
+    bufs.input_program.evidence_count = 0u64;
+    bufs.input_program.evidence_indices[1] = 0u16;
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        1u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity }
+    ));
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
     let cast: |abstract_ir|::IntegerConversion = bufs.abstract_program.operations[1].conversion;
     require_ok(cast.source_type == |abstract_ir|::SCALAR_TYPE_U64 && cast.obligation == fact.obligation && bufs.abstract_program.facts.count == 1);
@@ -417,20 +425,30 @@ public machine test_operation_facts_belong_to_the_checked_psi(
     let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(published.terminal, bundle, 1, 2, 4294967313);
     bufs.input_program.operations[1].overflow_policy = |integer|::OVERFLOW_EXACT;
     bufs.input_program.operations[1].obligation = fact.obligation;
-    bufs.input_program.evidence[1] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity };
+    bufs.input_program.evidence_count = 0u64;
+    bufs.input_program.evidence_indices[0] = 0u16;
+    bufs.input_program.evidence_indices[1] = 0u16;
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        1u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity }
+    ));
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
     require_ok(bufs.abstract_program.facts.count == 1 && |proof|::bytes32_eq(bufs.abstract_program.facts.rows[0].identity, fact.identity));
-    bufs.input_program.evidence[1].proof_bundle_fp[31] = 100;
+    mutable bad_ev: |abstract_ir|::IntegerEvidence = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity };
+    bad_ev.proof_bundle_fp[31] = 100;
+    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, 1u64, bad_ev));
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     require_ok(!bufs.abstract_program.admitted && bufs.abstract_program.facts.count == 0);
-    bufs.input_program.evidence[1].proof_bundle_fp[31] = 99;
+    bad_ev.proof_bundle_fp[31] = 99;
+    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, 1u64, bad_ev));
     bufs.input_program.operations[1].psi_operation = 3;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     bufs.input_program.operations[1].psi_operation = 2;
     bufs.input_program.operations[0] = bufs.input_program.operations[1];
-    bufs.input_program.evidence[0] = bufs.input_program.evidence[1];
+    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, 0u64, bad_ev));
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operations[1].overflow_policy = |integer|::OVERFLOW_EXACT;
@@ -454,7 +472,13 @@ public machine test_integer_policies_carry_the_machine_obligation(
     let id: u64 = 4294967313u64;
     mutable bundle: [u8; 32];
     let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(published.terminal, bundle, 1, 4294967301, id);
-    bufs.input_program.evidence[1] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity };
+    bufs.input_program.evidence_count = 0u64;
+    bufs.input_program.evidence_indices[1] = 0u16;
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        1u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity }
+    ));
     bufs.input_program.operations[1].obligation = id;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC);
     bufs.input_program.operations[1].overflow_policy = |integer|::OVERFLOW_EXACT;
@@ -481,7 +505,11 @@ public machine test_integer_policies_carry_the_machine_obligation(
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
     bufs.input_program.operations[1].psi_operation = 1;
     let shift_fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(published.terminal, bundle, 1, 1, id);
-    bufs.input_program.evidence[1].identity = shift_fact.identity;
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        1u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: shift_fact.identity }
+    ));
     bufs.input_program.operations[1].shift_site = |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_I16, right: false };
     bufs.input_program.operations[1].shift_site.count_type = |abstract_ir|::SCALAR_TYPE_BOOL;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
@@ -572,14 +600,14 @@ public machine test_refuses_storage_access_and_unsupported_op(
         machine_id: 2u64,
         entry_block_id: 20u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_count: 1u64,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
         result_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 1u64,
         blocks_len: 1u64,
         ..
     };
-    bufs.input_program.functions[1].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.input_program.functions[1].parameter_types = |abstract_ir|::scalar_type_span(0u32, 1u32);
     bufs.input_program.blocks[1u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 20u64,
         scalar_param_count: 1u64,

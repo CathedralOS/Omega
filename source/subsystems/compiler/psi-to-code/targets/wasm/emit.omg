@@ -1,6 +1,7 @@
 // Lower the selected program to a validated core module. A component wraps
 // that same module and derives WIT from its exported function signature.
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/operations/calls.omg;
 use {native_machine_forms}/entry.omg as publication;
 use integer_arithmetic.omg as arithmetic;
 use lowering/atomics_and_memory64.omg as atomics;
@@ -157,6 +158,38 @@ data LowerFunctionResult [copy] {
 data OpCursorResult [copy] {
     status: u8;
     next_ops_cursor: u64;
+}
+
+machine copy_entry_params(
+    pool: @|ir|::ScalarTypePool,
+    span: |calls|::ScalarTypeSpan
+) -> [u8; MAX_PARAMETERS] {
+    mutable out: [u8; MAX_PARAMETERS];
+    let start: u64 = span.start as u64;
+    let count: u64 = span.count as u64;
+    transition |ir|::scalar_type_span_valid(pool, span) && count <= out.length {
+        true -> {
+            copy_loop(@pool.types[start..start + count], @mutable out[..count], 0u64);
+            out
+        },
+        false -> out
+    }
+
+    machine copy_loop(
+        src: @[u8],
+        dst: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= src.length && src.length <= dst.length
+        terminates by src.length - idx {
+        transition idx < src.length {
+            true -> {
+                dst[idx] = src[idx];
+                copy_loop(src, dst, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 machine zero_fingerprint(
@@ -454,20 +487,22 @@ machine plan_module_signatures(
         },
         true -> {
             let f: |ir|::AbstractFunctionEntry = program.functions[index];
-            let count: u64 = f.signature.scalar_params_len;
+            let pstart: u64 = f.signature.scalar_params.start as u64;
+            let count: u64 = f.signature.scalar_params.count as u64;
             let result: ScalarValTypeMapping = classify_scalar_type_for_wasm32(f.signature.result_scalar_type);
             let n: u64 = match result.is_unit {
                 true -> 0,
                 false -> 1
             };
             transition {
-                !result.ok || count > f.signature.scalar_params.length -> WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE,
+                !result.ok || !|ir|::scalar_type_span_valid(@program.scalar_types, f.signature.scalar_params) || pstart > program.scalar_types.types.length || count > program.scalar_types.types.length - pstart ->
+                    WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE,
                 count > MAX_VAL_TYPES - cursor -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
                 _ -> {
                     let end: u64 = cursor + count;
                     transition {
                         n > MAX_VAL_TYPES - end -> WASM_COMPILE_ERR_CAPACITY_EXCEEDED,
-                        !write_params(@f.signature.scalar_params[..count], @mutable workspace.val_type_pool[cursor..end], 0) ->
+                        !write_params(@program.scalar_types.types[pstart..pstart + count], @mutable workspace.val_type_pool[cursor..end], 0) ->
                             WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE,
                         _ -> {
                             match !result.is_unit && end < MAX_VAL_TYPES {
@@ -532,13 +567,14 @@ machine bind_function_locals(
 ) -> FunctionBindingsPlan {
     let start: u64 = f.row.blocks_start;
     let count: u64 = f.row.blocks_len;
-    let params: u64 = f.signature.scalar_params_len;
+    let pstart: u64 = f.signature.scalar_params.start as u64;
+    let params: u64 = f.signature.scalar_params.count as u64;
     workspace.bindings = LocalBindings { .. };
     mutable plan: FunctionBindingsPlan = FunctionBindingsPlan { status: WASM_COMPILE_OK, next_locals_cursor: locals_start, .. };
     transition {
-        params > f.signature.scalar_params.length || count == 0 || start > program.blocks.length || count > program.blocks.length - start ->
+        !|ir|::scalar_type_span_valid(@program.scalar_types, f.signature.scalar_params) || pstart > program.scalar_types.types.length || params > program.scalar_types.types.length - pstart || count == 0 || start > program.blocks.length || count > program.blocks.length - start ->
             FunctionBindingsPlan { status: WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, .. },
-        !parameters(@f.signature.scalar_params[..params], @mutable plan, workspace, 0) || !bind_blocks(program, start, start + count, @mutable plan, workspace) ->
+        !parameters(@program.scalar_types.types[pstart..pstart + params], @mutable plan, workspace, 0) || !bind_blocks(program, start, start + count, @mutable plan, workspace) ->
             FunctionBindingsPlan { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
         _ -> {
             let cursor: u64 = plan.next_locals_cursor;
@@ -2324,8 +2360,8 @@ public machine emit_program(
                                                         entry_has_result: !entry_ret_map.is_unit,
                                                         entry_result_val_type: entry_ret_map.val_type,
                                                         entry_result_scalar_type: entry_machine.signature.result_scalar_type,
-                                                        entry_param_count: entry_machine.signature.scalar_params_len,
-                                                        entry_parameters: entry_machine.signature.scalar_params,
+                                                        entry_param_count: entry_machine.signature.scalar_params.count as u64,
+                                                        entry_parameters: copy_entry_params(@summary.scalar_types, entry_machine.signature.scalar_params),
                                                         program_fingerprint: match summary.entry {
                                                             |publication|::AdmittedEntry::Published { entry } -> entry.terminal.program_fingerprint,
                                                             _ -> zero_fingerprint()

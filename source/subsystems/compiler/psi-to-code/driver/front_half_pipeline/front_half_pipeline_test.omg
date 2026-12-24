@@ -107,15 +107,16 @@ machine seed_arithmetic_and_bitwise_program(
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_count: 2u64,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 2u32),
         result_kind: 1u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
         blocks_len: 1u64,
         ..
     };
-    input.functions[0u64].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-    input.functions[0u64].parameter_types[1] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.scalar_types.count = 2u64;
+    input.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.scalar_types.types[1] = |abstract_ir|::SCALAR_TYPE_U64;
     input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 2u64,
@@ -215,15 +216,16 @@ machine seed_shifted_alu_and_logical_imm_program(
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_count: 2u64,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 2u32),
         result_kind: 1u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
         blocks_len: 1u64,
         ..
     };
-    input.functions[0u64].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-    input.functions[0u64].parameter_types[1] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.scalar_types.count = 2u64;
+    input.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.scalar_types.types[1] = |abstract_ir|::SCALAR_TYPE_U64;
     input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 2u64,
@@ -288,16 +290,17 @@ machine seed_control_call_and_storage_program(
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_count: 3u64,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 3u32),
         result_kind: 1u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
         blocks_len: 3u64,
         ..
     };
-    input.functions[0u64].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
-    input.functions[0u64].parameter_types[1] = |abstract_ir|::SCALAR_TYPE_U64;
-    input.functions[0u64].parameter_types[2] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.scalar_types.count = 3u64;
+    input.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.scalar_types.types[1] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.scalar_types.types[2] = |abstract_ir|::SCALAR_TYPE_U64;
     input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 3u64,
@@ -465,11 +468,22 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
     bufs.input_program.operations[0].psi_operation = shift.owner_id;
     bufs.input_program.operations[0].overflow_policy = |integer|::SHIFT_POLICY_EXACT;
     bufs.input_program.operations[0].obligation = shift.obligation;
-    bufs.input_program.evidence[0] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: shift.identity };
+    bufs.input_program.evidence_count = 0u64;
+    bufs.input_program.evidence_indices[0] = 0u16;
+    bufs.input_program.evidence_indices[1] = 0u16;
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        0u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: shift.identity }
+    ));
     bufs.input_program.operations[1].psi_operation = add.owner_id;
     bufs.input_program.operations[1].overflow_policy = |integer|::OVERFLOW_EXACT;
     bufs.input_program.operations[1].obligation = add.obligation;
-    bufs.input_program.evidence[1] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: add.identity };
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        1u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: add.identity }
+    ));
     let result: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
         all_opt_selections(),
@@ -482,8 +496,16 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
     require_ok(|proof|::bytes32_eq(bufs.abstract_program.facts.rows[1].identity, shift.identity));
     require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_SHIFTED_ALU_RR));
 
-    bufs.input_program.evidence[0].identity = add.identity;
-    bufs.input_program.evidence[1].identity = shift.identity;
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        0u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: add.identity }
+    ));
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        1u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: shift.identity }
+    ));
     let swapped: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
         all_opt_selections(),

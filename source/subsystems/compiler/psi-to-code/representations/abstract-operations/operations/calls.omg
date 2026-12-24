@@ -60,21 +60,30 @@ public const MAX_SCALAR_PARAMETERS: u64 = 64;
 
 // Scalar leaves in declaration order. Placement and register counts
 // belong to the selected calling convention, not this signature.
+// Flat pool ceiling for scalar parameter and structural-return field tags.
+public const MAX_SCALAR_TYPES: u64 = 65536u64;
+
+public data ScalarTypeSpan [copy] {
+    start: u32;
+    count: u32;
+}
+
+// Scalar leaves in declaration order. Placement and register counts
+// belong to the selected calling convention, not this signature.
 public data RecordFields [copy] {
     types: [u8; MAX_SCALAR_PARAMETERS];
     count: u64;
 }
 
 public data AbstractCallSignature [copy] {
-    result_fields: RecordFields;
     kind: u8;
-    scalar_params: [u8; MAX_SCALAR_PARAMETERS];
-    scalar_params_len: u64;
-    structural_params_start: u64;
-    structural_params_len: u64;
     result_kind: u8;
     result_scalar_type: u8;
     result_structural_type: u64;
+    result_fields: ScalarTypeSpan;
+    scalar_params: ScalarTypeSpan;
+    structural_params_start: u64;
+    structural_params_len: u64;
 }
 
 public data CallSourceResult [copy] {
@@ -115,11 +124,14 @@ public machine structural_call_result_scalar(
 }
 
 public machine sig_scalar_parameter(
+    types: @[u8],
     sig: AbstractCallSignature,
     position: u64
 ) -> OptScalarType {
-    transition position < sig.scalar_params_len && sig.scalar_params_len <= sig.scalar_params.length {
-        true -> OptScalarType { some: true, scalar_type_tag: sig.scalar_params[position] },
+    let start: u64 = sig.scalar_params.start as u64;
+    let count: u64 = sig.scalar_params.count as u64;
+    transition position < count && start <= types.length && count <= types.length - start && start + position < types.length {
+        true -> OptScalarType { some: true, scalar_type_tag: types[start + position] },
         false -> OptScalarType { .. }
     }
 }

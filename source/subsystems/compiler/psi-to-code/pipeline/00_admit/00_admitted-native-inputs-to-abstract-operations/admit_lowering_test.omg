@@ -843,14 +843,15 @@ machine seed_stage00_pipeline_input(
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-        parameter_count: 1u64,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
         result_kind: |s0_msl|::MACHINE_RESULT_SCALAR,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
         blocks_len: 1u64,
         ..
     };
-    input.functions[0u64].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.scalar_types.count = 1u64;
+    input.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
     input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 1u64,
