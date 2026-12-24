@@ -759,7 +759,13 @@ machine check_instruction(
                                 inst.arg_b,
                                 true
                             ) || step_fits || (inst.type_id == |lowered_types|::TYPE_U64 && (|collection_bounds|::window_sum(program, machine_idx, left, b)
-                                || |collection_bounds|::window_sum(program, machine_idx, right, a))) || |record_index|::bounded_sum(
+                                || |collection_bounds|::window_sum(program, machine_idx, right, a) || window_field_sum_ok(
+                                program,
+                                facts,
+                                workspace,
+                                inst.arg_a,
+                                inst.arg_b
+                            ))) || |record_index|::bounded_sum(
                                 program,
                                 facts,
                                 machine_idx,
@@ -2505,4 +2511,19 @@ machine propagate_boundary_result_length(
         },
         false -> {}
     };
+}
+
+machine window_field_sum_ok(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    arg_a: u32,
+    arg_b: u32
+) -> bool8 {
+    let win_a: u32 = |collection_bounds|::window_field_bound_sum(program, facts, @workspace.history, arg_a, arg_b);
+    let win_id: u32 = match win_a != 0u32 {
+        true -> win_a,
+        false -> |collection_bounds|::window_field_bound_sum(program, facts, @workspace.history, arg_b, arg_a)
+    };
+    win_id != 0u32 && |check_workspace|::collection_length_at(workspace, (win_id as u64) - 1u64).known
 }
