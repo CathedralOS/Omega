@@ -109,65 +109,6 @@ pub fn judge_publication_with_verified_prelude<Input: CompilationForPublication>
     .map_err(|rejection| rejection.diagnostics)
 }
 
-/// Judge a lowered compilation in check-only mode: skips operation seal
-/// synthesis, materializes branch warnings inline per machine so checking
-/// tables release immediately, and returns `(checked_instruction_count, advisories)`.
-pub fn judge_publication_check_only(
-    program: terminal_check_tables::TerminalCompilation,
-    policy: crate::ProofWorkPolicy,
-) -> Result<(u64, AcceptedAdvisories), Vec<Diagnostic>> {
-    let (judgment, _) = judge_compilation_judgment_with_options_and_reuse(
-        program,
-        policy,
-        CompilationJudgmentOptions::CHECK_ONLY,
-        false,
-        None,
-    );
-    let accepted =
-        accept_compilation_judgment(judgment, None).map_err(|rejection| rejection.diagnostics)?;
-    let AcceptedCompilation {
-        closure,
-        additional,
-    } = accepted;
-    let AcceptedClosure {
-        elaboration,
-        mut discharge,
-        seals,
-        optimization: executed,
-        semantic_facts: _,
-    } = *closure;
-    let checked_instructions = elaboration
-        .module
-        .machines
-        .iter()
-        .map(|machine| {
-            machine
-                .blocks
-                .iter()
-                .map(|block| block.operations.len() as u64)
-                .sum::<u64>()
-        })
-        .sum::<u64>();
-    discharge.release_accepted_proofs();
-    let program = Arc::new(CheckedProgram::from_judgment(
-        CHECKER,
-        elaboration,
-        seals,
-        executed,
-    ));
-    let additional: Vec<_> = additional
-        .into_iter()
-        .map(|mut part| {
-            part.discharge.release_accepted_proofs();
-            (Arc::new(part.elaboration), part.discharge)
-        })
-        .collect();
-    Ok((
-        checked_instructions,
-        AcceptedAdvisories::new(program, discharge, None, additional),
-    ))
-}
-
 /// Judge the whole lowered compilation under `policy` and report whether a
 /// rejection was confined strictly to conformance witnesses (so the driver may
 /// retry only those witnesses with concrete mutable callees).

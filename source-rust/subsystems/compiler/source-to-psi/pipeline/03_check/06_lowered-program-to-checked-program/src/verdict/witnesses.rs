@@ -22,7 +22,6 @@ pub(super) fn examine_witnesses(
     laws: &[crate::laws::LawJudgment],
     retain_all: bool,
     eager_branch_warnings: bool,
-    release_obligations: bool,
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<ExaminedWitness> {
     let selection_witness_mask =
@@ -61,7 +60,6 @@ pub(super) fn examine_witnesses(
                 seal_operations: false,
                 retain_branch_warnings: true,
                 eager_branch_warnings,
-                release_obligations,
                 fact_accounting: crate::FactAccountingMode::Disabled,
             }
         };

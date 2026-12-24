@@ -59,9 +59,7 @@ pub(crate) struct PassOneReuse {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CompilationJudgmentOptions {
     pub(crate) retain_all: bool,
-    pub(crate) seal_operations: bool,
     pub(crate) eager_branch_warnings: bool,
-    pub(crate) release_obligations: bool,
     pub(crate) fact_accounting: crate::FactAccountingMode,
 }
 
@@ -69,42 +67,26 @@ impl CompilationJudgmentOptions {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) const RETAIN_ALL: Self = Self {
         retain_all: true,
-        seal_operations: true,
         eager_branch_warnings: false,
-        release_obligations: false,
         fact_accounting: crate::FactAccountingMode::Disabled,
     };
 
     pub(crate) const PRODUCTION_LAZY_ADVISORIES: Self = Self {
         retain_all: false,
-        seal_operations: true,
         eager_branch_warnings: false,
-        release_obligations: false,
         fact_accounting: crate::FactAccountingMode::Disabled,
     };
 
     pub(crate) const PRODUCTION_EAGER_ADVISORIES: Self = Self {
         retain_all: false,
-        seal_operations: true,
         eager_branch_warnings: true,
-        release_obligations: false,
         fact_accounting: crate::FactAccountingMode::Disabled,
     };
 
     pub(crate) const PRODUCTION_FACT_ACCOUNTING: Self = Self {
         retain_all: false,
-        seal_operations: true,
         eager_branch_warnings: false,
-        release_obligations: false,
         fact_accounting: crate::FactAccountingMode::AccountPublicationBoundary,
-    };
-
-    pub(crate) const CHECK_ONLY: Self = Self {
-        retain_all: false,
-        seal_operations: false,
-        eager_branch_warnings: true,
-        release_obligations: true,
-        fact_accounting: crate::FactAccountingMode::Disabled,
     };
 }
 
@@ -268,7 +250,6 @@ pub(crate) fn rejudge_optimized_closure(
             seal_operations: optimized.generic_binders.is_empty(),
             retain_branch_warnings: false,
             eager_branch_warnings: false,
-            release_obligations: false,
             fact_accounting,
         };
         examine_with_retention_and_reuse(
@@ -407,10 +388,9 @@ fn judge_compilation_with_activity_and_policy(
                 crate::discharge::DischargeRetention::RetainAll
             } else {
                 crate::discharge::DischargeRetention::ReleaseProofEvidence {
-                    seal_operations: options.seal_operations && closure.generic_binders.is_empty(),
+                    seal_operations: closure.generic_binders.is_empty(),
                     retain_branch_warnings: true,
                     eager_branch_warnings: options.eager_branch_warnings,
-                    release_obligations: options.release_obligations,
                     fact_accounting: options.fact_accounting,
                 }
             };
@@ -667,7 +647,6 @@ fn examine_forms_and_witnesses(
         laws,
         options.retain_all,
         options.eager_branch_warnings,
-        options.release_obligations,
         activity,
     );
     let mut examined_witnesses = Vec::with_capacity(examined.len());

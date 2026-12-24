@@ -530,7 +530,6 @@ fn closure_is_eligible(
             seal_operations: true,
             retain_branch_warnings: true,
             eager_branch_warnings: false,
-            release_obligations: false,
             fact_accounting: crate::FactAccountingMode::Disabled,
         }
     );
@@ -762,7 +761,6 @@ requires input < 50u64
                 seal_operations: true,
                 retain_branch_warnings: true,
                 eager_branch_warnings: false,
-                release_obligations: false,
                 fact_accounting: crate::FactAccountingMode::Disabled,
             },
             ProofWorkPolicy::default(),
