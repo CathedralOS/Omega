@@ -1964,7 +1964,11 @@ machine drain_worklist(
                                     0u64,
                                     0u64
                                 );
-                                push_expr_fast(source, tables, value.tail, block_scope, stack, resolved);
+                                match {
+                                    value.tail.arena_index == 0u32 -> {},
+                                    value.statements.count == 0u32 -> push_expr_fast(source, tables, value.tail, block_scope, stack, resolved),
+                                    _ -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, value.tail, block_scope, resolved)
+                                };
                                 |enqueue|::enqueue_handle_slice(
                                     @tables.statements.block_statements[..],
                                     value.statements,

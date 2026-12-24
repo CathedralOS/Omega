@@ -2876,3 +2876,148 @@ public machine test_qualified_const_implementation_binder_retains_selected_trait
     let bad_call: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(4u64), machine_sym, @mutable resolved);
     require_ok(bad_call != open_sym);
 }
+
+public trait BlockTailShadowingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine test_block_tail_resolves_after_block_local_bindings()
+    satisfies BlockTailShadowingTests::run
+    crashes? Trap {
+    // Bytes: "accepted" (0..8), "caller" (9..15), "u64" (16..19).
+    let source: @[u8] = "accepted caller u64";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+
+    // TypeRef 0: u64
+    tables.type_references.names[0] = make_ident(16u64, 19u64);
+    tables.type_references.used = 1u64;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.count = 1u64;
+
+    // Path member 0: "accepted" (0..8) so push_expr_fast's single-segment path triggers.
+    tables.expressions.path_members[0] = make_ident(0u64, 8u64);
+    tables.expressions.path_count = 1u32;
+
+    // Expr 0: integer literal initializer (1u64)
+    tables.expressions.integer_expressions[0] = |exprs|::TableIntegerExpression { .. };
+    tables.expressions.integer_count = 1u32;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { slot: 0u32 };
+
+    // Expr 1: Name("accepted") as tail of shadowing block
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: make_span(0u64, 1u64),
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(0u64, 8u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    // Expr 2: Block { let accepted: u64 = 1; accepted }
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Block {
+        value: |exprs|::TableBlockExpression { statements: make_span(0u64, 1u64), tail: make_handle(1u64) }
+    };
+    // Expr 3: Name("accepted") as tail of empty-statement block (no local shadow)
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name {
+        members: make_span(0u64, 1u64),
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(0u64, 8u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    // Expr 4: Block { accepted } (statements.count == 0)
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Block {
+        value: |exprs|::TableBlockExpression {
+            statements: |rel|::PageHandleSpan { .. },
+            tail: make_handle(3u64)
+        }
+    };
+    tables.expressions.count = 5u64;
+
+    // Block statement 0: let accepted: u64 = 0;
+    tables.statements.local_data[0] = |flow|::TableLocalData {
+        name: make_ident(0u64, 8u64),
+        type_reference: make_handle(0u64),
+        initial_value: make_handle(0u64),
+        ..
+    };
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(2u64) };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(4u64) };
+    tables.statements.count = 3u32;
+    tables.statements.block_statements[0] = make_handle(0u64);
+    tables.statements.handles[0] = make_handle(1u64);
+    tables.statements.handles[1] = make_handle(2u64);
+    tables.statements.handle_count = 2u32;
+
+    let members: [|ids|::Identifier; 2] = [make_ident(0u64, 8u64), make_ident(9u64, 15u64)];
+    let outer_machine: |machines|::Machine = |machines|::Machine {
+        path: make_span(0u64, 1u64),
+        return_type: make_handle(0u64),
+        is_public: true,
+        ..
+    };
+    let caller_machine: |machines|::Machine = |machines|::Machine {
+        path: make_span(1u64, 1u64),
+        return_type: make_handle(0u64),
+        statements: make_span(0u64, 2u64),
+        is_public: true,
+        ..
+    };
+
+    let outer_sym: u32 = |resolver|::index_machine_declaration(
+        source,
+        @tables,
+        @members[0..2],
+        |resolver|::ROOT_SYMBOL,
+        outer_machine,
+        0u32,
+        false,
+        @mutable resolved
+    );
+    let caller_sym: u32 = |resolver|::index_machine_declaration(
+        source,
+        @tables,
+        @members[0..2],
+        |resolver|::ROOT_SYMBOL,
+        caller_machine,
+        1u32,
+        false,
+        @mutable resolved
+    );
+    require_ok(|resolver|::is_ok(@resolved) && outer_sym != |resolver|::SYMBOL_NONE && caller_sym != |resolver|::SYMBOL_NONE);
+
+    mutable signatures: |machines|::MachinePage;
+    signatures.used = 0u32;
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0u32;
+    mutable clauses: |machines|::ClausePage;
+    clauses.realization_count = 0u32;
+    |resolver|::resolve_machine_body(source, @tables, @signatures, @parameters, @clauses, @members[0..2], caller_machine, caller_sym, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    // Shadowing block tail must resolve to the block-local `accepted`, NOT top-level `machine accepted`.
+    let shadowed_tail_sym: u32 = resolved.expr_syms[1];
+    require_ok(shadowed_tail_sym != |resolver|::SYMBOL_NONE && shadowed_tail_sym != outer_sym);
+    require_ok((shadowed_tail_sym as u64) <= resolved.symbol_kind.length);
+    match shadowed_tail_sym > 0u32 && (shadowed_tail_sym as u64) <= resolved.symbol_kind.length {
+        true -> require_ok(resolved.symbol_kind[(shadowed_tail_sym - 1u32) as u64] == |rside|::KIND_LOCAL),
+        false -> require_ok(false)
+    };
+
+    // Empty-statement block tail still takes the fast path and resolves to top-level `machine accepted`.
+    require_ok(resolved.expr_syms[3] == outer_sym);
+}
