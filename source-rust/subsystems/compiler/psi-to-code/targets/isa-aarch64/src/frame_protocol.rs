@@ -24,7 +24,7 @@ use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 pub use target_aarch64::frame_protocol::*;
 
 use crate::immediate_offset::{
-    ADD_IMMEDIATE, SUBTRACT_IMMEDIATE, address_word_count, aligned_frame_address_bytes,
+    ADD_IMMEDIATE, SUBTRACT_IMMEDIATE, address_word_count_for, aligned_frame_address_bytes,
     append_address_bytes, append_page_step_bytes,
 };
 
@@ -401,7 +401,8 @@ pub fn encode_aarch64_frame_address(
         return Err(Aarch64FrameProtocolError::UnknownOrUnsupportedView(view));
     };
     let amount = u64::from(offset_bytes);
-    let mut bytes = Vec::with_capacity((address_word_count(amount) as usize) * 4);
+    let mut bytes =
+        Vec::with_capacity((address_word_count_for(destination, 31, amount) as usize) * 4);
     append_address_bytes(&mut bytes, destination, 31, amount);
     Ok(bytes)
 }

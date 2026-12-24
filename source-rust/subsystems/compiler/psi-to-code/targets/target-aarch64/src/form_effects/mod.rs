@@ -112,9 +112,38 @@ pub const fn address_word_count(amount: u64) -> u64 {
         pages
     }
 }
+
+/// Canonical word count for `destination = base + amount` when
+/// `destination != 31 && destination != base`. Below 16 MiB this uses 1-2
+/// immediate `add` steps; from 16 MiB through `u32::MAX` it uses `movz` (plus
+/// `movk` when the low 16 bits are nonzero) followed by extended-register `add`.
+pub const fn non_aliasing_address_word_count(amount: u64) -> u64 {
+    if amount <= 0x00ff_ffff {
+        address_word_count(amount)
+    } else if amount <= u32::MAX as u64 {
+        if amount & 0xffff == 0 { 2 } else { 3 }
+    } else {
+        address_word_count(amount)
+    }
+}
+
+/// Canonical word count for `destination = base +/- (pages << 12)` when
+/// `destination != 31 && destination != base`.
+pub const fn non_aliasing_page_step_word_count(pages: u64) -> u64 {
+    if pages == 0 {
+        0
+    } else if pages <= 4095 {
+        1
+    } else if pages <= (u32::MAX as u64) >> 12 {
+        if pages & 0xf == 0 { 2 } else { 3 }
+    } else {
+        pages.div_ceil(4095)
+    }
+}
+
 pub const MAX_ADDRESS_BYTES: u16 = (address_word_count(u32::MAX as u64) * 4) as u16;
 pub const MAX_FPCR_SEQUENCE_BYTES: u16 =
-    ((address_word_count(u32::MAX as u64 & !4095) + 5) * 4) as u16;
+    ((non_aliasing_page_step_word_count((u32::MAX as u64) >> 12) + 5) * 4) as u16;
 #[path = "memory/atomic.rs"]
 pub mod atomic;
 #[path = "memory/atomic_fence.rs"]
@@ -137,4 +166,5 @@ pub mod table_call;
 #[path = "arithmetic/trapping_forms.rs"]
 pub mod trapping_forms;
 
-pub const MAX_STORE64_BYTES: u16 = ((address_word_count(u32::MAX as u64 & !4095) + 1) * 4) as u16;
+pub const MAX_STORE64_BYTES: u16 =
+    ((non_aliasing_page_step_word_count((u32::MAX as u64) >> 12) + 1) * 4) as u16;

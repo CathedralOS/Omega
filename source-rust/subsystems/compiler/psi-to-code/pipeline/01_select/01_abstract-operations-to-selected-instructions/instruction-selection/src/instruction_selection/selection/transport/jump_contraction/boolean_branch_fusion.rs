@@ -750,6 +750,7 @@ pub(super) fn fuse_materialized_boolean_branches(
             && matches!(
                 block.instructions[scan - 1].kind,
                 SelectedInstructionKind::MaterializeBooleanEqual
+                    | SelectedInstructionKind::MaterializeBooleanNotEqual
                     | SelectedInstructionKind::MaterializeBooleanU64LessThan
                     | SelectedInstructionKind::MaterializeBooleanI64LessThan
                     | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
@@ -1019,6 +1020,7 @@ pub(super) fn fuse_materialized_boolean_branches(
         if !matches!(
             mat.kind,
             SelectedInstructionKind::MaterializeBooleanEqual
+                | SelectedInstructionKind::MaterializeBooleanNotEqual
                 | SelectedInstructionKind::MaterializeBooleanU64LessThan
                 | SelectedInstructionKind::MaterializeBooleanI64LessThan
                 | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
@@ -1081,6 +1083,9 @@ pub(super) fn fuse_materialized_boolean_branches(
         let plan = match mat_kind {
             SelectedInstructionKind::MaterializeBooleanEqual => {
                 RewritePlan::Branch(SelectedInstructionKind::ConditionalBranchZero)
+            }
+            SelectedInstructionKind::MaterializeBooleanNotEqual => {
+                RewritePlan::Branch(SelectedInstructionKind::ConditionalBranchNonZero)
             }
             SelectedInstructionKind::MaterializeBooleanU64LessThan => {
                 RewritePlan::Branch(SelectedInstructionKind::ConditionalBranchU64LessThan)
@@ -1267,6 +1272,9 @@ pub(super) fn fuse_materialized_boolean_branches(
                 SelectedInstructionKind::ConditionalBranchZero => {
                     SelectedInstructionKind::ConditionalBranchNonZero
                 }
+                SelectedInstructionKind::ConditionalBranchNonZero => {
+                    SelectedInstructionKind::ConditionalBranchZero
+                }
                 SelectedInstructionKind::ConditionalBranchU64LessThan => {
                     SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
                 }
@@ -1294,11 +1302,25 @@ pub(super) fn fuse_materialized_boolean_branches(
                     when_nonzero: when_false,
                 }
             }
+            (SelectedInstructionKind::ConditionalBranchNonZero, false) => {
+                SelectedTerminator::ConditionalBranch {
+                    instruction: term_inst,
+                    when_nonzero: when_true,
+                    when_zero: when_false,
+                }
+            }
             (SelectedInstructionKind::ConditionalBranchNonZero, true) => {
                 SelectedTerminator::ConditionalBranch {
                     instruction: term_inst,
                     when_nonzero: when_false,
                     when_zero: when_true,
+                }
+            }
+            (SelectedInstructionKind::ConditionalBranchZero, true) => {
+                SelectedTerminator::ConditionalBranchZero {
+                    instruction: term_inst,
+                    when_zero: when_false,
+                    when_nonzero: when_true,
                 }
             }
             (SelectedInstructionKind::ConditionalBranchU64LessThan, false) => {

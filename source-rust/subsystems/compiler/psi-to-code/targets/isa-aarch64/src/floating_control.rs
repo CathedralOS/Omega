@@ -4,7 +4,7 @@
 
 use diagnostics::Diagnostic;
 
-use crate::immediate_offset::{ADD_IMMEDIATE, append_page_step_bytes};
+use crate::immediate_offset::{ADD_IMMEDIATE, append_page_step_bytes, page_step_word_count_for};
 
 const SCRATCH_REGISTER: u32 = 9;
 pub(crate) const SAVE_ADDRESS_REGISTER: u8 = 16;
@@ -23,11 +23,11 @@ const MSR_FPCR_X9: u32 = 0xd51b_4400 | SCRATCH_REGISTER;
 const STR_X9: u32 = 0xf900_0000 | SCRATCH_REGISTER;
 const LDR_X9: u32 = 0xf940_0000 | SCRATCH_REGISTER;
 
-const fn stack_access_word_count(byte_offset: u32) -> usize {
+const fn stack_access_word_count(address: u8, byte_offset: u32) -> usize {
     if byte_offset / 8 <= 0xfff {
         1
     } else {
-        (((byte_offset >> 12) as u64).div_ceil(4095) as usize) + 1
+        (page_step_word_count_for(address, 31, (byte_offset >> 12) as u64) as usize) + 1
     }
 }
 
@@ -38,7 +38,8 @@ pub fn encode_save_fpcr_to_sp_displacement(byte_offset: u32) -> Result<Vec<u8>, 
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
-    let mut bytes = Vec::with_capacity((1 + stack_access_word_count(byte_offset)) * 4);
+    let mut bytes =
+        Vec::with_capacity((1 + stack_access_word_count(SAVE_ADDRESS_REGISTER, byte_offset)) * 4);
     bytes.extend_from_slice(&MRS_FPCR_X9.to_le_bytes());
     append_stack_access_bytes(&mut bytes, STR_X9, SAVE_ADDRESS_REGISTER, byte_offset);
     Ok(bytes)
@@ -51,7 +52,8 @@ pub fn encode_restore_fpcr_from_sp_displacement(byte_offset: u32) -> Result<Vec<
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
-    let mut bytes = Vec::with_capacity((stack_access_word_count(byte_offset) + 4) * 4);
+    let mut bytes =
+        Vec::with_capacity((stack_access_word_count(SCRATCH_REGISTER as u8, byte_offset) + 4) * 4);
     append_stack_access_bytes(&mut bytes, LDR_X9, SCRATCH_REGISTER as u8, byte_offset);
     bytes.extend_from_slice(&MRS_FPCR_X16.to_le_bytes());
     bytes.extend_from_slice(&EOR_X16_X16_X9.to_le_bytes());
