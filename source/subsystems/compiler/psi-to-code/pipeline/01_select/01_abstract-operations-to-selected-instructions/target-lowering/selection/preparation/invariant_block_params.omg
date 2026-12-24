@@ -1818,15 +1818,7 @@ public machine solve_invariant_block_parameters(
 // `invariant_block_parameters.rs` 1:1.
 // ---------------------------------------------------------------------------
 
-public const EULER_MAX_BLOCKS: u64 = 16u64;
 public const IDOM_NONE: u64 = 16u64;
-
-public data DominatorTreeEuler [copy] {
-    block_count: u64;
-    reachable: [bool8; 16];
-    tin: [u64; 16];
-    tout: [u64; 16];
-}
 
 public machine build_dominator_euler_from_idom_into(
     block_count: u64,
@@ -2113,40 +2105,6 @@ public machine build_dominator_euler_from_idom_into(
     }
 }
 
-public machine build_dominator_euler_from_idom(
-    block_count: u64,
-    entry_block: u64,
-    idom: @[u64]
-) -> DominatorTreeEuler {
-    mutable tree: DominatorTreeEuler;
-    tree.block_count = 0u64;
-    mutable child_offsets: [u64; 17];
-    mutable child_cursors: [u64; 16];
-    mutable child_targets: [u64; 16];
-    mutable stack_nodes: [u64; 16];
-    mutable stack_cursors: [u64; 16];
-    let built: bool8 = build_dominator_euler_from_idom_into(
-        block_count,
-        entry_block,
-        idom,
-        @mutable tree.reachable[..],
-        @mutable tree.tin[..],
-        @mutable tree.tout[..],
-        @mutable child_offsets[..],
-        @mutable child_cursors[..],
-        @mutable child_targets[..],
-        @mutable stack_nodes[..],
-        @mutable stack_cursors[..]
-    );
-    match built {
-        true -> {
-            tree.block_count = block_count;
-            tree
-        },
-        false -> tree
-    }
-}
-
 public machine euler_slices_dominates(
     block_count: u64,
     reachable: @[bool8],
@@ -2159,17 +2117,6 @@ public machine euler_slices_dominates(
             && dominator < tout.length && node < tout.length {
         false -> false,
         true -> reachable[dominator] && reachable[node] && tin[dominator] <= tin[node] && tout[node] <= tout[dominator]
-    }
-}
-
-public machine euler_dominates(
-    tree: @DominatorTreeEuler,
-    dominator: u64,
-    node: u64
-) -> bool8 {
-    match tree.block_count <= EULER_MAX_BLOCKS {
-        false -> false,
-        true -> euler_slices_dominates(tree.block_count, @tree.reachable[..], @tree.tin[..], @tree.tout[..], dominator, node)
     }
 }
 

@@ -82,57 +82,6 @@ public machine prep_euler_slices_dominates(
     |inv|::euler_slices_dominates(block_count, reachable, tin, tout, dominator, node)
 }
 
-public machine prep_place_is_read_only_for_pool_csr_bfs(
-    place_count: u64,
-    root_place: u32,
-    is_arrival_parameter: bool8,
-    owner_operation_index: u64,
-    current_machine_index: u64,
-    returns_shared_borrow: bool8,
-    events: @[|sp|::PlaceUseEvent],
-    event_count: u64,
-    escaping_mask: u64,
-    returned_borrow_mask: u64,
-    place_event_offsets: @mutable [u64],
-    place_event_indices: @mutable [u64],
-    alias_edge_offsets: @mutable [u64],
-    alias_edge_targets: @mutable [u64],
-    is_alias: @mutable [bool8],
-    event_touched: @mutable [bool8],
-    touched_events: @mutable [u64],
-    bfs_queue: @mutable [u64]
-) -> bool8
-    requires place_count <= 256u64 && event_count <= events.length && event_count <= 512u64
-    requires place_event_offsets.length >= place_count + 1u64
-    requires place_event_indices.length >= event_count * 2u64
-    requires alias_edge_offsets.length >= place_count + 1u64
-    requires alias_edge_targets.length >= event_count
-    requires is_alias.length >= place_count
-    requires event_touched.length >= event_count
-    requires touched_events.length >= event_count
-    requires bfs_queue.length >= place_count {
-    |sp|::place_is_read_only_for_pool_csr_bfs(
-        place_count,
-        root_place,
-        is_arrival_parameter,
-        owner_operation_index,
-        current_machine_index,
-        returns_shared_borrow,
-        events,
-        event_count,
-        escaping_mask,
-        returned_borrow_mask,
-        place_event_offsets,
-        place_event_indices,
-        alias_edge_offsets,
-        alias_edge_targets,
-        is_alias,
-        event_touched,
-        touched_events,
-        bfs_queue
-    )
-}
-
 public machine prep_analyze_shared_borrow_escapes_csr(
     machine_count: u64,
     direct_escaping: @[bool8],

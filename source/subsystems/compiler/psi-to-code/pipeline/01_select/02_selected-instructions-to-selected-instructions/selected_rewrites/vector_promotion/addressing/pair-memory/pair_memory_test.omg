@@ -624,15 +624,27 @@ public machine test_global_local_ptr_worklist_deep_chain(
         has_disqualifying_attr: 0u8
     };
 
-    |pp|::collect_global_non_escaping_local_ptrs(
+    mutable worklist: [u64; 32];
+    mutable edge_counts: [u64; 32];
+    mutable edge_offsets: [u64; 33];
+    mutable write_cursors: [u64; 32];
+    mutable edge_dsts: [u64; 8];
+    mutable edge_deltas: [u32; 8];
+    require_true(|pp|::collect_global_non_escaping_local_ptrs_with_scratch(
         @bufs.insts[..],
         8u64,
         @bufs.non_escaping_locals[..],
         @bufs.multi_def[..],
         @mutable bufs.global_kind[..],
         @mutable bufs.global_id[..],
-        @mutable bufs.global_off[..]
-    );
+        @mutable bufs.global_off[..],
+        @mutable worklist[..],
+        @mutable edge_counts[..],
+        @mutable edge_offsets[..],
+        @mutable write_cursors[..],
+        @mutable edge_dsts[..],
+        @mutable edge_deltas[..]
+    ));
     require_true(bufs.global_kind[0u64] == |pm|::SLOT_LOCAL && bufs.global_id[0u64] == 2u32 && bufs.global_off[0u64] == 8u32);
     require_true(bufs.global_kind[1u64] == |pm|::SLOT_LOCAL && bufs.global_id[1u64] == 2u32 && bufs.global_off[1u64] == 8u32);
     require_true(bufs.global_kind[2u64] == |pm|::SLOT_LOCAL && bufs.global_id[2u64] == 2u32 && bufs.global_off[2u64] == 16u32);

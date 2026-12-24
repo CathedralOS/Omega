@@ -1869,45 +1869,6 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
     }
 }
 
-// 1:1 port of `pair_memory.rs::collect_global_non_escaping_local_ptrs` using a CSR BFS worklist.
-public machine collect_global_non_escaping_local_ptrs(
-    insts: @[|pm|::InstRec],
-    inst_count: u64,
-    non_escaping_locals: @[u8],
-    multi_def: @[u8],
-    global_kind: @mutable [u8],
-    global_id: @mutable [u32],
-    global_off: @mutable [u32]
-)
-    requires inst_count <= insts.length
-    requires inst_count <= 64u64
-    requires global_kind.length <= 64u64
-    requires global_id.length == global_kind.length
-    requires global_off.length == global_kind.length
-    requires global_kind.length <= multi_def.length {
-    mutable worklist: [u64; 64];
-    mutable edge_counts: [u64; 64];
-    mutable edge_offsets: [u64; 65];
-    mutable write_cursors: [u64; 64];
-    mutable edge_dsts: [u64; 64];
-    mutable edge_deltas: [u32; 64];
-    _ = collect_global_non_escaping_local_ptrs_with_scratch(
-        insts,
-        inst_count,
-        non_escaping_locals,
-        multi_def,
-        global_kind,
-        global_id,
-        global_off,
-        @mutable worklist[..],
-        @mutable edge_counts[..],
-        @mutable edge_offsets[..],
-        @mutable write_cursors[..],
-        @mutable edge_dsts[..],
-        @mutable edge_deltas[..]
-    );
-}
-
 // =========================================================================
 // #19027 Deep local-slot copy-chain escape fixpoint (no 4-hop cap, marks
 // both colliding locals escaped) and terminator-inclusive multi-def flags.

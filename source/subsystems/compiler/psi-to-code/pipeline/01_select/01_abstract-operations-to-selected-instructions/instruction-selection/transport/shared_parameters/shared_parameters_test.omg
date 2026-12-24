@@ -138,24 +138,36 @@ public machine test_diamond_dominators_and_unreachable_block()
     pred_pool[2u64] = 1u32;
     pred_pool[3u64] = 2u32;
 
-    mutable reachable: [bool8; 5];
-    mutable bfs_queue: [u32; 5];
-    mutable dom_bits: [u64; 5];
-    let live_blocks: u64 = |sp|::compute_dominators_64(
+    mutable visited: [bool8; 5];
+    mutable dfs_node: [u32; 5];
+    mutable dfs_edge: [u32; 5];
+    mutable rpo: [u32; 5];
+    mutable rpo_num: [u32; 5];
+    mutable idom: [u32; 5];
+    mutable child_targets: [u32; 5];
+    mutable dom_tin: [u32; 5];
+    mutable dom_tout: [u32; 5];
+    let live_blocks: u64 = |sp|::compute_dominators_euler(
         @succ_spans[..],
         @succ_pool[..],
         @pred_spans[..],
         @pred_pool[..],
         0u64,
-        @mutable reachable[..],
-        @mutable bfs_queue[..],
-        @mutable dom_bits[..]
+        @mutable visited[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable rpo[..],
+        @mutable rpo_num[..],
+        @mutable idom[..],
+        @mutable child_targets[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..]
     );
     require_true(live_blocks == 4u64);
-    require_true(|sp|::dominator_bitset_contains(@reachable[..], @dom_bits[..], 0u64, 3u64));
-    require_true(!|sp|::dominator_bitset_contains(@reachable[..], @dom_bits[..], 1u64, 3u64));
-    require_true(!|sp|::dominator_bitset_contains(@reachable[..], @dom_bits[..], 2u64, 3u64));
-    require_true(!|sp|::dominator_bitset_contains(@reachable[..], @dom_bits[..], 0u64, 4u64));
+    require_true(|sp|::dominates_euler(@dom_tin[..], @dom_tout[..], 0u64, 3u64));
+    require_true(!|sp|::dominates_euler(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
+    require_true(!|sp|::dominates_euler(@dom_tin[..], @dom_tout[..], 2u64, 3u64));
+    require_true(!|sp|::dominates_euler(@dom_tin[..], @dom_tout[..], 0u64, 4u64));
 }
 
 public machine test_invariants_and_anchors_propagate_through_loops()
@@ -407,17 +419,19 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
         |sp|::lattice_anchor(3u32),
         |sp|::lattice_anchor(3u32)
     ];
-    let reachable: [bool8; 4] = [true, true, true, true];
-    // Bitsets: block 0={0}, block 1={0,1}, block 2={0,2}, block 3={0,1,3}.
-    let dom_bits: [u64; 4] = [1u64, 3u64, 5u64, 11u64];
+    // Dominator tree: 0 -> {1, 2}, 1 -> 3 (1-based Euler intervals: 0:[1,4], 1:[2,3], 3:[3,3], 2:[4,4]).
+    let dom_tin: [u32; 4] = [1u32, 2u32, 4u32, 3u32];
+    let dom_tout: [u32; 4] = [4u32, 3u32, 4u32, 3u32];
+    mutable canonical_table: [|dss|::CanonicalInvariantEntry; 5];
     mutable promoted: [bool8; 5];
     mutable renames: [|dss|::SlotRenamePair; 5];
 
-    let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions(
+    let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions_euler(
         @slots[..],
         @roots[..],
-        @reachable[..],
-        @dom_bits[..],
+        @dom_tin[..],
+        @dom_tout[..],
+        @mutable canonical_table[..],
         @mutable promoted[..],
         @mutable renames[..]
     );
