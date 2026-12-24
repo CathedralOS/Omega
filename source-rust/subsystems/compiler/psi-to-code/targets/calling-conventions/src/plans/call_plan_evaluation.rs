@@ -185,7 +185,12 @@ fn validate_signature_shapes(
                 ));
             }
             ValueClass::Vector128
-                if !(policy.is_aapcs64() || policy == CallingPolicy::SystemVAMD64)
+                if !(policy.is_aapcs64()
+                    || policy == CallingPolicy::SystemVAMD64
+                    || matches!(
+                        policy,
+                        CallingPolicy::Wasm32Core | CallingPolicy::Wasm64Core
+                    ))
                     || shape.byte_size != 16 =>
             {
                 return Err(PlanDiagnostic(
@@ -1700,22 +1705,36 @@ fn evaluate_wasm_call(
     policy: CallingPolicy,
     signature: &CallSignature,
 ) -> Result<CallPlan, PlanDiagnostic> {
+    let pointer_bytes: u32 = match policy {
+        CallingPolicy::Wasm32Core | CallingPolicy::WasmCanonicalAbi => 4,
+        CallingPolicy::Wasm64Core
+        | CallingPolicy::MicrosoftX64
+        | CallingPolicy::SystemVAMD64
+        | CallingPolicy::Aapcs64
+        | CallingPolicy::LinuxSyscallX86_64
+        | CallingPolicy::LinuxSyscallAarch64
+        | CallingPolicy::DarwinAapcs64
+        | CallingPolicy::Alpha
+        | CallingPolicy::RiscvLp64d
+        | CallingPolicy::LinuxSyscallRiscv64 => 8,
+    };
+    let pointer_alignment: u16 = pointer_bytes as u16;
     let mut stack_offset = 0u32;
     let mut parameters = Vec::with_capacity(signature.parameters.len());
     for shape in signature.parameters.iter().copied() {
         let mut locations = Vec::new();
         if borrowed_class(shape.class) {
-            stack_offset = align_up(stack_offset, 8)?;
+            stack_offset = align_up(stack_offset, pointer_bytes)?;
             locations.push(ValueLocation::indirect(
                 IndirectPointerLocation::Stack {
                     stack_byte_offset: stack_offset,
-                    alignment: 8,
+                    alignment: pointer_alignment,
                 },
                 None,
                 shape.byte_size,
                 shape.alignment,
             ));
-            stack_offset = stack_end(stack_offset, 8)?;
+            stack_offset = stack_end(stack_offset, pointer_bytes)?;
         } else {
             stack_offset = align_up(stack_offset, u32::from(shape.alignment))?;
             locations.push(stack_location(stack_offset, shape));

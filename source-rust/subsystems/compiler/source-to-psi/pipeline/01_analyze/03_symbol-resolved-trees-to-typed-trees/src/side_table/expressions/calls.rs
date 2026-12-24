@@ -1994,15 +1994,6 @@ impl<'input> SideTableTyper<'input> {
                 None
             };
 
-            // Builtin slice/array `.len()`
-            if let Some(carrier_row) = self.typed.type_pool.row(carrier)
-                && matches!(carrier_row.kind, TypeKind::Slice | TypeKind::Array)
-                && method_name == "len"
-                && argument_handles.is_empty()
-            {
-                return Some(TypeId::ADDRESS);
-            }
-
             // Builtin `Atomic*` methods (`.load`, `.store`, `.swap`, `.fetch_*`, `.compare_exchange*`).
             if let Some(element_ty) = self.atomic_element_type(carrier) {
                 let is_u128_carrier = self.typed.type_pool.row(element_ty).is_some_and(|row| {

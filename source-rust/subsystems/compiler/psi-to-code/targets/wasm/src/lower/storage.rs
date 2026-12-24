@@ -106,13 +106,18 @@ pub fn emit_shadow_stack_prologue(
     if frame_size == 0 {
         return;
     }
-    // The shadow stack grows downward; we trap before committing the new
-    // pointer if subtracting `frame_size` crosses `stack_limit`.
+    // The shadow stack grows downward; trap before subtracting `frame_size`
+    // if `sp < stack_limit + frame_size` (or if `stack_limit + frame_size`
+    // overflows the target address width) so unsigned subtraction can never wrap.
+    let min_sp = stack_limit
+        .checked_add(frame_size)
+        .filter(|&limit| is_memory64 || u32::try_from(limit).is_ok());
+    let Some(min_sp) = min_sp else {
+        out.push(Instruction::Unreachable);
+        return;
+    };
     out.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
-    emit_addr_const(frame_size, is_memory64, out);
-    emit_addr_sub(is_memory64, out);
-    out.push(Instruction::LocalTee(frame_ptr_local));
-    emit_addr_const(stack_limit, is_memory64, out);
+    emit_addr_const(min_sp, is_memory64, out);
     out.push(if is_memory64 {
         Instruction::I64LtU
     } else {
@@ -121,7 +126,10 @@ pub fn emit_shadow_stack_prologue(
     out.push(Instruction::If(BlockType::Empty));
     out.push(Instruction::Unreachable);
     out.push(Instruction::End);
-    out.push(Instruction::LocalGet(frame_ptr_local));
+    out.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
+    emit_addr_const(frame_size, is_memory64, out);
+    emit_addr_sub(is_memory64, out);
+    out.push(Instruction::LocalTee(frame_ptr_local));
     out.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
 }
 
