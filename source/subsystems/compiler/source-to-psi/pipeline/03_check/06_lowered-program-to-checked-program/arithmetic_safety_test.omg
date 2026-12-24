@@ -21,17 +21,29 @@ machine require_ok(
     }
 }
 
+machine test_type_u16(
+    value: u32
+) -> u16
+    crashes? Trap {
+    match value <= 65535u32 {
+        true -> value as u16,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_signed_case_payload_requires_the_whole_converted_range()
     satisfies ArithmeticSafetyTests::run
     crashes? Trap {
     mutable program: |ir|::LoweredProgram;
     |fixture_types|::seed(@mutable program.types);
     let parcel: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 6, 0, 0);
-    program.types.sym_types[5] = parcel;
-    program.types.sym_types[6] = parcel;
+    program.types.sym_types[5] = test_type_u16(parcel);
+    program.types.sym_types[6] = test_type_u16(parcel);
     _ = |types|::set_variant_owner(@mutable program.types, 6, 6);
     _ = |types|::set_variant_arity(@mutable program.types, 6, 1);
-    program.types.sym_types[7] = |types|::TYPE_I32;
+    program.types.sym_types[7] = test_type_u16(|types|::TYPE_I32);
     |ir|::init_lowered_program(@mutable program);
     |ir|::set_record_at(@mutable program, 5, |ir|::SourceRecord::Cases { first: 0, count: 1 });
     program.cases[0] = |ir|::SourceCase { symbol: 7, first: 0, count: 1, .. };

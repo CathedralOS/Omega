@@ -34,7 +34,6 @@ public data SparseCalleeTable {
     overflowed: bool8;
     buckets: [u32; CALLEE_BUCKETS];
     keys: [u32; MAX_SPARSE_CALLEES];
-    entry_buckets: [u32; MAX_SPARSE_CALLEES];
     values: [u32; MAX_SPARSE_CALLEES];
 }
 
@@ -43,7 +42,6 @@ public data SparseTailCallerTable {
     overflowed: bool8;
     buckets: [u32; TAIL_CALLER_BUCKETS];
     keys: [u32; MAX_SPARSE_TAIL_CALLERS];
-    entry_buckets: [u32; MAX_SPARSE_TAIL_CALLERS];
     values: [u32; MAX_SPARSE_TAIL_CALLERS];
     callees: [u32; MAX_SPARSE_TAIL_CALLERS];
 }
@@ -53,12 +51,10 @@ public data SparseBlockCallHeadTable {
     overflowed: bool8;
     buckets: [u32; TAIL_CALLER_BUCKETS];
     keys: [u32; MAX_SPARSE_TAIL_CALLERS];
-    entry_buckets: [u32; MAX_SPARSE_TAIL_CALLERS];
     values: [u32; MAX_SPARSE_TAIL_CALLERS];
 }
 
 public data CallGraph {
-    stores_indexed: bool8;
     // One-based instruction ID, zero for no store, u32::MAX for many.
     stores: [u32; |ir|::MAX_LOWERED_LOCALS];
     // The CSR coalesces calls. Retain the direct target at each instruction
@@ -311,49 +307,79 @@ machine compare_length(
     }
 }
 
-// The call graph is built once per checked program. Index the defining
-// stores once too, including stores on other branches. A second store
-// makes the local ambiguous even when its last write looks decreasing.
-machine index_stores(
+// Record defining stores for one machine while its blocks are hot in L2,
+// including stores on other branches. A second store makes the local
+// ambiguous even when its last write looks decreasing.
+public machine record_machine_stores(
+    graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
-    stores: @mutable [u32],
-    index: u64
+    block_start: u64,
+    block_count: u64
 )
-    requires index <= |ir|::MAX_LOWERED_INSTS
-    terminates by |ir|::MAX_LOWERED_INSTS - index {
-    match index < (program.inst_count as u64) && index < |ir|::MAX_LOWERED_INSTS {
-        true -> {
-            let inst: |ir|::LoweredInst = program.insts[index];
-            let local: u64 = inst.arg_a as u64;
-            match inst.op == |ir|::OP_STORE_LOCAL && local > 0 && local <= stores.length {
-                true -> {
-                    stores[local - 1] = match stores[local - 1] == 0 {
-                        true -> (index + 1) as u32,
-                        false -> 4294967295u32
-                    };
-                },
-                false -> {}
-            };
-            index_stores(program, stores, index + 1)
-        },
-        false -> {}
+    requires block_start <= |ir|::MAX_LOWERED_BLOCKS && block_count <= |ir|::MAX_LOWERED_BLOCKS - block_start {
+    scan_blocks(program, @mutable graph.stores[..], block_start, block_start + block_count);
+
+    machine scan_blocks(
+        program: @|ir|::LoweredProgram,
+        stores: @mutable [u32],
+        block_slot: u64,
+        block_end: u64
+    )
+        requires block_slot <= block_end && block_end <= |ir|::MAX_LOWERED_BLOCKS
+        terminates by block_end - block_slot {
+        match block_slot < block_end {
+            true -> {
+                let block: |ir|::LoweredBlock = program.blocks[block_slot];
+                let first: u64 = block.inst_start as u64;
+                let count: u64 = block.inst_count as u64;
+                let limit: u64 = program.inst_count as u64;
+                match first <= limit && count <= limit - first && first <= |ir|::MAX_LOWERED_INSTS && count <= |ir|::MAX_LOWERED_INSTS - first {
+                    true -> {
+                        scan_insts(program, stores, first, first + count);
+                    },
+                    false -> {}
+                };
+                scan_blocks(program, stores, block_slot + 1u64, block_end)
+            },
+            false -> {}
+        }
+    }
+
+    machine scan_insts(
+        program: @|ir|::LoweredProgram,
+        stores: @mutable [u32],
+        inst_slot: u64,
+        inst_end: u64
+    )
+        requires inst_slot <= inst_end && inst_end <= |ir|::MAX_LOWERED_INSTS
+        terminates by inst_end - inst_slot {
+        match inst_slot < inst_end {
+            true -> {
+                let inst: |ir|::LoweredInst = program.insts[inst_slot];
+                let local: u64 = inst.arg_a as u64;
+                match inst.op == |ir|::OP_STORE_LOCAL && local > 0u64 && local <= stores.length {
+                    true -> {
+                        stores[local - 1u64] = match stores[local - 1u64] == 0u32 {
+                            true -> (inst_slot + 1u64) as u32,
+                            false -> 4294967295u32
+                        };
+                    },
+                    false -> {}
+                };
+                scan_insts(program, stores, inst_slot + 1u64, inst_end)
+            },
+            false -> {}
+        }
     }
 }
 
-// Calls and arithmetic use the same whole-program store index. A second
-// store anywhere disqualifies the local, even on a different edge.
+// Calls and arithmetic read the per-local store index populated as each
+// machine enters checking. A second store anywhere disqualifies the local.
 public machine immutable_producer(
     graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
     value: u64
 ) -> u64 {
-    match !graph.stores_indexed {
-        true -> {
-            index_stores(program, @mutable graph.stores[..], 0);
-            graph.stores_indexed = true;
-        },
-        false -> {}
-    };
     producer(program, @graph.stores[..], value)
 }
 
@@ -887,7 +913,6 @@ machine cg_sparse_find(
 machine cg_sparse_set(
     buckets: @mutable [u32],
     keys: @mutable [u32],
-    entry_buckets: @mutable [u32],
     values: @mutable [u32],
     count: @mutable u64,
     overflowed: @mutable bool8,
@@ -895,21 +920,19 @@ machine cg_sparse_set(
     max_slots: u64,
     value: u32
 ) {
-    transition slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || keys.length != values.length || entry_buckets.length != keys.length
-            || $count > keys.length {
+    transition slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || keys.length != values.length || $count > keys.length {
         true -> {
             $overflowed = true;
         },
         false -> {
             let key: u32 = (slot + 1u64) as u32;
-            insert_probe(buckets, keys, entry_buckets, values, count, overflowed, key, value, cg_hash_bucket(key, buckets.length), 0u64)
+            insert_probe(buckets, keys, values, count, overflowed, key, value, cg_hash_bucket(key, buckets.length), 0u64)
         }
     }
 
     machine insert_probe(
         buckets: @mutable [u32],
         keys: @mutable [u32],
-        entry_buckets: @mutable [u32],
         values: @mutable [u32],
         count: @mutable u64,
         overflowed: @mutable bool8,
@@ -918,12 +941,7 @@ machine cg_sparse_set(
         bucket: u64,
         steps: u64
     )
-        requires buckets.length > 0u64
-            && bucket < buckets.length
-            && steps <= buckets.length
-            && keys.length == values.length
-            && entry_buckets.length == keys.length
-            && $count <= keys.length
+        requires buckets.length > 0u64 && bucket < buckets.length && steps <= buckets.length && keys.length == values.length && $count <= keys.length
         terminates by buckets.length - steps {
         transition steps >= buckets.length {
             true -> {
@@ -944,7 +962,6 @@ machine cg_sparse_set(
                                     false -> {
                                         buckets[bucket] = (cur + 1u64) as u32;
                                         keys[cur] = key;
-                                        entry_buckets[cur] = bucket as u32;
                                         values[cur] = value;
                                         $count = cur + 1u64;
                                     }
@@ -957,19 +974,7 @@ machine cg_sparse_set(
                             true -> {
                                 values[raw - 1u64] = value;
                             },
-                            false ->
-                                insert_probe(
-                                    buckets,
-                                    keys,
-                                    entry_buckets,
-                                    values,
-                                    count,
-                                    overflowed,
-                                    key,
-                                    value,
-                                    (bucket +% 1u64) % buckets.length,
-                                    steps + 1u64
-                                )
+                            false -> insert_probe(buckets, keys, values, count, overflowed, key, value, (bucket +% 1u64) % buckets.length, steps + 1u64)
                         }
                     }
                 }
@@ -1008,7 +1013,6 @@ public machine set_callee_at(
             cg_sparse_set(
                 @mutable graph.callees.buckets[..],
                 @mutable graph.callees.keys[..],
-                @mutable graph.callees.entry_buckets[..],
                 @mutable graph.callees.values[..],
                 @mutable graph.callees.count,
                 @mutable graph.callees.overflowed,
@@ -1068,7 +1072,6 @@ public machine block_call_head_at(
 machine cg_sparse_set_u16(
     buckets: @mutable [u32],
     keys: @mutable [u32],
-    entry_buckets: @mutable [u32],
     values: @mutable [u32],
     count: @mutable u64,
     overflowed: @mutable bool8,
@@ -1076,22 +1079,20 @@ machine cg_sparse_set_u16(
     max_slots: u64,
     value: u32
 ) -> u64 {
-    transition slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || keys.length != values.length || entry_buckets.length != keys.length
-            || $count > keys.length {
+    transition slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || keys.length != values.length || $count > keys.length {
         true -> {
             $overflowed = true;
             0u64
         },
         false -> {
             let key: u32 = (slot + 1u64) as u32;
-            insert_u16(buckets, keys, entry_buckets, values, count, overflowed, key, value, cg_hash_bucket(key, buckets.length), 0u64)
+            insert_u16(buckets, keys, values, count, overflowed, key, value, cg_hash_bucket(key, buckets.length), 0u64)
         }
     }
 
     machine insert_u16(
         buckets: @mutable [u32],
         keys: @mutable [u32],
-        entry_buckets: @mutable [u32],
         values: @mutable [u32],
         count: @mutable u64,
         overflowed: @mutable bool8,
@@ -1100,12 +1101,7 @@ machine cg_sparse_set_u16(
         bucket: u64,
         steps: u64
     ) -> u64
-        requires buckets.length > 0u64
-            && bucket < buckets.length
-            && steps <= buckets.length
-            && keys.length == values.length
-            && entry_buckets.length == keys.length
-            && $count <= keys.length
+        requires buckets.length > 0u64 && bucket < buckets.length && steps <= buckets.length && keys.length == values.length && $count <= keys.length
         terminates by buckets.length - steps {
         transition steps >= buckets.length {
             true -> {
@@ -1128,7 +1124,6 @@ machine cg_sparse_set_u16(
                                     false -> {
                                         buckets[bucket] = (cur + 1u64) as u32;
                                         keys[cur] = key;
-                                        entry_buckets[cur] = bucket as u32;
                                         values[cur] = value;
                                         $count = cur + 1u64;
                                         cur + 1u64
@@ -1143,8 +1138,7 @@ machine cg_sparse_set_u16(
                                 values[raw - 1u64] = value;
                                 raw
                             },
-                            false ->
-                                insert_u16(buckets, keys, entry_buckets, values, count, overflowed, key, value, (bucket +% 1u64) % buckets.length, steps + 1u64)
+                            false -> insert_u16(buckets, keys, values, count, overflowed, key, value, (bucket +% 1u64) % buckets.length, steps + 1u64)
                         }
                     }
                 }
@@ -1177,7 +1171,6 @@ machine record_site(
             _ = cg_sparse_set_u16(
                 @mutable graph.block_call_heads.buckets[..],
                 @mutable graph.block_call_heads.keys[..],
-                @mutable graph.block_call_heads.entry_buckets[..],
                 @mutable graph.block_call_heads.values[..],
                 @mutable graph.block_call_heads.count,
                 @mutable graph.block_call_heads.overflowed,
@@ -1198,7 +1191,6 @@ machine record_site(
             let row: u64 = cg_sparse_set_u16(
                 @mutable graph.tail_callers.buckets[..],
                 @mutable graph.tail_callers.keys[..],
-                @mutable graph.tail_callers.entry_buckets[..],
                 @mutable graph.tail_callers.values[..],
                 @mutable graph.tail_callers.count,
                 @mutable graph.tail_callers.overflowed,

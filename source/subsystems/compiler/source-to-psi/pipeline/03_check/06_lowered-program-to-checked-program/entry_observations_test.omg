@@ -297,8 +297,8 @@ public machine test_consecutive_literal_predicates_check_the_same_bytes()
         ..
     };
     program.machine_count = 1;
-    program.types.sym_types[2] = array;
-    program.types.sym_types[3] = array;
+    program.types.sym_types[2] = test_type_u16(array);
+    program.types.sym_types[3] = test_type_u16(array);
     _ = |types|::set_domain_predicate_mask(@mutable program.types, 2u64, 2u8);
     _ = |types|::set_domain_predicate_mask(@mutable program.types, 3u64, 1u8);
     mutable verdict: |checks|::CheckedProgramVerdict;

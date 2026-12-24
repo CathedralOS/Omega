@@ -24,7 +24,7 @@ machine resolve_indirect_signature(
             let sym: u64 = |lowered_types|::type_data_a(@facts.pool, callee_ty) as u64;
             transition sym > 0u64 && sym <= facts.sym_types.length {
                 true -> {
-                    let aliased: u32 = facts.sym_types[sym - 1u64];
+                    let aliased: u32 = facts.sym_types[sym - 1u64] as u32;
                     match |lowered_types|::type_kind(@facts.pool, aliased) == |lowered_types|::TY_KIND_MACHINE {
                         true -> aliased,
                         false -> |lowered_types|::TYPE_NONE

@@ -43,7 +43,7 @@ public machine receiver_type(
         _ -> {
             let row: |ir|::LoweredMachine = program.machines[index];
             let parameter: u64 = row.param_start as u64;
-            let signature: u32 = typed.sym_types[slot];
+            let signature: u32 = typed.sym_types[slot] as u32;
             let argument: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
             transition {
                 row.sym_id != symbol || row.return_type != |types|::TYPE_UNIT || row.param_count != 1 -> |types|::TYPE_NONE,
