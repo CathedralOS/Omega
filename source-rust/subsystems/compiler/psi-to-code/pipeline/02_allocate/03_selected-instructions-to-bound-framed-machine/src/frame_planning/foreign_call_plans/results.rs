@@ -19,7 +19,7 @@ pub(super) fn foreign_scalar_result_custody(
             .call
             .binding
             .import_locator()
-            .map(|locator| format!("{locator:?}")),
+            .map(|locator| std::sync::Arc::from(format!("{locator:?}"))),
         parameter: None,
         reason,
         transport: None,

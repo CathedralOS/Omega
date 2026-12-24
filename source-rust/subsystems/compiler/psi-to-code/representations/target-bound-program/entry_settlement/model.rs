@@ -263,7 +263,7 @@ pub enum NativeProgramEntrySettlementError {
         machine: semantic_vocabulary::MachineId,
         reason: &'static str,
     },
-    TargetContext(String),
+    TargetContext(std::sync::Arc<str>),
     TargetDrift,
     CallingPlanPairingDrift,
     SourceSignatureSubstitution,

@@ -139,7 +139,14 @@ pub(super) fn collect_from(
                 target::Architecture::Riscv64 | target::Architecture::Alpha | target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
                     return Err(Error::Unsupported("target has no generated machine entry"));
                 }
-            }.map_err(|reason| Error::NativeEntryBridge(physical_recipes::native_entry_bridge::NativeEntryBridgeError::GeneratedEntryEffects(reason)))?;
+            }
+            .map_err(|reason| {
+                Error::NativeEntryBridge(
+                    physical_recipes::native_entry_bridge::NativeEntryBridgeError::GeneratedEntryEffects(
+                        std::sync::Arc::from(reason),
+                    ),
+                )
+            })?;
             generated_effects = generated_effects.compose(&decoded.effects);
         }
         if preemption == Preemption::Masked && !origin.unmasks_interrupts.is_empty() {
@@ -493,7 +500,7 @@ fn direct_call_effects(architecture: target::Architecture) -> Result<StateEffect
     decoded.clone().map_err(|reason| {
         Error::NativeEntryBridge(
             physical_recipes::native_entry_bridge::NativeEntryBridgeError::GeneratedEntryEffects(
-                reason,
+                std::sync::Arc::from(reason),
             ),
         )
     })

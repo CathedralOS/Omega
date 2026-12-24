@@ -258,11 +258,13 @@ where
                     .call
                     .binding
                     .import_locator()
-                    .map(|locator| format!("{locator:?}")),
+                    .map(|locator| std::sync::Arc::from(format!("{locator:?}"))),
                 parameter: argument.map(|argument| argument.parameter_index),
                 reason,
                 transport: argument.map(|argument| {
-                    scalar_argument_transport_context(function, block, record, argument)
+                    std::sync::Arc::from(scalar_argument_transport_context(
+                        function, block, record, argument,
+                    ))
                 }),
             }
         };

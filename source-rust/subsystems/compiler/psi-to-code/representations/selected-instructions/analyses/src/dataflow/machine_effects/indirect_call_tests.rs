@@ -356,7 +356,7 @@ fn indirect_calls_refuse_inexact_selector_receipt_and_register_effects() {
                         instruction: instruction.id,
                         semantic: super::machine_semantic_kind(instruction.kind),
                         constraint: instruction.constraint,
-                        detail: reason,
+                        detail: std::sync::Arc::from(reason),
                     }
                 );
             }

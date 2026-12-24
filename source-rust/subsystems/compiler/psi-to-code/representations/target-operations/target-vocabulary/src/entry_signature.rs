@@ -160,9 +160,9 @@ impl ProgramEntryVisibleParameterSignature {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProgramEntrySignature {
     target_slot: target::ProgramEntrySlotDeclaration,
-    declaration: String,
-    machine_name: String,
-    state_name: String,
+    declaration: std::sync::Arc<str>,
+    machine_name: std::sync::Arc<str>,
+    state_name: std::sync::Arc<str>,
     normalized_callable_identity: terminal_psi::TerminalIdentityIndex,
     visible_parameters: Vec<ProgramEntryVisibleParameterSignature>,
     result: ProgramEntryResultSignature,
@@ -204,9 +204,9 @@ impl SelectedProgramEntrySignature {
     ) -> Result<Self, String> {
         let signature = Self {
             target_slot,
-            declaration,
-            machine_name,
-            state_name,
+            declaration: declaration.into(),
+            machine_name: machine_name.into(),
+            state_name: state_name.into(),
             normalized_callable_identity,
             visible_parameters,
             result,

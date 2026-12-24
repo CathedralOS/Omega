@@ -187,7 +187,7 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
                     instruction: instruction.id,
                     semantic: machine_semantic_kind(instruction.kind),
                     constraint: instruction.constraint,
-                    detail,
+                    detail: std::sync::Arc::from(detail),
                 },
             )?;
             if instruction.implicit_uses != constraint.implicit_uses
@@ -272,7 +272,7 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
                 instruction: instruction.id,
                 semantic: machine_semantic_kind(instruction.kind),
                 constraint: instruction.constraint,
-                detail,
+                detail: std::sync::Arc::from(detail),
             },
         )?;
         if instruction.implicit_uses != constraint.implicit_uses

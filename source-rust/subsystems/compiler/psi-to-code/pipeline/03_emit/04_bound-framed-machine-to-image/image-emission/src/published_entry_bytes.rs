@@ -48,7 +48,7 @@ pub fn verify_entry_bridge_bytes(
             return Err(Error::ReplayMismatch);
         }
     }
-    .map_err(Error::GeneratedEntryEffects)?;
+    .map_err(|reason| Error::GeneratedEntryEffects(std::sync::Arc::from(reason)))?;
     if decoded.effects != *bridge.adapter_effects()
         || bridge
             .request()

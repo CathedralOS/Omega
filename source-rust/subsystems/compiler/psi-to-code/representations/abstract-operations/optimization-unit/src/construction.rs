@@ -237,7 +237,7 @@ fn build_psi_optimization_unit_unhashed_taking(
         psi: plan.psi,
         work_schedule,
         scope_provider_closure,
-        lowering_target: lowering_target.map(str::to_owned),
+        lowering_target: lowering_target.map(Arc::from),
         scalar_values_digest: scalar_values.map(|bytes| {
             wire::digest_encoder::DomainDigestEncoder::content(
                 b"omega.native-scalar-application-values.v1\0",
@@ -297,7 +297,7 @@ fn build_psi_optimization_unit_unhashed(
         psi: plan.psi,
         work_schedule,
         scope_provider_closure,
-        lowering_target: lowering_target.map(str::to_owned),
+        lowering_target: lowering_target.map(Arc::from),
         scalar_values_digest: scalar_values.map(|bytes| {
             wire::digest_encoder::DomainDigestEncoder::content(
                 b"omega.native-scalar-application-values.v1\0",

@@ -94,7 +94,7 @@ pub struct PsiOptimizationUnit {
     pub identity: OptimizationUnitIdentity, // Recomputed whenever module context or accepted facts are attached.
     pub psi: TerminalPsiIdentity,
     pub work_schedule: WorkScheduleIdentity,
-    lowering_target: Option<String>, // Target triple string when constructed with target-specific lowering inputs.
+    lowering_target: Option<Arc<str>>, // Target triple string when constructed with target-specific lowering inputs.
     scope_provider_closure: Option<[u8; 32]>, // Digest of the selected provider closure when native scope narrowing ran.
     scalar_values_digest: Option<[u8; 32]>, // Digest of admitted scalar values when target lowering narrows them.
     pub entry: MachineId,
