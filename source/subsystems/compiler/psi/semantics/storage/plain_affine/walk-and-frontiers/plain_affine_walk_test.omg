@@ -56,38 +56,44 @@ public machine test_successor_access_and_straight_line()
     assert_true(!|paw|::structural_access_covers(|paw|::ACCESS_OWNED, 99u64));
     assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_MUTABLE, |paw|::ACCESS_SHARED, 99u64, true) == |paw|::SUCC_ERR_ACCESS_COVER);
 
-    let jumps_ok: [bool8; 8] = [true, true, false, false, false, false, false, false];
-    let no_succs: [bool8; 8] = [false, false, true, false, false, false, false, false];
-    assert_true(|paw|::is_straight_line_cfg(true, false, 3u64, jumps_ok, no_succs));
-    assert_true(!|paw|::is_straight_line_cfg(true, true, 3u64, jumps_ok, no_succs));
-    assert_true(!|paw|::is_straight_line_cfg(true, false, 3u64, no_succs, no_succs));
-    let jumps_all: [bool8; 8] = [true, true, true, true, true, true, true, true];
-    assert_true(!|paw|::is_straight_line_cfg(true, false, 9u64, jumps_all, no_succs));
+    let jumps_ok: [bool8; 3] = [true, true, false];
+    let no_succs: [bool8; 3] = [false, false, true];
+    let empty_bools: [bool8; 0] = [];
+    assert_true(|paw|::is_straight_line_cfg_slice(true, false, @jumps_ok[..], @no_succs[..]));
+    assert_true(!|paw|::is_straight_line_cfg_slice(true, true, @jumps_ok[..], @no_succs[..]));
+    assert_true(!|paw|::is_straight_line_cfg_slice(true, false, @no_succs[..], @no_succs[..]));
+    assert_true(!|paw|::is_straight_line_cfg_slice(true, false, @empty_bools[..], @empty_bools[..]));
 }
 
 public machine test_must_execute_completion_effect()
     satisfies PlainAffineWalkTests::run
     crashes? Trap {
     // Diamond CFG: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
-    // Bits: 0=1, 1=2, 2=4, 3=8.
-    let diamond: [u64; 8] = [6u64, 8u64, 8u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
+    let targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    mutable out_must: [bool8; 4] = zero_value::<[bool8; 4]>();
+    mutable worklist: [u64; 4] = zero_value::<[u64; 4]>();
 
-    // Effect on both arms (blocks 1 and 2, mask = 6): block 3 MUST have executed the effect!
-    let both_arms: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 6u64);
-    assert_true(both_arms == 14u64);
+    // Effect on both arms (blocks 1 and 2): block 3 MUST have executed the effect!
+    let eff_both: [bool8; 4] = [false, true, true, false];
+    assert_true(|paw|::compute_must_execute_effect_slice(4u64, @offsets[..], @targets[..], 0u64, @eff_both[..], @mutable out_must[..], @mutable worklist[..]) == |paw|::WALK_OK);
+    assert_true(!out_must[0u64] && out_must[1u64] && out_must[2u64] && out_must[3u64]);
 
-    // Effect on only block 1 (mask = 2): block 3 does NOT must-execute because path 0->2->3 lacks it.
-    let one_arm: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 2u64);
-    assert_true(one_arm == 2u64);
+    // Effect on only block 1: block 3 does NOT must-execute because path 0->2->3 lacks it.
+    let eff_one: [bool8; 4] = [false, true, false, false];
+    assert_true(|paw|::compute_must_execute_effect_slice(4u64, @offsets[..], @targets[..], 0u64, @eff_one[..], @mutable out_must[..], @mutable worklist[..]) == |paw|::WALK_OK);
+    assert_true(!out_must[0u64] && out_must[1u64] && !out_must[2u64] && !out_must[3u64]);
 
-    // Effect in entry block 0 (mask = 1): all reachable blocks 0,1,2,3 (mask = 15) must-execute.
-    let entry_eff: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 1u64);
-    assert_true(entry_eff == 15u64);
+    // Effect in entry block 0: all reachable blocks 0, 1, 2, 3 must-execute.
+    let eff_entry: [bool8; 4] = [true, false, false, false];
+    assert_true(|paw|::compute_must_execute_effect_slice(4u64, @offsets[..], @targets[..], 0u64, @eff_entry[..], @mutable out_must[..], @mutable worklist[..]) == |paw|::WALK_OK);
+    assert_true(out_must[0u64] && out_must[1u64] && out_must[2u64] && out_must[3u64]);
 
-    // Zero-effect fast exit and out-of-range block_count fail closed to 0.
-    let no_eff: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 0u64);
-    assert_true(no_eff == 0u64);
-    assert_true(|paw|::compute_must_execute_effect_mask(diamond, 9u64, 1u64, 6u64) == 0u64);
+    // Zero-effect fast exit clears output; out-of-range entry fails closed.
+    let eff_none: [bool8; 4] = [false, false, false, false];
+    assert_true(|paw|::compute_must_execute_effect_slice(4u64, @offsets[..], @targets[..], 0u64, @eff_none[..], @mutable out_must[..], @mutable worklist[..]) == |paw|::WALK_OK);
+    assert_true(!out_must[0u64] && !out_must[1u64] && !out_must[2u64] && !out_must[3u64]);
+    assert_true(|paw|::compute_must_execute_effect_slice(4u64, @offsets[..], @targets[..], 4u64, @eff_both[..], @mutable out_must[..], @mutable worklist[..]) == |paw|::WALK_ERR_INVALID_ENTRY);
 }
 
 public machine test_plain_affine_walk_unbounded_csr_slices()

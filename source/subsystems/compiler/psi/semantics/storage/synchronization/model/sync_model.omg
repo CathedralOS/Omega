@@ -1933,11 +1933,9 @@ public machine check_lock_order_acyclic_csr(
 }
 
 // 1:1 mirror of Rust `EnabledSignals` in `sync_model/kernel.rs`:
-// inline `low_mask` for signal IDs `< 64`, dense packed `extra_words` for
-// `64 <= signal_id < 576`, and open-addressed `sparse_slots` for higher IDs.
-public const ENABLED_SIGNAL_DENSE_LIMIT: u64 = 576u64;
-public const ENABLED_SIGNAL_SPARSE_SLOTS: u64 = 32u64;
-
+// inline `low_mask` for signal IDs `< 64`, caller-owned dense packed `extra_words`
+// for `64 <= signal_id < 64 + extra_words.length * 64`, and open-addressed
+// `sparse_slots` / `sparse_occupied` for higher IDs.
 public data EnabledSignalSliceMeta [copy] {
     low_mask: u64;
     sparse_count: u64;
@@ -1946,14 +1944,6 @@ public data EnabledSignalSliceMeta [copy] {
 public machine enabled_signals_slice_meta_init(
 ) -> EnabledSignalSliceMeta {
     EnabledSignalSliceMeta { low_mask: 0u64, sparse_count: 0u64 }
-}
-
-public data EnabledSignalBitset {
-    low_mask: u64;
-    extra_words: [u64; 8];
-    sparse_slots: [u64; 32];
-    sparse_occupied: [bool8; 32];
-    sparse_count: u64;
 }
 
 machine enabled_signal_sparse_slot_for(
@@ -2113,35 +2103,4 @@ public machine enabled_signals_insert_slices(
                 }
             }
     }
-}
-
-public machine enabled_signals_contains(
-    signals: @EnabledSignalBitset,
-    signal_id: u64
-) -> bool8 {
-    let meta: EnabledSignalSliceMeta = EnabledSignalSliceMeta {
-        low_mask: signals.low_mask,
-        sparse_count: signals.sparse_count
-    };
-    enabled_signals_contains_slices(@meta, @signals.extra_words[..], @signals.sparse_slots[..], @signals.sparse_occupied[..], signal_id)
-}
-
-public machine enabled_signals_insert(
-    signals: @mutable EnabledSignalBitset,
-    signal_id: u64
-) -> bool8 {
-    mutable meta: EnabledSignalSliceMeta = EnabledSignalSliceMeta {
-        low_mask: signals.low_mask,
-        sparse_count: signals.sparse_count
-    };
-    let inserted: bool8 = enabled_signals_insert_slices(
-        @mutable meta,
-        @mutable signals.extra_words[..],
-        @mutable signals.sparse_slots[..],
-        @mutable signals.sparse_occupied[..],
-        signal_id
-    );
-    signals.low_mask = meta.low_mask;
-    signals.sparse_count = meta.sparse_count;
-    inserted
 }
