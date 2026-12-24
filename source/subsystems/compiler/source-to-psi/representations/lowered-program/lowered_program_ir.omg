@@ -558,6 +558,7 @@ public data ResultUpperBound [copy] {
     is_length: bool8;
     offset: u64;
     strict: bool8;
+    equal: bool8;
 }
 
 public const MAX_RESULT_LOWER_BOUNDS: u64 = 1024u64;
@@ -1576,10 +1577,22 @@ public machine append_result_upper_bound_strict(
     offset: u64,
     strict: bool8
 ) -> bool8 {
-    transition owner >= MAX_LOWERED_MACHINES || param_local == 0u32 || program.result_upper_bound_count > MAX_RESULT_UPPER_BOUNDS {
+    append_result_upper_bound_exact(program, owner, param_local, is_length, offset, strict, false)
+}
+
+public machine append_result_upper_bound_exact(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    param_local: u32,
+    is_length: bool8,
+    offset: u64,
+    strict: bool8,
+    equal: bool8
+) -> bool8 {
+    transition owner >= MAX_LOWERED_MACHINES || param_local == 0u32 || (strict && equal) || program.result_upper_bound_count > MAX_RESULT_UPPER_BOUNDS {
         true -> false,
         false -> {
-            let existing: bool8 = has_upper_bound(program, owner, param_local, is_length, offset, strict, 0u64, program.result_upper_bound_count);
+            let existing: bool8 = has_upper_bound(program, owner, param_local, is_length, offset, strict, equal, 0u64, program.result_upper_bound_count);
             transition {
                 existing -> true,
                 program.result_upper_bound_count >= MAX_RESULT_UPPER_BOUNDS -> false,
@@ -1590,7 +1603,8 @@ public machine append_result_upper_bound_strict(
                         param_local: param_local,
                         is_length: is_length,
                         offset: offset,
-                        strict: strict
+                        strict: strict,
+                        equal: equal
                     };
                     program.result_upper_bound_count = slot + 1u64;
                     match offset == 0u64 && program.result_upper_param[owner] == 0u32 {
@@ -1613,6 +1627,7 @@ public machine append_result_upper_bound_strict(
         is_length: bool8,
         offset: u64,
         strict: bool8,
+        equal: bool8,
         index: u64,
         limit: u64
     ) -> bool8
@@ -1622,9 +1637,10 @@ public machine append_result_upper_bound_strict(
             true -> false,
             false -> {
                 let row: ResultUpperBound = program.result_upper_bounds[index];
-                transition row.owner == owner && row.param_local == param_local && row.is_length == is_length && row.offset == offset && row.strict == strict {
+                transition row.owner == owner && row.param_local == param_local && row.is_length == is_length && row.offset == offset && row.strict == strict
+                        && row.equal == equal {
                     true -> true,
-                    false -> has_upper_bound(program, owner, param_local, is_length, offset, strict, index + 1u64, limit)
+                    false -> has_upper_bound(program, owner, param_local, is_length, offset, strict, equal, index + 1u64, limit)
                 }
             }
         }
