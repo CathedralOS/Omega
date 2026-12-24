@@ -526,11 +526,13 @@ public machine admit_rational_integer_op(
     left_reduced_denominator: u64,
     right_reduced_denominator: u64
 ) -> u8 {
-    match {
-        left_reduced_denominator == 0u64 || right_reduced_denominator == 0u64 -> RAT_ERR_DIV_BY_ZERO,
-        is_integer_only_op && (left_reduced_denominator != 1u64 || right_reduced_denominator != 1u64) -> RAT_ERR_NARROW_TO_INT,
-        _ -> RAT_OK
-    }
+    match (left_reduced_denominator == 0u64 || right_reduced_denominator == 0u64) {
+    true -> RAT_ERR_DIV_BY_ZERO,
+    false -> match (is_integer_only_op && (left_reduced_denominator != 1u64 || right_reduced_denominator != 1u64)) {
+    true -> RAT_ERR_NARROW_TO_INT,
+    false -> RAT_OK
+}
+}
 }
 
 // Mirrors `#24540` `lower_rational_math_comparison`:

@@ -23,12 +23,13 @@ public machine retain(
     program: @mutable |ir|::LoweredProgram
 )
     requires slot < |ir|::MAX_LOWERED_MACHINES {
-    match {
-        !|ir|::is_ok(program) -> {},
-        !retain_row(types, resolved, typed, 0, declaration.service_reaches, slot, @mutable program.reach) || !retain_row(types, resolved, typed, machine_symbol, declaration.invokes, slot, @mutable program.entries) ->
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        _ -> {}
-    };
+    match (!|ir|::is_ok(program)) {
+    true -> {},
+    false -> match (!retain_row(types, resolved, typed, 0, declaration.service_reaches, slot, @mutable program.reach) || !retain_row(types, resolved, typed, machine_symbol, declaration.invokes, slot, @mutable program.entries)) {
+    true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+    false -> {}
+}
+};
 }
 
 machine retain_row(
@@ -316,15 +317,16 @@ machine finish_with_buffers(
                     let used: u64 = meta.used;
                     let b_used: u64 = meta.boundary_used;
                     let req_n: u64 = program.requirement_count;
-                    transition {
-                        n > program.progress.length || n >= offsets.length || used > targets.length || n > machines.length || req_n > requirements.length || b_used > boundary_calls.length ->
-                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-                        derive && !|private_progress|::settle(@mutable program.progress[..n], @offsets[..n + 1], @targets[..used]) ->
-                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
-                        !propagate(machines, offsets, targets, boundary_calls, requirements, used, b_used, n, @mutable program.reach, @program.requirement_reach.symbols[..], req_n, links, slots, dense_rows, scratch) || !propagate(machines, offsets, targets, boundary_calls, requirements, used, b_used, n, @mutable program.entries, @program.requirement_reach.symbols[..], 0, links, slots, dense_rows, scratch) ->
-                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-                        _ -> {}
-                    }
+                    transition (n > program.progress.length || n >= offsets.length || used > targets.length || n > machines.length || req_n > requirements.length || b_used > boundary_calls.length) {
+    true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+    false -> { transition (derive && !|private_progress|::settle(@mutable program.progress[..n], @offsets[..n + 1], @targets[..used])) {
+    true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
+    false -> { transition (!propagate(machines, offsets, targets, boundary_calls, requirements, used, b_used, n, @mutable program.reach, @program.requirement_reach.symbols[..], req_n, links, slots, dense_rows, scratch) || !propagate(machines, offsets, targets, boundary_calls, requirements, used, b_used, n, @mutable program.entries, @program.requirement_reach.symbols[..], 0, links, slots, dense_rows, scratch)) {
+    true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+    false -> {}
+} }
+} }
+}
                 }
             }
         }

@@ -291,9 +291,10 @@ machine check_preconditions(
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
         requires owner < program.machines.length {
-        match {
-            bound.owner >= (program.machine_count as u64) -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
-            bound.owner == owner -> {
+        match (bound.owner >= (program.machine_count as u64)) {
+    true -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
+    false -> match (bound.owner == owner) {
+    true -> {
                 let target: |lpir|::LoweredMachine = program.machines[owner];
                 let p_start: u64 = target.param_start as u64;
                 let p_count: u64 = target.param_count as u64;
@@ -352,8 +353,9 @@ machine check_preconditions(
                     false -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, bound.param_local, 0)
                 };
             },
-            _ -> {}
-        }
+    false -> {}
+}
+}
     }
 
     machine prove_param_field_bounds_indexed(
@@ -442,14 +444,15 @@ machine check_preconditions(
                 |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
             _ -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1];
-                match {
-                    pair.owner >= (program.machine_count as u64) ->
-                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
-                    pair.owner == owner -> {
+                match (pair.owner >= (program.machine_count as u64)) {
+    true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
+    false -> match (pair.owner == owner) {
+    true -> {
                         prove_pair(program, facts, workspace, block, base, owner, pair, machine_idx, block_idx, inst_id, verdict);
                     },
-                    _ -> {}
-                };
+    false -> {}
+}
+};
                 prove_comparisons(program, facts, workspace, block, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
             }
         }

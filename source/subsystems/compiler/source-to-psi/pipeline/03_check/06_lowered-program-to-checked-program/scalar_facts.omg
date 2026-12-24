@@ -206,14 +206,14 @@ machine store_value_kb(
                             let sign_bit: u64 = 1u64 << ((known.width - 1u32) as u64);
                             let sign_known_zero: bool8 = (|s6_kb|::kb_known_zeros(known) & sign_bit) != 0u64;
                             let sign_known_one: bool8 = (|s6_kb|::kb_known_ones(known) & sign_bit) != 0u64;
-                            match {
-                                !signed && lower_bound <= upper_bound ->
-                                    |cverdict|::set_value_range(verdict, value_id, |cverdict|::unsigned_interval(lower_bound, upper_bound)),
-                                signed && lower_bound == upper_bound ->
-                                    |cverdict|::set_value_range(verdict, value_id, |integer_bounds|::signed_word(lower_bound, known.width)),
-                                signed && sign_known_zero && lower_bound <= upper_bound ->
-                                    |cverdict|::set_value_range(verdict, value_id, |cverdict|::unsigned_interval(lower_bound, upper_bound)),
-                                signed && sign_known_one && lower_bound <= upper_bound -> {
+                            match (!signed && lower_bound <= upper_bound) {
+    true -> |cverdict|::set_value_range(verdict, value_id, |cverdict|::unsigned_interval(lower_bound, upper_bound)),
+    false -> match (signed && lower_bound == upper_bound) {
+    true -> |cverdict|::set_value_range(verdict, value_id, |integer_bounds|::signed_word(lower_bound, known.width)),
+    false -> match (signed && sign_known_zero && lower_bound <= upper_bound) {
+    true -> |cverdict|::set_value_range(verdict, value_id, |cverdict|::unsigned_interval(lower_bound, upper_bound)),
+    false -> match (signed && sign_known_one && lower_bound <= upper_bound) {
+    true -> {
                                     let lo_iv: |cverdict|::Interval = |integer_bounds|::signed_word(lower_bound, known.width);
                                     let hi_iv: |cverdict|::Interval = |integer_bounds|::signed_word(upper_bound, known.width);
                                     match lo_iv.known && hi_iv.known && lo_iv.minimum <= hi_iv.maximum {
@@ -226,8 +226,11 @@ machine store_value_kb(
                                         false -> {}
                                     };
                                 },
-                                _ -> {}
-                            };
+    false -> {}
+}
+}
+}
+};
                         },
                         false -> {}
                     };

@@ -30,10 +30,3 @@
 4 bootstrap/omega/compiler/resolution/services/service_parents.epsilon
 57 bootstrap/omega/compiler/scalar_compilation.epsilon
 1 bootstrap/omega/compiler/source-to-tokens/scan.epsilon
-1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower/lower_syntax.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/coverage/match_rows.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/publication/publication.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/blocks.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/crash_routes.omg
-2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/scalar_operations.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/values/collection_views.omg

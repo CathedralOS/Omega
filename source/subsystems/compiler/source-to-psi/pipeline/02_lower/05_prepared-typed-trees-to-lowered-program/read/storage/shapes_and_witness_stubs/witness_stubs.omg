@@ -34,16 +34,16 @@ machine borrowed_leaf_loop(
                         true -> true,
                         false -> {
                             let row: RecordShapeRow = records[rec_id - 1u64];
-                            match row.kind {
-                                0u64 -> {
-                                    $top = idx;
-                                    borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
-                                },
-                                4u64 -> {
-                                    $top = idx;
-                                    borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
-                                },
-                                5u64 ->
+                            match row.kind == 5u64 {
+                                false ->
+                                    match row.kind == 0u64 || row.kind == 4u64 {
+                                        true -> {
+                                            $top = idx;
+                                            borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
+                                        },
+                                        false -> true
+                                    },
+                                true ->
                                     match (stack.length > 1u64) && (idx < stack.length - 1u64) {
                                         false -> true,
                                         true -> {
@@ -53,8 +53,7 @@ machine borrowed_leaf_loop(
                                             $top = p2 + 1u64;
                                             borrowed_leaf_loop(records, rec_count, stack, top, steps + 1u64)
                                         }
-                                    },
-                                _ -> true
+                                    }
                             }
                         }
                     }

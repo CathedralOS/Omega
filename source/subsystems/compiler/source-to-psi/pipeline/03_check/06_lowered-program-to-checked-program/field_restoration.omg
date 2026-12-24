@@ -484,15 +484,17 @@ public machine write(
             );
             let index: u64 = find_store(program, pending, store, 0);
             let count: u64 = pending.count;
-            transition {
-                valid && index < count && count <= pending.stores.length -> {
+            transition (valid && index < count && count <= pending.stores.length) {
+    true -> {
                     pending.stores[index] = pending.stores[count - 1];
                     pending.count = count - 1;
                 },
-                !valid && index < count && index < pending.stores.length -> {
+    false -> { transition (!valid && index < count && index < pending.stores.length) {
+    true -> {
                     pending.stores[index] = id;
                 },
-                !valid && index == count && count < pending.stores.length -> {
+    false -> { transition (!valid && index == count && count < pending.stores.length) {
+    true -> {
                     let partner: u64 = repaired_partner(program, @facts.pool, pending, store, id, masks, bits, inst_base, verdict);
                     transition partner < count {
                         true -> {
@@ -505,8 +507,10 @@ public machine write(
                         }
                     }
                 },
-                _ -> {}
-            }
+    false -> {}
+} }
+} }
+}
         },
         false -> {}
     }

@@ -715,15 +715,17 @@ machine add_csr_edge(
     kind: u8
 )
     requires caller_slot < |ir|::MAX_LOWERED_MACHINES && callee_slot < |ir|::MAX_LOWERED_MACHINES {
-    match {
-        kind == EDGE_PRESERVE -> {
+    match (kind == EDGE_PRESERVE) {
+    true -> {
             graph.has_preserving_edges = true;
         },
-        kind == EDGE_UNPROVED -> {
+    false -> match (kind == EDGE_UNPROVED) {
+    true -> {
             graph.has_unproved_edges = true;
         },
-        _ -> {}
-    };
+    false -> {}
+}
+};
     // loop_machines visits callers in increasing order. Only an out-of-order
     // record can need an edge older than the indexed one.
     let indexed: u64 = graph.edge_by_callee[callee_slot] as u64;
@@ -2697,15 +2699,17 @@ machine refine_inherited_scc_ranks(
         transition edge_idx < edge_count {
             false -> {},
             true -> {
-                match {
-                    graph.edge_kind[edge_idx] == EDGE_PRESERVE -> {
+                match (graph.edge_kind[edge_idx] == EDGE_PRESERVE) {
+    true -> {
                         graph.has_preserving_edges = true;
                     },
-                    graph.edge_kind[edge_idx] == EDGE_UNPROVED -> {
+    false -> match (graph.edge_kind[edge_idx] == EDGE_UNPROVED) {
+    true -> {
                         graph.has_unproved_edges = true;
                     },
-                    _ -> {}
-                };
+    false -> {}
+}
+};
                 refresh_edge_flags(graph, edge_idx + 1u64, edge_count)
             }
         }

@@ -59,18 +59,20 @@ machine proved_arithmetic(
     }
 }
 
+const SCALAR_OP_NONE: u8 = 0u8;
+
 machine trapping_primitive(
     opcode: u8
 ) -> u8 {
-    match {
-        opcode == |lowered_ir|::OP_ADD -> |structural|::TRAPPING_ADD,
-        opcode == |lowered_ir|::OP_SUB -> |structural|::TRAPPING_SUBTRACT,
-        opcode == |lowered_ir|::OP_MUL -> |structural|::TRAPPING_MULTIPLY,
-        opcode == |lowered_ir|::OP_DIV -> |structural|::TRAPPING_DIVIDE,
-        opcode == |lowered_ir|::OP_MOD -> |structural|::TRAPPING_REMAINDER,
-        opcode == |lowered_ir|::OP_SHL -> |structural|::TRAPPING_SHIFT_LEFT,
-        opcode == |lowered_ir|::OP_SHR -> |structural|::TRAPPING_SHIFT_RIGHT,
-        _ -> 0u8
+    match opcode {
+        |lowered_ir|::OP_ADD -> |structural|::TRAPPING_ADD,
+        |lowered_ir|::OP_SUB -> |structural|::TRAPPING_SUBTRACT,
+        |lowered_ir|::OP_MUL -> |structural|::TRAPPING_MULTIPLY,
+        |lowered_ir|::OP_DIV -> |structural|::TRAPPING_DIVIDE,
+        |lowered_ir|::OP_MOD -> |structural|::TRAPPING_REMAINDER,
+        |lowered_ir|::OP_SHL -> |structural|::TRAPPING_SHIFT_LEFT,
+        |lowered_ir|::OP_SHR -> |structural|::TRAPPING_SHIFT_RIGHT,
+        _ -> SCALAR_OP_NONE
     }
 }
 
@@ -351,7 +353,7 @@ machine map_scalar_op_kind(
         opcode == |lowered_ir|::OP_EQ -> |scalar_body|::INTEGER_EQUAL,
         opcode == |lowered_ir|::OP_LT || opcode == |lowered_ir|::OP_GT -> |scalar_body|::INTEGER_LESS_THAN,
         opcode == |lowered_ir|::OP_LE || opcode == |lowered_ir|::OP_GE -> |scalar_body|::INTEGER_LESS_OR_EQUAL,
-        _ -> 0u8
+        _ -> SCALAR_OP_NONE
     }
 }
 

@@ -145,8 +145,3 @@
 1 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/binding.rs
 1 source-rust/subsystems/interpreter/memory/custody/affine_frontier.rs
 1 source-rust/subsystems/interpreter/memory/references/origin_backings.rs
-1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/clauses/contract_reading/contracts.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/storage/shapes_and_witness_stubs/witness_stubs.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/field_bounds.omg
-3 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/publication/publication.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/machines/callbacks.omg

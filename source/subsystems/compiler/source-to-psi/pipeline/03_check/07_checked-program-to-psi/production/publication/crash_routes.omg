@@ -70,11 +70,13 @@ machine declared_crashes(
         routes: DeclaredCrashes,
         route: |lowered_ir|::LoweredCrashRoute
     ) -> DeclaredCrashes {
-        let bit: u8 = match {
-            route.cause == |lowered_ir|::CRASH_TRAP -> |scalar_body|::CRASH_MASK_TRAP,
-            route.cause == |lowered_ir|::CRASH_ABORT -> |scalar_body|::CRASH_MASK_ABORT,
-            _ -> 0u8
-        };
+        let bit: u8 = match (route.cause == |lowered_ir|::CRASH_TRAP) {
+    true -> |scalar_body|::CRASH_MASK_TRAP,
+    false -> match (route.cause == |lowered_ir|::CRASH_ABORT) {
+    true -> |scalar_body|::CRASH_MASK_ABORT,
+    false -> 0u8
+}
+};
         DeclaredCrashes {
             mask: routes.mask | bit,
             guaranteed: routes.guaranteed || route.guaranteed,

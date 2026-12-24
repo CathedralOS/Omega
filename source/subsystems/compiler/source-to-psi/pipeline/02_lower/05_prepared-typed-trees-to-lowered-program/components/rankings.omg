@@ -301,22 +301,25 @@ machine forwarded_inputs_loop(
             let arg: RankExpr = arena_get(@arena_nodes[..], $arena_count, arg_id);
             mutable has_slot: bool8 = false;
             mutable slot: u64 = 0u64;
-            match arg.kind {
-                1u64 -> {
+            match arg.kind == 1u64 {
+                true -> {
                     has_slot = true;
                     slot = arg.a;
                 },
-                10u64 -> {
-                    let place: RankExpr = arena_get(@arena_nodes[..], $arena_count, arg.a);
-                    match (place.kind == 1u64) && (exact_type(place.result, arg.result)) {
+                false ->
+                    match arg.kind == 10u64 {
                         true -> {
-                            has_slot = true;
-                            slot = place.a;
+                            let place: RankExpr = arena_get(@arena_nodes[..], $arena_count, arg.a);
+                            match (place.kind == 1u64) && (exact_type(place.result, arg.result)) {
+                                true -> {
+                                    has_slot = true;
+                                    slot = place.a;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
-                    };
-                },
-                _ -> {}
+                    }
             };
             let step_ok: bool8 = match has_slot && (slot < source.param_count) && (position < target.param_count) {
                 false -> true,

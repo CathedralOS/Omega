@@ -311,15 +311,25 @@ public machine begin_prepared_program(
     program: @mutable |lpir|::LoweredProgram
 ) {
     begin_lowered_program(resolved, typed, program);
-    transition {
-        !|lpir|::is_ok(program) -> {},
-        !|pside|::is_ok(prepared) -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        prepared.record_plans.count > prepared.record_plans.entries.length -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-        !bound_layouts(resolved, @typed.pool, @prepared.record_plans.entries[..prepared.record_plans.count], 0) ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        !|record_layouts|::copy_active(@prepared.record_plans, @mutable program.record_plans) ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-        _ -> {}
+    match !|lpir|::is_ok(program) {
+        true -> {},
+        false ->
+            match !|pside|::is_ok(prepared) {
+                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                false ->
+                    match prepared.record_plans.count > prepared.record_plans.entries.length {
+                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                        false ->
+                            match !bound_layouts(resolved, @typed.pool, @prepared.record_plans.entries[..prepared.record_plans.count], 0) {
+                                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                                false ->
+                                    match !|record_layouts|::copy_active(@prepared.record_plans, @mutable program.record_plans) {
+                                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                                        false -> {}
+                                    }
+                            }
+                    }
+            }
     }
 }
 
@@ -2164,13 +2174,25 @@ machine ordering_literal_code(
         arena: @|ids|::IdentifierTextArena,
         ident: |ids|::Identifier
     ) -> u8 {
-        match {
-            ident_matches(source, arena, ident, "NoOrdering") -> 1u8,
-            ident_matches(source, arena, ident, "Receive") -> 2u8,
-            ident_matches(source, arena, ident, "Publish") -> 3u8,
-            ident_matches(source, arena, ident, "ReceivePublish") -> 4u8,
-            ident_matches(source, arena, ident, "GlobalOrder") -> 5u8,
-            _ -> 0u8
+        match ident_matches(source, arena, ident, "NoOrdering") {
+            true -> 1u8,
+            false ->
+                match ident_matches(source, arena, ident, "Receive") {
+                    true -> 2u8,
+                    false ->
+                        match ident_matches(source, arena, ident, "Publish") {
+                            true -> 3u8,
+                            false ->
+                                match ident_matches(source, arena, ident, "ReceivePublish") {
+                                    true -> 4u8,
+                                    false ->
+                                        match ident_matches(source, arena, ident, "GlobalOrder") {
+                                            true -> 5u8,
+                                            false -> 0u8
+                                        }
+                                }
+                        }
+                }
         }
     }
 }
@@ -4046,11 +4068,17 @@ machine finish_lower_expr(
                                                                         program
                                                                     );
                                                                     match target {
-                                                                        |pside|::CallTarget::Value { symbol,.. } if symbol > 0 && (symbol as u64) <= typed.callable_contracts.length -> {
+    |pside|::CallTarget::Value { symbol,.. } -> match (symbol > 0 && (symbol as u64) <= typed.callable_contracts.length) { true -> {
                                                                             val_map.calls_open_callable = val_map.calls_open_callable || typed.callable_contracts[(symbol as u64) - 1].may_diverge;
-                                                                        },
-                                                                        _ -> {}
-                                                                    };
+                                                                        }, false -> {} },
+    |pside|::CallTarget::Missing -> {},
+    |pside|::CallTarget::Machine { .. } -> {},
+    |pside|::CallTarget::Boundary { .. } -> {},
+    |pside|::CallTarget::BoundaryContract { .. } -> {},
+    |pside|::CallTarget::Selection { .. } -> {},
+    |pside|::CallTarget::Layout { .. } -> {},
+    |pside|::CallTarget::StorageLocation { .. } -> {}
+};
                                                                     |lpir|::append_inst(
                                                                         program,
                                                                         block_id,
@@ -4700,24 +4728,42 @@ machine expand_assign_target(
                 true -> {
                     let target_node: |exprs|::ExpressionNode = tables.expressions.nodes[target_slot];
                     match target_node {
-                        |exprs|::ExpressionNode::Member { slot as member_slot } ->
+    |exprs|::ExpressionNode::Member { slot as member_slot } ->
                             match (member_slot as u64) < tables.expressions.member_expressions.length {
                                 true -> push_work(stack, WORK_EXPR_EXPAND, tables.expressions.member_expressions[member_slot as u64].receiver, 0u32, program),
                                 false -> {}
                             },
-                        |exprs|::ExpressionNode::Indexed { expression } -> {
+    |exprs|::ExpressionNode::Indexed { expression } -> {
                             push_work(stack, WORK_EXPR_EXPAND, expression.index, 0u32, program);
                             push_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, program);
                         },
-                        |exprs|::ExpressionNode::Unary { expression } -> {
+    |exprs|::ExpressionNode::Unary { expression } -> {
                             let operand_handle: |rel|::PageHandle = expression.operand;
                             match expression.operator {
-                                |exprs|::UnaryOperator::Dereference -> push_work(stack, WORK_EXPR_EXPAND, operand_handle, 0u32, program),
-                                _ -> {}
-                            };
+    |exprs|::UnaryOperator::Dereference -> push_work(stack, WORK_EXPR_EXPAND, operand_handle, 0u32, program),
+    |exprs|::UnaryOperator::BitwiseNot -> {},
+    |exprs|::UnaryOperator::LogicalNot -> {}
+};
                         },
-                        _ -> {}
-                    };
+    |exprs|::ExpressionNode::ZeroValue { .. } -> {},
+    |exprs|::ExpressionNode::TypeExpression { .. } -> {},
+    |exprs|::ExpressionNode::Match { .. } -> {},
+    |exprs|::ExpressionNode::SavedSubject { .. } -> {},
+    |exprs|::ExpressionNode::Block { .. } -> {},
+    |exprs|::ExpressionNode::Float { .. } -> {},
+    |exprs|::ExpressionNode::Integer { .. } -> {},
+    |exprs|::ExpressionNode::String { .. } -> {},
+    |exprs|::ExpressionNode::Name { .. } -> {},
+    |exprs|::ExpressionNode::Call { .. } -> {},
+    |exprs|::ExpressionNode::StructLiteral { .. } -> {},
+    |exprs|::ExpressionNode::Boolean { .. } -> {},
+    |exprs|::ExpressionNode::ArrayLiteral { .. } -> {},
+    |exprs|::ExpressionNode::Range { .. } -> {},
+    |exprs|::ExpressionNode::Membership { .. } -> {},
+    |exprs|::ExpressionNode::Cast { .. } -> {},
+    |exprs|::ExpressionNode::Borrow { .. } -> {},
+    |exprs|::ExpressionNode::Binary { .. } -> {}
+};
                 },
                 false -> {}
             };
@@ -4932,14 +4978,16 @@ machine bind_domain_indices(
                                     |tside|::type_kind(@typed.pool, destination) == |tside|::TY_KIND_INT && (constant.kind == |pside|::CONST_UINT
                                         || constant.kind == |pside|::CONST_INT)
                             };
-                            match {
-                                !scalar -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, binder),
-                                used -> {
+                            match (!scalar) {
+    true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, binder),
+    false -> match (used) {
+    true -> {
                                     let value: u32 = emit_const_value(program, block, destination, constant);
                                     bind_predicate_value(binder, value, WORK_INDEX_RETURN, |rel|::PageHandle { .. }, stack, values, program);
                                 },
-                                _ -> {}
-                            };
+    false -> {}
+}
+};
                             bind_domain_indices(tables, typed, prepared, block, domain, first, count, offset + 1, used, stack, values, program)
                         }
                     }
@@ -5362,11 +5410,11 @@ machine drain_lower_worklist(
                                                         true -> {},
                                                         false -> {
                                                             match node {
-                                                                |exprs|::ExpressionNode::Unary { expression } ->
+    |exprs|::ExpressionNode::Unary { expression } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, program),
-                                                                |exprs|::ExpressionNode::Borrow { expression } ->
+    |exprs|::ExpressionNode::Borrow { expression } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.target, 0u32, program),
-                                                                |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+    |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                                                                     let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
                                                                     let arguments: |rel|::PageHandleSpan = value.arguments;
                                                                     let callee: |rel|::PageHandle = value.callee;
@@ -5412,10 +5460,10 @@ machine drain_lower_worklist(
                                                                                 program
                                                                             );
                                                                             match closed_t {
-                                                                                // Reverse work order evaluates the callee before its operands.
+    // Reverse work order evaluates the callee before its operands.
                                                                                 |pside|::CallTarget::Value { .. } ->
                                                                                     push_work(stack, WORK_EXPR_EXPAND, callee, 0u32, program),
-                                                                                |pside|::CallTarget::Missing -> {
+    |pside|::CallTarget::Missing -> {
                                                                                     let aop: u32 = atomic_op_code(
                                                                                         source,
                                                                                         tables,
@@ -5423,26 +5471,31 @@ machine drain_lower_worklist(
                                                                                         callee,
                                                                                         arguments.count
                                                                                     );
-                                                                                    match {
-                                                                                        aop != 0u32 ->
-                                                                                            push_work(
+                                                                                    match (aop != 0u32) {
+    true -> push_work(
                                                                                                 stack,
                                                                                                 WORK_EXPR_EXPAND,
                                                                                                 atomic_call_receiver(tables, callee),
                                                                                                 0u32,
                                                                                                 program
                                                                                             ),
-                                                                                        indirect_callable_machine_type(typed, value, val_map, program) != |tside|::TYPE_NONE ->
-                                                                                            push_work(stack, WORK_EXPR_EXPAND, callee, 0u32, program),
-                                                                                        _ -> {}
-                                                                                    };
+    false -> match (indirect_callable_machine_type(typed, value, val_map, program) != |tside|::TYPE_NONE) {
+    true -> push_work(stack, WORK_EXPR_EXPAND, callee, 0u32, program),
+    false -> {}
+}
+};
                                                                                 },
-                                                                                _ -> {}
-                                                                            };
+    |pside|::CallTarget::Machine { .. } -> {},
+    |pside|::CallTarget::Boundary { .. } -> {},
+    |pside|::CallTarget::BoundaryContract { .. } -> {},
+    |pside|::CallTarget::Selection { .. } -> {},
+    |pside|::CallTarget::Layout { .. } -> {},
+    |pside|::CallTarget::StorageLocation { .. } -> {}
+};
                                                                         }
                                                                     }
                                                                 },
-                                                                |exprs|::ExpressionNode::Name { .. } ->
+    |exprs|::ExpressionNode::Name { .. } ->
                                                                     schedule_aggregate_constant(
                                                                         tables,
                                                                         resolved,
@@ -5453,7 +5506,7 @@ machine drain_lower_worklist(
                                                                         stack,
                                                                         program
                                                                     ),
-                                                                |exprs|::ExpressionNode::Member { slot as member_slot } ->
+    |exprs|::ExpressionNode::Member { slot as member_slot } ->
                                                                     match (member_slot as u64) < tables.expressions.member_expressions.length {
                                                                         true ->
                                                                             push_work(
@@ -5465,7 +5518,7 @@ machine drain_lower_worklist(
                                                                             ),
                                                                         false -> {}
                                                                     },
-                                                                |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
+    |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
                                                                     match (lit_slot as u64) < tables.expressions.struct_literals.length {
                                                                         true ->
                                                                             push_span(
@@ -5477,7 +5530,7 @@ machine drain_lower_worklist(
                                                                             ),
                                                                         false -> {}
                                                                     },
-                                                                |exprs|::ExpressionNode::ArrayLiteral { elements } ->
+    |exprs|::ExpressionNode::ArrayLiteral { elements } ->
                                                                     push_span(
                                                                         stack,
                                                                         SPAN_EXPRESSIONS,
@@ -5485,7 +5538,7 @@ machine drain_lower_worklist(
                                                                         tables.expressions.expression_handles.length,
                                                                         program
                                                                     ),
-                                                                |exprs|::ExpressionNode::Indexed { expression } -> {
+    |exprs|::ExpressionNode::Indexed { expression } -> {
                                                                     let subscript: |rel|::PageHandle = expression.index;
                                                                     match selector(tables, subscript) {
                                                                         Index::Window { bounds } -> {
@@ -5496,7 +5549,7 @@ machine drain_lower_worklist(
                                                                     };
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, program);
                                                                 },
-                                                                |exprs|::ExpressionNode::Block { value } -> {
+    |exprs|::ExpressionNode::Block { value } -> {
                                                                     push_work(stack, WORK_EXPR_EXPAND, value.tail, 0u32, program);
                                                                     push_span(
                                                                         stack,
@@ -5506,8 +5559,19 @@ machine drain_lower_worklist(
                                                                         program
                                                                     );
                                                                 },
-                                                                _ -> {}
-                                                            };
+    |exprs|::ExpressionNode::ZeroValue { .. } -> {},
+    |exprs|::ExpressionNode::TypeExpression { .. } -> {},
+    |exprs|::ExpressionNode::Match { .. } -> {},
+    |exprs|::ExpressionNode::SavedSubject { .. } -> {},
+    |exprs|::ExpressionNode::Float { .. } -> {},
+    |exprs|::ExpressionNode::Integer { .. } -> {},
+    |exprs|::ExpressionNode::String { .. } -> {},
+    |exprs|::ExpressionNode::Boolean { .. } -> {},
+    |exprs|::ExpressionNode::Range { .. } -> {},
+    |exprs|::ExpressionNode::Membership { .. } -> {},
+    |exprs|::ExpressionNode::Cast { .. } -> {},
+    |exprs|::ExpressionNode::Binary { .. } -> {}
+};
                                                         }
                                                     };
                                                 }
@@ -5865,7 +5929,7 @@ machine drain_lower_worklist(
                                         true -> {
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
-                                                |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < tables.statements.transitions.length -> {
+    |flow|::StatementNode::Transition { slot as trans_slot } -> match ((trans_slot as u64) < tables.statements.transitions.length) { true -> {
                                                     let value: @|flow|::TableTransition = @tables.statements.transitions[trans_slot as u64];
                                                     let guard: |flow|::TransitionGuardNode = value.guard;
                                                     match guard {
@@ -5904,9 +5968,15 @@ machine drain_lower_worklist(
                                                         },
                                                         |flow|::TransitionGuardNode::Always -> {}
                                                     };
-                                                },
-                                                _ -> {}
-                                            };
+                                                }, false -> {} },
+    |flow|::StatementNode::AuthoredAssembly { .. } -> {},
+    |flow|::StatementNode::LocalData { .. } -> {},
+    |flow|::StatementNode::ProofOutputBindingStatement { .. } -> {},
+    |flow|::StatementNode::Dispatch { .. } -> {},
+    |flow|::StatementNode::Assignment { .. } -> {},
+    |flow|::StatementNode::Call { .. } -> {},
+    |flow|::StatementNode::Expression { .. } -> {}
+};
                                         }
                                     };
                                 }
@@ -6819,10 +6889,16 @@ machine lower_instance(
                                                 true -> {
                                                     let lstmt: |flow|::StatementNode = tables.statements.statements[lslot];
                                                     match lstmt {
-                                                        |flow|::StatementNode::Expression { expression } ->
+    |flow|::StatementNode::Expression { expression } ->
                                                             push_work(work_stack, WORK_RETURN_EXPR, expression, stmts.count, program),
-                                                        _ -> {}
-                                                    };
+    |flow|::StatementNode::AuthoredAssembly { .. } -> {},
+    |flow|::StatementNode::LocalData { .. } -> {},
+    |flow|::StatementNode::ProofOutputBindingStatement { .. } -> {},
+    |flow|::StatementNode::Dispatch { .. } -> {},
+    |flow|::StatementNode::Transition { .. } -> {},
+    |flow|::StatementNode::Assignment { .. } -> {},
+    |flow|::StatementNode::Call { .. } -> {}
+};
                                                 },
                                                 false -> {}
                                             };
@@ -6957,7 +7033,7 @@ machine lower_instance(
             _ -> {
                 let clause: |machines|::OperationalClause = page.items[slot];
                 match clause.kind {
-                    |machines|::ClauseKind::ReachesNone -> {
+    |machines|::ClauseKind::ReachesNone -> {
                         match machine_id > 0 && machine_id as u64 <= program.reach.authored.length {
                             true -> {
                                 program.reach.authored[(machine_id - 1) as u64] = true;
@@ -6965,7 +7041,7 @@ machine lower_instance(
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                         };
                     },
-                    |machines|::ClauseKind::Requires -> {
+    |machines|::ClauseKind::Requires -> {
                         match machine_id > 0 {
                             true ->
                                 |parameter_bounds|::lower_with_source(
@@ -6982,7 +7058,7 @@ machine lower_instance(
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                         };
                     },
-                    |machines|::ClauseKind::Ensures -> {
+    |machines|::ClauseKind::Ensures -> {
                         match machine_id > 0 {
                             true ->
                                 |parameter_bounds|::lower_with_source(
@@ -6999,7 +7075,7 @@ machine lower_instance(
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                         };
                     },
-                    |machines|::ClauseKind::Crashes { cause, modality } -> {
+    |machines|::ClauseKind::Crashes { cause, modality } -> {
                         let position: u64 = program.crash_route_count;
                         let appended: bool8 = |lpir|::append_crash_route(
                             program,
@@ -7028,8 +7104,15 @@ machine lower_instance(
                             false -> {}
                         };
                     },
-                    _ -> {}
-                };
+    |machines|::ClauseKind::Stack -> {},
+    |machines|::ClauseKind::TerminatesQuestion -> {},
+    |machines|::ClauseKind::TerminatesBy -> {},
+    |machines|::ClauseKind::Reaches -> {},
+    |machines|::ClauseKind::Invokes -> {},
+    |machines|::ClauseKind::Suspends -> {},
+    |machines|::ClauseKind::Blocks -> {},
+    |machines|::ClauseKind::CallbackDelegation { .. } -> {}
+};
                 lower_contracts(source, tables, resolved, typed, prepared, page, slot + 1, remaining - 1, machine_id, machine_sym, parameters, program)
             }
         }

@@ -234,10 +234,28 @@ machine transfer_value(
     };
     let resident: u64 = (root as u64) -| 1;
     let record: u64 = owner -| 1;
-    transition {
-        kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {},
-        owner == 0 || record >= |lpir|::MAX_RECORD_SYMBOLS || !|lpir|::is_affine_record(program, record) -> {},
-        field && root == 0 -> {
+    let skip_transfer: bool8 = (kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE) || owner == 0
+        || record >= |lpir|::MAX_RECORD_SYMBOLS || !|lpir|::is_affine_record(program, record);
+    let transfer_kind: AffineTransferKind = match skip_transfer {
+        true -> AffineTransferKind::Skip,
+        false ->
+            match field && root == 0 {
+                true -> AffineTransferKind::FieldNoRoot,
+                false ->
+                    match op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_PARAM || field {
+                        true -> AffineTransferKind::LoadedOrField,
+                        false ->
+                            match op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_CASE_INIT || op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL
+                                    || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL {
+                                true -> AffineTransferKind::ProducedValue,
+                                false -> AffineTransferKind::Skip
+                            }
+                    }
+            }
+    };
+    match transfer_kind {
+        AffineTransferKind::Skip -> {},
+        AffineTransferKind::FieldNoRoot -> {
             transition {
                 position == 0 || (source.imm_u64 != 0 && |cverdict|::payload_case_at(verdict, slot) == 0u32) || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
@@ -248,7 +266,7 @@ machine transfer_value(
                 }
             }
         },
-        op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_PARAM || field -> {
+        AffineTransferKind::LoadedOrField -> {
             transition {
                 root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
@@ -293,7 +311,7 @@ machine transfer_value(
                 }
             }
         },
-        op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_CASE_INIT || op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
+        AffineTransferKind::ProducedValue -> {
             transition |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, (slot + 1u64) as u32),
                 false -> {
@@ -302,8 +320,7 @@ machine transfer_value(
                     |check_workspace|::set_val_moved_block(workspace, slot, (block_local + 1u64) as u32);
                 }
             }
-        },
-        _ -> {}
+        }
     }
 
     machine local_store(
@@ -391,4 +408,11 @@ machine transfer_value(
             }
         }
     }
+}
+
+data AffineTransferKind [copy] {
+    case Skip;
+    case FieldNoRoot;
+    case LoadedOrField;
+    case ProducedValue;
 }
