@@ -22,10 +22,7 @@ machine identity_bucket(
     terminates by text.length - offset {
     let wrapped: u64 in |numeric_policy|::Wrapping = step_wrap(text, offset, value as + |numeric_policy|::Wrapping);
     let plain: u64 = wrapped as - |numeric_policy|::Wrapping;
-    match (|canon|::CANONICAL_MAX_IDENTITIES & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64)) == 0u64 {
-        true -> plain & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64),
-        false -> plain % |canon|::CANONICAL_MAX_IDENTITIES
-    }
+    plain & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64)
 
     machine step_wrap(
         bytes: @[u8],

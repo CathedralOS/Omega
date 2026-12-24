@@ -249,10 +249,7 @@ public machine check_array_reads(
                 !read -> true,
                 view_copy || view_replace -> {
                     let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
-                    let block_first: u64 = match slot < table.rows.length {
-                        true -> table.rows[slot].first_op,
-                        false -> index
-                    };
+                    let block_first: u64 = table.rows[slot].first_op;
                     let view_place: u64 = match view_replace {
                         true -> place,
                         false -> operation.right

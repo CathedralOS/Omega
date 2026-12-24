@@ -488,10 +488,9 @@ public machine validate_observation_terms(
         requires sp <= stack.length
         terminates by remaining {
         let top: u64 = pending(@stack[..], @visited[..], nodes.length, sp);
-        transition {
-            top == 0 -> ERR_OK,
-            top > stack.length -> ERR_WORKSTACK_OVERFLOW,
-            _ -> {
+        transition top == 0 {
+            true -> ERR_OK,
+            false -> {
                 let base: u64 = top - 1;
                 let item: WorkItem = stack[base];
                 let word: u64 = item.node_idx >> 5u64;
