@@ -376,7 +376,7 @@ mod tests {
         let mut functions = Vec::new();
         for (i, &id) in ids.iter().enumerate() {
             let symbol = object.layout.symbols.insert(SymbolPlan {
-                name: format!("fn_{id}"),
+                name: format!("fn_{id}").into(),
                 section: SymbolSection::Section(SectionKind::Text),
                 offset: i * 64,
                 size: 16,
@@ -415,7 +415,7 @@ mod tests {
         // Pre-existing symbol collision with `omega_native_code_layout_*` must still be rejected.
         let mut col_obj = ObjectPlan::with_capacity(NativeTarget::linux_x64(), 1, 1);
         col_obj.layout.symbols.insert(SymbolPlan {
-            name: format!("omega_native_code_layout_{}", ids[0]),
+            name: format!("omega_native_code_layout_{}", ids[0]).into(),
             section: SymbolSection::Section(SectionKind::Data),
             offset: 0,
             size: 8,
@@ -457,7 +457,7 @@ mod tests {
         let mut functions = Vec::new();
         for (i, &id) in ids.iter().enumerate() {
             let symbol = object.layout.symbols.insert(SymbolPlan {
-                name: format!("fn_{id}"),
+                name: format!("fn_{id}").into(),
                 section: SymbolSection::Section(SectionKind::Text),
                 offset: i * 64,
                 size: 16,
