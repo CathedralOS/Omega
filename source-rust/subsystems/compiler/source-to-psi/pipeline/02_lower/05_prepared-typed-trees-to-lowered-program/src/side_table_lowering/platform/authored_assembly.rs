@@ -243,15 +243,15 @@ pub(super) fn lower_authored_assembly(
     //    `scalar_clause_slots` maps `ValueId(k + 1)` -> slot index.
     //    `structural_clause_slots` maps `PlaceId(k + 1)` -> slot index (borrowed/record formals).
     let mut scalar_clause_slots: Vec<usize> = Vec::new();
-    let mut scalar_clause_names: Vec<(String, ValueId, ScalarType)> = Vec::new();
+    let mut scalar_clause_names: Vec<(std::sync::Arc<str>, ValueId, ScalarType)> = Vec::new();
     let mut structural_clause_slots: Vec<usize> = Vec::new();
-    let mut structural_clause_names: Vec<(String, PlaceId, ValueType)> = Vec::new();
+    let mut structural_clause_names: Vec<(std::sync::Arc<str>, PlaceId, ValueType)> = Vec::new();
 
     for slot in 0..formal_count {
         let Some(val_ty) = lowerer.scope.slot_type(slot) else {
             continue;
         };
-        let Some(name) = lowerer.scope.name_for_slot(slot).map(str::to_owned) else {
+        let Some(name) = lowerer.scope.name_for_slot(slot).map(std::sync::Arc::from) else {
             continue;
         };
         if lowerer.scope.is_borrowed(slot) || matches!(val_ty, ValueType::Record(..)) {
@@ -267,7 +267,11 @@ pub(super) fn lower_authored_assembly(
     for (reg_name, slot, _, _) in &register_slots {
         scalar_clause_slots.push(*slot);
         let value_id = ValueId::new(scalar_clause_slots.len() as u64).expect("value id");
-        scalar_clause_names.push((reg_name.clone(), value_id, u32_scalar));
+        scalar_clause_names.push((
+            std::sync::Arc::from(reg_name.as_str()),
+            value_id,
+            u32_scalar,
+        ));
     }
 
     let clause_env = AssemblyClauseEnv {
@@ -2492,8 +2496,8 @@ fn validate_arithmetic_source(
 }
 
 struct AssemblyClauseEnv<'a> {
-    scalar_names: &'a [(String, ValueId, ScalarType)],
-    structural_names: &'a [(String, PlaceId, ValueType)],
+    scalar_names: &'a [(std::sync::Arc<str>, ValueId, ScalarType)],
+    structural_names: &'a [(std::sync::Arc<str>, PlaceId, ValueType)],
 }
 
 fn lower_asm_proposition(
@@ -2595,7 +2599,7 @@ fn assembly_field_place(
     let (_, root, value_type) = env
         .structural_names
         .iter()
-        .find(|(formal, ..)| formal == name)?;
+        .find(|(formal, ..)| formal.as_ref() == name)?;
     Some((*root, Vec::new(), *value_type))
 }
 
@@ -2646,7 +2650,7 @@ fn lower_asm_scalar_term(
             if idents.len() == 1 {
                 let name = idents[0].as_str(lowerer.context.syntax);
                 if let Some(&(_, value_id, scalar_type)) =
-                    env.scalar_names.iter().find(|(n, _, _)| n == name)
+                    env.scalar_names.iter().find(|(n, _, _)| n.as_ref() == name)
                 {
                     return Ok((ScalarTerm::value(value_id, scalar_type), scalar_type));
                 }
@@ -2737,8 +2741,10 @@ fn lower_asm_scalar_term(
         }
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
             if let Some(name) = bare_identifier(lowerer.context.syntax, unary.operand)
-                && let Some(&(_, place_id, val_ty)) =
-                    env.structural_names.iter().find(|(n, _, _)| n == name)
+                && let Some(&(_, place_id, val_ty)) = env
+                    .structural_names
+                    .iter()
+                    .find(|(n, _, _)| n.as_ref() == name)
                 && let Some(ScalarType::Integer(int_ty)) = val_ty.scalar()
             {
                 return Ok((

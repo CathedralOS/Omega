@@ -765,7 +765,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
 
         // Unwrap dependent arrow binders `(x: T) -> prop(...)`.
-        let mut expected_binders: Vec<String> = Vec::new();
+        let mut expected_binders: Vec<&str> = Vec::new();
         let mut current_math = math_type_handle;
         let mut depth = 0usize;
         while depth < 64 {
@@ -777,7 +777,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     expected_binders.push(
                         binder
                             .as_ref()
-                            .map(|id| id.as_str(syntax).to_owned())
+                            .map(|id| id.as_str(syntax))
                             .unwrap_or_default(),
                     );
                     current_math = *codomain;
@@ -800,7 +800,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if state_params.len() != expected_binders.len() {
             return Err(mismatch_err());
         }
-        let mut cited_param_names: Vec<String> = Vec::with_capacity(state_params.len());
+        let mut cited_param_names: Vec<&str> = Vec::with_capacity(state_params.len());
         for &param_handle in state_params {
             let param = syntax.items.state_parameter(param_handle);
             if matches!(
@@ -812,7 +812,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ) {
                 return Err(mismatch_err());
             }
-            cited_param_names.push(param.name.as_str(syntax).to_owned());
+            cited_param_names.push(param.name.as_str(syntax));
         }
         for contracts in [machine_decl.contracts, entry_state.contracts] {
             for contract in syntax.items.capability_contracts(contracts) {
@@ -826,7 +826,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
         // Map sibling field names (e.g. trait requirement `encode`) to their selected machine names
         // (e.g. `encode_one` or `encode_zero`).
-        let mut sibling_subst: Vec<(String, String)> = Vec::new();
+        let mut sibling_subst: Vec<(&str, &str)> = Vec::new();
         for sib in literal_fields {
             let sib_name = sib.name.as_str(syntax);
             if sib_name == field_name {
@@ -841,23 +841,63 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if let ExpressionNode::Name { members, .. } = syntax.expressions.expression(target_expr)
                 && let Some(last) = syntax.expressions.identifier_path_members(*members).last()
             {
-                sibling_subst.push((sib_name.to_owned(), last.as_str(syntax).to_owned()));
+                sibling_subst.push((sib_name, last.as_str(syntax)));
             }
         }
 
-        #[derive(PartialEq, Eq, Clone)]
-        enum CanonProp {
+        #[derive(Copy, Clone, PartialEq, Eq)]
+        struct CanonPropId(usize);
+
+        enum CanonProp<'a> {
             Param(usize),
             Int(u128),
             Bool(bool),
-            Ident(String),
-            Unary(syntax_trees::expression::UnaryOperator, Box<CanonProp>),
+            Ident(&'a str),
+            Unary(syntax_trees::expression::UnaryOperator, CanonPropId),
             Binary(
                 syntax_trees::expression::BinaryOperator,
-                Box<CanonProp>,
-                Box<CanonProp>,
+                CanonPropId,
+                CanonPropId,
             ),
-            Call(String, Vec<CanonProp>),
+            Call(&'a str, Vec<CanonPropId>),
+        }
+
+        struct CanonPropArena<'a>(Vec<CanonProp<'a>>);
+
+        impl<'a> CanonPropArena<'a> {
+            fn push(&mut self, node: CanonProp<'a>) -> CanonPropId {
+                let id = CanonPropId(self.0.len());
+                self.0.push(node);
+                id
+            }
+
+            fn eq(&self, left: CanonPropId, right: CanonPropId) -> bool {
+                if left == right {
+                    return true;
+                }
+                match (&self.0[left.0], &self.0[right.0]) {
+                    (CanonProp::Param(a), CanonProp::Param(b)) => a == b,
+                    (CanonProp::Int(a), CanonProp::Int(b)) => a == b,
+                    (CanonProp::Bool(a), CanonProp::Bool(b)) => a == b,
+                    (CanonProp::Ident(a), CanonProp::Ident(b)) => a == b,
+                    (CanonProp::Unary(op_a, sub_a), CanonProp::Unary(op_b, sub_b)) => {
+                        op_a == op_b && self.eq(*sub_a, *sub_b)
+                    }
+                    (
+                        CanonProp::Binary(op_a, lhs_a, rhs_a),
+                        CanonProp::Binary(op_b, lhs_b, rhs_b),
+                    ) => op_a == op_b && self.eq(*lhs_a, *lhs_b) && self.eq(*rhs_a, *rhs_b),
+                    (CanonProp::Call(name_a, args_a), CanonProp::Call(name_b, args_b)) => {
+                        name_a == name_b
+                            && args_a.len() == args_b.len()
+                            && args_a
+                                .iter()
+                                .zip(args_b.iter())
+                                .all(|(&a, &b)| self.eq(a, b))
+                    }
+                    _ => false,
+                }
+            }
         }
 
         fn find_math_def<'a>(
@@ -870,64 +910,50 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             })
         }
 
-        fn canon_expr(
-            syntax: &syntax_trees::SyntaxTrees,
+        fn canon_expr<'a>(
+            arena: &mut CanonPropArena<'a>,
+            syntax: &'a syntax_trees::SyntaxTrees,
             expr: ExpressionHandle,
-            params: &[(String, CanonProp)],
-            siblings: &[(String, String)],
+            params: &[(&'a str, CanonPropId)],
+            siblings: &[(&'a str, &'a str)],
             depth: usize,
-        ) -> Option<CanonProp> {
+        ) -> Option<CanonPropId> {
             if !expr.is_valid() || depth > 24 {
                 return None;
             }
             match syntax.expressions.expression(expr) {
                 ExpressionNode::Integer(lit) => {
                     let val = lit.value_bignum()?.to_u64()?;
-                    Some(CanonProp::Int(u128::from(val)))
+                    Some(arena.push(CanonProp::Int(u128::from(val))))
                 }
-                ExpressionNode::Boolean(flag) => Some(CanonProp::Bool(*flag)),
+                ExpressionNode::Boolean(flag) => Some(arena.push(CanonProp::Bool(*flag))),
                 ExpressionNode::Name { members, .. } => {
                     let idents = syntax.expressions.identifier_path_members(*members);
                     let name = idents.last()?.as_str(syntax);
                     if idents.len() == 1
-                        && let Some((_, replacement)) = params.iter().rev().find(|(p, _)| p == name)
+                        && let Some(&(_, replacement)) =
+                            params.iter().rev().find(|(p, _)| *p == name)
                     {
-                        return Some(replacement.clone());
+                        return Some(replacement);
                     }
                     let mapped = siblings
                         .iter()
-                        .find(|(k, _)| k == name)
-                        .map(|(_, v)| v.as_str())
+                        .find(|(k, _)| *k == name)
+                        .map(|(_, v)| *v)
                         .unwrap_or(name);
-                    Some(CanonProp::Ident(mapped.to_owned()))
+                    Some(arena.push(CanonProp::Ident(mapped)))
                 }
-                ExpressionNode::Unary(unary) => Some(CanonProp::Unary(
-                    unary.operator,
-                    Box::new(canon_expr(
-                        syntax,
-                        unary.operand,
-                        params,
-                        siblings,
-                        depth + 1,
-                    )?),
-                )),
-                ExpressionNode::Binary(binary) => Some(CanonProp::Binary(
-                    binary.operator,
-                    Box::new(canon_expr(
-                        syntax,
-                        binary.left,
-                        params,
-                        siblings,
-                        depth + 1,
-                    )?),
-                    Box::new(canon_expr(
-                        syntax,
-                        binary.right,
-                        params,
-                        siblings,
-                        depth + 1,
-                    )?),
-                )),
+                ExpressionNode::Unary(unary) => {
+                    let operand =
+                        canon_expr(arena, syntax, unary.operand, params, siblings, depth + 1)?;
+                    Some(arena.push(CanonProp::Unary(unary.operator, operand)))
+                }
+                ExpressionNode::Binary(binary) => {
+                    let left = canon_expr(arena, syntax, binary.left, params, siblings, depth + 1)?;
+                    let right =
+                        canon_expr(arena, syntax, binary.right, params, siblings, depth + 1)?;
+                    Some(arena.push(CanonProp::Binary(binary.operator, left, right)))
+                }
                 ExpressionNode::Call(call) => {
                     let callee_name = if !call.target.as_str(syntax).is_empty() {
                         call.target.as_str(syntax)
@@ -943,12 +969,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     };
                     let mapped_callee = siblings
                         .iter()
-                        .find(|(k, _)| k == callee_name)
-                        .map(|(_, v)| v.as_str())
+                        .find(|(k, _)| *k == callee_name)
+                        .map(|(_, v)| *v)
                         .unwrap_or(callee_name);
                     let mut args = Vec::new();
                     for &arg_h in syntax.expressions.expression_handles(call.arguments) {
-                        args.push(canon_expr(syntax, arg_h, params, siblings, depth + 1)?);
+                        args.push(canon_expr(
+                            arena,
+                            syntax,
+                            arg_h,
+                            params,
+                            siblings,
+                            depth + 1,
+                        )?);
                     }
                     if let Some(math_def) = find_math_def(syntax, mapped_callee) {
                         let def_params = syntax.items.mathematical_parameters(math_def.parameters);
@@ -961,11 +994,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     .items
                                     .mathematical_parameter(param_h)
                                     .name
-                                    .as_str(syntax)
-                                    .to_owned();
+                                    .as_str(syntax);
                                 nested_params.push((p_name, arg_val));
                             }
                             return canon_expr(
+                                arena,
                                 syntax,
                                 body_expr,
                                 &nested_params,
@@ -974,16 +1007,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             );
                         }
                     }
-                    Some(CanonProp::Call(mapped_callee.to_owned(), args))
+                    Some(arena.push(CanonProp::Call(mapped_callee, args)))
                 }
                 _ => None,
             }
         }
 
-        let target_params: Vec<(String, CanonProp)> = expected_binders
+        let mut arena = CanonPropArena(Vec::new());
+        let target_params: Vec<(&str, CanonPropId)> = expected_binders
             .iter()
             .enumerate()
-            .map(|(idx, name)| (name.clone(), CanonProp::Param(idx)))
+            .map(|(idx, &name)| (name, arena.push(CanonProp::Param(idx))))
             .collect();
         let target_prop = match syntax.items.mathematical_type(current_math) {
             MathematicalTypeNode::Application { callee, arguments } => {
@@ -1003,13 +1037,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 let mapped_callee = sibling_subst
                     .iter()
-                    .find(|(k, _)| k == callee_name)
-                    .map(|(_, v)| v.as_str())
+                    .find(|(k, _)| *k == callee_name)
+                    .map(|(_, v)| *v)
                     .unwrap_or(callee_name);
                 let mut args = Vec::new();
                 for &arg_h in syntax.expressions.expression_handles(*arguments) {
                     let Some(arg_prop) =
-                        canon_expr(syntax, arg_h, &target_params, &sibling_subst, 0)
+                        canon_expr(&mut arena, syntax, arg_h, &target_params, &sibling_subst, 0)
                     else {
                         return Err(mismatch_err());
                     };
@@ -1020,27 +1054,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     let def_params = syntax.items.mathematical_parameters(math_def.parameters);
                     if def_params.len() == args.len() {
-                        let nested_params: Vec<(String, CanonProp)> = def_params
+                        let nested_params: Vec<(&str, CanonPropId)> = def_params
                             .iter()
                             .zip(args)
                             .map(|(&p_h, arg_val)| {
                                 (
-                                    syntax
-                                        .items
-                                        .mathematical_parameter(p_h)
-                                        .name
-                                        .as_str(syntax)
-                                        .to_owned(),
+                                    syntax.items.mathematical_parameter(p_h).name.as_str(syntax),
                                     arg_val,
                                 )
                             })
                             .collect();
-                        canon_expr(syntax, body_expr, &nested_params, &sibling_subst, 0)
+                        canon_expr(
+                            &mut arena,
+                            syntax,
+                            body_expr,
+                            &nested_params,
+                            &sibling_subst,
+                            0,
+                        )
                     } else {
                         None
                     }
                 } else {
-                    Some(CanonProp::Call(mapped_callee.to_owned(), args))
+                    Some(arena.push(CanonProp::Call(mapped_callee, args)))
                 }
             }
             MathematicalTypeNode::Ordinary(_) | MathematicalTypeNode::Arrow { .. } => None,
@@ -1049,10 +1085,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Err(mismatch_err());
         };
 
-        let cited_params: Vec<(String, CanonProp)> = cited_param_names
+        let cited_params: Vec<(&str, CanonPropId)> = cited_param_names
             .iter()
             .enumerate()
-            .map(|(idx, name)| (name.clone(), CanonProp::Param(idx)))
+            .map(|(idx, &name)| (name, arena.push(CanonProp::Param(idx))))
             .collect();
         let mut established = false;
         for contracts in [machine_decl.contracts, entry_state.contracts] {
@@ -1063,8 +1099,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 for fact in syntax.items.proof_facts(contract.facts) {
                     if let ProofFact::Expression(fact_expr) = fact
                         && let Some(ensures_prop) =
-                            canon_expr(syntax, *fact_expr, &cited_params, &[], 0)
-                        && ensures_prop == target_prop
+                            canon_expr(&mut arena, syntax, *fact_expr, &cited_params, &[], 0)
+                        && arena.eq(ensures_prop, target_prop)
                     {
                         established = true;
                         break;

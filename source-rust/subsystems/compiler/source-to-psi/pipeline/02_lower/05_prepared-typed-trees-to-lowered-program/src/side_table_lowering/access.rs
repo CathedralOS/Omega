@@ -12,7 +12,7 @@ use terminal_check_tables::{Checked, Construct};
 
 pub(crate) struct IssuedDomain {
     pub instance: DomainInstance,
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub carrier: ValueType,
     pub routes: Vec<Issuer>, // Authorized issuers when `restricted` is true; empty if unrestricted.
     pub restricted: bool, // False when policy is `Unrestricted` (e.g. content-projection-only domain).
@@ -44,19 +44,23 @@ pub(super) type AccessPolicyPlan =
 pub(super) type Issuance = prepared_source::view_policies::Issuance<ExpressionHandle>;
 
 pub(crate) struct Issuer {
-    pub name: String,
-    pub declaration: Option<String>,
-    pub exact_path: Option<String>, // Canonical source-anchored path matching `PlannedDeclaration::declaration_path`.
+    pub name: std::sync::Arc<str>,
+    pub declaration: Option<std::sync::Arc<str>>,
+    pub exact_path: Option<std::sync::Arc<str>>, // Canonical source-anchored path matching `PlannedDeclaration::declaration_path`.
     pub revision_source: Option<Vec<u8>>, // Canonical consumed-unit bytes for toolchain-owned callers.
     pub kind: RouteKind,
     pub bodies: Vec<MachineId>, // Entry-state (`state_index == 0`) machines implementing this route.
-    pub schema: Option<(String, Vec<u8>)>, // `(trait_name, v5_schema_bytes)` for non-boundary requirements.
+    pub schema: Option<(std::sync::Arc<str>, Vec<u8>)>, // `(trait_name, v5_schema_bytes)` for non-boundary requirements.
 }
 
 pub(crate) enum RouteKind {
     Exact,
-    Boundary { applications: Vec<String> },
-    Requirement { boundary: bool },
+    Boundary {
+        applications: Vec<std::sync::Arc<str>>,
+    },
+    Requirement {
+        boundary: bool,
+    },
 }
 
 pub(super) fn unsupported(machine: MachineId) -> terminal_check_tables::Refusal {
@@ -351,7 +355,7 @@ fn resolve_issuer(
             let result = context.format_schema_type_reference(requirement.return_type);
             if !declaration.is_boundary {
                 schema = Some((
-                    owner.to_owned(),
+                    std::sync::Arc::from(owner),
                     requirement_schema(&format!("{owner}::{method}"), &formals, &result)?,
                 ));
             }
@@ -452,13 +456,13 @@ fn resolve_issuer(
                         if entry.callable != qualified {
                             if let Some(route) = applications
                                 .iter_mut()
-                                .find(|route| route.name == entry.callable)
+                                .find(|route| route.name.as_ref() == entry.callable.as_str())
                             {
                                 route.bodies.push(plan.machine_id);
                             } else {
                                 applications.push(Issuer {
-                                    name: entry.callable.clone(),
-                                    declaration: Some(entry.state.clone()),
+                                    name: std::sync::Arc::from(entry.callable.as_str()),
+                                    declaration: Some(std::sync::Arc::from(entry.state.as_str())),
                                     exact_path: None,
                                     revision_source: toolchain_revision(declared_source),
                                     kind: RouteKind::Requirement { boundary: true },
@@ -529,7 +533,7 @@ fn resolve_issuer(
                     .rows
                     .values()
                     .filter(|row| row.declaration.origin == origin)
-                    .map(|row| row.declaration.callable.clone())
+                    .map(|row| std::sync::Arc::from(row.declaration.callable.as_str()))
                     .collect();
                 RouteKind::Boundary { applications }
             } else {
@@ -579,9 +583,9 @@ fn resolve_issuer(
             )
         };
     applications.push(Issuer {
-        name,
-        declaration,
-        exact_path,
+        name: std::sync::Arc::from(name),
+        declaration: declaration.map(std::sync::Arc::from),
+        exact_path: exact_path.map(std::sync::Arc::from),
         revision_source,
         kind,
         bodies,
@@ -1921,7 +1925,7 @@ pub(super) fn declarations(
         )?;
         domains.push(IssuedDomain {
             instance,
-            name,
+            name: std::sync::Arc::from(name),
             carrier,
             predicate,
             routes,

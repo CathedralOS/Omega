@@ -42,11 +42,12 @@ fn named(name: &str) -> String {
     compound(TypeForm::Named, [atom(Label::Name, name)])
 }
 
-fn application(name: &str, arguments: impl IntoIterator<Item = String>) -> String {
+fn application(name: &str, arguments: &[&str]) -> String {
     let owner = toolchain_name(name);
+    let head = atom(Label::Name, &owner);
     compound(
         TypeForm::Generic,
-        std::iter::once(atom(Label::Name, &owner)).chain(arguments),
+        std::iter::once(head).chain(arguments.iter().map(|&arg| arg.to_owned())),
     )
 }
 
@@ -583,11 +584,11 @@ fn set_boundary_specialization(
 
 struct WorkerSignature {
     machine: MachineId,
-    argument_carrier: String,
-    output_carrier: String,
-    declared_argument: String,
-    declared_output: String,
-    entry: String,
+    argument_carrier: std::sync::Arc<str>,
+    output_carrier: std::sync::Arc<str>,
+    declared_argument: std::sync::Arc<str>,
+    declared_output: std::sync::Arc<str>,
+    entry: std::sync::Arc<str>,
     semantic_declaration: terminal_psi::TerminalIdentityIndex,
     contract: [u8; 32],
 }
@@ -670,11 +671,11 @@ fn extract_worker(
     );
     Ok(WorkerSignature {
         machine: worker_id,
-        argument_carrier,
-        output_carrier,
-        declared_argument,
-        declared_output,
-        entry,
+        argument_carrier: std::sync::Arc::from(argument_carrier),
+        output_carrier: std::sync::Arc::from(output_carrier),
+        declared_argument: std::sync::Arc::from(declared_argument),
+        declared_output: std::sync::Arc::from(declared_output),
+        entry: std::sync::Arc::from(entry),
         semantic_declaration,
         contract,
     })
@@ -789,23 +790,23 @@ pub(super) fn publish(
                 let owner_type = |family| {
                     application(
                         family,
-                        [
-                            schema_region(0),
-                            arg_rebound.clone(),
-                            out_rebound.clone(),
-                            worker.entry.clone(),
-                            index.clone(),
+                        &[
+                            &schema_region(0),
+                            &arg_rebound,
+                            &out_rebound,
+                            &worker.entry,
+                            &index,
                         ],
                     )
                 };
                 let owner_carrier = |family| {
                     application(
                         family,
-                        [
-                            worker.argument_carrier.clone(),
-                            worker.output_carrier.clone(),
-                            worker.entry.clone(),
-                            index.clone(),
+                        &[
+                            &worker.argument_carrier,
+                            &worker.output_carrier,
+                            &worker.entry,
+                            &index,
                         ],
                     )
                 };
@@ -823,14 +824,14 @@ pub(super) fn publish(
                     let ready_carrier = owner_carrier("ReadyActivation");
                     let result_carrier = application(
                         "ActivationPreparation",
-                        [worker.argument_carrier.clone(), ready_carrier.clone()],
+                        &[&worker.argument_carrier, &ready_carrier],
                     );
                     let result_name = application(
                         "ActivationPreparation",
-                        [
-                            schema_region(0),
-                            arg_rebound.clone(),
-                            owner_type("ReadyActivation"),
+                        &[
+                            &schema_region(0),
+                            &arg_rebound,
+                            &owner_type("ReadyActivation"),
                         ],
                     );
                     let parameters = vec![
@@ -871,19 +872,15 @@ pub(super) fn publish(
                     let parked_carrier = owner_carrier("SuspendedActivation");
                     let result_carrier = application(
                         "SplitActivationStep",
-                        [
-                            worker.output_carrier.clone(),
-                            ready_carrier.clone(),
-                            parked_carrier.clone(),
-                        ],
+                        &[&worker.output_carrier, &ready_carrier, &parked_carrier],
                     );
                     let result_name = application(
                         "SplitActivationStep",
-                        [
-                            schema_region(0),
-                            out_rebound.clone(),
-                            owner_type("ReadyActivation"),
-                            owner_type("SuspendedActivation"),
+                        &[
+                            &schema_region(0),
+                            &out_rebound,
+                            &owner_type("ReadyActivation"),
+                            &owner_type("SuspendedActivation"),
                         ],
                     );
                     let parameters = vec![
@@ -923,16 +920,14 @@ pub(super) fn publish(
                     )?;
                     let ready_carrier = owner_carrier("ReadyActivation");
                     let parked_carrier = owner_carrier("SuspendedActivation");
-                    let result_carrier = application(
-                        "ActivationStep",
-                        [worker.output_carrier.clone(), parked_carrier.clone()],
-                    );
+                    let result_carrier =
+                        application("ActivationStep", &[&worker.output_carrier, &parked_carrier]);
                     let result_name = application(
                         "ActivationStep",
-                        [
-                            schema_region(0),
-                            out_rebound.clone(),
-                            owner_type("SuspendedActivation"),
+                        &[
+                            &schema_region(0),
+                            &out_rebound,
+                            &owner_type("SuspendedActivation"),
                         ],
                     );
                     let parameters = vec![owner_type("ReadyActivation")];
@@ -1092,23 +1087,23 @@ pub(super) fn publish(
                 let owner_type = |family| {
                     application(
                         family,
-                        [
-                            schema_region(0),
-                            arg_rebound.clone(),
-                            out_rebound.clone(),
-                            worker.entry.clone(),
-                            index.clone(),
+                        &[
+                            &schema_region(0),
+                            &arg_rebound,
+                            &out_rebound,
+                            &worker.entry,
+                            &index,
                         ],
                     )
                 };
                 let owner_carrier = |family| {
                     application(
                         family,
-                        [
-                            worker.argument_carrier.clone(),
-                            worker.output_carrier.clone(),
-                            worker.entry.clone(),
-                            index.clone(),
+                        &[
+                            &worker.argument_carrier,
+                            &worker.output_carrier,
+                            &worker.entry,
+                            &index,
                         ],
                     )
                 };
@@ -1116,19 +1111,15 @@ pub(super) fn publish(
                 let parked_carrier = owner_carrier("SuspendedActivation");
                 let result_carrier = application(
                     "ResumeAttempt",
-                    [
-                        stored_type(&reply),
-                        ready_carrier.clone(),
-                        parked_carrier.clone(),
-                    ],
+                    &[&stored_type(&reply), &ready_carrier, &parked_carrier],
                 );
                 let result_name = application(
                     "ResumeAttempt",
-                    [
-                        schema_region(1),
-                        reply.clone(),
-                        owner_type("ReadyActivation"),
-                        owner_type("SuspendedActivation"),
+                    &[
+                        &schema_region(1),
+                        &reply,
+                        &owner_type("ReadyActivation"),
+                        &owner_type("SuspendedActivation"),
                     ],
                 );
                 let parameters = vec![owner_type("SuspendedActivation"), declared_permit, reply];
@@ -1291,58 +1282,58 @@ pub(super) fn publish(
                 )?;
                 let parked_carrier = application(
                     "SuspendedActivation",
-                    [
-                        worker.argument_carrier.clone(),
-                        worker.output_carrier.clone(),
-                        worker.entry.clone(),
-                        index.clone(),
+                    &[
+                        &worker.argument_carrier,
+                        &worker.output_carrier,
+                        &worker.entry,
+                        &index,
                     ],
                 );
                 let lease_carrier = application(
                     "SuspensionLease",
-                    [
-                        worker.argument_carrier.clone(),
-                        worker.output_carrier.clone(),
-                        mode_identity.clone(),
-                        stored_type(&payload),
-                        stored_type(&reply),
-                        worker.entry.clone(),
-                        index.clone(),
+                    &[
+                        &worker.argument_carrier,
+                        &worker.output_carrier,
+                        &mode_identity,
+                        &stored_type(&payload),
+                        &stored_type(&reply),
+                        &worker.entry,
+                        &index,
                     ],
                 );
                 let parked_name = application(
                     "SuspendedActivation",
-                    [
-                        schema_region(0),
-                        arg_rebound.clone(),
-                        out_rebound.clone(),
-                        worker.entry.clone(),
-                        index.clone(),
+                    &[
+                        &schema_region(0),
+                        &arg_rebound,
+                        &out_rebound,
+                        &worker.entry,
+                        &index,
                     ],
                 );
                 let lease_name = application(
                     "SuspensionLease",
-                    [
-                        schema_region(0),
-                        schema_region(1),
-                        arg_rebound,
-                        out_rebound,
-                        mode_identity.clone(),
-                        payload.clone(),
-                        reply.clone(),
-                        worker.entry,
-                        index,
+                    &[
+                        &schema_region(0),
+                        &schema_region(1),
+                        &arg_rebound,
+                        &out_rebound,
+                        &mode_identity,
+                        &payload,
+                        &reply,
+                        &worker.entry,
+                        &index,
                     ],
                 );
                 let result_name = application(
                     "LeaseAttempt",
-                    [
-                        schema_region(1),
-                        mode_identity,
-                        payload,
-                        reply,
-                        lease_name,
-                        parked_name.clone(),
+                    &[
+                        &schema_region(1),
+                        &mode_identity,
+                        &payload,
+                        &reply,
+                        &lease_name,
+                        &parked_name,
                     ],
                 );
                 stamp_record_identity(
@@ -1480,14 +1471,14 @@ pub(super) fn publish(
                 ]);
                 let lease_carrier = application(
                     "SuspensionLease",
-                    [
-                        worker.argument_carrier.clone(),
-                        worker.output_carrier.clone(),
-                        mode_identity,
-                        stored_type(&payload),
-                        stored_type(&reply),
-                        worker.entry,
-                        index,
+                    &[
+                        &worker.argument_carrier,
+                        &worker.output_carrier,
+                        &mode_identity,
+                        &stored_type(&payload),
+                        &stored_type(&reply),
+                        &worker.entry,
+                        &index,
                     ],
                 );
                 stamp_record_identity(module, &mut identities, lease_param_id, &lease_carrier)?;
@@ -1609,23 +1600,23 @@ pub(super) fn publish(
                 ];
                 let ready_carrier = application(
                     "ReadyActivation",
-                    [
-                        worker.argument_carrier.clone(),
-                        worker.output_carrier.clone(),
-                        worker.entry.clone(),
-                        index.clone(),
+                    &[
+                        &worker.argument_carrier,
+                        &worker.output_carrier,
+                        &worker.entry,
+                        &index,
                     ],
                 );
                 let lease_carrier = application(
                     "SuspensionLease",
-                    [
-                        worker.argument_carrier.clone(),
-                        worker.output_carrier.clone(),
-                        mode_identity,
-                        stored_type(&payload),
-                        stored_type(&reply),
-                        worker.entry,
-                        index,
+                    &[
+                        &worker.argument_carrier,
+                        &worker.output_carrier,
+                        &mode_identity,
+                        &stored_type(&payload),
+                        &stored_type(&reply),
+                        &worker.entry,
+                        &index,
                     ],
                 );
                 stamp_record_identity(module, &mut identities, lease_param_id, &lease_carrier)?;
