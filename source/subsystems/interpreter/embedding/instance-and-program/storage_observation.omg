@@ -696,11 +696,17 @@ public machine validate_cursor_sequence_length(
     declaration_shape_kind: u32,
     has_resolved_view: bool8
 ) -> u32 {
-    transition {
-        cursor_target_kind != CURSOR_TARGET_BORROWED_ARGUMENT && cursor_target_kind != CURSOR_TARGET_STRUCTURAL_RESULT -> OBS_ERR_NOT_STRUCTURAL_RESULT,
-        !leaf_found || leaf_kind != LEAF_KIND_OPAQUE || declaration_shape_kind != SHAPE_KIND_ELEMENT_VIEW -> OBS_ERR_UNKNOWN_PATH,
-        !has_resolved_view -> OBS_ERR_MALFORMED,
-        _ -> OBS_OK
+    match cursor_target_kind != CURSOR_TARGET_BORROWED_ARGUMENT && cursor_target_kind != CURSOR_TARGET_STRUCTURAL_RESULT {
+        true -> OBS_ERR_NOT_STRUCTURAL_RESULT,
+        false ->
+            match !leaf_found || leaf_kind != LEAF_KIND_OPAQUE || declaration_shape_kind != SHAPE_KIND_ELEMENT_VIEW {
+                true -> OBS_ERR_UNKNOWN_PATH,
+                false ->
+                    match !has_resolved_view {
+                        true -> OBS_ERR_MALFORMED,
+                        false -> OBS_OK
+                    }
+            }
     }
 }
 
@@ -718,10 +724,13 @@ public machine validate_cursor_descend_element(
     expected_element_type_id: u64
 ) -> u32 {
     let base: u32 = validate_cursor_sequence_length(cursor_target_kind, leaf_found, leaf_kind, declaration_shape_kind, has_resolved_view);
-    transition {
-        base != OBS_OK -> base,
-        index >= view_length || !has_projected_tip || projected_tip_type_id != expected_element_type_id -> OBS_ERR_MALFORMED,
-        _ -> OBS_OK
+    match base != OBS_OK {
+        true -> base,
+        false ->
+            match index >= view_length || !has_projected_tip || projected_tip_type_id != expected_element_type_id {
+                true -> OBS_ERR_MALFORMED,
+                false -> OBS_OK
+            }
     }
 }
 

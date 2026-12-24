@@ -547,10 +547,13 @@ public machine validate_raw_start_execution(
     import_count: u64,
     external_completion_count: u64
 ) -> u32 {
-    transition {
-        has_progress_failure -> EXEC_ERR_SYNCHRONIZATION_FAILURE,
-        import_count != 0u64 || external_completion_count != 0u64 -> EXEC_ERR_UNSUPPORTED_VARIANT,
-        _ -> EXEC_OK
+    match has_progress_failure {
+        true -> EXEC_ERR_SYNCHRONIZATION_FAILURE,
+        false ->
+            match import_count != 0u64 || external_completion_count != 0u64 {
+                true -> EXEC_ERR_UNSUPPORTED_VARIANT,
+                false -> EXEC_OK
+            }
     }
 }
 
@@ -576,13 +579,11 @@ public machine validate_admitted_scalar_inputs(
     expected_providers: @[CheckedProviderEntry],
     expected_count: u64
 ) -> u32 {
-    transition {
-        !check.has_installation -> EXEC_ERR_SCALAR_APPLICATION,
-        check.entry_has_declaration && !check.primary_admits_entry_machine -> EXEC_ERR_SCALAR_APPLICATION,
-        !check.identity_matches || !check.target_machines_match || !check.provider_selections_match || !check.target_layouts_match ->
-            EXEC_ERR_SCALAR_APPLICATION,
-        !supplies_cover_checked_providers(installed_supplies, installed_count, expected_providers, expected_count) -> EXEC_ERR_SCALAR_APPLICATION,
-        _ -> EXEC_OK
+    let header_ok: bool8 = check.has_installation && (!check.entry_has_declaration || check.primary_admits_entry_machine) && check.identity_matches
+        && check.target_machines_match && check.provider_selections_match && check.target_layouts_match;
+    match header_ok && supplies_cover_checked_providers(installed_supplies, installed_count, expected_providers, expected_count) {
+        true -> EXEC_OK,
+        false -> EXEC_ERR_SCALAR_APPLICATION
     }
 }
 
@@ -594,11 +595,11 @@ public machine validate_scalar_application_inputs(
     expected_providers: @[CheckedProviderEntry],
     expected_count: u64
 ) -> u32 {
-    transition {
-        !check.has_installation || !check.custody_identity_matches || !check.target_machines_match || !check.provider_selections_match || !check.target_layouts_match || !check.observation_entry_matches_resolved || check.application_already_evaluated ->
-            EXEC_ERR_UNSUPPORTED_VARIANT,
-        !supplies_equal_checked_providers(installed_supplies, installed_count, expected_providers, expected_count) -> EXEC_ERR_UNSUPPORTED_VARIANT,
-        _ -> EXEC_OK
+    let header_ok: bool8 = check.has_installation && check.custody_identity_matches && check.target_machines_match && check.provider_selections_match
+        && check.target_layouts_match && check.observation_entry_matches_resolved && !check.application_already_evaluated;
+    match header_ok && supplies_equal_checked_providers(installed_supplies, installed_count, expected_providers, expected_count) {
+        true -> EXEC_OK,
+        false -> EXEC_ERR_UNSUPPORTED_VARIANT
     }
 }
 

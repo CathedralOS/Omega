@@ -87,14 +87,25 @@ public data ComponentInvokeOutcome [copy] {
 public machine validate_component_binding_new(
     spec: ComponentBindingNewSpec
 ) -> u32 {
-    transition {
-        !spec.program_identity_matches_provider || !spec.supplies_identity_matches_provider || !spec.resolved_entry_matches_candidate ->
-            CBIND_ERR_IDENTITY_OR_ENTRY,
-        !spec.synchronization_rows_ok -> CBIND_ERR_SYNCHRONIZATION_ROWS,
-        !spec.closure_requirements_ok -> CBIND_ERR_CLOSURE,
-        spec.has_scalar_admission && !spec.scalar_admission_ok -> CBIND_ERR_SCALAR_ADMISSION,
-        spec.missing_provider_count != 0u64 || spec.external_completion_count != 0u64 -> CBIND_ERR_MISSING_AUTHORITY,
-        _ -> CBIND_OK
+    match !spec.program_identity_matches_provider || !spec.supplies_identity_matches_provider || !spec.resolved_entry_matches_candidate {
+        true -> CBIND_ERR_IDENTITY_OR_ENTRY,
+        false ->
+            match !spec.synchronization_rows_ok {
+                true -> CBIND_ERR_SYNCHRONIZATION_ROWS,
+                false ->
+                    match !spec.closure_requirements_ok {
+                        true -> CBIND_ERR_CLOSURE,
+                        false ->
+                            match spec.has_scalar_admission && !spec.scalar_admission_ok {
+                                true -> CBIND_ERR_SCALAR_ADMISSION,
+                                false ->
+                                    match spec.missing_provider_count != 0u64 || spec.external_completion_count != 0u64 {
+                                        true -> CBIND_ERR_MISSING_AUTHORITY,
+                                        false -> CBIND_OK
+                                    }
+                            }
+                    }
+            }
     }
 }
 
@@ -231,13 +242,21 @@ public machine validate_bind_import(
     supply_kind: u32,
     signature_matches: bool8
 ) -> u32 {
-    transition {
-        !contains_sorted_boundary_id(required_imports, boundary_id) || !declaration_exists -> CBIND_ERR_SLOT_NOT_DEMANDED,
-        has_pending || contains_sorted_boundary_id(bound_imports, boundary_id) || contains_sorted_boundary_id(bound_components, boundary_id) ->
-            CBIND_ERR_ACTIVE_OR_BOUND,
-        supply_kind != CBIND_SUPPLY_NONE && supply_kind != CBIND_SUPPLY_HOST_IMPORT -> CBIND_ERR_CANNOT_REPLACE_PROVIDER,
-        !signature_matches -> CBIND_ERR_SIGNATURE_MISMATCH,
-        _ -> CBIND_OK
+    match !contains_sorted_boundary_id(required_imports, boundary_id) || !declaration_exists {
+        true -> CBIND_ERR_SLOT_NOT_DEMANDED,
+        false ->
+            match has_pending || contains_sorted_boundary_id(bound_imports, boundary_id) || contains_sorted_boundary_id(bound_components, boundary_id) {
+                true -> CBIND_ERR_ACTIVE_OR_BOUND,
+                false ->
+                    match supply_kind != CBIND_SUPPLY_NONE && supply_kind != CBIND_SUPPLY_HOST_IMPORT {
+                        true -> CBIND_ERR_CANNOT_REPLACE_PROVIDER,
+                        false ->
+                            match !signature_matches {
+                                true -> CBIND_ERR_SIGNATURE_MISMATCH,
+                                false -> CBIND_OK
+                            }
+                    }
+            }
     }
 }
 
@@ -252,11 +271,16 @@ public machine validate_bind_component(
     supply_matches_child: bool8,
     child_is_ready: bool8
 ) -> u32 {
-    transition {
-        has_pending || !contains_sorted_boundary_id(required_imports, receiving_boundary_id) || contains_sorted_boundary_id(bound_imports, receiving_boundary_id) || contains_sorted_boundary_id(bound_components, receiving_boundary_id) || !receiver_matches_program || !supply_matches_child ->
-            CBIND_ERR_NESTED_SLOT_MISMATCH,
-        !child_is_ready -> CBIND_ERR_NOT_READY,
-        _ -> CBIND_OK
+    match has_pending || !contains_sorted_boundary_id(required_imports, receiving_boundary_id) || contains_sorted_boundary_id(
+            bound_imports,
+            receiving_boundary_id
+        ) || contains_sorted_boundary_id(bound_components, receiving_boundary_id) || !receiver_matches_program || !supply_matches_child {
+        true -> CBIND_ERR_NESTED_SLOT_MISMATCH,
+        false ->
+            match !child_is_ready {
+                true -> CBIND_ERR_NOT_READY,
+                false -> CBIND_OK
+            }
     }
 }
 
@@ -264,14 +288,34 @@ public machine validate_bind_component(
 public machine validate_component_prepare(
     spec: ComponentPrepareSpec
 ) -> u32 {
-    transition {
-        !spec.binding_ready -> CBIND_ERR_NOT_READY,
-        !spec.caller_has_namespace && spec.has_non_owned_structural_operand -> CBIND_ERR_LENDING_REQUIRES_CALLER,
-        !spec.instantiation_ok -> CBIND_ERR_INSTANTIATION,
-        !spec.required_imports_match_preflight -> CBIND_ERR_IMPORT_CLOSURE_CHANGED,
-        !spec.has_live_execution -> CBIND_ERR_LOST_EXECUTION,
-        !spec.lent_inputs_established -> CBIND_ERR_LENT_CUSTODY,
-        _ -> CBIND_OK
+    match !spec.binding_ready {
+        true -> CBIND_ERR_NOT_READY,
+        false ->
+            match !spec.caller_has_namespace && spec.has_non_owned_structural_operand {
+                true -> CBIND_ERR_LENDING_REQUIRES_CALLER,
+                false -> check_instantiation(spec)
+            }
+    }
+
+    machine check_instantiation(
+        s: ComponentPrepareSpec
+    ) -> u32 {
+        match !s.instantiation_ok {
+            true -> CBIND_ERR_INSTANTIATION,
+            false ->
+                match !s.required_imports_match_preflight {
+                    true -> CBIND_ERR_IMPORT_CLOSURE_CHANGED,
+                    false ->
+                        match !s.has_live_execution {
+                            true -> CBIND_ERR_LOST_EXECUTION,
+                            false ->
+                                match !s.lent_inputs_established {
+                                    true -> CBIND_ERR_LENT_CUSTODY,
+                                    false -> CBIND_OK
+                                }
+                        }
+                }
+        }
     }
 }
 
