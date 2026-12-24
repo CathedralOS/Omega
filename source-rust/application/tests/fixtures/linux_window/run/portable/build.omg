@@ -35,7 +35,12 @@ machine build(
         Build::service::<|process|::ProcessExit>(builder)
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    _ = |dependency|::add(builder, system, @allowed[18..19]);
+    let client_services: [BoundaryServiceReference; 3] = [
+        Build::service::<|unsafe|::ForeignCodeExecution>(builder),
+        Build::service::<|presentation|::WindowManagement>(builder),
+        Build::service::<|process|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @client_services[..]);
     let window: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "window" });
     _ = |dependency|::add(builder, window, @allowed[..]);
 
@@ -43,6 +48,6 @@ machine build(
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::linux_main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
-    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::macos_main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::macos_main);
 }

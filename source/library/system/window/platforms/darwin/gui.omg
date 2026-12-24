@@ -39,6 +39,18 @@ public boundary trait AppKitView {
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 }
 
+// NSWindow size setters take an NSSize and return void. Both macOS
+// targets pass its two CGFloat fields in floating-point registers.
+public boundary trait AppKitWindow {
+    machine set_size(
+        window: u64,
+        selector: u64,
+        width: f64,
+        height: f64
+    )
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+}
+
 // These two selectors return void. Keep the typed dispatch private so
 // showing a prepared window only requires window management and dispatch.
 boundary trait WindowOrder {

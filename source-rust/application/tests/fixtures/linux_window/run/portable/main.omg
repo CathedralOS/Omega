@@ -1,3 +1,5 @@
+use {window}/platforms/darwin/appkit.omg;
+use {system}/window/platforms/darwin/gui.omg as cocoa;
 use {window}/platforms/linux/xsettings.omg;
 use {window}/platforms/linux/linux.omg;
 use {window}/platforms/linux/wayland/wayland.omg;
@@ -10,6 +12,39 @@ use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg;
+
+// Ask AppKit to shrink each axis past its limit while hidden. Read
+// actual view bounds so retaining the requested fields alone cannot pass.
+public machine macos_main()
+    reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+    crashes? Trap
+    blocks?
+    terminates? {
+    blocks? main();
+    mutable window: |api|::Window;
+    window.minimum_width = 320;
+    window.minimum_height = 180;
+    let bounds: |api|::WindowBounds = |api|::WindowBounds { left: 100, top: 100, width: 480, height: 320 };
+    transition |api|::WindowHost::open_hidden(@mutable window, "Minimum client", bounds) {
+        true -> {
+            let resize: u64 = |cocoa|::macos_objc_selector("setContentSize:");
+            |cocoa|::AppKitWindow::set_size(window.handle, resize, 240.0, 230.0);
+            let narrow: |appkit|::ClientSize = |appkit|::client_size(@window.mac);
+            |cocoa|::AppKitWindow::set_size(window.handle, resize, 400.0, 100.0);
+            let short: |appkit|::ClientSize = |appkit|::client_size(@window.mac);
+            |api|::WindowHost::close(@mutable window);
+            transition narrow.width == 320 && narrow.height == 230 && short.width == 400 && short.height == 180 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
 
 // Only the Linux entry links the X11 display-resource and resize calls.
 public machine linux_main()

@@ -172,7 +172,8 @@ machine create(
         false -> false,
         true -> {
             name[4095] = 0;
-            window.mac = |appkit|::open::<4096>(@name, bounds.left, bounds.top, width as i32, height as i32, visible);
+            let minimum: |appkit|::ClientSize = |appkit|::ClientSize { width: window.minimum_width, height: window.minimum_height };
+            window.mac = |appkit|::open_with_minimum::<4096>(@name, bounds.left, bounds.top, width as i32, height as i32, minimum, visible);
             window.handle = window.mac.window;
             transition window.handle != 0 {
                 false -> false,
