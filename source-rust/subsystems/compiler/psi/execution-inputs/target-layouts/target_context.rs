@@ -7,7 +7,7 @@ use terminal_psi::{TargetMachineCallable, TerminalPsiIdentity};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalTargetContext {
     terminal_psi: TerminalPsiIdentity, // Artifact identity that every resolved entry must match.
-    target: String,
+    target: std::sync::Arc<str>,
 }
 
 impl TerminalTargetContext {
@@ -79,6 +79,6 @@ pub fn terminal_target_context<'code>(
     let artifact = artifact.into();
     TerminalTargetContext {
         terminal_psi: artifact.identity(),
-        target: target.to_owned(),
+        target: std::sync::Arc::from(target),
     }
 }

@@ -1633,9 +1633,7 @@ pub fn check_provider_reach_roots(
         implementations.len() > 16 && implementations.is_sorted_by_key(|row| row.boundary);
     // The call graph, the reached invocations, and the body service rows all
     // read one copy of the module's callable values across every entry root.
-    let analyses = provider_reach
-        .analyses()
-        .map_err(|reason| error(reason.clone()))?;
+    let analyses = provider_reach.analyses().map_err(error)?;
     let graph = analyses
         .calls()
         .with_boundary_calls(

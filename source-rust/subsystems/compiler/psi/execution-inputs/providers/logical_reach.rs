@@ -119,8 +119,8 @@ pub struct BoundaryCallReach<'a, 'm> {
     analyses: &'a ModuleAnalyses<'m>,
     implementations: &'a [CallableBoundaryImplementation],
     callbacks: Option<&'a terminal_semantics::callable_values::CallableInvocationRoots>,
-    graph: OnceCell<Result<SynchronousCallGraph<'a>, String>>,
-    values: OnceCell<Result<BoundCallableValues<'a>, String>>,
+    graph: OnceCell<Result<SynchronousCallGraph<'a>, std::sync::Arc<str>>>,
+    values: OnceCell<Result<BoundCallableValues<'a>, std::sync::Arc<str>>>,
 }
 
 impl<'a, 'm> BoundaryCallReach<'a, 'm> {
@@ -158,9 +158,13 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
         let module = self.analyses.module();
         let values = self
             .values
-            .get_or_init(|| self.analyses.bound_callable_values(self.implementations))
+            .get_or_init(|| {
+                self.analyses
+                    .bound_callable_values(self.implementations)
+                    .map_err(std::sync::Arc::from)
+            })
             .as_ref()
-            .map_err(|error| defect(error.clone()))?;
+            .map_err(|error| defect(error.as_ref().to_owned()))?;
         let mut reached = match self.callbacks {
             Some(callbacks) => {
                 terminal_semantics::callable_values::boundary_call_reach_in_with_callbacks(
@@ -196,14 +200,17 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
         let graph = self
             .graph
             .get_or_init(|| {
-                self.analyses.calls().with_boundary_calls(
-                    implementations
-                        .iter()
-                        .map(|row| (row.boundary, row.machine)),
-                )
+                self.analyses
+                    .calls()
+                    .with_boundary_calls(
+                        implementations
+                            .iter()
+                            .map(|row| (row.boundary, row.machine)),
+                    )
+                    .map_err(std::sync::Arc::from)
             })
             .as_ref()
-            .map_err(|error| defect(error.clone()))?;
+            .map_err(|error| defect(error.as_ref().to_owned()))?;
         graph.scalar_evaluation_roots(roots, target).map_err(defect)
     }
 
@@ -217,14 +224,17 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
         let graph = self
             .graph
             .get_or_init(|| {
-                self.analyses.calls().with_boundary_calls(
-                    implementations
-                        .iter()
-                        .map(|row| (row.boundary, row.machine)),
-                )
+                self.analyses
+                    .calls()
+                    .with_boundary_calls(
+                        implementations
+                            .iter()
+                            .map(|row| (row.boundary, row.machine)),
+                    )
+                    .map_err(std::sync::Arc::from)
             })
             .as_ref()
-            .map_err(|error| defect(error.clone()))?;
+            .map_err(|error| defect(error.as_ref().to_owned()))?;
         let scalar_roots = graph
             .scalar_evaluation_roots(&[entry], target)
             .map_err(defect)?;
@@ -255,9 +265,13 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
         }
         let values = self
             .values
-            .get_or_init(|| self.analyses.bound_callable_values(implementations))
+            .get_or_init(|| {
+                self.analyses
+                    .bound_callable_values(implementations)
+                    .map_err(std::sync::Arc::from)
+            })
             .as_ref()
-            .map_err(|error| defect(error.clone()))?;
+            .map_err(|error| defect(error.as_ref().to_owned()))?;
         let reach_root = |root| match self.callbacks {
             Some(callbacks) => {
                 terminal_semantics::callable_values::boundary_call_reach_in_with_callbacks(
@@ -349,7 +363,7 @@ impl ClosedLogicalProviderReach {
 pub struct ProviderReach<'m> {
     module: &'m TerminalModule,
     identity: Option<terminal_psi::TerminalPsiIdentity>,
-    analyses: OnceCell<Result<ModuleAnalyses<'m>, String>>,
+    analyses: OnceCell<Result<ModuleAnalyses<'m>, std::sync::Arc<str>>>,
 }
 
 impl<'m> ProviderReach<'m> {
@@ -379,10 +393,14 @@ impl<'m> ProviderReach<'m> {
         self.module
     }
 
-    pub(crate) fn analyses(&self) -> Result<&ModuleAnalyses<'m>, &String> {
+    pub(crate) fn analyses(&self) -> Result<&ModuleAnalyses<'m>, &str> {
         self.analyses
-            .get_or_init(|| terminal_semantics::synchronous_calls::call_analyses(self.module))
+            .get_or_init(|| {
+                terminal_semantics::synchronous_calls::call_analyses(self.module)
+                    .map_err(std::sync::Arc::from)
+            })
             .as_ref()
+            .map_err(std::sync::Arc::as_ref)
     }
 
     /// Detach the populated `ModuleAnalyses` into a lifetime-free reusable
@@ -1049,7 +1067,7 @@ fn try_direct_close_roots(
 fn close_roots_with_analyses(
     module: &TerminalModule,
     program: terminal_psi::TerminalPsiIdentity,
-    analyses: Result<&ModuleAnalyses<'_>, &String>,
+    analyses: Result<&ModuleAnalyses<'_>, &str>,
     target: &str,
     entry_roots: &[MachineId],
     selected_requirements: &[BoundaryMachineId],
@@ -1099,7 +1117,7 @@ fn close_roots_with_analyses(
             .map(|analyses| {
                 BoundaryCallReach::with_callbacks(analyses, &bindings, callbacks.as_ref())
             })
-            .map_err(|error| vec![defect(error.clone())]);
+            .map_err(|error| vec![defect(error.to_owned())]);
         let reach_calls = |entry| {
             reach
                 .as_ref()

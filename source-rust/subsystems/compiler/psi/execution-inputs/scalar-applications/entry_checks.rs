@@ -24,7 +24,7 @@ pub struct ScalarEntryPrerequisites<'artifact> {
     conditions: &'artifact ScalarConditions,
     application: ScalarApplicationId,
     entry: MachineId,
-    target: Option<String>,
+    target: Option<std::sync::Arc<str>>,
     providers: psi_provider_selections::AdmittedProviderSelections,
     rows: Vec<ConditionId>,
 }
@@ -145,7 +145,7 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
             conditions,
             application,
             entry,
-            target: observations.target().map(str::to_owned),
+            target: observations.target().map(std::sync::Arc::from),
             providers: observations.providers().clone(),
             rows,
         })

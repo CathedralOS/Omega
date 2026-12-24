@@ -587,7 +587,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         }
         let geometry = self
             .geometry()
-            .map_err(ScalarLayoutObservationError::Invalid)?;
+            .map_err(|reason| ScalarLayoutObservationError::Invalid(reason.into()))?;
         let mut input_error = None;
         let mut geometry = ReferenceStorageGeometry::new(geometry.declarations(), |dependency| {
             match self.extent(dependency) {
@@ -604,7 +604,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         // Drop `geometry` before reading `input_error` to release the closure's mutable borrow.
         drop(geometry);
         if let Some(reason) = input_error {
-            return Err(ScalarLayoutObservationError::Invalid(reason));
+            return Err(ScalarLayoutObservationError::Invalid(reason.into()));
         }
         let (size, alignment) = layout.map_err(ScalarLayoutObservationError::Geometry)?;
         if alignment == 0 || !alignment.is_power_of_two() {
@@ -626,7 +626,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             })),
         };
         self.store_value(application, value.clone())
-            .map_err(ScalarLayoutObservationError::Invalid)?;
+            .map_err(|reason| ScalarLayoutObservationError::Invalid(reason.into()))?;
         Ok(value)
     }
 
@@ -829,7 +829,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScalarLayoutObservationError {
     Geometry(StorageGeometryError),
-    Invalid(String),
+    Invalid(std::borrow::Cow<'static, str>),
 }
 
 impl std::fmt::Display for ScalarLayoutObservationError {
