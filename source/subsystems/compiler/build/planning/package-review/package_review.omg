@@ -86,13 +86,6 @@ public machine review_validate_terminal_permissions_context(
     |tp|::validate_terminal_permissions_context(has_package, package_matches, has_target, target_matches, has_nonempty_grants)
 }
 
-public machine review_carried_init(
-    table: @mutable |dr|::CarriedTypesTable,
-    target_profile: u8
-) {
-    |dr|::carried_init(table, target_profile);
-}
-
 public machine review_validate_contract_domain_visibility(
     domain_is_public: bool8,
     same_owner_as_declaring: bool8,

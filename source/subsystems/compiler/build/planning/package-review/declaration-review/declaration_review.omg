@@ -23,10 +23,6 @@ public const ARENA_VISITED_INSERTED: u8 = 0u8;
 public const ARENA_VISITED_ALREADY_SEEN: u8 = 1u8;
 public const ARENA_VISITED_ERR_CAPACITY: u8 = 2u8;
 
-public const CARRIED_MAX_SUPPLIERS: u64 = 32u64;
-public const CARRIED_MAX_USES: u64 = 64u64;
-public const ARENA_VISITED_MAX: u64 = 128u64;
-
 // ---------------------------------------------------------------------------
 // 1. Carried types & supplier commitment table (`carried_types.rs`)
 // ---------------------------------------------------------------------------
@@ -41,23 +37,6 @@ public data CarriedTypeUse [copy] {
     declaration_hash: [u8; 32];
     supplier_commitment: [u8; 32];
     exposure: u8;
-}
-
-public data CarriedTypesTable {
-    target_profile: u8;
-    supplier_count: u64;
-    suppliers: [SupplierCommitment; 32];
-    use_count: u64;
-    uses: [CarriedTypeUse; 64];
-}
-
-public machine carried_init(
-    table: @mutable CarriedTypesTable,
-    target_profile: u8
-) {
-    table.target_profile = target_profile;
-    table.supplier_count = 0u64;
-    table.use_count = 0u64;
 }
 
 public data CarriedAddSupplierOutcome [copy] {
@@ -201,55 +180,9 @@ public machine carried_retain_slices(
     }
 }
 
-// Registers one Product-scope supplier handoff, rejecting mismatched targets
-// or duplicate supplier packages (`CarriedTypes::new`).
-public machine carried_add_supplier(
-    table: @mutable CarriedTypesTable,
-    handoff_target: u8,
-    package_digest: [u8; 32],
-    source_commitment: [u8; 32]
-) -> u8 {
-    let outcome: CarriedAddSupplierOutcome = carried_add_supplier_slices(
-        table.target_profile,
-        handoff_target,
-        @mutable table.suppliers[..],
-        table.supplier_count,
-        package_digest,
-        source_commitment
-    );
-    table.supplier_count = outcome.supplier_count;
-    outcome.status
-}
-
-// Retains a carried type dependency, binding it to its supplier's Product source
-// commitment. `EXPOSURE_PUBLIC_INTERFACE` subsumes `EXPOSURE_PRIVATE_IMPLEMENTATION`
-// and is never downgraded (`CarriedTypes::retain`).
-public machine carried_retain(
-    table: @mutable CarriedTypesTable,
-    owner_package: [u8; 32],
-    declaration_hash: [u8; 32],
-    exposure: u8
-) -> u8 {
-    let outcome: CarriedRetainOutcome = carried_retain_slices(
-        @table.suppliers[..],
-        table.supplier_count,
-        @mutable table.uses[..],
-        table.use_count,
-        owner_package,
-        declaration_hash,
-        exposure
-    );
-    table.use_count = outcome.use_count;
-    outcome.status
-}
-
 // ---------------------------------------------------------------------------
 // 2. Dense O(1) generation-stamped arena visited set (`ArenaHandleVisitedSet`)
 // ---------------------------------------------------------------------------
-
-public data ArenaHandleVisitedSet {
-    generations: [u64; 128];
-}
 
 // Unbounded caller-slice initialization for generation-stamped arena visited sets.
 public machine arena_visited_init_slice(
@@ -293,23 +226,6 @@ public machine arena_visited_insert_slice(
         },
         _ -> ARENA_VISITED_ERR_CAPACITY
     }
-}
-
-public machine arena_visited_init(
-    set: @mutable ArenaHandleVisitedSet
-) {
-    arena_visited_init_slice(@mutable set.generations[..]);
-}
-
-// Returns `ARENA_VISITED_INSERTED` if newly seen, `ARENA_VISITED_ALREADY_SEEN`
-// if `(arena_index, generation)` was already visited, or
-// `ARENA_VISITED_ERR_CAPACITY` if `arena_index >= ARENA_VISITED_MAX`.
-public machine arena_visited_insert(
-    set: @mutable ArenaHandleVisitedSet,
-    arena_index: u32,
-    generation: u32
-) -> u8 {
-    arena_visited_insert_slice(@mutable set.generations[..], arena_index, generation)
 }
 
 // ---------------------------------------------------------------------------
