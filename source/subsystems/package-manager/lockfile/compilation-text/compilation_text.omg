@@ -247,18 +247,6 @@ public machine decode_lower_hex_bytes_into(
     }
 }
 
-public machine decode_lower_hex_bytes(
-    hex_buf: @[u8; 64],
-    hex_len: u64,
-    out_buf: @mutable [u8; 32],
-    budget: @mutable CompBudget
-) -> DecodeHexOutcome {
-    transition (hex_len == 0u64 || hex_len > 64u64) {
-        true -> DecodeHexOutcome { status: ERR_INVALID_FRAMING, byte_count: 0u64 },
-        false -> decode_lower_hex_bytes_into(@hex_buf[0u64..hex_len], @mutable out_buf[..], budget)
-    }
-}
-
 machine coords_equal(
     a: CompCoordinates,
     b: CompCoordinates
@@ -525,43 +513,6 @@ public machine validate_compilation_record_in_slice(
             }
         }
     }
-}
-
-public machine validate_compilation_record(
-    text_len: u64,
-    compiler_hi: u64,
-    compiler_lo: u64,
-    parsed_coords: CompCoordinates,
-    expected_coords: CompCoordinates,
-    bindings: @[SemanticBindingRow; 16],
-    binding_count: u64,
-    perms: @[PermissionRow; 16],
-    has_native_row: bool8,
-    native_hex: @[u8; 64],
-    native_hex_len: u64,
-    native_decoded_nonempty: bool8,
-    native_out: @mutable [u8; 32],
-    budget: @mutable CompBudget
-) -> CompReadOutcome {
-    let safe_hex_len: u64 = match (has_native_row && native_hex_len <= 64u64) {
-        true -> native_hex_len,
-        false -> 0u64
-    };
-    validate_compilation_record_in_slice(
-        text_len,
-        compiler_hi,
-        compiler_lo,
-        parsed_coords,
-        expected_coords,
-        @bindings[..],
-        binding_count,
-        @perms[..],
-        has_native_row,
-        @native_hex[0u64..safe_hex_len],
-        native_decoded_nonempty,
-        @mutable native_out[..],
-        budget
-    )
 }
 
 // Mirrors backported zero-alloc write streaming in lockfile/text/compilation.rs.
