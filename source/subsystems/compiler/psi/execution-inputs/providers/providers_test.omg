@@ -60,14 +60,6 @@ public data ProviderTestBufs {
     admitted_a: TestInstallation;
     admitted_b: TestInstallation;
     component: |comp|::AdmittedComponentProvider;
-    graph: |cp|::FlatCallGraph;
-    paths: |cp|::PathTable;
-    roots: |cp|::PathTable;
-    dense_paths: |cp|::DensePathTable;
-    dense_roots: |cp|::DensePathTable;
-    queue: |cp|::BfsQueue;
-    reached: [|cp|::CallableId; 64];
-    path_out: [|cp|::CallableId; 64];
     recv_dom: |mem|::DomainModuleView;
     prov_dom: |mem|::DomainModuleView;
     mem_out: [|comp|::MembershipMapEntry; 16];
@@ -466,7 +458,7 @@ public machine test_component_provider_admission_and_invocation_scope(
 }
 
 public machine test_dependency_reach_complete_paths_and_call_path(
-    bufs: @mutable ProviderTestBufs
+    _bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap {
@@ -476,36 +468,61 @@ public machine test_dependency_reach_complete_paths_and_call_path(
     let n_leaf: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 4u32 };
 
     // Graph: entry(1) -> boundary(2) -> dep_entry(3) -> leaf(4).
-    bufs.graph.edge_count = 3u64;
-    bufs.graph.edges[0u64] = |cp|::CallEdge { caller: n_entry, callee: n_mid };
-    bufs.graph.edges[1u64] = |cp|::CallEdge { caller: n_mid, callee: n_dep_entry };
-    bufs.graph.edges[2u64] = |cp|::CallEdge { caller: n_dep_entry, callee: n_leaf };
+    let edges: [|cp|::CallEdge; 3] = [
+        |cp|::CallEdge { caller: n_entry, callee: n_mid },
+        |cp|::CallEdge { caller: n_mid, callee: n_dep_entry },
+        |cp|::CallEdge { caller: n_dep_entry, callee: n_leaf }
+    ];
+
+    mutable root_entries: [|cp|::PathEntry; 8];
+    mutable root_count: u64 = 0u64;
+    mutable path_entries: [|cp|::PathEntry; 8];
+    mutable path_count: u64 = 0u64;
+    mutable q_items: [|cp|::CallableId; 8];
+    mutable q_head: u64 = 0u64;
+    mutable q_tail: u64 = 0u64;
+    mutable reached: [|cp|::CallableId; 8];
+    mutable path_out: [|cp|::CallableId; 8];
 
     // Build root_paths from n_entry.
-    bufs.roots.count = 0u64;
-    bufs.queue.head = 0u64;
-    bufs.queue.tail = 0u64;
-    _ = |cp|::path_table_insert_if_vacant(@mutable bufs.roots, n_entry, |cp|::VIA_IMPORT_ROOT, n_entry);
-    _ = |cp|::queue_push(@mutable bufs.queue, n_entry);
-    let root_reached: u64 = |cp|::complete_paths(@bufs.graph, @mutable bufs.roots, @mutable bufs.queue, @mutable bufs.reached[..]);
-    require_true(root_reached == 4u64);
+    _ = |cp|::path_table_insert_if_vacant_slice(@mutable root_entries[..], @mutable root_count, n_entry, |cp|::VIA_IMPORT_ROOT, n_entry);
+    _ = |cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, n_entry);
+    let root_reached: u64 = |cp|::complete_paths_slice(
+        @edges[..],
+        3u64,
+        @mutable root_entries[..],
+        @mutable root_count,
+        @mutable q_items[..],
+        @mutable q_head,
+        @mutable q_tail,
+        @mutable reached[..]
+    );
+    require_true(root_reached == 4u64 && root_count == 4u64);
 
     // Build edge-scoped paths imported at n_dep_entry via requester n_mid.
-    bufs.paths.count = 0u64;
-    bufs.queue.head = 0u64;
-    bufs.queue.tail = 0u64;
-    _ = |cp|::path_table_insert_if_vacant(@mutable bufs.paths, n_dep_entry, |cp|::VIA_IMPORT_REQUESTER, n_mid);
-    _ = |cp|::queue_push(@mutable bufs.queue, n_dep_entry);
-    let dep_reached: u64 = |cp|::complete_paths(@bufs.graph, @mutable bufs.paths, @mutable bufs.queue, @mutable bufs.reached[..]);
-    require_true(dep_reached == 2u64);
+    q_head = 0u64;
+    q_tail = 0u64;
+    _ = |cp|::path_table_insert_if_vacant_slice(@mutable path_entries[..], @mutable path_count, n_dep_entry, |cp|::VIA_IMPORT_REQUESTER, n_mid);
+    _ = |cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, n_dep_entry);
+    let dep_reached: u64 = |cp|::complete_paths_slice(
+        @edges[..],
+        3u64,
+        @mutable path_entries[..],
+        @mutable path_count,
+        @mutable q_items[..],
+        @mutable q_head,
+        @mutable q_tail,
+        @mutable reached[..]
+    );
+    require_true(dep_reached == 2u64 && path_count == 2u64);
 
     // Reconstruct full call path from n_leaf bridging across Via::Import(Some(n_mid)) into roots.
-    let plen: u64 = |cp|::call_path(@bufs.paths, @bufs.roots, n_leaf, @mutable bufs.path_out[..]);
+    let plen: u64 = |cp|::call_path_slice(@path_entries[..], 2u64, @root_entries[..], 4u64, n_leaf, @mutable path_out[..]);
     require_true(plen == 4u64);
-    require_true(|cp|::callable_eq(bufs.path_out[0u64], n_entry));
-    require_true(|cp|::callable_eq(bufs.path_out[1u64], n_mid));
-    require_true(|cp|::callable_eq(bufs.path_out[2u64], n_dep_entry));
-    require_true(|cp|::callable_eq(bufs.path_out[3u64], n_leaf));
+    require_true(|cp|::callable_eq(path_out[0u64], n_entry));
+    require_true(|cp|::callable_eq(path_out[1u64], n_mid));
+    require_true(|cp|::callable_eq(path_out[2u64], n_dep_entry));
+    require_true(|cp|::callable_eq(path_out[3u64], n_leaf));
 }
 
 public machine test_logical_reach_closure_and_interpreter_admission(
@@ -585,7 +602,7 @@ public machine test_logical_reach_closure_and_interpreter_admission(
 }
 
 public machine test_dependency_reach_toolchain_boundary_and_gates(
-    bufs: @mutable ProviderTestBufs
+    _bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap {
@@ -630,15 +647,14 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         }
     ];
 
-    bufs.graph.edge_count = 1u64;
-    bufs.graph.edges[0u64] = |cp|::CallEdge { caller: root_m, callee: proc_exit };
-    require_true(|dr|::toolchain_boundary_invoked_by_requester(@bufs.graph, @owners[..], proc_exit, true, 1u64));
-    require_true(!|dr|::toolchain_boundary_invoked_by_requester(@bufs.graph, @owners[..], proc_exit, true, 2u64));
+    mutable edges: [|cp|::CallEdge; 4];
+    edges[0u64] = |cp|::CallEdge { caller: root_m, callee: proc_exit };
+    require_true(|dr|::toolchain_boundary_invoked_by_requester_slice(@edges[..], 1u64, @owners[..], proc_exit, true, 1u64));
+    require_true(!|dr|::toolchain_boundary_invoked_by_requester_slice(@edges[..], 1u64, @owners[..], proc_exit, true, 2u64));
 
     // Negative twin: once child also invokes proc_exit, child's edge must check it.
-    bufs.graph.edge_count = 2u64;
-    bufs.graph.edges[1u64] = |cp|::CallEdge { caller: child_m, callee: proc_exit };
-    require_true(|dr|::toolchain_boundary_invoked_by_requester(@bufs.graph, @owners[..], proc_exit, true, 2u64));
+    edges[1u64] = |cp|::CallEdge { caller: child_m, callee: proc_exit };
+    require_true(|dr|::toolchain_boundary_invoked_by_requester_slice(@edges[..], 2u64, @owners[..], proc_exit, true, 2u64));
 
     // 2. Sorted generated accessor boundary lookup.
     let accessors: [u32; 3] = [4u32, 9u32, 17u32];
@@ -646,12 +662,18 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
     require_true(!|dr|::is_generated_accessor_boundary_sorted(@accessors[..], 10u32));
 
     // 3. Edge crossing gate: root(pkg 1) -> dep_leaf(pkg 3) with service bit 1 + intrinsic unsafe bit 2.
-    bufs.graph.edge_count = 1u64;
-    bufs.graph.edges[0u64] = |cp|::CallEdge { caller: root_m, callee: dep_leaf };
+    edges[0u64] = |cp|::CallEdge { caller: root_m, callee: dep_leaf };
+    mutable path_entries: [|cp|::PathEntry; 8];
+    mutable path_count: u64 = 0u64;
+    mutable queue_items: [|cp|::CallableId; 8];
+    mutable queue_head: u64 = 0u64;
+    mutable queue_tail: u64 = 0u64;
+    mutable reached: [|cp|::CallableId; 8];
 
     // Unsafe bit 2 not enabled in product and withheld by edge -> DEP_ERR_UNSAFE_EDGE at dep_leaf.
-    let r_unsafe_edge: |dr|::EdgeCheckResult = |dr|::check_dependency_gate(
-        @bufs.graph,
+    let r_unsafe_edge: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+        @edges[..],
+        1u64,
         @owners[..],
         root_m,
         true,
@@ -661,15 +683,19 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         2u64,
         0u64,
         4u64,
-        @mutable bufs.paths,
-        @mutable bufs.queue,
-        @mutable bufs.reached[..]
+        @mutable path_entries[..],
+        @mutable path_count,
+        @mutable queue_items[..],
+        @mutable queue_head,
+        @mutable queue_tail,
+        @mutable reached[..]
     );
     require_true(r_unsafe_edge.status == |dr|::DEP_ERR_UNSAFE_EDGE && |cp|::callable_eq(r_unsafe_edge.offending_node, dep_leaf) && r_unsafe_edge.offending_service_bit == 2u64);
 
     // Edge allows bit 1 + bit 2, but product did not enable unsafe bit 2 -> DEP_ERR_UNSAFE_PRODUCT.
-    let r_unsafe_prod: |dr|::EdgeCheckResult = |dr|::check_dependency_gate(
-        @bufs.graph,
+    let r_unsafe_prod: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+        @edges[..],
+        1u64,
         @owners[..],
         root_m,
         true,
@@ -679,15 +705,19 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         6u64,
         0u64,
         4u64,
-        @mutable bufs.paths,
-        @mutable bufs.queue,
-        @mutable bufs.reached[..]
+        @mutable path_entries[..],
+        @mutable path_count,
+        @mutable queue_items[..],
+        @mutable queue_head,
+        @mutable queue_tail,
+        @mutable reached[..]
     );
     require_true(r_unsafe_prod.status == |dr|::DEP_ERR_UNSAFE_PRODUCT && r_unsafe_prod.offending_service_bit == 2u64);
 
     // Product enables unsafe bit 2, edge allows bit 2 but withholds ordinary service bit 1 -> DEP_ERR_REACH_CEILING.
-    let r_ceil: |dr|::EdgeCheckResult = |dr|::check_dependency_gate(
-        @bufs.graph,
+    let r_ceil: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+        @edges[..],
+        1u64,
         @owners[..],
         root_m,
         true,
@@ -697,15 +727,19 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         4u64,
         4u64,
         4u64,
-        @mutable bufs.paths,
-        @mutable bufs.queue,
-        @mutable bufs.reached[..]
+        @mutable path_entries[..],
+        @mutable path_count,
+        @mutable queue_items[..],
+        @mutable queue_head,
+        @mutable queue_tail,
+        @mutable reached[..]
     );
     require_true(r_ceil.status == |dr|::DEP_ERR_REACH_CEILING && r_ceil.offending_service_bit == 1u64);
 
     // Both edge (bits 1+2 = 6) and product (unsafe bit 2 = 4) admit -> DEP_OK.
-    let r_ok: |dr|::EdgeCheckResult = |dr|::check_dependency_gate(
-        @bufs.graph,
+    let r_ok: |dr|::EdgeCheckResult = |dr|::check_dependency_gate_slice(
+        @edges[..],
+        1u64,
         @owners[..],
         root_m,
         true,
@@ -715,9 +749,12 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
         6u64,
         4u64,
         4u64,
-        @mutable bufs.paths,
-        @mutable bufs.queue,
-        @mutable bufs.reached[..]
+        @mutable path_entries[..],
+        @mutable path_count,
+        @mutable queue_items[..],
+        @mutable queue_head,
+        @mutable queue_tail,
+        @mutable reached[..]
     );
     require_true(r_ok.status == |dr|::DEP_OK);
 }
@@ -999,7 +1036,7 @@ public machine test_component_memberships_admission_and_denial_distinction(
 }
 
 public machine test_dense_predecessor_table_and_path_reconstruction(
-    bufs: @mutable ProviderTestBufs
+    _bufs: @mutable ProviderTestBufs
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap {
@@ -1009,45 +1046,86 @@ public machine test_dense_predecessor_table_and_path_reconstruction(
     let m3: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 3u32 };
 
     // Graph: m1 -> m2, m2 -> m1 (cycle), b1 -> m3, m3 -> b1 (cycle).
-    bufs.graph.edges[0u64] = |cp|::CallEdge { caller: m1, callee: m2 };
-    bufs.graph.edges[1u64] = |cp|::CallEdge { caller: m2, callee: m1 };
-    bufs.graph.edges[2u64] = |cp|::CallEdge { caller: b1, callee: m3 };
-    bufs.graph.edges[3u64] = |cp|::CallEdge { caller: m3, callee: b1 };
-    bufs.graph.edge_count = 4u64;
+    let edges: [|cp|::CallEdge; 4] = [
+        |cp|::CallEdge { caller: m1, callee: m2 },
+        |cp|::CallEdge { caller: m2, callee: m1 },
+        |cp|::CallEdge { caller: b1, callee: m3 },
+        |cp|::CallEdge { caller: m3, callee: b1 }
+    ];
+
+    mutable root_via: [u8; 16];
+    mutable root_pred: [|cp|::CallableId; 16];
+    mutable root_pop: u64 = 0u64;
+    mutable dep_via: [u8; 16];
+    mutable dep_pred: [|cp|::CallableId; 16];
+    mutable dep_pop: u64 = 0u64;
+    mutable q_items: [|cp|::CallableId; 8];
+    mutable q_head: u64 = 0u64;
+    mutable q_tail: u64 = 0u64;
+    mutable reached: [|cp|::CallableId; 8];
+    mutable path_out: [|cp|::CallableId; 8];
 
     // Root table BFS from m1 -> reaches [m1, m2].
-    |cp|::dense_path_init(@mutable bufs.dense_roots);
-    require_true(|cp|::dense_path_upsert(@mutable bufs.dense_roots, m1, |cp|::VIA_IMPORT_ROOT, m1));
-    bufs.queue.head = 0u64;
-    bufs.queue.tail = 0u64;
-    require_true(|cp|::queue_push(@mutable bufs.queue, m1));
-    let root_reached: u64 = |cp|::dense_complete_paths(@bufs.graph, @mutable bufs.dense_roots, @mutable bufs.queue, @mutable bufs.reached[..]);
-    require_true(root_reached == 2u64 && bufs.dense_roots.populated == 2u64);
+    |cp|::dense_path_init_slice(@mutable root_via[..], @mutable root_pop);
+    require_true(|cp|::dense_path_upsert_slice(@mutable root_via[..], @mutable root_pred[..], @mutable root_pop, 8u64, m1, |cp|::VIA_IMPORT_ROOT, m1));
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, m1));
+    let root_reached: u64 = |cp|::dense_complete_paths_slice(
+        @edges[..],
+        4u64,
+        @mutable root_via[..],
+        @mutable root_pred[..],
+        @mutable root_pop,
+        8u64,
+        @mutable q_items[..],
+        @mutable q_head,
+        @mutable q_tail,
+        @mutable reached[..]
+    );
+    require_true(root_reached == 2u64 && root_pop == 2u64);
 
     // Dependency gate BFS starting at imported boundary b1 requested by m2 -> reaches [b1, m3].
-    |cp|::dense_path_init(@mutable bufs.dense_paths);
-    require_true(|cp|::dense_path_insert_if_vacant(@mutable bufs.dense_paths, b1, |cp|::VIA_IMPORT_REQUESTER, m2));
-    require_true(!|cp|::dense_path_insert_if_vacant(@mutable bufs.dense_paths, b1, |cp|::VIA_IMPORT_ROOT, m1));
-    bufs.queue.head = 0u64;
-    bufs.queue.tail = 0u64;
-    require_true(|cp|::queue_push(@mutable bufs.queue, b1));
-    let dep_reached: u64 = |cp|::dense_complete_paths(@bufs.graph, @mutable bufs.dense_paths, @mutable bufs.queue, @mutable bufs.reached[..]);
-    require_true(dep_reached == 2u64 && bufs.dense_paths.populated == 2u64);
+    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(|cp|::dense_path_insert_if_vacant_slice(
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        8u64,
+        b1,
+        |cp|::VIA_IMPORT_REQUESTER,
+        m2
+    ));
+    require_true(!|cp|::dense_path_insert_if_vacant_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 8u64, b1, |cp|::VIA_IMPORT_ROOT, m1));
+    q_head = 0u64;
+    q_tail = 0u64;
+    require_true(|cp|::queue_push_slice(@mutable q_items[..], @mutable q_tail, b1));
+    let dep_reached: u64 = |cp|::dense_complete_paths_slice(
+        @edges[..],
+        4u64,
+        @mutable dep_via[..],
+        @mutable dep_pred[..],
+        @mutable dep_pop,
+        8u64,
+        @mutable q_items[..],
+        @mutable q_head,
+        @mutable q_tail,
+        @mutable reached[..]
+    );
+    require_true(dep_reached == 2u64 && dep_pop == 2u64);
 
     // Cross-table path reconstruction: m1 -> m2 -> b1 -> m3.
-    let plen: u64 = |cp|::dense_call_path(@bufs.dense_paths, @bufs.dense_roots, m3, @mutable bufs.path_out[..]);
+    let plen: u64 = |cp|::dense_call_path_slice(@dep_via[..], @dep_pred[..], @root_via[..], @root_pred[..], root_pop, 8u64, m3, @mutable path_out[..]);
     require_true(plen == 4u64);
-    require_true(|cp|::callable_eq(bufs.path_out[0u64], m1));
-    require_true(|cp|::callable_eq(bufs.path_out[1u64], m2));
-    require_true(|cp|::callable_eq(bufs.path_out[2u64], b1));
-    require_true(|cp|::callable_eq(bufs.path_out[3u64], m3));
+    require_true(|cp|::callable_eq(path_out[0u64], m1));
+    require_true(|cp|::callable_eq(path_out[1u64], m2));
+    require_true(|cp|::callable_eq(path_out[2u64], b1));
+    require_true(|cp|::callable_eq(path_out[3u64], m3));
 
     // Reuse dense_paths cleanly after re-init.
-    |cp|::dense_path_init(@mutable bufs.dense_paths);
-    require_true(bufs.dense_paths.populated == 0u64);
-    require_true(|cp|::dense_path_insert_if_vacant(@mutable bufs.dense_paths, b1, |cp|::VIA_IMPORT_ROOT, b1));
-    let plen2: u64 = |cp|::dense_call_path(@bufs.dense_paths, @bufs.dense_roots, b1, @mutable bufs.path_out[..]);
-    require_true(plen2 == 1u64 && |cp|::callable_eq(bufs.path_out[0u64], b1));
+    |cp|::dense_path_init_slice(@mutable dep_via[..], @mutable dep_pop);
+    require_true(dep_pop == 0u64);
+    require_true(|cp|::dense_path_insert_if_vacant_slice(@mutable dep_via[..], @mutable dep_pred[..], @mutable dep_pop, 8u64, b1, |cp|::VIA_IMPORT_ROOT, b1));
+    let plen2: u64 = |cp|::dense_call_path_slice(@dep_via[..], @dep_pred[..], @root_via[..], @root_pred[..], root_pop, 8u64, b1, @mutable path_out[..]);
+    require_true(plen2 == 1u64 && |cp|::callable_eq(path_out[0u64], b1));
 }
 
 public machine test_dependency_reach_lookup_and_accessor_fast_paths(
@@ -1712,28 +1790,10 @@ public machine test_unbounded_memberships_slice(
 
     // 2. Admit 20 domains + 10 required qualifications (> MAX_QUALIFICATIONS = 8, unsorted in source).
     let src_req: [u32; 10] = [
-        20u32,
-        19u32,
-        18u32,
-        17u32,
-        16u32,
-        15u32,
-        14u32,
-        13u32,
-        12u32,
-        11u32
+        20u32, 19u32, 18u32, 17u32, 16u32, 15u32, 14u32, 13u32, 12u32, 11u32
     ];
     let dst_req: [u32; 10] = [
-        111u32,
-        112u32,
-        113u32,
-        114u32,
-        115u32,
-        116u32,
-        117u32,
-        118u32,
-        119u32,
-        120u32
+        111u32, 112u32, 113u32, 114u32, 115u32, 116u32, 117u32, 118u32, 119u32, 120u32
     ];
 
     let r_ok: |mem|::AdmitMembershipsResult = |mem|::admit_memberships_slice(
