@@ -111,54 +111,51 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     //   fn 3 (machine 40) -> calls machine 50 (fn 4) [2-node cycle with fn 4]
     //   fn 4 (machine 50) -> tail-calls machine 40 (fn 3)
     //   fn 5 (machine 60) -> self-recursive (calls machine 60)
-    mutable funcs: [|bsp|::FunctionCallGraphRow; 16];
-    funcs[0].machine_id = 30;
-    funcs[0].body_call_count = 2;
-    funcs[0].body_call_targets[0] = 10;
-    funcs[0].body_call_targets[1] = 20;
+    let call_pool6: [u64; 6] = [10u64, 20u64, 10u64, 40u64, 50u64, 60u64];
+    mutable funcs: [|bsp|::FlatFunctionCallGraphRow; 6];
+    funcs[0] = |bsp|::FlatFunctionCallGraphRow {
+        machine_id: 30u64,
+        body_call_offset: 0u64,
+        body_call_count: 2u64,
+        tail_call_target: 0u64,
+        has_tail_call_target: false
+    };
+    funcs[1] = |bsp|::FlatFunctionCallGraphRow {
+        machine_id: 20u64,
+        body_call_offset: 2u64,
+        body_call_count: 2u64,
+        tail_call_target: 0u64,
+        has_tail_call_target: false
+    };
+    funcs[2] = |bsp|::FlatFunctionCallGraphRow {
+        machine_id: 10u64,
+        body_call_offset: 0u64,
+        body_call_count: 0u64,
+        tail_call_target: 0u64,
+        has_tail_call_target: false
+    };
+    funcs[3] = |bsp|::FlatFunctionCallGraphRow {
+        machine_id: 40u64,
+        body_call_offset: 4u64,
+        body_call_count: 1u64,
+        tail_call_target: 0u64,
+        has_tail_call_target: false
+    };
+    funcs[4] = |bsp|::FlatFunctionCallGraphRow {
+        machine_id: 50u64,
+        body_call_offset: 0u64,
+        body_call_count: 0u64,
+        tail_call_target: 40u64,
+        has_tail_call_target: true
+    };
+    funcs[5] = |bsp|::FlatFunctionCallGraphRow {
+        machine_id: 60u64,
+        body_call_offset: 5u64,
+        body_call_count: 1u64,
+        tail_call_target: 0u64,
+        has_tail_call_target: false
+    };
 
-    funcs[1].machine_id = 20;
-    funcs[1].body_call_count = 2;
-    funcs[1].body_call_targets[0] = 10;
-    funcs[1].body_call_targets[1] = 40;
-
-    funcs[2].machine_id = 10;
-
-    funcs[3].machine_id = 40;
-    funcs[3].body_call_count = 1;
-    funcs[3].body_call_targets[0] = 50;
-
-    funcs[4].machine_id = 50;
-    funcs[4].has_tail_call_target = true;
-    funcs[4].tail_call_target = 40;
-
-    funcs[5].machine_id = 60;
-    funcs[5].body_call_count = 1;
-    funcs[5].body_call_targets[0] = 60;
-
-    let idx: |bsp|::MachineIndex = |bsp|::build_machine_index(@funcs[0u64..6u64]);
-    require_true(|bsp|::lookup_machine_function(@idx, 10) == 2);
-    require_true(|bsp|::lookup_machine_function(@idx, 20) == 1);
-    require_true(|bsp|::lookup_machine_function(@idx, 30) == 0);
-    require_true(|bsp|::lookup_machine_function(@idx, 99) == 6);
-
-    let res: |bsp|::BottomUpOrderResult = |bsp|::compute_bottom_up_order(@funcs[0u64..6u64]);
-    require_true(res.function_count == 6);
-    // Direct call counts: fn 2 (machine 10) called twice, fn 1 once, fn 3 twice, fn 4 once, fn 5 once.
-    require_true(res.call_counts[0] == 0 && res.call_counts[1] == 1 && res.call_counts[2] == 2);
-    require_true(res.call_counts[3] == 2 && res.call_counts[4] == 1 && res.call_counts[5] == 1);
-    // Cycle flags: fn 0, 1, 2 acyclic; fn 3, 4 mutually cyclic; fn 5 self-loop cyclic.
-    require_true(!res.in_cycle[0] && !res.in_cycle[1] && !res.in_cycle[2]);
-    require_true(res.in_cycle[3] && res.in_cycle[4] && res.in_cycle[5]);
-    // Bottom-up order: leaf fn 2 emitted first; caller fn 0 emitted after fn 1 and fn 2.
-    require_true(res.order[0] == 2);
-    require_true(res.order[4] == 0);
-    require_true(res.order[5] == 5);
-
-    // 20-function chain above the old MAX_FUNCTIONS = 16 cap with dirty scratch reuse:
-    // fn 0 (id 100) -> fn 1 (id 101) -> ... -> fn 19 (id 119, leaf).
-    mutable wide_funcs: [|bsp|::FunctionCallGraphRow; 20];
-    fill_wide_chain(@mutable wide_funcs[..], 0u64);
     mutable entries: [|bsp|::MachineIndexEntry; 20];
     mutable edge_offsets: [u64; 21];
     mutable edge_targets: [u64; 32];
@@ -171,13 +168,55 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     mutable order: [u64; 20];
     mutable in_cycle: [bool8; 20];
     mutable call_counts: [u64; 20];
+
+    let idx6_cnt: u64 = |bsp|::build_machine_index_flat_into(@funcs[..], @mutable entries[..]);
+    require_true(idx6_cnt == 6u64);
+    require_true(|bsp|::lookup_machine_function_in_slice(@entries[..], idx6_cnt, 10u64) == 2u64);
+    require_true(|bsp|::lookup_machine_function_in_slice(@entries[..], idx6_cnt, 20u64) == 1u64);
+    require_true(|bsp|::lookup_machine_function_in_slice(@entries[..], idx6_cnt, 30u64) == 0u64);
+    require_true(|bsp|::lookup_machine_function_in_slice(@entries[..], idx6_cnt, 99u64) == 6u64);
+
+    let res6: |bsp|::BottomUpOrderSliceSummary = |bsp|::compute_bottom_up_order_flat_into(
+        @funcs[..],
+        @call_pool6[..],
+        @mutable entries[..],
+        @mutable edge_offsets[..],
+        @mutable edge_targets[..],
+        @mutable has_self_loop[..],
+        @mutable discovery_index[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_stack[..],
+        @mutable order[..],
+        @mutable in_cycle[..],
+        @mutable call_counts[..]
+    );
+    require_true(!res6.overflow && res6.function_count == 6u64);
+    // Direct call counts: fn 2 (machine 10) called twice, fn 1 once, fn 3 twice, fn 4 once, fn 5 once.
+    require_true(call_counts[0] == 0u64 && call_counts[1] == 1u64 && call_counts[2] == 2u64);
+    require_true(call_counts[3] == 2u64 && call_counts[4] == 1u64 && call_counts[5] == 1u64);
+    // Cycle flags: fn 0, 1, 2 acyclic; fn 3, 4 mutually cyclic; fn 5 self-loop cyclic.
+    require_true(!in_cycle[0] && !in_cycle[1] && !in_cycle[2]);
+    require_true(in_cycle[3] && in_cycle[4] && in_cycle[5]);
+    // Bottom-up order: leaf fn 2 emitted first; caller fn 0 emitted after fn 1 and fn 2.
+    require_true(order[0] == 2u64);
+    require_true(order[4] == 0u64);
+    require_true(order[5] == 5u64);
+
+    // 20-function chain above the old MAX_FUNCTIONS = 16 cap with dirty scratch reuse:
+    // fn 0 (id 100) -> fn 1 (id 101) -> ... -> fn 19 (id 119, leaf).
+    mutable wide_funcs: [|bsp|::FlatFunctionCallGraphRow; 20];
+    mutable wide_pool: [u64; 20];
+    fill_wide_chain(@mutable wide_funcs[..], @mutable wide_pool[..], 0u64);
     // Dirty scratch must be cleared on entry.
     in_cycle[19u64] = true;
     call_counts[19u64] = 77u64;
     has_self_loop[0u64] = true;
 
-    let wide_summary: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_into(
+    let wide_summary: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_flat_into(
         @wide_funcs[..],
+        @wide_pool[..],
         @mutable entries[..],
         @mutable edge_offsets[..],
         @mutable edge_targets[..],
@@ -194,15 +233,16 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     require_true(!wide_summary.overflow && wide_summary.function_count == 20u64);
     // Leaf fn 19 emitted first, root fn 0 emitted last; no cycles; fn 19 called once.
     require_true(order[0u64] == 19u64 && order[19u64] == 0u64 && !in_cycle[0u64] && !in_cycle[19u64] && call_counts[19u64] == 1u64);
-    let idx_cnt: u64 = |cie|::ci_build_machine_index_into(@wide_funcs[..], @mutable entries[..]);
+    let idx_cnt: u64 = |cie|::ci_build_machine_index_flat_into(@wide_funcs[..], @mutable entries[..]);
     require_true(idx_cnt == 20u64);
     require_true(|cie|::ci_lookup_machine_function_in_slice(@entries[..], 20u64, wide_funcs[19u64].machine_id) == 19u64);
     require_true(|cie|::ci_lookup_machine_function_in_slice(@entries[..], 20u64, 999999u64) == 20u64);
 
     // Undersized edge_offsets fails closed with overflow = true.
     mutable tiny_offsets: [u64; 4];
-    let ovf_summary: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_into(
+    let ovf_summary: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_flat_into(
         @wide_funcs[..],
+        @wide_pool[..],
         @mutable entries[..],
         @mutable tiny_offsets[..],
         @mutable edge_targets[..],
@@ -221,8 +261,9 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     // Undersized edge_targets fails closed with overflow = true and marks every function cyclic
     // instead of silently dropping mutual-recursion call-graph edges.
     mutable tiny_targets: [u64; 1];
-    let edge_ovf: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_into(
-        @funcs[0u64..6u64],
+    let edge_ovf: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_flat_into(
+        @funcs[..],
+        @call_pool6[..],
         @mutable entries[..],
         @mutable edge_offsets[..],
         @mutable tiny_targets[..],
@@ -238,32 +279,35 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     );
     require_true(edge_ovf.overflow && edge_ovf.function_count == 0u64 && in_cycle[0u64] && in_cycle[3u64] && in_cycle[4u64]);
 
-    // body_call_count > MAX_CALLS_PER_FUNCTION fails closed instead of silently clamping calls.
-    mutable bad_call_funcs: [|bsp|::FunctionCallGraphRow; 2];
+    // Out-of-bounds body_call_count fails closed instead of silently clamping calls.
+    mutable bad_call_funcs: [|bsp|::FlatFunctionCallGraphRow; 2];
     bad_call_funcs[0u64].machine_id = 10u64;
     bad_call_funcs[0u64].body_call_count = 9u64;
     bad_call_funcs[1u64].machine_id = 20u64;
-    let count_ovf: |bsp|::BottomUpOrderResult = |bsp|::compute_bottom_up_order(@bad_call_funcs[..]);
-    require_true(count_ovf.function_count == 0u64 && count_ovf.in_cycle[0u64] && count_ovf.in_cycle[1u64]);
-
-    // Truncated SIMD profile slot/param counts (> MAX_SLOTS) fail closed.
-    mutable simd_caller: |bsp|::BaselineSimdFunctionProfile;
-    simd_caller.has_packed_op = true;
-    mutable simd_callee: |bsp|::BaselineSimdFunctionProfile;
-    simd_callee.total_instructions = 16u64;
-    simd_callee.block_count = 1u64;
-    simd_callee.has_packed_op = true;
-    simd_callee.local_slot_count = 9u64;
-    require_true(!|bsp|::is_baseline_simd_candidate(@simd_caller, @simd_callee));
-    simd_callee.local_slot_count = 0u64;
-    simd_caller.structural_param_count = 9u64;
-    require_true(!|bsp|::is_baseline_simd_candidate(@simd_caller, @simd_callee));
+    let count_ovf: |bsp|::BottomUpOrderSliceSummary = |bsp|::compute_bottom_up_order_flat_into(
+        @bad_call_funcs[..],
+        @call_pool6[..],
+        @mutable entries[..],
+        @mutable edge_offsets[..],
+        @mutable edge_targets[..],
+        @mutable has_self_loop[..],
+        @mutable discovery_index[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_stack[..],
+        @mutable order[..],
+        @mutable in_cycle[..],
+        @mutable call_counts[..]
+    );
+    require_true(count_ovf.overflow && count_ovf.function_count == 0u64 && in_cycle[0u64] && in_cycle[1u64]);
 
     machine fill_wide_chain(
-        rows: @mutable [|bsp|::FunctionCallGraphRow],
+        rows: @mutable [|bsp|::FlatFunctionCallGraphRow],
+        pool: @mutable [u64],
         i: u64
     )
-        requires i <= rows.length && rows.length <= 20u64
+        requires i <= rows.length && rows.length <= 20u64 && rows.length <= pool.length
         terminates by rows.length - i {
         transition i < rows.length {
             false -> {},
@@ -271,12 +315,13 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
                 rows[i].machine_id = 100u64 + i;
                 match i + 1u64 < rows.length {
                     true -> {
+                        rows[i].body_call_offset = i;
                         rows[i].body_call_count = 1u64;
-                        rows[i].body_call_targets[0u64] = 101u64 + i;
+                        pool[i] = 101u64 + i;
                     },
                     false -> {}
                 };
-                fill_wide_chain(rows, i + 1u64)
+                fill_wide_chain(rows, pool, i + 1u64)
             }
         }
     }
@@ -285,40 +330,40 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
 public machine test_baseline_simd_candidate_and_gate()
     satisfies CallInliningTests::run
     crashes? Trap {
-    mutable caller: |bsp|::BaselineSimdFunctionProfile;
+    let empty_sizes: [u64; 0] = [];
+    mutable caller: |bsp|::BaselineSimdFunctionHeader;
     caller.has_packed_op = true;
 
-    mutable packed_leaf: |bsp|::BaselineSimdFunctionProfile;
-    packed_leaf.total_instructions = 64;
-    packed_leaf.block_count = 4;
+    mutable packed_leaf: |bsp|::BaselineSimdFunctionHeader;
+    packed_leaf.total_instructions = 64u64;
+    packed_leaf.block_count = 4u64;
     packed_leaf.has_packed_op = true;
-    require_true(|bsp|::is_baseline_simd_candidate(@caller, @packed_leaf));
+    require_true(|bsp|::is_baseline_simd_candidate_slices(@caller, @empty_sizes[..], @empty_sizes[..], @packed_leaf, @empty_sizes[..], @empty_sizes[..]));
 
     // Non-leaf callee rejected even with packed ops.
-    mutable non_leaf: |bsp|::BaselineSimdFunctionProfile = packed_leaf;
-    non_leaf.call_count = 1;
-    require_true(!|bsp|::is_baseline_simd_candidate(@caller, @non_leaf));
+    mutable non_leaf: |bsp|::BaselineSimdFunctionHeader = packed_leaf;
+    non_leaf.call_count = 1u64;
+    require_true(!|bsp|::is_baseline_simd_candidate_slices(@caller, @empty_sizes[..], @empty_sizes[..], @non_leaf, @empty_sizes[..], @empty_sizes[..]));
 
     // Vector carrier (16-byte local slot) leaf admitted.
-    mutable carrier_leaf: |bsp|::BaselineSimdFunctionProfile;
-    carrier_leaf.total_instructions = 80;
-    carrier_leaf.block_count = 3;
-    carrier_leaf.local_slot_count = 1;
-    carrier_leaf.local_slot_byte_sizes[0] = 16;
-    require_true(|bsp|::is_baseline_simd_candidate(@caller, @carrier_leaf));
+    mutable carrier_leaf: |bsp|::BaselineSimdFunctionHeader;
+    carrier_leaf.total_instructions = 80u64;
+    carrier_leaf.block_count = 3u64;
+    let carrier_slots: [u64; 1] = [16u64];
+    require_true(|bsp|::is_baseline_simd_candidate_slices(@caller, @empty_sizes[..], @empty_sizes[..], @carrier_leaf, @carrier_slots[..], @empty_sizes[..]));
 
     // Tiny helper (<= 24 insts, <= 2 blocks) admitted when caller has packed ops,
     // rejected when > 24 insts or when caller has no packed/vector carriers.
-    mutable tiny_helper: |bsp|::BaselineSimdFunctionProfile;
-    tiny_helper.total_instructions = 24;
-    tiny_helper.block_count = 2;
-    require_true(|bsp|::is_baseline_simd_candidate(@caller, @tiny_helper));
+    mutable tiny_helper: |bsp|::BaselineSimdFunctionHeader;
+    tiny_helper.total_instructions = 24u64;
+    tiny_helper.block_count = 2u64;
+    require_true(|bsp|::is_baseline_simd_candidate_slices(@caller, @empty_sizes[..], @empty_sizes[..], @tiny_helper, @empty_sizes[..], @empty_sizes[..]));
 
-    mutable plain_caller: |bsp|::BaselineSimdFunctionProfile;
-    require_true(!|bsp|::is_baseline_simd_candidate(@plain_caller, @tiny_helper));
+    mutable plain_caller: |bsp|::BaselineSimdFunctionHeader;
+    require_true(!|bsp|::is_baseline_simd_candidate_slices(@plain_caller, @empty_sizes[..], @empty_sizes[..], @tiny_helper, @empty_sizes[..], @empty_sizes[..]));
 
-    tiny_helper.total_instructions = 25;
-    require_true(!|bsp|::is_baseline_simd_candidate(@caller, @tiny_helper));
+    tiny_helper.total_instructions = 25u64;
+    require_true(!|bsp|::is_baseline_simd_candidate_slices(@caller, @empty_sizes[..], @empty_sizes[..], @tiny_helper, @empty_sizes[..], @empty_sizes[..]));
 
     // Baseline normalization gate skips when both passes are already selected.
     require_true(|bsp|::should_run_baseline_simd_normalization(true, true, true, false, false));
@@ -330,75 +375,123 @@ public machine test_baseline_simd_candidate_and_gate()
 public machine test_split_call_site_provenance()
     satisfies CallInliningTests::run
     crashes? Trap {
-    // TailCall with return edge 99 + entry edge 42, work on both return edge and op 7.
-    mutable tail_in: |bsp|::CallSiteProvenanceInput;
-    tail_in.call_operation_id = 7;
-    tail_in.has_tail_return_edge = true;
-    tail_in.tail_return_edge_id = 99;
-    tail_in.edge_count = 2;
-    tail_in.edges[0] = 42;
-    tail_in.edges[1] = 99;
-    tail_in.obligation_count = 1;
-    tail_in.work_count = 2;
-    tail_in.work[0] = |bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 99, work_units: 5 };
-    tail_in.work[1] = |bsp|::WorkSettlementRow {
-        site_kind: |bsp|::WORK_SITE_OPERATION,
-        site_id: 7,
-        work_units: 3
-    };
+    let empty_edges: [u64; 0] = [];
+    let empty_work: [|bsp|::WorkSettlementRow; 0] = [];
+    mutable out_edges: [u64; 10];
+    mutable out_entry_work: [|bsp|::WorkSettlementRow; 4];
+    mutable out_tail_work: [|bsp|::WorkSettlementRow; 4];
 
-    let tail_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@tail_in);
-    require_true(tail_res.valid && tail_res.has_entry && tail_res.entry_operation_id == 7);
-    require_true(tail_res.entry_edge_count == 1 && tail_res.entry_edges[0] == 42);
-    require_true(tail_res.entry_work_count == 1 && tail_res.entry_work[0].work_units == 3);
-    require_true(tail_res.tail_exit_work_count == 1 && tail_res.tail_exit_work[0].work_units == 5);
+    // TailCall with return edge 99 + entry edge 42, work on both return edge and op 7.
+    let tail_edges: [u64; 2] = [42u64, 99u64];
+    let tail_work: [|bsp|::WorkSettlementRow; 2] = [
+        |bsp|::WorkSettlementRow {
+            site_kind: |bsp|::WORK_SITE_EDGE,
+            site_id: 99u64,
+            work_units: 5u64
+        },
+        |bsp|::WorkSettlementRow {
+            site_kind: |bsp|::WORK_SITE_OPERATION,
+            site_id: 7u64,
+            work_units: 3u64
+        }
+    ];
+    let tail_res: |bsp|::SplitCallProvenanceSliceSummary = |bsp|::split_call_site_provenance_into(
+        7u64,
+        true,
+        99u64,
+        @tail_edges[..],
+        1u64,
+        0u64,
+        @tail_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    );
+    require_true(tail_res.valid && !tail_res.overflow && tail_res.has_entry && tail_res.entry_operation_id == 7u64);
+    require_true(tail_res.entry_edge_count == 1u64 && out_edges[0] == 42u64);
+    require_true(tail_res.entry_work_count == 1u64 && out_entry_work[0].work_units == 3u64);
+    require_true(tail_res.tail_exit_work_count == 1u64 && out_tail_work[0].work_units == 5u64);
 
     // Unclaimed work site on TailCall is rejected.
-    mutable bad_tail: |bsp|::CallSiteProvenanceInput = tail_in;
-    bad_tail.work[1] = |bsp|::WorkSettlementRow {
+    mutable bad_tail_work: [|bsp|::WorkSettlementRow; 2] = tail_work;
+    bad_tail_work[1] = |bsp|::WorkSettlementRow {
         site_kind: |bsp|::WORK_SITE_EDGE,
-        site_id: 777,
-        work_units: 1
+        site_id: 777u64,
+        work_units: 1u64
     };
-    require_true(!|bsp|::split_call_site_provenance(@bad_tail).valid);
+    require_true(!|bsp|::split_call_site_provenance_into(
+        7u64,
+        true,
+        99u64,
+        @tail_edges[..],
+        1u64,
+        0u64,
+        @bad_tail_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    ).valid);
 
     // Non-tail call with operation work and zero edges succeeds.
-    mutable call_in: |bsp|::CallSiteProvenanceInput;
-    call_in.call_operation_id = 12;
-    call_in.has_tail_return_edge = false;
-    call_in.work_count = 1;
-    call_in.work[0] = |bsp|::WorkSettlementRow {
-        site_kind: |bsp|::WORK_SITE_OPERATION,
-        site_id: 12,
-        work_units: 4
-    };
-    let call_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@call_in);
-    require_true(call_res.valid && call_res.has_entry && call_res.entry_work_count == 1);
-    require_true(call_res.tail_exit_work_count == 0);
+    let call_work: [|bsp|::WorkSettlementRow; 1] = [|bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_OPERATION, site_id: 12u64, work_units: 4u64 }];
+    let call_res: |bsp|::SplitCallProvenanceSliceSummary = |bsp|::split_call_site_provenance_into(
+        12u64,
+        false,
+        0u64,
+        @empty_edges[..],
+        0u64,
+        0u64,
+        @call_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    );
+    require_true(call_res.valid && !call_res.overflow && call_res.has_entry && call_res.entry_work_count == 1u64);
+    require_true(call_res.tail_exit_work_count == 0u64);
 
     // Non-tail call carrying edge provenance with work is rejected.
-    mutable bad_call: |bsp|::CallSiteProvenanceInput = call_in;
-    bad_call.edge_count = 1;
-    bad_call.edges[0] = 55;
-    require_true(!|bsp|::split_call_site_provenance(@bad_call).valid);
+    let bad_call_edges: [u64; 1] = [55u64];
+    require_true(!|bsp|::split_call_site_provenance_into(
+        12u64,
+        false,
+        0u64,
+        @bad_call_edges[..],
+        0u64,
+        0u64,
+        @call_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    ).valid);
 
     // Negative twin: non-tail call carrying edge provenance with zero work/obligations is also rejected.
-    mutable bad_empty_call: |bsp|::CallSiteProvenanceInput;
-    bad_empty_call.call_operation_id = 12;
-    bad_empty_call.has_tail_return_edge = false;
-    bad_empty_call.edge_count = 1;
-    bad_empty_call.edges[0] = 55;
-    require_true(!|bsp|::split_call_site_provenance(@bad_empty_call).valid);
+    require_true(!|bsp|::split_call_site_provenance_into(
+        12u64,
+        false,
+        0u64,
+        @bad_call_edges[..],
+        0u64,
+        0u64,
+        @empty_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    ).valid);
 
-    // Negative twin: TailCall settling tail_return_edge_id that is NOT claimed in input.edges is rejected.
-    mutable unclaimed_tail_exit: |bsp|::CallSiteProvenanceInput;
-    unclaimed_tail_exit.call_operation_id = 7;
-    unclaimed_tail_exit.has_tail_return_edge = true;
-    unclaimed_tail_exit.tail_return_edge_id = 99;
-    unclaimed_tail_exit.edge_count = 0;
-    unclaimed_tail_exit.work_count = 1;
-    unclaimed_tail_exit.work[0] = |bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 99, work_units: 2 };
-    require_true(!|bsp|::split_call_site_provenance(@unclaimed_tail_exit).valid);
+    // Negative twin: TailCall settling tail_return_edge_id that is NOT claimed in input edges is rejected.
+    let unclaimed_work: [|bsp|::WorkSettlementRow; 1] = [|bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 99u64, work_units: 2u64 }];
+    require_true(!|bsp|::split_call_site_provenance_into(
+        7u64,
+        true,
+        99u64,
+        @empty_edges[..],
+        0u64,
+        0u64,
+        @unclaimed_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    ).valid);
 
     // 10-edge slice test above the old MAX_EDGES = 8 cap via split_call_site_provenance_into.
     let wide_edges: [u64; 10] = [
@@ -416,9 +509,6 @@ public machine test_split_call_site_provenance()
             work_units: 2u64
         }
     ];
-    mutable out_edges: [u64; 10];
-    mutable out_entry_work: [|bsp|::WorkSettlementRow; 2];
-    mutable out_tail_work: [|bsp|::WorkSettlementRow; 2];
     let wide_split: |bsp|::SplitCallProvenanceSliceSummary = |cie|::ci_split_call_site_provenance_into(
         7u64,
         true,
@@ -451,73 +541,138 @@ public machine test_split_call_site_provenance()
     require_true(!ovf_split.valid && ovf_split.overflow);
 
     // Zero-unit work settlements are rejected on both TailCall and non-tail calls.
-    mutable zero_tail_work: |bsp|::CallSiteProvenanceInput = tail_in;
-    zero_tail_work.work[0].work_units = 0u64;
-    require_true(!|bsp|::split_call_site_provenance(@zero_tail_work).valid);
+    mutable zero_tail_work: [|bsp|::WorkSettlementRow; 2] = tail_work;
+    zero_tail_work[0].work_units = 0u64;
+    require_true(!|bsp|::split_call_site_provenance_into(
+        7u64,
+        true,
+        99u64,
+        @tail_edges[..],
+        1u64,
+        0u64,
+        @zero_tail_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    ).valid);
 
-    mutable zero_call_work: |bsp|::CallSiteProvenanceInput = call_in;
-    zero_call_work.work[0].work_units = 0u64;
-    require_true(!|bsp|::split_call_site_provenance(@zero_call_work).valid);
+    mutable zero_call_work: [|bsp|::WorkSettlementRow; 1] = call_work;
+    zero_call_work[0].work_units = 0u64;
+    require_true(!|bsp|::split_call_site_provenance_into(
+        12u64,
+        false,
+        0u64,
+        @empty_edges[..],
+        0u64,
+        0u64,
+        @zero_call_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    ).valid);
 
     // Duplicate work settlement sites are rejected; distinct kinds sharing a numeric id are allowed.
-    mutable dup_tail_work: |bsp|::CallSiteProvenanceInput = tail_in;
-    dup_tail_work.work_count = 3u64;
-    dup_tail_work.work[2] = |bsp|::WorkSettlementRow {
-        site_kind: |bsp|::WORK_SITE_OPERATION,
-        site_id: 7u64,
-        work_units: 1u64
-    };
-    require_true(!|bsp|::split_call_site_provenance(@dup_tail_work).valid);
+    let dup_tail_work: [|bsp|::WorkSettlementRow; 3] = [
+        tail_work[0],
+        tail_work[1],
+        |bsp|::WorkSettlementRow {
+            site_kind: |bsp|::WORK_SITE_OPERATION,
+            site_id: 7u64,
+            work_units: 1u64
+        }
+    ];
+    require_true(!|bsp|::split_call_site_provenance_into(
+        7u64,
+        true,
+        99u64,
+        @tail_edges[..],
+        1u64,
+        0u64,
+        @dup_tail_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    ).valid);
 
-    mutable dup_edge_work: |bsp|::CallSiteProvenanceInput = tail_in;
-    dup_edge_work.work_count = 3u64;
-    dup_edge_work.work[2] = |bsp|::WorkSettlementRow {
-        site_kind: |bsp|::WORK_SITE_EDGE,
-        site_id: 99u64,
-        work_units: 2u64
-    };
-    require_true(!|bsp|::split_call_site_provenance(@dup_edge_work).valid);
+    let dup_edge_work: [|bsp|::WorkSettlementRow; 3] = [
+        tail_work[0],
+        tail_work[1],
+        |bsp|::WorkSettlementRow {
+            site_kind: |bsp|::WORK_SITE_EDGE,
+            site_id: 99u64,
+            work_units: 2u64
+        }
+    ];
+    require_true(!|bsp|::split_call_site_provenance_into(
+        7u64,
+        true,
+        99u64,
+        @tail_edges[..],
+        1u64,
+        0u64,
+        @dup_edge_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    ).valid);
 
-    mutable same_id_diff_kind: |bsp|::CallSiteProvenanceInput;
-    same_id_diff_kind.call_operation_id = 42u64;
-    same_id_diff_kind.has_tail_return_edge = true;
-    same_id_diff_kind.tail_return_edge_id = 99u64;
-    same_id_diff_kind.edge_count = 2u64;
-    same_id_diff_kind.edges[0] = 42u64;
-    same_id_diff_kind.edges[1] = 99u64;
-    same_id_diff_kind.work_count = 2u64;
-    same_id_diff_kind.work[0] = |bsp|::WorkSettlementRow {
-        site_kind: |bsp|::WORK_SITE_OPERATION,
-        site_id: 42u64,
-        work_units: 2u64
-    };
-    same_id_diff_kind.work[1] = |bsp|::WorkSettlementRow {
-        site_kind: |bsp|::WORK_SITE_EDGE,
-        site_id: 42u64,
-        work_units: 3u64
-    };
-    let same_id_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@same_id_diff_kind);
-    require_true(same_id_res.valid && same_id_res.has_entry && same_id_res.entry_work_count == 2u64);
+    let same_id_work: [|bsp|::WorkSettlementRow; 2] = [
+        |bsp|::WorkSettlementRow {
+            site_kind: |bsp|::WORK_SITE_OPERATION,
+            site_id: 42u64,
+            work_units: 2u64
+        },
+        |bsp|::WorkSettlementRow {
+            site_kind: |bsp|::WORK_SITE_EDGE,
+            site_id: 42u64,
+            work_units: 3u64
+        }
+    ];
+    let same_id_res: |bsp|::SplitCallProvenanceSliceSummary = |bsp|::split_call_site_provenance_into(
+        42u64,
+        true,
+        99u64,
+        @tail_edges[..],
+        0u64,
+        0u64,
+        @same_id_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    );
+    require_true(same_id_res.valid && !same_id_res.overflow && same_id_res.has_entry && same_id_res.entry_work_count == 2u64);
 
     // Copied calls carrying only inlined obligations retain entry provenance on both TailCall and non-tail calls.
-    mutable inlined_tail: |bsp|::CallSiteProvenanceInput;
-    inlined_tail.call_operation_id = 17u64;
-    inlined_tail.has_tail_return_edge = true;
-    inlined_tail.tail_return_edge_id = 99u64;
-    inlined_tail.edge_count = 1u64;
-    inlined_tail.edges[0] = 99u64;
-    inlined_tail.inlined_obligation_count = 2u64;
-    let inlined_tail_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@inlined_tail);
-    require_true(inlined_tail_res.valid && inlined_tail_res.has_entry && inlined_tail_res.entry_operation_id == 17u64 && inlined_tail_res.entry_edge_count == 0u64
-        && inlined_tail_res.entry_obligation_count == 0u64 && inlined_tail_res.entry_inlined_obligation_count == 2u64);
+    let inlined_tail_edges: [u64; 1] = [99u64];
+    let inlined_tail_res: |bsp|::SplitCallProvenanceSliceSummary = |bsp|::split_call_site_provenance_into(
+        17u64,
+        true,
+        99u64,
+        @inlined_tail_edges[..],
+        0u64,
+        2u64,
+        @empty_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    );
+    require_true(inlined_tail_res.valid && !inlined_tail_res.overflow && inlined_tail_res.has_entry && inlined_tail_res.entry_operation_id == 17u64
+        && inlined_tail_res.entry_edge_count == 0u64 && inlined_tail_res.entry_obligation_count == 0u64 && inlined_tail_res.entry_inlined_obligation_count == 2u64);
 
-    mutable inlined_call: |bsp|::CallSiteProvenanceInput;
-    inlined_call.call_operation_id = 23u64;
-    inlined_call.has_tail_return_edge = false;
-    inlined_call.inlined_obligation_count = 1u64;
-    let inlined_call_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@inlined_call);
-    require_true(inlined_call_res.valid && inlined_call_res.has_entry && inlined_call_res.entry_operation_id == 23u64 && inlined_call_res.entry_obligation_count == 0u64
-        && inlined_call_res.entry_inlined_obligation_count == 1u64);
+    let inlined_call_res: |bsp|::SplitCallProvenanceSliceSummary = |bsp|::split_call_site_provenance_into(
+        23u64,
+        false,
+        0u64,
+        @empty_edges[..],
+        0u64,
+        1u64,
+        @empty_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    );
+    require_true(inlined_call_res.valid && !inlined_call_res.overflow && inlined_call_res.has_entry && inlined_call_res.entry_operation_id == 23u64
+        && inlined_call_res.entry_obligation_count == 0u64 && inlined_call_res.entry_inlined_obligation_count == 1u64);
 }
 
 public machine test_cfg_cleanup_edge_transfer_and_threading()
@@ -1689,8 +1844,8 @@ public machine test_wired_all_call_inlining_entrypoints()
     satisfies CallInliningTests::run
     crashes? Trap {
     // 1. baseline_simd_and_provenance
-    let empty_idx: |bsp|::MachineIndex;
-    require_true(|cie|::ci_lookup_machine_function(@empty_idx, 7u64) == 0u64);
+    let empty_entries: [|bsp|::MachineIndexEntry; 0] = [];
+    require_true(|cie|::ci_lookup_machine_function_in_slice(@empty_entries[..], 0u64, 7u64) == 0u64);
 
     // 2. call_inlining_eligibility
     require_true(|cie|::ci_evaluate_byte_literal_growth_budget(0u64, 8u64, 1u64, 1u64, false));

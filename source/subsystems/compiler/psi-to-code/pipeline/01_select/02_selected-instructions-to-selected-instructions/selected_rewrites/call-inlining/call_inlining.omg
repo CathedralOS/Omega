@@ -11,15 +11,6 @@ use rewrite/cfg_cleanup.omg as cfg;
 use rewrite/copied_calls_audit.omg as cca;
 use policy/inlining_policy.omg as ip;
 
-public machine ci_lookup_machine_function(
-    index: @|bsp|::MachineIndex,
-    target_machine_id: u64
-) -> u64
-    requires index.entry_count <= |bsp|::MAX_FUNCTIONS
-    ensures result <= index.entry_count {
-    |bsp|::lookup_machine_function(index, target_machine_id)
-}
-
 public machine ci_evaluate_byte_literal_growth_budget(
     callee_call_count_in_body: u64,
     callee_inst_count: u64,
@@ -200,15 +191,6 @@ public machine ci_build_machine_index_flat_into(
     |bsp|::build_machine_index_flat_into(functions, entries)
 }
 
-public machine ci_build_machine_index_into(
-    functions: @[|bsp|::FunctionCallGraphRow],
-    entries: @mutable [|bsp|::MachineIndexEntry]
-) -> u64
-    requires functions.length <= entries.length
-    ensures result == functions.length {
-    |bsp|::build_machine_index_into(functions, entries)
-}
-
 public machine ci_lookup_machine_function_in_slice(
     entries: @[|bsp|::MachineIndexEntry],
     entry_count: u64,
@@ -217,38 +199,6 @@ public machine ci_lookup_machine_function_in_slice(
     requires entry_count <= entries.length
     ensures result <= entry_count {
     |bsp|::lookup_machine_function_in_slice(entries, entry_count, target_machine_id)
-}
-
-public machine ci_compute_bottom_up_order_into(
-    functions: @[|bsp|::FunctionCallGraphRow],
-    machine_entries: @mutable [|bsp|::MachineIndexEntry],
-    edge_offsets: @mutable [u64],
-    edge_targets: @mutable [u64],
-    has_self_loop: @mutable [bool8],
-    discovery_index: @mutable [u64],
-    lowlink: @mutable [u64],
-    on_stack: @mutable [bool8],
-    tarjan_stack: @mutable [u64],
-    dfs_stack: @mutable [|bsp|::TarjanDfsFrame],
-    order: @mutable [u64],
-    in_cycle: @mutable [bool8],
-    call_counts: @mutable [u64]
-) -> |bsp|::BottomUpOrderSliceSummary {
-    |bsp|::compute_bottom_up_order_into(
-        functions,
-        machine_entries,
-        edge_offsets,
-        edge_targets,
-        has_self_loop,
-        discovery_index,
-        lowlink,
-        on_stack,
-        tarjan_stack,
-        dfs_stack,
-        order,
-        in_cycle,
-        call_counts
-    )
 }
 
 public machine ci_split_call_site_provenance_into(

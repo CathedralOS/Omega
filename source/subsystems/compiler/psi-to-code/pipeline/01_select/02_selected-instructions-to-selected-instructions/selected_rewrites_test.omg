@@ -262,8 +262,8 @@ machine check_asc_screen_empty(
 
 machine check_ci_empty_lookup(
 ) -> bool8 {
-    let empty_fn_index: |provenance|::MachineIndex;
-    |inlining|::ci_lookup_machine_function(@empty_fn_index, 42u64) == 0u64
+    let empty_entries: [|provenance|::MachineIndexEntry; 0] = [];
+    |inlining|::ci_lookup_machine_function_in_slice(@empty_entries[..], 0u64, 42u64) == 0u64
 }
 
 machine check_cln_empty_gpr(
