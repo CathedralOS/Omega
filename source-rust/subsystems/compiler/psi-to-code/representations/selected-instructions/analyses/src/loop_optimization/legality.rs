@@ -423,7 +423,7 @@ pub fn extract_loop_register_constraints(
         let mut min_span_units = u16::MAX;
         let mut any_loop_span = false;
 
-        for span in &vreg_legality.spans {
+        for span in legality.spans(vreg_legality) {
             if !loop_blocks.contains(&span.block) {
                 continue;
             }
@@ -431,7 +431,8 @@ pub fn extract_loop_register_constraints(
             if !touched_blocks.contains(&span.block) {
                 touched_blocks.push(span.block);
             }
-            let distinct_units = count_distinct_candidate_units(physical, &span.candidates);
+            let distinct_units =
+                count_distinct_candidate_units(physical, legality.span_candidates(span));
             if distinct_units == 0 {
                 constraints.has_empty_candidate_span = true;
             }
@@ -719,9 +720,7 @@ fn class_is_vector_bank(
 mod tests {
     use super::*;
     use crate::simd_cost::SimdProfile;
-    use register_homes::{
-        VirtualEarlyClobberPointLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
-    };
+    use register_homes::VirtualEarlyClobberPointLegality;
     use selected_instructions::{
         LiveRangePoint, LivenessPosition, SelectedInstructionId, VirtualRegisterId,
     };
@@ -993,18 +992,18 @@ mod tests {
             .expect("x86-64 environment has a vector class");
         let first_view = vector_class.views[0];
         let loop_block = SelectedBlockId(1);
-        let legality = FunctionAllocationLegality {
-            machine: MachineId::new(1).unwrap(),
-            virtual_registers: vec![VirtualRegisterAllocationLegality {
-                virtual_register: VirtualRegisterId(0),
-                class: vector_class.id,
-                spans: vec![VirtualLegalitySpan {
-                    block: loop_block,
-                    start: LiveRangePoint(0),
-                    end: LiveRangePoint(4),
-                    candidates: Arc::from([first_view]),
-                }],
-                early_clobber_points: vec![VirtualEarlyClobberPointLegality {
+        let legality = FunctionAllocationLegality::from_register_spans(
+            MachineId::new(1).unwrap(),
+            [(
+                VirtualRegisterId(0),
+                vector_class.id,
+                vec![(
+                    loop_block,
+                    LiveRangePoint(0),
+                    LiveRangePoint(4),
+                    Arc::from([first_view]),
+                )],
+                vec![VirtualEarlyClobberPointLegality {
                     block: loop_block,
                     position: LivenessPosition(0),
                     instruction: SelectedInstructionId(0),
@@ -1012,9 +1011,9 @@ mod tests {
                     point: LiveRangePoint(1),
                     candidates: Arc::from([first_view]),
                 }],
-                entry_transitions: Vec::new(),
-            }],
-        };
+                Vec::new(),
+            )],
+        );
 
         let extracted = extract_loop_register_constraints(
             &legality,

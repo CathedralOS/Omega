@@ -39,7 +39,7 @@ fn run(
         .map(|index| VirtualRegisterAllocationLegality {
             virtual_register: register(index),
             class: class(index),
-            spans: vec![],
+            spans: register_homes::LegalitySpanSlice::EMPTY,
             early_clobber_points: vec![],
             entry_transitions: vec![],
         })

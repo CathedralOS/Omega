@@ -197,6 +197,7 @@ pub(super) fn coalesce(
     homes: &mut [Option<RegisterViewId>],
     affinities: &super::PreparedAffinities,
     preference: &super::PreservationPreference,
+    exchange_scratch: &mut exchange::ExchangeScratch,
 ) {
     if affinities.is_empty() {
         return;
@@ -211,12 +212,19 @@ pub(super) fn coalesce(
         .map(|view| usize::from(view.0))
         .max()
         .unwrap_or(0);
-    let mut used_preserved = vec![false; max_view + 1];
+    let mut inline_preserved = [false; crate::register_mask::RegisterMask::CAPACITY];
+    let mut overflow_preserved = Vec::new();
+    let used_preserved: &mut [bool] = if max_view < inline_preserved.len() {
+        &mut inline_preserved[..max_view + 1]
+    } else {
+        overflow_preserved.resize(max_view + 1, false);
+        &mut overflow_preserved
+    };
     for view in homes.iter().flatten().copied() {
-        preference.mark_used(view, &mut used_preserved);
+        preference.mark_used(view, used_preserved);
     }
     let introduces_no_new_save =
-        |view: RegisterViewId| preference.slice_cost(view, &used_preserved) <= 2;
+        |view: RegisterViewId| preference.slice_cost(view, used_preserved) <= 2;
 
     let mut exchange = Exchange {
         domains,
@@ -293,7 +301,14 @@ pub(super) fn coalesce(
                     < best - previous
         });
     }
-    exchange::improve(domains, conflicts, homes, affinities, preference);
+    exchange::improve_reusing(
+        domains,
+        conflicts,
+        homes,
+        affinities,
+        preference,
+        exchange_scratch,
+    );
 }
 
 #[cfg(test)]
@@ -301,9 +316,7 @@ mod tests {
     use super::super::compute_function;
     use super::*;
     use register_environment::baseline_target_register_environment;
-    use register_homes::{
-        FunctionAllocationLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
-    };
+    use register_homes::{FunctionAllocationLegality, VirtualRegisterAllocationLegality};
     use selected_instructions::{
         DistinctUseDefTie, FunctionLiveRanges, LiveRangeFragment, LiveRangePoint, LivenessPosition,
         SelectedBlockId, SelectedInstructionId, VirtualInterference, VirtualLiveRange,
@@ -321,10 +334,7 @@ mod tests {
             names.map(|name| physical.model().view_named(name).unwrap().id);
         let machine = MachineId::new(1).unwrap();
         let block = SelectedBlockId(0);
-        let mut legality = FunctionAllocationLegality {
-            machine,
-            virtual_registers: Vec::new(),
-        };
+        let mut legality_rows = Vec::new();
         let mut ranges = FunctionLiveRanges {
             machine,
             block_domains: Vec::new(),
@@ -367,20 +377,13 @@ mod tests {
             } else {
                 (LiveRangePoint(index as u32), LiveRangePoint(7))
             };
-            legality
-                .virtual_registers
-                .push(VirtualRegisterAllocationLegality {
-                    virtual_register,
-                    class,
-                    spans: vec![VirtualLegalitySpan {
-                        block,
-                        start,
-                        end,
-                        candidates: candidates.into(),
-                    }],
-                    early_clobber_points: Vec::new(),
-                    entry_transitions: Vec::new(),
-                });
+            legality_rows.push((
+                virtual_register,
+                class,
+                vec![(block, start, end, candidates.into())],
+                Vec::new(),
+                Vec::new(),
+            ));
             let frag_start = virtual_fragments.len();
             virtual_fragments.push(LiveRangeFragment { block, start, end });
             ranges.virtual_registers.push(VirtualLiveRange {
@@ -393,6 +396,7 @@ mod tests {
             });
         }
         ranges.virtual_fragments = virtual_fragments.into_boxed_slice();
+        let legality = FunctionAllocationLegality::from_register_spans(machine, legality_rows);
         ranges.tied_pairs.push(DistinctUseDefTie {
             block,
             position: LivenessPosition(3),
@@ -484,7 +488,7 @@ mod tests {
             .map(|reg_id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(reg_id),
                 class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -558,7 +562,15 @@ mod tests {
             PreservationPreference::with_avoided_views(physical, RegisterMask::EMPTY, &[]);
 
         let mut homes = [Some(rax), Some(rbx), Some(rbx), Some(rbx), Some(rbx)];
-        coalesce(&domains, &conflicts, &mut homes, &affinities, &preference);
+        let mut exchange_scratch = exchange::ExchangeScratch::default();
+        coalesce(
+            &domains,
+            &conflicts,
+            &mut homes,
+            &affinities,
+            &preference,
+            &mut exchange_scratch,
+        );
         assert_eq!(
             homes[0],
             Some(rbx),

@@ -18,11 +18,11 @@ pub(crate) fn count_function(
     let mut entry_transition_count = 0usize;
     for register in &function.virtual_registers {
         entry_transition_count += register.entry_transitions.len();
-        for span in &register.spans {
+        for span in function.spans(register) {
             let width = usize::try_from(span.end.0 - span.start.0).map_err(|_| overflow())?;
             point_count = point_count.checked_add(width).ok_or_else(overflow)?;
             let candidates = width
-                .checked_mul(span.candidates.len())
+                .checked_mul(function.span_candidates(span).len())
                 .ok_or_else(overflow)?;
             candidate_count = candidate_count
                 .checked_add(candidates)

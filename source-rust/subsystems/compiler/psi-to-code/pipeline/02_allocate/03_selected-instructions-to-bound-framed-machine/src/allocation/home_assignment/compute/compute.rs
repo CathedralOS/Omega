@@ -127,10 +127,10 @@ fn homes_admitted_by_legality(
             return false;
         };
         if home.class != register.class
-            || !register
-                .spans
+            || !legality
+                .spans(register)
                 .iter()
-                .all(|span| span.candidates.contains(&home.view))
+                .all(|span| legality.span_candidates(span).contains(&home.view))
             || !register
                 .early_clobber_points
                 .iter()
@@ -785,10 +785,7 @@ mod tests {
     use crate::allocation::RegisterHomeError;
     use crate::register_mask::RegisterMask;
     use register_environment::baseline_target_register_environment;
-    use register_homes::{
-        FunctionAllocationLegality, FunctionRegisterHomes, VirtualLegalitySpan,
-        VirtualRegisterAllocationLegality, VirtualRegisterHome,
-    };
+    use register_homes::{FunctionAllocationLegality, FunctionRegisterHomes, VirtualRegisterHome};
     use register_model::RegisterViewId;
     use selected_instructions::{
         FunctionLiveRanges, LiveRangeFragment, LiveRangePoint, SelectedBlockId,
@@ -805,31 +802,36 @@ mod tests {
         let gpr_class = env.physical().model().views[0].class;
         let single_view = env.physical().model().views[0].id;
         let machine = MachineId::new(1).unwrap();
-        let span = VirtualLegalitySpan {
-            block: SelectedBlockId(0),
-            start: LiveRangePoint(0),
-            end: LiveRangePoint(10),
-            candidates: Arc::from([single_view]),
-        };
-        let legality = Arc::new(FunctionAllocationLegality {
+        let cands: Arc<[RegisterViewId]> = Arc::from([single_view]);
+        let legality = Arc::new(FunctionAllocationLegality::from_register_spans(
             machine,
-            virtual_registers: vec![
-                VirtualRegisterAllocationLegality {
-                    virtual_register: VirtualRegisterId(0),
-                    class: gpr_class,
-                    spans: vec![span.clone()],
-                    early_clobber_points: Vec::new(),
-                    entry_transitions: Vec::new(),
-                },
-                VirtualRegisterAllocationLegality {
-                    virtual_register: VirtualRegisterId(1),
-                    class: gpr_class,
-                    spans: vec![span],
-                    early_clobber_points: Vec::new(),
-                    entry_transitions: Vec::new(),
-                },
+            [
+                (
+                    VirtualRegisterId(0),
+                    gpr_class,
+                    vec![(
+                        SelectedBlockId(0),
+                        LiveRangePoint(0),
+                        LiveRangePoint(10),
+                        Arc::clone(&cands),
+                    )],
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                (
+                    VirtualRegisterId(1),
+                    gpr_class,
+                    vec![(
+                        SelectedBlockId(0),
+                        LiveRangePoint(0),
+                        LiveRangePoint(10),
+                        cands,
+                    )],
+                    Vec::new(),
+                    Vec::new(),
+                ),
             ],
-        });
+        ));
         let range_of = |id: u32, frag_idx: usize| VirtualLiveRange {
             virtual_register: VirtualRegisterId(id),
             class: gpr_class,
@@ -946,35 +948,35 @@ mod tests {
         let machine = MachineId::new(2).unwrap();
 
         let make_legality = |v0_views: &[RegisterViewId], v1_views: &[RegisterViewId]| {
-            Arc::new(FunctionAllocationLegality {
+            Arc::new(FunctionAllocationLegality::from_register_spans(
                 machine,
-                virtual_registers: vec![
-                    VirtualRegisterAllocationLegality {
-                        virtual_register: VirtualRegisterId(0),
-                        class: gpr_class,
-                        spans: vec![VirtualLegalitySpan {
-                            block: SelectedBlockId(0),
-                            start: LiveRangePoint(0),
-                            end: LiveRangePoint(10),
-                            candidates: Arc::from(v0_views),
-                        }],
-                        early_clobber_points: Vec::new(),
-                        entry_transitions: Vec::new(),
-                    },
-                    VirtualRegisterAllocationLegality {
-                        virtual_register: VirtualRegisterId(1),
-                        class: gpr_class,
-                        spans: vec![VirtualLegalitySpan {
-                            block: SelectedBlockId(0),
-                            start: LiveRangePoint(0),
-                            end: LiveRangePoint(10),
-                            candidates: Arc::from(v1_views),
-                        }],
-                        early_clobber_points: Vec::new(),
-                        entry_transitions: Vec::new(),
-                    },
+                [
+                    (
+                        VirtualRegisterId(0),
+                        gpr_class,
+                        vec![(
+                            SelectedBlockId(0),
+                            LiveRangePoint(0),
+                            LiveRangePoint(10),
+                            Arc::from(v0_views),
+                        )],
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                    (
+                        VirtualRegisterId(1),
+                        gpr_class,
+                        vec![(
+                            SelectedBlockId(0),
+                            LiveRangePoint(0),
+                            LiveRangePoint(10),
+                            Arc::from(v1_views),
+                        )],
+                        Vec::new(),
+                        Vec::new(),
+                    ),
                 ],
-            })
+            ))
         };
         let range_of = |id: u32, frag_idx: usize| VirtualLiveRange {
             virtual_register: VirtualRegisterId(id),

@@ -122,6 +122,7 @@ pub(super) fn tree<'a>(
     function: usize,
     ranges: &'a selected_instructions::FunctionLiveRanges,
     range: &'a VirtualLiveRange,
+    legality_fn: &'a register_homes::FunctionAllocationLegality,
     legality: &'a VirtualRegisterAllocationLegality,
 ) -> Result<Vec<FragmentInput<'a>>, FixedPrecoloredSplitRequirementError> {
     let register = range.virtual_register.0;
@@ -150,6 +151,7 @@ pub(super) fn tree<'a>(
         }
     }
 
+    let all_spans = legality_fn.spans(legality);
     let mut span_offset = 0usize;
     let mut admitted = AdmittedBlockSet::default();
     let mut inputs = Vec::with_capacity(fragments.len());
@@ -163,8 +165,7 @@ pub(super) fn tree<'a>(
         let first_span = span_offset;
         let mut expected = fragment.start;
         while expected < fragment.end {
-            let span = legality
-                .spans
+            let span = all_spans
                 .get(span_offset)
                 .filter(|span| {
                     span.block == fragment.block
@@ -182,7 +183,7 @@ pub(super) fn tree<'a>(
             expected = span.end;
             span_offset += 1;
         }
-        let spans = &legality.spans[first_span..span_offset];
+        let spans = &all_spans[first_span..span_offset];
         let incoming = connectors
             .binary_search_by_key(&fragment.block, |&(target, _)| target)
             .ok()
@@ -215,7 +216,7 @@ pub(super) fn tree<'a>(
         }
         admitted.insert(fragment.block);
     }
-    if span_offset != legality.spans.len() {
+    if span_offset != all_spans.len() {
         return Err(
             FixedPrecoloredSplitRequirementError::UnsupportedCrossBlockRange { function, register },
         );

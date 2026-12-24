@@ -69,6 +69,7 @@ pub(super) fn derive(
             function,
             ranges,
             range,
+            legality,
             legal,
             &fixed.intervals[start..fixed_offset],
             tied.binary_search(&range.virtual_register).is_ok(),

@@ -124,14 +124,21 @@ impl<'function> FunctionIndex<'function> {
             .flatten()
     }
 
+    pub(crate) fn parameters_slice(&self, block: SelectedBlockId) -> &[(SelectedBlockId, usize)] {
+        let start = self.parameters.partition_point(|(other, _)| *other < block);
+        let len = self.parameters[start..]
+            .iter()
+            .take_while(|(other, _)| *other == block)
+            .count();
+        &self.parameters[start..start + len]
+    }
+
     pub(crate) fn parameters_of(
         &self,
         block: SelectedBlockId,
     ) -> impl Iterator<Item = &'function VirtualRegister> + '_ {
-        let start = self.parameters.partition_point(|(other, _)| *other < block);
-        self.parameters[start..]
+        self.parameters_slice(block)
             .iter()
-            .take_while(move |(other, _)| *other == block)
             .filter_map(|(_, position)| self.function.virtual_registers.get(*position))
     }
 
@@ -411,29 +418,56 @@ pub(crate) fn validate_transports_reusing(
                     | SelectedBlockOrigin::EdgeTransfer { .. } => return Err(mismatch()),
                 }
                 validate_case_transport(function_index, &index, edge, destination)?;
-                for binding in &edge.bindings {
-                    if edge
-                        .bindings
-                        .iter()
-                        .filter(|other| other.semantic.parameter == binding.semantic.parameter)
-                        .count()
-                        != 1
+                let target_params = index.parameters_slice(edge.block);
+                if edge.bindings.len() > 16 {
+                    let mut seen_params = Vec::with_capacity(edge.bindings.len());
+                    for binding in &edge.bindings {
+                        seen_params.push(binding.semantic.parameter);
+                    }
+                    seen_params.sort_unstable();
+                    if seen_params.windows(2).any(|pair| pair[0] == pair[1]) {
+                        return Err(mismatch());
+                    }
+                }
+                let mut validated_param_mask = 0u64;
+                for (binding_idx, binding) in edge.bindings.iter().enumerate() {
+                    if edge.bindings.len() <= 16
+                        && binding_idx > 0
+                        && edge.bindings[..binding_idx]
+                            .iter()
+                            .any(|other| other.semantic.parameter == binding.semantic.parameter)
                     {
                         return Err(mismatch());
                     }
-                    let mut destinations = index.parameters_of(edge.block).filter(|register| {
-                        matches!(register.origin,
-                VirtualRegisterOrigin::BlockParameter {source_value,..}
-                    if source_value == binding.semantic.parameter)
-                    });
-                    let first_dest = destinations.next();
+                    let mut first_dest: Option<&VirtualRegister> = None;
+                    let mut first_dest_pos = 0usize;
+                    let mut multi_dest = false;
+                    for (pos, &(_, reg_pos)) in target_params.iter().enumerate() {
+                        if let Some(register) = function.virtual_registers.get(reg_pos)
+                            && matches!(
+                                register.origin,
+                                VirtualRegisterOrigin::BlockParameter { source_value, .. }
+                                    if source_value == binding.semantic.parameter
+                            )
+                        {
+                            if first_dest.is_none() {
+                                first_dest = Some(register);
+                                first_dest_pos = pos;
+                            } else {
+                                multi_dest = true;
+                                break;
+                            }
+                        }
+                    }
                     match binding.transport {
                         SelectedValueTransport::Unused if first_dest.is_none() => {}
                         SelectedValueTransport::Registers { parameter, .. }
-                            if first_dest.is_some_and(|d| d.id == parameter)
-                                && destinations.next().is_none() =>
+                            if first_dest.is_some_and(|d| d.id == parameter) && !multi_dest =>
                         {
                             incoming_argument(function_index, &index, edge, parameter)?;
+                            if first_dest_pos < 64 {
+                                validated_param_mask |= 1u64 << first_dest_pos;
+                            }
                         }
                         SelectedValueTransport::Unused
                         | SelectedValueTransport::Registers { .. } => {
@@ -441,8 +475,13 @@ pub(crate) fn validate_transports_reusing(
                         }
                     }
                 }
-                for destination in index.parameters_of(edge.block) {
-                    incoming_argument(function_index, &index, edge, destination.id)?;
+                for (pos, &(_, reg_pos)) in target_params.iter().enumerate() {
+                    if pos < 64 && (validated_param_mask & (1u64 << pos)) != 0 {
+                        continue;
+                    }
+                    if let Some(destination) = function.virtual_registers.get(reg_pos) {
+                        incoming_argument(function_index, &index, edge, destination.id)?;
+                    }
                 }
             }
         }

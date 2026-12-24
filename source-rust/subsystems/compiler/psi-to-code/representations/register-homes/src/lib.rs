@@ -81,7 +81,7 @@ pub use constraints::{
     FixedPrecoloredSourceSegment, FixedPrecoloredSourceSegmentId,
     FixedPrecoloredSourceSegmentOpening, FixedPrecoloredSplitRequirementPlan,
     FixedPrecoloredSplitRequirementPolicy, FunctionAllocationLegality,
-    FunctionFixedPrecoloredIntervals, FunctionFixedPrecoloredSplitRequirements,
+    FunctionFixedPrecoloredIntervals, FunctionFixedPrecoloredSplitRequirements, LegalitySpanSlice,
     RegisterClassAvailability, VirtualEarlyClobberPointLegality, VirtualLegalitySpan,
     VirtualRegisterAllocationLegality, allocator_availability_identity,
 };

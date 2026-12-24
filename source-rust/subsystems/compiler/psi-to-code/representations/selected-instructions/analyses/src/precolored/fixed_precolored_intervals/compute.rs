@@ -105,6 +105,7 @@ fn derive_function(
                 block,
                 start,
                 constraint.view,
+                legality,
                 legal,
             )?;
             let end = LiveRangePoint(start.0.checked_add(1).ok_or(
@@ -215,12 +216,13 @@ fn require_view(
     block: selected_instructions::SelectedBlockId,
     point: LiveRangePoint,
     view: register_model::RegisterViewId,
-    legality: &register_homes::VirtualRegisterAllocationLegality,
+    legality: &register_homes::FunctionAllocationLegality,
+    register_legality: &register_homes::VirtualRegisterAllocationLegality,
 ) -> Result<(), FixedPrecoloredIntervalError> {
     // Scan all legality spans to fail closed on duplicate coverage, and require
     // an exact singleton `[view]` candidate list rather than mere membership.
     let mut found = None;
-    for row in &legality.spans {
+    for row in legality.spans(register_legality) {
         if row.block == block && row.start <= point && point < row.end {
             if found.is_some() {
                 return Err(FixedPrecoloredIntervalError::ConstraintPointMissing {
@@ -239,7 +241,7 @@ fn require_view(
             point: point.0,
         });
     };
-    if row.candidates.as_ref() != [view] {
+    if legality.span_candidates(row) != [view] {
         return Err(FixedPrecoloredIntervalError::ConstraintViewMismatch {
             function,
             register,

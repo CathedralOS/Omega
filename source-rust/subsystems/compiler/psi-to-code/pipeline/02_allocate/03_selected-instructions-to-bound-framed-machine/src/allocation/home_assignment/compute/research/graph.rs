@@ -14,18 +14,18 @@ pub(super) fn record(
     let mut vertices = Vec::new();
     let mut candidates = Vec::new();
     for register in &legality.virtual_registers {
-        let Some(first) = register.spans.first() else {
+        let reg_spans = legality.spans(register);
+        let Some(first) = reg_spans.first() else {
             continue;
         };
         vertices.push(register.virtual_register.0.to_string());
-        let views = first
-            .candidates
+        let views = legality
+            .span_candidates(first)
             .iter()
             .filter(|view| {
-                register
-                    .spans
+                reg_spans
                     .iter()
-                    .all(|span| span.candidates.contains(view))
+                    .all(|span| legality.span_candidates(span).contains(view))
                     && register
                         .early_clobber_points
                         .iter()

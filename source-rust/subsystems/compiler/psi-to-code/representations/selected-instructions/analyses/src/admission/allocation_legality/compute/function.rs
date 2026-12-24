@@ -8,7 +8,10 @@ use super::{
     view_candidates::{CandidateViews, CandidateViewsScratch},
 };
 use crate::{AllocationLegalityError, ValidatedAllocatorAvailability};
-use register_homes::{FunctionAllocationLegality, VirtualRegisterAllocationLegality};
+use register_homes::{
+    FunctionAllocationLegality, LegalitySpanSlice, VirtualLegalitySpan,
+    VirtualRegisterAllocationLegality,
+};
 use selected_instructions::{ArchitecturalUnitLiveRange, FunctionLiveRanges, LiveRangePoint};
 
 // Finds the earliest live-range point where two snapshots of the same
@@ -150,6 +153,7 @@ fn unchanged_point_limit(
 pub struct LegalityScratch {
     write_points: Vec<LiveRangePoint>,
     boundaries: Vec<LiveRangePoint>,
+    spans: Vec<VirtualLegalitySpan>,
     views_pool: Vec<CandidateViewsScratch>,
 }
 
@@ -269,9 +273,12 @@ pub(crate) fn compute_reusing_with_scratch(
     };
     let write_points = &mut scratch.write_points;
     let boundaries = &mut scratch.boundaries;
+    let spans_buf = &mut scratch.spans;
     let views_pool = &mut scratch.views_pool;
     write_points.clear();
     boundaries.clear();
+    spans_buf.clear();
+    let mut candidate_sets: Vec<std::sync::Arc<[register_model::RegisterViewId]>> = Vec::new();
     let result = (|| -> Result<FunctionAllocationLegality, AllocationLegalityError> {
         let mut register_legality =
             |reg_index: usize,
@@ -303,15 +310,34 @@ pub(crate) fn compute_reusing_with_scratch(
                     && prev_reg.class == register.class
                     && prev_leg.virtual_register == register.virtual_register
                     && prev_leg.class == register.class
-                    && prev_leg
-                        .spans
+                    && prev_legality
+                        .spans(prev_leg)
                         .iter()
-                        .all(|span| !span.candidates.is_empty())
+                        .all(|span| !prev_legality.span_candidates(span).is_empty())
                     && prev_ranges.fragments(prev_reg) == fragments
                     && prev_ranges.fixed_constraints(prev_reg) == fixed_constraints
                     && prev_ranges.occurrences(prev_reg) == occurrences
                 {
-                    return Ok(prev_leg.clone());
+                    let start = spans_buf.len();
+                    for span in prev_legality.spans(prev_leg) {
+                        let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                            &mut candidate_sets,
+                            prev_legality.span_candidates_arc(span),
+                        );
+                        spans_buf.push(VirtualLegalitySpan {
+                            block: span.block,
+                            start: span.start,
+                            end: span.end,
+                            candidates_id,
+                        });
+                    }
+                    return Ok(VirtualRegisterAllocationLegality {
+                        virtual_register: prev_leg.virtual_register,
+                        class: prev_leg.class,
+                        spans: LegalitySpanSlice::from_parts(start, spans_buf.len() - start),
+                        early_clobber_points: prev_leg.early_clobber_points.clone(),
+                        entry_transitions: prev_leg.entry_transitions.clone(),
+                    });
                 }
                 let available = availability.unconstrained_views(register.class).ok_or(
                     AllocationLegalityError::UnknownClass {
@@ -349,6 +375,8 @@ pub(crate) fn compute_reusing_with_scratch(
                     &after_direct_call,
                     write_points,
                     boundaries,
+                    spans_buf,
+                    &mut candidate_sets,
                 )?;
                 let early_reg_slot = register.virtual_register.0 as usize;
                 let early_slice = if early_reg_slot + 1 < early_offsets.len() {
@@ -380,6 +408,8 @@ pub(crate) fn compute_reusing_with_scratch(
         Ok(FunctionAllocationLegality {
             machine: function.machine,
             virtual_registers,
+            spans: spans_buf.as_slice().into(),
+            candidate_sets,
         })
     })();
     for pair in banks {
@@ -516,13 +546,15 @@ mod tests {
             None,
         )
         .unwrap();
+        let prev_row = &prev_legality.virtual_registers[0];
+        let prev_span = prev_legality
+            .spans(prev_row)
+            .iter()
+            .find(|s| s.start <= LiveRangePoint(2) && LiveRangePoint(2) < s.end)
+            .unwrap();
         assert!(
-            prev_legality.virtual_registers[0]
-                .spans
-                .iter()
-                .find(|s| s.start <= LiveRangePoint(2) && LiveRangePoint(2) < s.end)
-                .unwrap()
-                .candidates
+            prev_legality
+                .span_candidates(prev_span)
                 .contains(&target_view_id),
             "read-only Use at point 2 must allow view whose extra write unit is active"
         );
@@ -552,13 +584,15 @@ mod tests {
         .unwrap();
 
         assert_eq!(reused, fresh);
+        let reused_row = &reused.virtual_registers[0];
+        let reused_span = reused
+            .spans(reused_row)
+            .iter()
+            .find(|s| s.start <= LiveRangePoint(2) && LiveRangePoint(2) < s.end)
+            .unwrap();
         assert!(
-            !reused.virtual_registers[0]
-                .spans
-                .iter()
-                .find(|s| s.start <= LiveRangePoint(2) && LiveRangePoint(2) < s.end)
-                .unwrap()
-                .candidates
+            !reused
+                .span_candidates(reused_span)
                 .contains(&target_view_id),
             "UseDef at point 2 must exclude view whose extra write unit is active"
         );

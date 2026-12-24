@@ -88,6 +88,8 @@ pub fn assign_scalar_homes_for_class(
         mut ranges,
     } = compute_scalar_ranges(machine, blocks, class)?;
     let mut spilled = vec![false; values.len()];
+    let mut spans = Vec::new();
+    let mut candidate_sets = Vec::new();
     let mut legality = FunctionAllocationLegality {
         machine,
         virtual_registers: ranges
@@ -101,24 +103,33 @@ pub fn assign_scalar_homes_for_class(
                     &available
                 };
                 spilled[index] = candidates.is_empty();
+                let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                    &mut candidate_sets,
+                    candidates,
+                );
+                let start = spans.len();
+                for fragment in ranges.fragments(range) {
+                    spans.push(VirtualLegalitySpan {
+                        block: fragment.block,
+                        start: fragment.start,
+                        end: fragment.end,
+                        candidates_id,
+                    });
+                }
                 VirtualRegisterAllocationLegality {
                     virtual_register: range.virtual_register,
                     class,
-                    spans: ranges
-                        .fragments(range)
-                        .iter()
-                        .map(|fragment| VirtualLegalitySpan {
-                            block: fragment.block,
-                            start: fragment.start,
-                            end: fragment.end,
-                            candidates: Arc::clone(candidates),
-                        })
-                        .collect(),
+                    spans: register_homes::LegalitySpanSlice::from_parts(
+                        start,
+                        spans.len() - start,
+                    ),
                     early_clobber_points: Vec::new(),
                     entry_transitions: Vec::new(),
                 }
             })
             .collect(),
+        spans: spans.into_boxed_slice(),
+        candidate_sets,
     };
 
     // Spill the whole batch still under pressure after the solver's repair

@@ -23,23 +23,29 @@ pub(in crate::allocation::home_assignment::compute) fn refine(
     {
         return;
     }
+    let mut colors_buf = colors.to_vec();
+    let mut changes_buf = Vec::with_capacity(MAX_GROUP + 2);
+    let mut epoch_buf = vec![0; domains.len()];
+    let mut current_epoch = 0u32;
+    let mut missed_buf = Vec::new();
     let mut trial = Trial {
         domains,
         conflicts,
         copies,
-        colors: colors.to_vec(),
-        changes: Vec::with_capacity(MAX_GROUP + 2),
-        membership_epoch: vec![0; domains.len()],
-        current_epoch: 0,
+        colors: &mut colors_buf,
+        changes: &mut changes_buf,
+        membership_epoch: &mut epoch_buf,
+        current_epoch: &mut current_epoch,
+        missed: &mut missed_buf,
         remaining: budget.min(8192),
     };
     if trial.groups(preference).is_none() {
         trial.undo(0);
     }
-    colors.copy_from_slice(&trial.colors);
+    colors.copy_from_slice(&colors_buf);
 }
 
-impl Trial<'_, '_> {
+impl Trial<'_, '_, '_> {
     fn available(&mut self, index: usize, view: RegisterViewId) -> Option<bool> {
         for (peer, pair) in self.conflicts.get_constrained_neighbors_with_pair(index) {
             self.charge()?;

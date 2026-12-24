@@ -132,6 +132,7 @@ pub(super) fn register(
     function: usize,
     ranges: &selected_instructions::FunctionLiveRanges,
     range: &VirtualLiveRange,
+    legality_fn: &register_homes::FunctionAllocationLegality,
     legality: &VirtualRegisterAllocationLegality,
     fixed: &[FixedPrecoloredInterval],
     tied: bool,
@@ -153,13 +154,13 @@ pub(super) fn register(
         );
     }
 
-    let inputs = topology::tree(function, ranges, range, legality)?;
+    let inputs = topology::tree(function, ranges, range, legality_fn, legality)?;
     let cuts = CutIndex::new(fixed, &legality.entry_transitions);
     let mut next_segment_id = 0u32;
     let mut fragments = Vec::with_capacity(inputs.len());
     let mut closing_by_block = BlockClosingTable::with_capacity(inputs.len());
     for input in &inputs {
-        let first_domain = point_domain(function, register, input.spans.first())?;
+        let first_domain = point_domain(function, register, legality_fn, input.spans.first())?;
         let (initial, opening) = match input.incoming {
             None => (
                 first_domain,
@@ -176,7 +177,8 @@ pub(super) fn register(
                     .collect::<Vec<_>>();
                 if compatible.is_empty() {
                     let first = input.spans.first().expect("point domain established");
-                    let (site, destination_view) = cuts.boundary(function, register, first)?;
+                    let (site, destination_view) =
+                        cuts.boundary(function, register, legality_fn, first)?;
                     cuts.require_transition(function, register, parent, site, destination_view)?;
                     work.commits(1)?;
                     (
@@ -199,6 +201,7 @@ pub(super) fn register(
             function,
             register,
             input.fragment,
+            legality_fn,
             input.spans,
             initial,
             opening,
@@ -220,6 +223,7 @@ fn fragment(
     function: usize,
     register: u32,
     source: &LiveRangeFragment,
+    legality_fn: &register_homes::FunctionAllocationLegality,
     spans: &[VirtualLegalitySpan],
     mut shared: Vec<RegisterViewId>,
     mut opening: FixedPrecoloredSourceSegmentOpening,
@@ -236,8 +240,9 @@ fn fragment(
     let mut segment_start = source.start;
     let mut segments = Vec::new();
     for point in spans {
+        let point_cands = legality_fn.span_candidates(point);
         let points = u64::from(point.end.0 - point.start.0);
-        let candidates = count(point.candidates.len())?
+        let candidates = count(point_cands.len())?
             .checked_mul(points)
             .ok_or(WorkDefect::Overflow)?;
         work.candidates(points)?;
@@ -249,13 +254,13 @@ fn fragment(
         }
         if shared
             .iter()
-            .any(|candidate| point.candidates.binary_search(candidate).is_ok())
+            .any(|candidate| point_cands.binary_search(candidate).is_ok())
         {
-            shared.retain(|candidate| point.candidates.binary_search(candidate).is_ok());
+            shared.retain(|candidate| point_cands.binary_search(candidate).is_ok());
             continue;
         }
-        let (site, destination_view) = cuts.boundary(function, register, point)?;
-        let prior = std::mem::replace(&mut shared, point.candidates.to_vec());
+        let (site, destination_view) = cuts.boundary(function, register, legality_fn, point)?;
+        let prior = std::mem::replace(&mut shared, point_cands.to_vec());
         push_segment(
             function,
             register,
@@ -300,12 +305,13 @@ fn fragment(
 fn point_domain(
     function: usize,
     register: u32,
+    legality_fn: &register_homes::FunctionAllocationLegality,
     point: Option<&VirtualLegalitySpan>,
 ) -> Result<Vec<RegisterViewId>, FixedPrecoloredSplitRequirementError> {
     let point = point.ok_or(
         FixedPrecoloredSplitRequirementError::MissingSourceFragment { function, register },
     )?;
-    let mut views = point.candidates.to_vec();
+    let mut views = legality_fn.span_candidates(point).to_vec();
     if views.windows(2).any(|pair| pair[0] >= pair[1]) {
         views.sort_unstable();
         views.dedup();

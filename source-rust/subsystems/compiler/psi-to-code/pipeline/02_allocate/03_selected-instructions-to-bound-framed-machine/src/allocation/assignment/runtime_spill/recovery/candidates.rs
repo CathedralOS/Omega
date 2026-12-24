@@ -1615,12 +1615,13 @@ fn compute_component_unit_masks(
     let mut next_views: Vec<register_model::RegisterViewId> = Vec::new();
     for entry in &legality.virtual_registers {
         let reg_index = entry.virtual_register.0 as usize;
-        if reg_index > max_reg_id || entry.spans.is_empty() {
+        let entry_spans = legality.spans(entry);
+        if reg_index > max_reg_id || entry_spans.is_empty() {
             continue;
         }
-        let mut unit_mask = if entry.spans.len() == 1 {
+        let mut unit_mask = if entry_spans.len() == 1 {
             let mut mask = RegisterMask::EMPTY;
-            for &view_id in entry.spans[0].candidates.iter() {
+            for &view_id in legality.span_candidates(&entry_spans[0]) {
                 if let Some(&view_mask) = view_unit_masks.get(usize::from(view_id.0)) {
                     mask |= view_mask;
                 }
@@ -1628,9 +1629,9 @@ fn compute_component_unit_masks(
             mask
         } else if view_count <= RegisterMask::CAPACITY {
             let mut common_view_mask = RegisterMask::ALL;
-            for span in &entry.spans {
+            for span in entry_spans {
                 let mut span_view_mask = RegisterMask::EMPTY;
-                for &view_id in span.candidates.iter() {
+                for &view_id in legality.span_candidates(span) {
                     span_view_mask.set(usize::from(view_id.0));
                 }
                 common_view_mask &= span_view_mask;
@@ -1642,12 +1643,15 @@ fn compute_component_unit_masks(
             mask
         } else {
             intersected_views.clear();
-            intersected_views.extend_from_slice(&entry.spans[0].candidates);
-            for span in &entry.spans[1..] {
+            intersected_views.extend_from_slice(legality.span_candidates(&entry_spans[0]));
+            for span in &entry_spans[1..] {
+                if span.candidates_id == entry_spans[0].candidates_id {
+                    continue;
+                }
                 next_views.clear();
                 let mut left_cursor = 0usize;
                 let mut right_cursor = 0usize;
-                let right = span.candidates.as_ref();
+                let right = legality.span_candidates(span);
                 while left_cursor < intersected_views.len() && right_cursor < right.len() {
                     match intersected_views[left_cursor].cmp(&right[right_cursor]) {
                         std::cmp::Ordering::Less => left_cursor += 1,
@@ -1673,8 +1677,8 @@ fn compute_component_unit_masks(
             mask
         };
         if unit_mask == RegisterMask::EMPTY {
-            for span in &entry.spans {
-                for &view_id in span.candidates.iter() {
+            for span in entry_spans {
+                for &view_id in legality.span_candidates(span) {
                     if let Some(&view_mask) = view_unit_masks.get(usize::from(view_id.0)) {
                         unit_mask |= view_mask;
                     }

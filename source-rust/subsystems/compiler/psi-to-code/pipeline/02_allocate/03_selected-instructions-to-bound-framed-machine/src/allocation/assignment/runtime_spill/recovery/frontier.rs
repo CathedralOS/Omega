@@ -177,7 +177,7 @@ pub(super) fn exhausted_pressure(
                     .ok()?;
                 rows.get(position)
             })?;
-        domain::inline_common_views(row)
+        domain::inline_common_views(legality, row)
     };
     for seed in std::iter::once(first)
         .chain(pending.iter().rev())
@@ -346,25 +346,28 @@ fn certify(
     }
     let mut domains = Vec::new();
     for row in &legality.virtual_registers {
-        let Some(first) = row.spans.first() else {
+        let row_spans = legality.spans(row);
+        let Some(first) = row_spans.first() else {
             continue;
         };
-        if first.candidates.len() > MAX_PEERS || !row.entry_transitions.is_empty() {
+        let first_cands = legality.span_candidates(first);
+        if first_cands.len() > MAX_PEERS || !row.entry_transitions.is_empty() {
             worker_budget::record_event(
                 function.machine.get(),
                 format_args!("recovery complex_domain"),
             );
             return None;
         }
-        let mut views: Vec<_> = first
-            .candidates
+        let mut views: Vec<_> = first_cands
             .iter()
             .filter(|view| {
-                row.spans.iter().all(|span| span.candidates.contains(view))
-                    && row
-                        .early_clobber_points
-                        .iter()
-                        .all(|point| point.candidates.contains(view))
+                row_spans.iter().all(|span| {
+                    span.candidates_id == first.candidates_id
+                        || legality.span_candidates(span).contains(view)
+                }) && row
+                    .early_clobber_points
+                    .iter()
+                    .all(|point| point.candidates.contains(view))
             })
             .map(|view| view.0)
             .collect();
@@ -777,7 +780,6 @@ mod tests {
 
     #[test]
     fn exhausted_call_survivors_need_more_views_than_their_common_palette() {
-        use register_homes::{VirtualLegalitySpan, VirtualRegisterAllocationLegality};
         use register_model::{RegisterClassId, RegisterViewId};
         use selected_instructions::{LiveRangePoint, SelectedBlockId, VirtualInterference};
         use semantic_vocabulary::MachineId;
@@ -815,30 +817,29 @@ mod tests {
                     }
                 }
             }
-            let legality = FunctionAllocationLegality {
+            let legality = FunctionAllocationLegality::from_register_spans(
                 machine,
-                virtual_registers: (0..count)
-                    .map(|register| VirtualRegisterAllocationLegality {
-                        virtual_register: VirtualRegisterId(register),
-                        class: RegisterClassId(0),
-                        spans: [8, if extra_view && register == 0 { 7 } else { 6 }]
+                (0..count).map(|register| {
+                    (
+                        VirtualRegisterId(register),
+                        RegisterClassId(0),
+                        [8, if extra_view && register == 0 { 7 } else { 6 }]
                             .into_iter()
                             .enumerate()
-                            .map(|(block, views)| VirtualLegalitySpan {
-                                block: SelectedBlockId(block as u32),
-                                start: LiveRangePoint(2 * block as u32),
-                                end: LiveRangePoint(2 * block as u32 + 2),
-                                candidates: (0..views)
-                                    .map(RegisterViewId)
-                                    .collect::<Vec<_>>()
-                                    .into(),
+                            .map(|(block, views)| {
+                                (
+                                    SelectedBlockId(block as u32),
+                                    LiveRangePoint(2 * block as u32),
+                                    LiveRangePoint(2 * block as u32 + 2),
+                                    (0..views).map(RegisterViewId).collect::<Vec<_>>().into(),
+                                )
                             })
                             .collect(),
-                        early_clobber_points: Vec::new(),
-                        entry_transitions: Vec::new(),
-                    })
-                    .collect(),
-            };
+                        Vec::new(),
+                        Vec::new(),
+                    )
+                }),
+            );
             let roster = FunctionRoster::new(
                 0,
                 (0..active)

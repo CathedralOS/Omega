@@ -144,7 +144,8 @@ fn compute_function(
         .iter()
         .enumerate()
         .map(|(position, register)| {
-            interval_bounds(function_index, register).map(|(start, end)| (position, start, end))
+            interval_bounds(function_index, legality, register)
+                .map(|(start, end)| (position, start, end))
         })
         .collect::<Result<Vec<_>, _>>()?;
     if order.len() > 1 {
@@ -177,7 +178,7 @@ fn compute_function(
             });
         }
         active.retain(|entry| entry.end > start);
-        let candidates = common_candidates(function_index, register)?;
+        let candidates = common_candidates(function_index, legality, register)?;
         let selected = first_free(
             function_index,
             register,
@@ -210,8 +211,12 @@ fn compute_function(
             });
         }
 
-        let block = register.spans[0].block;
-        if register.spans.iter().any(|point| point.block != block) {
+        let block = legality.spans(register)[0].block;
+        if legality
+            .spans(register)
+            .iter()
+            .any(|point| point.block != block)
+        {
             return Err(SpillChoiceError::UnsupportedPressureShape {
                 function: function_index,
                 register: register.virtual_register.0,
@@ -250,7 +255,12 @@ fn compute_function(
                 .virtual_registers
                 .iter()
                 .find(|candidate| candidate.virtual_register == resident.register)
-                .is_none_or(|candidate| candidate.spans.iter().any(|point| point.block != block))
+                .is_none_or(|candidate| {
+                    legality
+                        .spans(candidate)
+                        .iter()
+                        .any(|point| point.block != block)
+                })
         }) {
             return Err(SpillChoiceError::UnsupportedPressureShape {
                 function: function_index,
@@ -353,16 +363,15 @@ fn validate_local_shape(
 
 fn interval_bounds(
     function: usize,
+    legality: &register_homes::FunctionAllocationLegality,
     register: &register_homes::VirtualRegisterAllocationLegality,
 ) -> Result<(LiveRangePoint, LiveRangePoint), SpillChoiceError> {
-    let first = register
-        .spans
-        .first()
-        .ok_or(SpillChoiceError::NoLivePoints {
-            function,
-            register: register.virtual_register.0,
-        })?;
-    let last = register.spans.last().expect("nonempty spans established");
+    let spans = legality.spans(register);
+    let first = spans.first().ok_or(SpillChoiceError::NoLivePoints {
+        function,
+        register: register.virtual_register.0,
+    })?;
+    let last = spans.last().expect("nonempty spans established");
     Ok((first.start, last.end))
 }
 
@@ -370,22 +379,24 @@ fn interval_bounds(
 // physical view remains legal across the entire interval without mid-range register moves.
 fn common_candidates(
     function: usize,
+    legality: &register_homes::FunctionAllocationLegality,
     register: &register_homes::VirtualRegisterAllocationLegality,
 ) -> Result<Vec<RegisterViewId>, SpillChoiceError> {
-    let first = register
-        .spans
-        .first()
-        .ok_or(SpillChoiceError::NoLivePoints {
-            function,
-            register: register.virtual_register.0,
-        })?;
-    let mut common = first.candidates.to_vec();
+    let spans = legality.spans(register);
+    let first = spans.first().ok_or(SpillChoiceError::NoLivePoints {
+        function,
+        register: register.virtual_register.0,
+    })?;
+    let mut common = legality.span_candidates(first).to_vec();
     if common.windows(2).any(|pair| pair[0] >= pair[1]) {
         common.sort_unstable();
         common.dedup();
     }
-    for point in &register.spans[1..] {
-        common.retain(|candidate| point.candidates.binary_search(candidate).is_ok());
+    for point in &spans[1..] {
+        if point.candidates_id != first.candidates_id {
+            let candidates = legality.span_candidates(point);
+            common.retain(|candidate| candidates.binary_search(candidate).is_ok());
+        }
     }
     for point in &register.early_clobber_points {
         common.retain(|candidate| point.candidates.binary_search(candidate).is_ok());

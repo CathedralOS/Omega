@@ -168,6 +168,7 @@ pub(crate) struct PlacementScratch {
     selection_tree_u64: PackedSelectionTree<u64>,
     selection_tree_u128: PackedSelectionTree<u128>,
     used_preserved: Vec<bool>,
+    exchange_scratch: recolor::exchange::ExchangeScratch,
     pub(crate) post_coloring_coalescing: bool,
     pub(crate) reuse_single_function_depths: bool,
     loop_depths_machine: Option<(semantic_vocabulary::MachineId, usize)>,
@@ -428,6 +429,7 @@ fn assign_with_scratch(
             &mut scratch.homes,
             &scratch.affinities,
             &preference,
+            &mut scratch.exchange_scratch,
         );
     }
     Ok(assemble_homes(legality, &scratch.homes))
@@ -1172,6 +1174,7 @@ fn compute_function_bitmask_with_scratch(
             &mut state,
             keys,
             &mut scratch.selection_tree_u64,
+            &mut scratch.exchange_scratch,
             pressure,
         )
     } else {
@@ -1190,6 +1193,7 @@ fn compute_function_bitmask_with_scratch(
             &mut state,
             keys,
             &mut scratch.selection_tree_u128,
+            &mut scratch.exchange_scratch,
             pressure,
         )
     }
@@ -1201,6 +1205,7 @@ fn place_packed_with_scratch<K: PackedSelectionKey>(
     state: &mut BitmaskPlacementState<'_>,
     static_keys: &[K],
     unassigned: &mut PackedSelectionTree<K>,
+    exchange_scratch: &mut recolor::exchange::ExchangeScratch,
     pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let domains = context.domains;
@@ -1331,6 +1336,7 @@ fn place_packed_with_scratch<K: PackedSelectionKey>(
         state.homes,
         prepared.affinities,
         context.preference,
+        exchange_scratch,
     );
     Ok(assemble_homes(context.legality, state.homes))
 }
@@ -1947,8 +1953,7 @@ fn narrow_by_partner_votes_mask(
     let single_partner = partners.len() == 1;
     let mut best_votes_mask = search_mask;
     let mut max_votes = 0usize;
-    let mut vote_counts = [0u32; RegisterMask::CAPACITY];
-    let mut assigned_counts = [0u32; RegisterMask::CAPACITY];
+    let mut vote_counts: Option<[u32; RegisterMask::CAPACITY]> = None;
     for &(partner_domain, pending) in partners {
         let v_mask = viable_masks[partner_domain];
         let candidate_v_mask = v_mask & search_mask;
@@ -1958,6 +1963,9 @@ fn narrow_by_partner_votes_mask(
         let assigned_in_v = assigned_partner_mask[partner_domain] & v_mask;
         let mut assigned_mask = RegisterMask::EMPTY;
         let mut peak = 0usize;
+        let mut small_assigned = [(0u16, 0u32); 8];
+        let mut small_len = 0usize;
+        let mut overflow_assigned: Option<[u32; RegisterMask::CAPACITY]> = None;
         if assigned_in_v != RegisterMask::EMPTY {
             for affinity in prepared.affinities.get_domain_affinities(partner_domain) {
                 if let Some(home) = state
@@ -1969,13 +1977,37 @@ fn narrow_by_partner_votes_mask(
                     let view_index = usize::from(home.0);
                     if assigned_in_v.contains(view_index) {
                         let weight = u32::from(affinity.weight);
-                        let count = if assigned_mask.contains(view_index) {
-                            assigned_counts[view_index].saturating_add(weight)
-                        } else {
+                        let count = if let Some(counts) = overflow_assigned.as_mut() {
+                            let next = if assigned_mask.contains(view_index) {
+                                counts[view_index].saturating_add(weight)
+                            } else {
+                                assigned_mask.set(view_index);
+                                weight
+                            };
+                            counts[view_index] = next;
+                            next
+                        } else if assigned_mask.contains(view_index) {
+                            let (_, existing) = small_assigned[..small_len]
+                                .iter_mut()
+                                .find(|(idx, _)| usize::from(*idx) == view_index)
+                                .expect("assigned_mask bit recorded in small_assigned");
+                            *existing = existing.saturating_add(weight);
+                            *existing
+                        } else if small_len < small_assigned.len() {
                             assigned_mask.set(view_index);
+                            small_assigned[small_len] = (view_index as u16, weight);
+                            small_len += 1;
+                            weight
+                        } else {
+                            let mut counts = [0u32; RegisterMask::CAPACITY];
+                            for &(idx, existing) in &small_assigned {
+                                counts[usize::from(idx)] = existing;
+                            }
+                            assigned_mask.set(view_index);
+                            counts[view_index] = weight;
+                            overflow_assigned = Some(counts);
                             weight
                         };
-                        assigned_counts[view_index] = count;
                         let count_usize = count as usize;
                         if count_usize > peak {
                             peak = count_usize;
@@ -1984,6 +2016,16 @@ fn narrow_by_partner_votes_mask(
                 }
             }
         }
+        let assigned_count_of = |view_index: usize| -> usize {
+            if let Some(counts) = overflow_assigned.as_ref() {
+                counts[view_index] as usize
+            } else {
+                small_assigned[..small_len]
+                    .iter()
+                    .find_map(|&(idx, count)| (usize::from(idx) == view_index).then_some(count))
+                    .unwrap_or(0) as usize
+            }
+        };
         if single_partner {
             if peak == 0 {
                 return candidate_v_mask;
@@ -1992,7 +2034,7 @@ fn narrow_by_partner_votes_mask(
             let mut best_mask = RegisterMask::EMPTY;
             for bit in (assigned_mask & candidate_v_mask).iter_ones() {
                 let bit_mask = RegisterMask::bit(usize::from(bit));
-                let count = assigned_counts[usize::from(bit)] as usize;
+                let count = assigned_count_of(usize::from(bit));
                 let gain = (count + pending).saturating_sub(peak);
                 if gain > best_gain {
                     best_gain = gain;
@@ -2010,18 +2052,19 @@ fn narrow_by_partner_votes_mask(
                 search_mask
             };
         }
+        let votes = vote_counts.get_or_insert([0u32; RegisterMask::CAPACITY]);
         let base_gain = pending.saturating_sub(peak);
         let assigned_in_candidates = assigned_mask & candidate_v_mask;
         for bit in assigned_in_candidates.iter_ones() {
             let bit_mask = RegisterMask::bit(usize::from(bit));
-            let count = assigned_counts[usize::from(bit)] as usize;
+            let count = assigned_count_of(usize::from(bit));
             let gain = (count + pending).saturating_sub(peak);
             if gain == 0 {
                 continue;
             }
             let idx = usize::from(bit);
-            let total = vote_counts[idx] as usize + gain;
-            vote_counts[idx] = total.min(u32::MAX as usize) as u32;
+            let total = votes[idx] as usize + gain;
+            votes[idx] = total.min(u32::MAX as usize) as u32;
             if total > max_votes {
                 max_votes = total;
                 best_votes_mask = bit_mask;
@@ -2033,8 +2076,8 @@ fn narrow_by_partner_votes_mask(
             for bit in (candidate_v_mask & !assigned_in_candidates).iter_ones() {
                 let bit_mask = RegisterMask::bit(usize::from(bit));
                 let idx = usize::from(bit);
-                let total = vote_counts[idx] as usize + base_gain;
-                vote_counts[idx] = total.min(u32::MAX as usize) as u32;
+                let total = votes[idx] as usize + base_gain;
+                votes[idx] = total.min(u32::MAX as usize) as u32;
                 if total > max_votes {
                     max_votes = total;
                     best_votes_mask = bit_mask;
@@ -2110,7 +2153,7 @@ mod tests {
         let legality = [0, 1].map(|register| VirtualRegisterAllocationLegality {
             virtual_register: VirtualRegisterId(register),
             class: first.class,
-            spans: Vec::new(),
+            spans: register_homes::LegalitySpanSlice::EMPTY,
             early_clobber_points: Vec::new(),
             entry_transitions: Vec::new(),
         });
@@ -2175,7 +2218,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -2277,7 +2320,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -2389,7 +2432,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -2499,7 +2542,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class: vec_class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -2718,7 +2761,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class: fp_class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -2915,7 +2958,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class: gpr_class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -3049,7 +3092,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class: gpr_class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -3219,7 +3262,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class: vec_class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -3360,7 +3403,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class: vec_class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -3504,7 +3547,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -3614,6 +3657,8 @@ mod tests {
         let empty_leg = FunctionAllocationLegality {
             machine: MachineId::new(1).unwrap(),
             virtual_registers: Vec::new(),
+            spans: Box::new([]),
+            candidate_sets: Vec::new(),
         };
         let empty_ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
@@ -3663,7 +3708,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
@@ -3784,7 +3829,6 @@ mod tests {
         max_candidates: usize,
         clique_width: u32,
     ) -> (FunctionAllocationLegality, FunctionLiveRanges) {
-        use register_homes::VirtualLegalitySpan;
         use selected_instructions::{LiveRangeFragment, SelectedInstructionId, VirtualLiveRange};
         use std::sync::Arc;
         let model = env.physical().model();
@@ -3806,18 +3850,13 @@ mod tests {
         for id in 0..reg_count {
             let start = LiveRangePoint(id * 2);
             let end = LiveRangePoint((id + clique_width) * 2);
-            legality_regs.push(VirtualRegisterAllocationLegality {
-                virtual_register: VirtualRegisterId(id),
-                class: gpr_class,
-                spans: vec![VirtualLegalitySpan {
-                    block: SelectedBlockId(0),
-                    start,
-                    end,
-                    candidates: Arc::clone(&views),
-                }],
-                early_clobber_points: Vec::new(),
-                entry_transitions: Vec::new(),
-            });
+            legality_regs.push((
+                VirtualRegisterId(id),
+                gpr_class,
+                vec![(SelectedBlockId(0), start, end, Arc::clone(&views))],
+                Vec::new(),
+                Vec::new(),
+            ));
             let frag_start = frag_slab.len();
             frag_slab.push(LiveRangeFragment {
                 block: SelectedBlockId(0),
@@ -3849,10 +3888,7 @@ mod tests {
             }
         }
         (
-            FunctionAllocationLegality {
-                machine,
-                virtual_registers: legality_regs,
-            },
+            FunctionAllocationLegality::from_register_spans(machine, legality_regs),
             FunctionLiveRanges {
                 machine,
                 block_domains: Vec::new(),
@@ -3902,14 +3938,27 @@ mod tests {
                 let vector = view("q29");
                 let class = physical.model().view(vector).unwrap().class;
                 legality.virtual_registers[7].class = class;
-                legality.virtual_registers[7].spans[0].candidates = [vector].into();
+                let span_idx = legality.virtual_registers[7].spans.start as usize;
+                let vec_cands: std::sync::Arc<[RegisterViewId]> = [vector].into();
+                legality.spans[span_idx].candidates_id =
+                    FunctionAllocationLegality::intern_candidate_set(
+                        &mut legality.candidate_sets,
+                        &vec_cands,
+                    );
                 ranges.virtual_registers[7].class = class;
             }
             for (name, blocked) in [("x5", false), ("x0", false), ("x0", true)] {
                 let incoming = view(name);
-                legality.virtual_registers[0].spans[0].candidates = [incoming].into();
+                let in_cands: std::sync::Arc<[RegisterViewId]> = [incoming].into();
+                let in_id = FunctionAllocationLegality::intern_candidate_set(
+                    &mut legality.candidate_sets,
+                    &in_cands,
+                );
+                let s0 = legality.virtual_registers[0].spans.start as usize;
+                legality.spans[s0].candidates_id = in_id;
                 if blocked {
-                    legality.virtual_registers[4].spans[0].candidates = [incoming].into();
+                    let s4 = legality.virtual_registers[4].spans.start as usize;
+                    legality.spans[s4].candidates_id = in_id;
                 }
                 let mut function = synthetic_selected_function(Vec::new());
                 function.virtual_registers.push(VirtualRegister {
@@ -4410,7 +4459,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class: gpr_class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })
