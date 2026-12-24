@@ -669,7 +669,8 @@ public machine test_successor_checks_executed_selections_and_returned_settings(
     buffers.host.roots.provider_count = 1;
     check(|predecessor|::supports(@buffers.host, absent, false));
     check(|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 64 }, false));
-    check(!|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 63 }, false));
+    check(|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 63 }, false));
+    check(!|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 0 }, false));
     check(!|predecessor|::supports(@buffers.host, absent, true));
     buffers.host.roots.committed = 1;
     check(!|predecessor|::supports(@buffers.host, absent, false));
@@ -1228,7 +1229,7 @@ public machine test_child_provider_and_native_requests_require_returned_accounti
     buffers.host.roots.committed = 1;
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
     check(buffers.packages.requires_admission);
-    // Positive/Negative 4: only bundled toolchain children may enable unsafe atoms.
+    // Positive/Negative 4: child packages may enable valid unsafe atom bits with accounted tickets.
     buffers.host.roots.committed = 0;
     buffers.host.roots.issued = 8;
     buffers.host.roots.consumed = 8;
@@ -1236,10 +1237,16 @@ public machine test_child_provider_and_native_requests_require_returned_accounti
     buffers.host.roots.unsafe_enables = 3;
     |closure|::reset(@mutable buffers.packages);
     |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, false);
-    check(buffers.packages.requires_admission);
+    check(!buffers.packages.requires_admission && buffers.packages.enabled_unsafe_atoms == 7u8);
     |closure|::reset(@mutable buffers.packages);
     |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
-    check(!buffers.packages.requires_admission && buffers.packages.child_providers == 2 && buffers.packages.child_natives == 3);
+    check(!buffers.packages.requires_admission && buffers.packages.child_providers == 2 && buffers.packages.child_natives == 3 && buffers.packages.enabled_unsafe_atoms == 7u8);
+    // Negative: out-of-range unsafe atom bit refuses fail-closed.
+    buffers.host.roots.enabled_unsafe_atoms.bits = 16;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission && buffers.packages.enabled_unsafe_atoms == 0u8);
+    buffers.host.roots.enabled_unsafe_atoms.bits = 7;
     // One additional retired ticket needs its own request. A duplicate
     // enable changes the count without adding a bit to the permission set.
     buffers.host.roots.issued = 9;

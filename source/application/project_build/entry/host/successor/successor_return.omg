@@ -3,7 +3,6 @@
 // Provider selections belong to the later library and provider join.
 use host/dependencies/dependency_requests.omg as requests;
 use activation/receiver_inputs.omg as receiver;
-use {compiler_build_settings}/normalized_settings.omg as settings;
 
 public machine supports(
     host: @|requests|::Host,
@@ -15,7 +14,7 @@ public machine supports(
         _ ->
             match proof {
                 |receiver|::ProofLimit::Absent -> true,
-                |receiver|::ProofLimit::Terms { value } -> value == |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                |receiver|::ProofLimit::Terms { value } -> value != 0u64
             }
     }
 }

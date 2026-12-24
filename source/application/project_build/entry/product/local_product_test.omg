@@ -215,6 +215,45 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     storage.session.groups.owner.invocation = 999;
     |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::WrongOwner);
     |fixture|::check(selected.count == 0);
+    // Positive/negative twins for ReviewedUnsafeAuthority admission and custom proof limits.
+    storage.session.groups.owner = storage.session.host.roots.owner;
+    storage.session.host.roots.issued = 4;
+    storage.session.host.roots.consumed = 4;
+    storage.session.host.roots.unsafe_enables = 1;
+    storage.session.host.roots.enabled_unsafe_atoms.bits = 8;
+    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    storage.session.host.roots.enabled_unsafe_atoms.bits = 16;
+    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedRequests);
+    storage.session.host.roots.unsafe_enables = 0;
+    storage.session.host.roots.enabled_unsafe_atoms.bits = 8;
+    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedRequests);
+    storage.session.host.roots.enabled_unsafe_atoms.bits = 0;
+    storage.session.host.roots.issued = 3;
+    storage.session.host.roots.consumed = 3;
+    let custom_proof: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 12,
+        root_id: 41,
+        proof: |receiver|::ProofLimit::Terms { value: 128 },
+        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        tests_disabled: true
+    };
+    |fixture|::check(|local|::admit(
+        custom_proof,
+        @storage.session,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
+    let zero_proof: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 12,
+        root_id: 41,
+        proof: |receiver|::ProofLimit::Terms { value: 0 },
+        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        tests_disabled: true
+    };
+    |fixture|::check(|local|::admit(zero_proof, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedProofLimit);
 }
 
 machine register_path(
