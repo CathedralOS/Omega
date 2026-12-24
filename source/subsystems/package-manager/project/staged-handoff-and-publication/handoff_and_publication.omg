@@ -11,6 +11,7 @@ Staged Build handoff, dependency settlement, checked lock publication, and works
 
 Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 */
+use {omega_arena}/direct_probe.omg as dp;
 use {wire}/record_views.omg as views;
 use {pm_dependency_declarations_edit}/identity.omg;
 
@@ -522,18 +523,6 @@ machine purpose_ordinal_slot_hash(
     let low_part: u64 = ordinal & 65535u64;
     let high_part: u64 = (ordinal >> 16u64) & 65535u64;
     let mixed: u64 = low_part + high_part * 37u64 + (purpose as u64) * 193u64;
-    let product: u64 = mixed * 40503u64;
-    (product >> 4u64) & PROBE_MASK
-}
-
-machine target_id_slot_hash(
-    target_id: u32
-) -> u64
-    ensures result < PROBE_SLOTS {
-    let wide: u64 = target_id as u64;
-    let low_part: u64 = wide & 65535u64;
-    let high_part: u64 = wide >> 16u64;
-    let mixed: u64 = low_part + high_part * 37u64;
     let product: u64 = mixed * 40503u64;
     (product >> 4u64) & PROBE_MASK
 }
@@ -1169,82 +1158,31 @@ machine verify_reviews_loop(
     }
 }
 
-machine review_insert_probe(
-    reviews: @[ReviewTargetRecord],
-    review_count: u64,
-    idx: u64,
-    target_id: u32,
-    slots: @mutable [u16; PROBE_SLOTS],
-    slot: u64,
-    steps_left: u64
-) -> bool8
-    requires review_count <= reviews.length && review_count <= PROBE_CAP && idx < review_count && slot < PROBE_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
-        true -> false,
-        false -> {
-            let entry: u16 = slots[slot];
-            match entry == 0u16 {
-                true -> {
-                    let stored: u64 = idx + 1u64;
-                    slots[slot] = stored as u16;
-                    true
-                },
-                false -> {
-                    let prior: u64 = (entry - 1u16) as u64;
-                    match prior < review_count && reviews[prior].target_id == target_id {
-                        true -> false,
-                        false -> review_insert_probe(reviews, review_count, idx, target_id, slots, (slot + 1u64) & PROBE_MASK, steps_left - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine review_contains_probe(
-    reviews: @[ReviewTargetRecord],
-    review_count: u64,
-    slots: @[u16; PROBE_SLOTS],
-    target_id: u32,
-    slot: u64,
-    steps_left: u64
-) -> bool8
-    requires review_count <= reviews.length && review_count <= PROBE_CAP && slot < PROBE_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
-        true -> false,
-        false -> {
-            let entry: u16 = slots[slot];
-            match entry == 0u16 {
-                true -> false,
-                false -> {
-                    let pos: u64 = (entry - 1u16) as u64;
-                    match pos < review_count && reviews[pos].target_id == target_id {
-                        true -> true,
-                        false -> review_contains_probe(reviews, review_count, slots, target_id, (slot + 1u64) & PROBE_MASK, steps_left - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
+// L1d-resident staging set (4 KiB, <= 256 target IDs at 50% load) backed by `omega_arena/direct_probe.omg`.
+const REVIEW_PROBE_SLOTS: u64 = 512u64;
+const REVIEW_PROBE_CAP: u64 = 256u64;
 
 machine reviews_index_and_dup_check_loop(
     reviews: @[ReviewTargetRecord],
     review_count: u64,
-    slots: @mutable [u16; PROBE_SLOTS],
+    hdr: @mutable |dp|::DirectProbeHeader,
+    slots: @mutable [|dp|::DirectProbeSlotU32Tag],
     idx: u64
-) -> bool8
-    requires review_count <= reviews.length && review_count <= PROBE_CAP && idx <= review_count
+) -> u8
+    requires review_count <= reviews.length && idx <= review_count
     terminates by review_count - idx {
     transition idx >= review_count {
-        true -> false,
+        true -> 0u8,
         false -> {
             let tid: u32 = reviews[idx].target_id;
-            match review_insert_probe(reviews, review_count, idx, tid, slots, target_id_slot_hash(tid), PROBE_SLOTS) {
-                false -> true,
-                true -> reviews_index_and_dup_check_loop(reviews, review_count, slots, idx + 1u64)
+            let ins: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(hdr, slots, tid);
+            match ins.status == |dp|::DIRECT_PROBE_OK {
+                true ->
+                    match ins.existed {
+                        true -> 1u8,
+                        false -> reviews_index_and_dup_check_loop(reviews, review_count, hdr, slots, idx + 1u64)
+                    },
+                false -> 2u8
             }
         }
     }
@@ -1253,19 +1191,18 @@ machine reviews_index_and_dup_check_loop(
 machine check_no_dropped_targets_indexed_loop(
     accepted_targets: @[u32],
     accepted_count: u64,
-    reviews: @[ReviewTargetRecord],
-    review_count: u64,
-    slots: @[u16; PROBE_SLOTS],
+    hdr: @|dp|::DirectProbeHeader,
+    slots: @[|dp|::DirectProbeSlotU32Tag],
     idx: u64
 ) -> bool8
-    requires accepted_count <= accepted_targets.length && review_count <= reviews.length && review_count <= PROBE_CAP && idx <= accepted_count
+    requires accepted_count <= accepted_targets.length && idx <= accepted_count
     terminates by accepted_count - idx {
     transition idx >= accepted_count {
         true -> true,
         false -> {
             let tid: u32 = accepted_targets[idx];
-            match review_contains_probe(reviews, review_count, slots, tid, target_id_slot_hash(tid), PROBE_SLOTS) {
-                true -> check_no_dropped_targets_indexed_loop(accepted_targets, accepted_count, reviews, review_count, slots, idx + 1u64),
+            match |dp|::direct_probe_u32_tag_contains(hdr, slots, tid) {
+                true -> check_no_dropped_targets_indexed_loop(accepted_targets, accepted_count, hdr, slots, idx + 1u64),
                 false -> false
             }
         }
@@ -1279,22 +1216,28 @@ machine check_review_targets_unique_and_complete(
     review_count: u64
 ) -> u8
     requires accepted_count <= accepted_targets.length, review_count <= reviews.length {
-    transition review_count > 12u64 && review_count <= PROBE_CAP {
+    transition review_count > 12u64 && review_count <= REVIEW_PROBE_CAP {
         true -> {
-            mutable review_slots: [u16; PROBE_SLOTS];
-            let has_dup: bool8 = reviews_index_and_dup_check_loop(reviews, review_count, @mutable review_slots, 0u64);
-            let keeps_all: bool8 = !has_dup && check_no_dropped_targets_indexed_loop(
-                accepted_targets,
-                accepted_count,
-                reviews,
-                review_count,
-                @review_slots,
-                0u64
-            );
-            transition {
-                has_dup -> ERR_DUPLICATE_REVIEW_TARGET,
-                !keeps_all -> ERR_WOULD_DROP_ACCEPTED_TARGET,
-                _ -> STATUS_OK
+            mutable review_slots: [|dp|::DirectProbeSlotU32Tag; 512];
+            mutable review_hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u32_tag_init(@mutable review_slots[..], REVIEW_PROBE_SLOTS);
+            let idx_status: u8 = reviews_index_and_dup_check_loop(reviews, review_count, @mutable review_hdr, @mutable review_slots[..], 0u64);
+            match idx_status {
+                1u8 -> ERR_DUPLICATE_REVIEW_TARGET,
+                0u8 -> {
+                    match check_no_dropped_targets_indexed_loop(accepted_targets, accepted_count, @review_hdr, @review_slots[..], 0u64) {
+                        true -> STATUS_OK,
+                        false -> ERR_WOULD_DROP_ACCEPTED_TARGET
+                    }
+                },
+                _ -> {
+                    let has_dup: bool8 = reviews_have_duplicate_target_loop(reviews, review_count, 0u64);
+                    let keeps_all: bool8 = !has_dup && check_no_dropped_targets_loop(accepted_targets, accepted_count, reviews, review_count, 0u64);
+                    transition {
+                        has_dup -> ERR_DUPLICATE_REVIEW_TARGET,
+                        !keeps_all -> ERR_WOULD_DROP_ACCEPTED_TARGET,
+                        _ -> STATUS_OK
+                    }
+                }
             }
         },
         false -> {
