@@ -70,6 +70,7 @@ public machine resolve_file_headers(
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 ) {
     |stage02_resolve|::init_side_table(resolved);
+    |rside|::begin_page(resolved, roots.tables.expressions.count, syntax_extent(roots));
     let item_count: u64 = roots.count;
     let member_count: u64 = roots.used as u64;
     transition item_count <= roots.items.length && item_count <= root_syms.length && member_count <= roots.members.length {
@@ -198,12 +199,13 @@ machine resolve_members(
                         MemberPass::Resume -> {
                             let sym: u32 = |inline_members|::symbol(resolved, owner, slot);
                             match (sym == |rside|::SYMBOL_NONE) {
-    true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
-    false -> match (requested(resolved, sym)) {
-    true -> resume_machine(source, roots, members, resolved, sym, declaration),
-    false -> {}
-}
-};
+                                true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                                false ->
+                                    match (requested(resolved, sym)) {
+                                        true -> resume_machine(source, roots, members, resolved, sym, declaration),
+                                        false -> {}
+                                    }
+                            };
                         },
                         MemberPass::Resolve { headers_only } -> {
                             let sym: u32 = |inline_members|::symbol(resolved, owner, slot);
@@ -337,8 +339,9 @@ machine index_roots(
                         true -> {
                             defer_machine(resolved, machine_sym, declaration);
                             match origin {
-                                PageOrigin::Bundled { file, .. } ->
-                                    match file == |core_files|::BF_CORE_NUMERIC_POLICY && declaration.is_public && declaration.spelling.found && declaration.parameters.count == 2 {
+                                PageOrigin::Bundled { file,.. } ->
+                                    match file == |core_files|::BF_CORE_NUMERIC_POLICY && declaration.is_public && declaration.spelling.found
+                                            && declaration.parameters.count == 2 {
                                         true -> |stage02_resolve|::index_operator(resolved, declaration.spelling.op, machine_sym),
                                         false -> {}
                                     },
@@ -405,12 +408,20 @@ machine index_build_prelude_root(
                                     resolved.selection_protocol = sym;
                                 },
                                 false ->
-                                    match resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && |rside|::name_equals(@resolved.names, name, "build_selection_receiver") {
+                                    match resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && |rside|::name_equals(
+                                            @resolved.names,
+                                            name,
+                                            "build_selection_receiver"
+                                        ) {
                                         true -> {
                                             resolved.selection_receiver = sym;
                                         },
                                         false ->
-                                            match resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && |rside|::name_equals(@resolved.names, name, "build_selection_target") {
+                                            match resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && |rside|::name_equals(
+                                                    @resolved.names,
+                                                    name,
+                                                    "build_selection_target"
+                                                ) {
                                                 true -> {
                                                     resolved.selection_target = sym;
                                                 },
@@ -449,12 +460,12 @@ machine resolve_alias_parameters(
                     match kind {
                         |decl|::TypeParameterKind::Const { type_reference } -> resolve_annotation(source, roots, owner, type_reference, resolved),
                         |decl|::TypeParameterKind::Value { type_reference } -> resolve_annotation(source, roots, owner, type_reference, resolved),
-    |decl|::TypeParameterKind::Type -> {},
-    |decl|::TypeParameterKind::SomeType -> {},
-    |decl|::TypeParameterKind::Proposition { .. } -> {},
-    |decl|::TypeParameterKind::Machine -> {},
-    |decl|::TypeParameterKind::InferredMachine -> {}
-};
+                        |decl|::TypeParameterKind::Type -> {},
+                        |decl|::TypeParameterKind::SomeType -> {},
+                        |decl|::TypeParameterKind::Proposition { .. } -> {},
+                        |decl|::TypeParameterKind::Machine -> {},
+                        |decl|::TypeParameterKind::InferredMachine -> {}
+                    };
                     resolve_alias_parameters(source, roots, parameters, owner, offset + 1, resolved)
                 }
             }
@@ -679,10 +690,10 @@ machine resolve_roots_with_stack(
                             )
                     };
                 },
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
             resolve_roots_with_stack(
                 source,
                 roots,
@@ -2483,22 +2494,27 @@ public machine complete_deferred_bodies(
                     true -> resolved.symbol_kind[slot] == |rside|::KIND_CONFORMANCE
                 };
                 match (used > roots.members.length) {
-    true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0),
-    false -> match (requested(resolved, raw_id)) {
-    true -> match root_entry {
-                            |parser|::Root::Machine { declaration } -> resume_machine(source, roots, @roots.members[..used], resolved, raw_id, declaration),
-                            _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0)
-                        },
-    false -> match (conformance) {
-    true -> match root_entry {
-                            |parser|::Root::Conformance { declaration } ->
-                                resolve_members(source, roots, @roots.members[..used], MemberPass::Resume, resolved, declaration, raw_id, 0),
-                            _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0)
-                        },
-    false -> {}
-}
-}
-};
+                    true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0),
+                    false ->
+                        match (requested(resolved, raw_id)) {
+                            true ->
+                                match root_entry {
+                                    |parser|::Root::Machine { declaration } ->
+                                        resume_machine(source, roots, @roots.members[..used], resolved, raw_id, declaration),
+                                    _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0)
+                                },
+                            false ->
+                                match (conformance) {
+                                    true ->
+                                        match root_entry {
+                                            |parser|::Root::Conformance { declaration } ->
+                                                resolve_members(source, roots, @roots.members[..used], MemberPass::Resume, resolved, declaration, raw_id, 0),
+                                            _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0)
+                                        },
+                                    false -> {}
+                                }
+                        }
+                };
                 resume(source, roots, symbols, resolved, index + 1)
             }
         }

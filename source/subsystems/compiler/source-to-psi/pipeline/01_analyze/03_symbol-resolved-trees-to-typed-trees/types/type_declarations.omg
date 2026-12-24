@@ -2854,13 +2854,19 @@ public machine type_data_definition(
                         match field_sym > 0 && (field_sym as u64) <= typed.byte_field_domains.length {
                             true -> {
                                 let byte_domain: u32 = byte_sequence_domain(tables, resolved, value.type_reference, @typed.pool, field_ty);
+                                let field_slot: u64 = (field_sym - 1) as u64;
                                 match byte_domain != 0 {
                                     true -> {
-                                        let field_slot: u64 = (field_sym - 1) as u64;
                                         typed.byte_field_domains[field_slot] = byte_domain;
                                         |tside|::mark_symbol_dirty(typed, |tside|::COLD_BYTE_FIELD_DOMAINS, field_slot);
                                     },
-                                    false -> {}
+                                    false ->
+                                        match typed.byte_field_domains[field_slot] != 0u32 {
+                                            true -> {
+                                                typed.byte_field_domains[field_slot] = 0u32;
+                                            },
+                                            false -> {}
+                                        }
                                 };
                             },
                             false -> {}
