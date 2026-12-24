@@ -837,7 +837,7 @@ machine guarded_index_below_length(
                 false -> |lpir|::VALUE_NONE
             };
             transition {
-                width > 0 && capacity.known && capacity.minimum > 0 && capacity.minimum <= 18446744073709551615i128 && (directly_below(@workspace.branches[..], @workspace.dominators[block], index_op, capacity) || |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Constant { maximum: capacity.minimum as u64 }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative)) ->
+                width > 0 && capacity.known && capacity.minimum > 0 && capacity.minimum <= 18446744073709551615i128 && (directly_below(@workspace.branches[..], @workspace.dominators[block], index_op, capacity) || |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Constant { maximum: capacity.minimum as u64 }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) || (width == 1u64 && guarded_via_field(program, facts, workspace, verdict, block, index_op, true, capacity.minimum as u64, 0u32))) ->
                     true,
                 receiver == 0 || width == 0 -> false,
                 |lowered_types|::type_kind(@facts.pool, ty) != |lowered_types|::TY_KIND_REFERENCE || (access != |lowered_types|::REF_ACCESS_SHARED && access != |lowered_types|::REF_ACCESS_MUTABLE) ->
@@ -848,6 +848,7 @@ machine guarded_index_below_length(
                     true,
                 width == 1 && |record_index|::bounded_sum(program, facts, machine_idx, sum, |record_index|::Use::Index { receiver: receiver }, @workspace.branches[..], @workspace.dominators[block]) ->
                     true,
+                width == 1 && guarded_via_field(program, facts, workspace, verdict, block, index_op, false, 0u64, receiver) -> true,
                 machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
                 _ -> {
                     let owner: u64 = (machine_idx - 1u32) as u64;
@@ -871,6 +872,125 @@ machine guarded_index_below_length(
                         first,
                         program.comparison_count
                     )
+                }
+            }
+        }
+    }
+
+    // Prove `index_op < limit` transitively through an unmodified `u64` field
+    // read (e.g. `slot < work.pending && work.pending <= work.sources.length`).
+    machine guarded_via_field(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block: u64,
+        index_op: |branch_bounds|::Operand,
+        is_constant: bool8,
+        constant_limit: u64,
+        receiver: u32
+    ) -> bool8
+        requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
+        transition index_op.local == 0u32 || index_op.delta != 0i128 {
+            true -> false,
+            false -> scan_field_hops(program, facts, workspace, verdict, block, index_op.local, is_constant, constant_limit, receiver, 0u64)
+        }
+    }
+
+    machine field_fits_limit(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block: u64,
+        field_val: u32,
+        first_strict: bool8,
+        is_constant: bool8,
+        constant_limit: u64,
+        receiver: u32
+    ) -> bool8
+        requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
+        let fid: u64 = field_val as u64;
+        transition fid == 0u64 || fid >(program.inst_count as u64) || fid > program.insts.length || program.insts[fid - 1u64].op != |lpir|::OP_FIELD_READ
+                || program.insts[fid - 1u64].type_id != |lowered_types|::TYPE_U64 {
+            true -> false,
+            false ->
+                match is_constant {
+                    true -> {
+                        let iv: |cverdict|::Interval = |projection_bounds|::interval(
+                            program,
+                            facts,
+                            @workspace.history,
+                            verdict,
+                            field_val,
+                            |projection_bounds|::Observation::Value,
+                            @workspace.branches[..],
+                            @workspace.dominators[block].positive,
+                            @workspace.dominators[block].negative,
+                            |cverdict|::unsigned_interval(0u64, 18446744073709551615u64)
+                        );
+                        let cap: i128 = constant_limit as i128;
+                        iv.known && iv.minimum >= 0i128 && iv.minimum <= iv.maximum && (iv.maximum < cap || (first_strict && iv.maximum == cap))
+                    },
+                    false ->
+                        receiver != 0u32 && |projection_bounds|::guarded_field_length(
+                            program,
+                            facts,
+                            @workspace.history,
+                            verdict,
+                            field_val,
+                            receiver,
+                            match first_strict {
+                                true -> |projection_bounds|::LengthUse::Endpoint,
+                                false -> |projection_bounds|::LengthUse::Index
+                            },
+                            @workspace.branches[..],
+                            @workspace.dominators[block].positive,
+                            @workspace.dominators[block].negative
+                        )
+                }
+        }
+    }
+
+    machine scan_field_hops(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        block: u64,
+        index_local: u32,
+        is_constant: bool8,
+        constant_limit: u64,
+        receiver: u32,
+        slot: u64
+    ) -> bool8
+        requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+        terminates by workspace.branches.length - slot {
+        transition slot >= workspace.branches.length || (slot >= workspace.dominators[block].positive.limit && slot >= workspace.dominators[block].negative.limit) {
+            true -> false,
+            false -> {
+                let yes: bool8 = |branch_bounds|::has_block(@workspace.dominators[block].positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@workspace.dominators[block].negative, slot);
+                let edge: |branch_bounds|::Branch = workspace.branches[slot];
+                let op: u8 = edge.op;
+                let left_is_idx: bool8 = edge.left.local == index_local && edge.left.delta == 0i128 && edge.left_collection == 0u32;
+                let right_is_idx: bool8 = edge.right.local == index_local && edge.right.delta == 0i128 && edge.right_collection == 0u32;
+                let lt_lr: bool8 = yes != no && left_is_idx && ((yes && op == |lpir|::OP_LT) || (!yes && op == |lpir|::OP_GE));
+                let le_lr: bool8 = yes != no && left_is_idx && ((yes && (op == |lpir|::OP_LE || op == |lpir|::OP_EQ)) || (!yes && (op == |lpir|::OP_GT
+                    || op == |lpir|::OP_NE)));
+                let lt_rl: bool8 = yes != no && right_is_idx && ((yes && op == |lpir|::OP_GT) || (!yes && op == |lpir|::OP_LE));
+                let le_rl: bool8 = yes != no && right_is_idx && ((yes && (op == |lpir|::OP_GE || op == |lpir|::OP_EQ)) || (!yes && (op == |lpir|::OP_LT
+                    || op == |lpir|::OP_NE)));
+                let hit: bool8 = match {
+                    lt_lr -> field_fits_limit(program, facts, workspace, verdict, block, edge.right_value, true, is_constant, constant_limit, receiver),
+                    le_lr -> field_fits_limit(program, facts, workspace, verdict, block, edge.right_value, false, is_constant, constant_limit, receiver),
+                    lt_rl -> field_fits_limit(program, facts, workspace, verdict, block, edge.left_value, true, is_constant, constant_limit, receiver),
+                    le_rl -> field_fits_limit(program, facts, workspace, verdict, block, edge.left_value, false, is_constant, constant_limit, receiver),
+                    _ -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_field_hops(program, facts, workspace, verdict, block, index_local, is_constant, constant_limit, receiver, slot + 1u64)
                 }
             }
         }
