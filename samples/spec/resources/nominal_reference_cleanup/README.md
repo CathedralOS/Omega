@@ -37,7 +37,7 @@ Every positive place (and the root `main.omg`) binds `ProgramEntry` for all four
 The native/Psi comparison reports Terminal Psi interpreter and native execution agreement:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/nominal_reference_cleanup
+./target/release/xtask sample-gate --filter samples/cli/facts/nominal_reference_cleanup
 ```
 
 All 10 positive entries check and execute with native exit 0 and Terminal exit 0.

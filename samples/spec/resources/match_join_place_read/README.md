@@ -42,15 +42,15 @@ Every positive place binds `ProgramEntry` for all four hosted targets
 native execution agreement (`native exit 0` and `interp exit: 0`):
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/match_join_place_read/local
-mbx xtask sample-gate --filter samples/cli/facts/match_join_place_read/field
-mbx xtask sample-gate --filter samples/cli/facts/match_join_place_read/parameter
-mbx xtask sample-gate --filter samples/cli/facts/match_join_place_read/call_result
-mbx xtask sample-gate --filter samples/cli/facts/match_join_place_read/match_join
-mbx xtask sample-gate --filter samples/cli/facts/match_join_place_read/const_name
-mbx xtask sample-gate --filter samples/cli/facts/match_join_place_read/other_state
-mbx xtask sample-gate --filter samples/cli/facts/match_join_place_read/other_machine
-mbx xtask sample-gate --filter samples/cli/facts/match_join_place_read/target_body
+./target/release/xtask sample-gate --filter samples/cli/facts/match_join_place_read/local
+./target/release/xtask sample-gate --filter samples/cli/facts/match_join_place_read/field
+./target/release/xtask sample-gate --filter samples/cli/facts/match_join_place_read/parameter
+./target/release/xtask sample-gate --filter samples/cli/facts/match_join_place_read/call_result
+./target/release/xtask sample-gate --filter samples/cli/facts/match_join_place_read/match_join
+./target/release/xtask sample-gate --filter samples/cli/facts/match_join_place_read/const_name
+./target/release/xtask sample-gate --filter samples/cli/facts/match_join_place_read/other_state
+./target/release/xtask sample-gate --filter samples/cli/facts/match_join_place_read/other_machine
+./target/release/xtask sample-gate --filter samples/cli/facts/match_join_place_read/target_body
 ```
 
 ### The oracle discriminates

@@ -33,5 +33,5 @@ checksum folds position, speed, direction, health and AI state in entity
 order after each tick, multiplying by 131 and adding each value modulo
 100000000. The twelve-tick result is `95273856`.
 
-Run `mbx xtask sample-gate --filter samples/programs/games/ecs_spatial_combat --no-cache`
+Run `./target/release/xtask sample-gate --filter samples/programs/games/ecs_spatial_combat --no-cache`
 from the repository root.

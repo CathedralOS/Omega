@@ -13,4 +13,4 @@ architecture-specific tag, 17 for x86-64 and 29 for ARM64.
 Each invalid twin uses its partner’s Build and changes the block entry
 requirement to `output == 9`. The sample gate requires a diagnostic at the entry
 to `done`. Run all four with
-`mbx xtask sample-gate --filter samples/spec/verification/checked_asm_nominal_predicate`.
+`./target/release/xtask sample-gate --filter samples/spec/verification/checked_asm_nominal_predicate`.

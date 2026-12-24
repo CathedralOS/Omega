@@ -31,7 +31,7 @@ and root `main.omg` binds `ProgramEntry` for all four hosted targets (`windows_x
 Psi leg reports `interp exit: 0` in exact agreement with native `exit 0`.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/matched_field_windows
+./target/release/xtask sample-gate --filter samples/cli/facts/matched_field_windows
 ```
 
 ## Reject Twins

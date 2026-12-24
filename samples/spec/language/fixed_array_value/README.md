@@ -39,15 +39,15 @@ Each place is an application that binds `ProgramEntry` for `windows_x86_64`,
 the native/Psi comparison:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/fixed_array_value/local
-mbx xtask sample-gate --filter samples/cli/facts/fixed_array_value/field
-mbx xtask sample-gate --filter samples/cli/facts/fixed_array_value/parameter
-mbx xtask sample-gate --filter samples/cli/facts/fixed_array_value/call_result
-mbx xtask sample-gate --filter samples/cli/facts/fixed_array_value/match_join
-mbx xtask sample-gate --filter samples/cli/facts/fixed_array_value/const_name
-mbx xtask sample-gate --filter samples/cli/facts/fixed_array_value/other_state
-mbx xtask sample-gate --filter samples/cli/facts/fixed_array_value/other_machine
-mbx xtask sample-gate --filter samples/cli/facts/fixed_array_value/target_body
+./target/release/xtask sample-gate --filter samples/cli/facts/fixed_array_value/local
+./target/release/xtask sample-gate --filter samples/cli/facts/fixed_array_value/field
+./target/release/xtask sample-gate --filter samples/cli/facts/fixed_array_value/parameter
+./target/release/xtask sample-gate --filter samples/cli/facts/fixed_array_value/call_result
+./target/release/xtask sample-gate --filter samples/cli/facts/fixed_array_value/match_join
+./target/release/xtask sample-gate --filter samples/cli/facts/fixed_array_value/const_name
+./target/release/xtask sample-gate --filter samples/cli/facts/fixed_array_value/other_state
+./target/release/xtask sample-gate --filter samples/cli/facts/fixed_array_value/other_machine
+./target/release/xtask sample-gate --filter samples/cli/facts/fixed_array_value/target_body
 ```
 
 Each place has an `invalid/` twin that weakens the index bound (e.g. to `index <= 2` or `LIMIT = 3`),

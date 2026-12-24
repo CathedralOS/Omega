@@ -26,10 +26,10 @@ Every positive place and the root witness bind `ProgramEntry` across all four ho
 
 ## Execution
 
-Run each positive place with `mbx xtask sample-gate --filter samples/cli/facts/signed_8bit_shift_left_bound`:
+Run each positive place with `./target/release/xtask sample-gate --filter samples/cli/facts/signed_8bit_shift_left_bound`:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/signed_8bit_shift_left_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/signed_8bit_shift_left_bound
 ```
 
 All 10 samples report `native exit 0` and `interp exit: 0`.

@@ -12,7 +12,7 @@ omega run --input input.txt --input help_exit.stdin --outputs build/acceptance-p
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/games/dungeon_crawler_cli` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/games/dungeon_crawler_cli` from the repository root.
 
 Both cases must exit zero in both engines. In each output directory, compare `input.stdout` with
 `expected_stdout.txt` and `help_exit.stdout` with

@@ -28,7 +28,7 @@ Every positive place and the root `main.omg` probe binds `ProgramEntry` for
 Each positive place is an application that exits 0 in both Terminal Psi and native execution:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/signed_8bit_exact_multiplication_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/signed_8bit_exact_multiplication_bound
 ```
 
 All 10 applications pass with `native exit 0` and `interp exit: 0`.
@@ -53,7 +53,7 @@ per-place twin, and its `build.omg` differs only in its `Build::application` nam
 ### Acceptance Gate
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/signed_8bit_exact_multiplication_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/signed_8bit_exact_multiplication_bound
 omega --check samples/cli/facts/signed_8bit_exact_multiplication_bound/invalid_local/main.omg
 ```
 

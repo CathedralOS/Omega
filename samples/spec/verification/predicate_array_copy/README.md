@@ -41,15 +41,15 @@ Every positive place binds `ProgramEntry` for all four hosted targets
 native execution agreement (`native exit 0` and `interp exit: 0`):
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/predicate_array_copy/local
-mbx xtask sample-gate --filter samples/cli/facts/predicate_array_copy/field
-mbx xtask sample-gate --filter samples/cli/facts/predicate_array_copy/parameter
-mbx xtask sample-gate --filter samples/cli/facts/predicate_array_copy/call_result
-mbx xtask sample-gate --filter samples/cli/facts/predicate_array_copy/match_join
-mbx xtask sample-gate --filter samples/cli/facts/predicate_array_copy/const_name
-mbx xtask sample-gate --filter samples/cli/facts/predicate_array_copy/other_state
-mbx xtask sample-gate --filter samples/cli/facts/predicate_array_copy/other_machine
-mbx xtask sample-gate --filter samples/cli/facts/predicate_array_copy/target_body
+./target/release/xtask sample-gate --filter samples/cli/facts/predicate_array_copy/local
+./target/release/xtask sample-gate --filter samples/cli/facts/predicate_array_copy/field
+./target/release/xtask sample-gate --filter samples/cli/facts/predicate_array_copy/parameter
+./target/release/xtask sample-gate --filter samples/cli/facts/predicate_array_copy/call_result
+./target/release/xtask sample-gate --filter samples/cli/facts/predicate_array_copy/match_join
+./target/release/xtask sample-gate --filter samples/cli/facts/predicate_array_copy/const_name
+./target/release/xtask sample-gate --filter samples/cli/facts/predicate_array_copy/other_state
+./target/release/xtask sample-gate --filter samples/cli/facts/predicate_array_copy/other_machine
+./target/release/xtask sample-gate --filter samples/cli/facts/predicate_array_copy/target_body
 ```
 
 Run a place with `omega run --keep <place>/main.omg`, then independently

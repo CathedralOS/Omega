@@ -58,7 +58,7 @@ descriptor, and `main` traps unless the read observes 73. The match join runs
 both arms (73 and 11). The target-body place selects `X86Transport` or
 `ArmTransport` through Build; each checks its own tag.
 
-Run each positive with `mbx xtask sample-gate --filter samples/cli/facts/extended/suspension_transported_loan/<place>` and each twin with
+Run each positive with `./target/release/xtask sample-gate --filter samples/cli/facts/extended/suspension_transported_loan/<place>` and each twin with
 `omega --check invalid_<place>/main.omg`.
 
 ## Requirements

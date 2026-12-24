@@ -148,7 +148,7 @@ are established as follows:
   inferred from that agreement.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/opaque_closed_carrier_exchange
+./target/release/xtask sample-gate --filter samples/cli/facts/opaque_closed_carrier_exchange
 omega --check samples/cli/facts/opaque_closed_carrier_exchange/invalid_local/main.omg
 ```
 
@@ -184,7 +184,7 @@ Measured on `macos_arm64` with the wave's shared producer at `9ff26a87`
 content):
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/opaque_closed_carrier_exchange/local
+./target/release/xtask sample-gate --filter samples/cli/facts/opaque_closed_carrier_exchange/local
 omega --check samples/cli/facts/opaque_closed_carrier_exchange/invalid_local/main.omg
 ```
 

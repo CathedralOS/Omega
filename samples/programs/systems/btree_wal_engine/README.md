@@ -3,7 +3,7 @@
 Run the application and both local packages through the sample gate from the repository root.
 
 ```text
-mbx xtask sample-gate --filter samples/programs/systems/btree_wal_engine --no-cache
+./target/release/xtask sample-gate --filter samples/programs/systems/btree_wal_engine --no-cache
 ```
 
 The application uses no input. Success prints `btree_wal_engine checksum 776666` and exits zero.

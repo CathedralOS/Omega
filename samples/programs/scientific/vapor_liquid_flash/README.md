@@ -7,7 +7,7 @@ pressure, temperature, or real-fluid behavior. Feed is on a one-mole basis.
 Run the frozen two-phase case on native and Psi from the repository root.
 
 ```sh
-mbx xtask sample-gate --target linux_x86_64 --exact \
+./target/release/xtask sample-gate --target linux_x86_64 --exact \
   --filter samples/programs/scientific/vapor_liquid_flash
 ```
 

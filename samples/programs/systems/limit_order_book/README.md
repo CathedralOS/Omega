@@ -1,6 +1,6 @@
 # Limit order book
 
-Run `mbx xtask sample-gate --filter samples/programs/systems/limit_order_book --no-cache` to compare native and Psi execution with the same settlement and depth checks.
+Run `./target/release/xtask sample-gate --filter samples/programs/systems/limit_order_book --no-cache` to compare native and Psi execution with the same settlement and depth checks.
 
 The book handles a single instrument in whole units and integer cents. Each of twelve slots belongs to one order ID for the session. A scan chooses the best opposite price, then the oldest arrival at that price. Trades clear at the resting price. Limit remainders rest and market remainders expire. Price zero denotes a market order.
 

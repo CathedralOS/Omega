@@ -87,7 +87,7 @@ accompanied by `<place>/invalid/` reject twins:
 | another machine | [other_machine/main.omg](other_machine/main.omg) | [invalid_other_machine/main.omg](invalid_other_machine/main.omg) | post-writeback record forwarded through another machine |
 | another target body | [target_body/main.omg](target_body/main.omg) | [invalid_target_body/main.omg](invalid_target_body/main.omg) | post-writeback record consumed across target-scoped machine bodies |
 
-Run each place with `mbx xtask sample-gate --filter samples/cli/facts/mutable_borrow_field_writeback/<place>`.
+Run each place with `./target/release/xtask sample-gate --filter samples/cli/facts/mutable_borrow_field_writeback/<place>`.
 
 ## Requirements and Evidence
 

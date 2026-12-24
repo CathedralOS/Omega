@@ -15,7 +15,7 @@ mbx run -p omega -- run samples/cli/algorithms/record_range_search/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/algorithms/record_range_search` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/algorithms/record_range_search` from the repository root.
 
 The midpoint uses the same live integer relationships for its Exact addition,
 its saved local value and its slice index. Native and Terminal execution both

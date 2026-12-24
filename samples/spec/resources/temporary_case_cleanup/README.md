@@ -25,7 +25,7 @@ The nine places carry the `Bonus.value == 2` fact into an affine case temporary 
 | another machine | [other_machine/main.omg](other_machine/main.omg) | [invalid_other_machine/main.omg](invalid_other_machine/main.omg) | Separate producer and consumer |
 | another target body | [target_body/main.omg](target_body/main.omg) | [invalid_target_body/main.omg](invalid_target_body/main.omg) | Target-selected producer |
 
-Run a positive with `mbx xtask sample-gate --filter samples/cli/facts/temporary_case_cleanup/<place>`; both native and Terminal
+Run a positive with `./target/release/xtask sample-gate --filter samples/cli/facts/temporary_case_cleanup/<place>`; both native and Terminal
 execution must exit 0. Check its `invalid/main.omg` and compare the authored
 `expected.txt` fragment. The const place transports `Bonus`, not an affine
 `Event`.
@@ -65,7 +65,7 @@ union payloads, unselected case drop dispatch, and cross-host native qualificati
 for non-hosted targets.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/temporary_case_cleanup/local
+./target/release/xtask sample-gate --filter samples/cli/facts/temporary_case_cleanup/local
 omega --check samples/cli/facts/temporary_case_cleanup/invalid_local/main.omg
 ```
 

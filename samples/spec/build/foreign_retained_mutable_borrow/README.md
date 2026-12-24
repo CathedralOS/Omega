@@ -54,7 +54,7 @@ The [local program](local/main.omg) checks one registration. Its [negative twin]
 Run all nine programs on a host with matching native bindings.
 
 ```sh
-mbx xtask sample-gate --no-cache --filter samples/spec/build/foreign_retained_mutable_borrow
+./target/release/xtask sample-gate --no-cache --filter samples/spec/build/foreign_retained_mutable_borrow
 ```
 
 The gate builds the C writer and C reader via `tools/spec_fixture_prepare/build.omg` and exercises each library’s lifecycle checks. Three programs run natively and in Psi. The mixed-issuer program checks that the reader sees 37, the writer and its original buffer both report 73, and the earlier copy still holds 37. The other six programs must fail with their pinned source diagnostics.

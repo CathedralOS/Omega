@@ -28,7 +28,7 @@ Every positive place and the root `main.omg` probe binds `ProgramEntry` for
 Each positive place is an application that exits 0 in both Terminal Psi and native execution:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/signed_8bit_division_remainder_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/signed_8bit_division_remainder_bound
 ```
 
 All 10 applications pass with `native exit 0` and `interp exit: 0`.

@@ -28,7 +28,7 @@ authored `expected_native_exit.txt` (`0`), and declares `Expected exit: 0`.
 Each positive place is an application that exits 0 in both Terminal Psi and native execution:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/unsigned_64bit_saturating_subtraction_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/unsigned_64bit_saturating_subtraction_bound
 ```
 
 All 10 applications pass with `native exit 0` and `interp exit: 0`.

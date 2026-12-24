@@ -30,10 +30,10 @@ and carries an authored `expected_native_exit.txt` containing `0` beside its ent
 ## Execution
 
 Every positive place has an authored native exit oracle of zero and verifies that `first == 8 && second == 0`,
-crashing `Trap` otherwise. Run with `mbx xtask sample-gate --filter samples/cli/facts/nested_result_extent`:
+crashing `Trap` otherwise. Run with `./target/release/xtask sample-gate --filter samples/cli/facts/nested_result_extent`:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/nested_result_extent
+./target/release/xtask sample-gate --filter samples/cli/facts/nested_result_extent
 ```
 
 All 10 samples report `native exit 0` and `interp exit: 0`.

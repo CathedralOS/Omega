@@ -31,7 +31,7 @@ On Linux x86_64, the native executable and Psi each exited 33, printed the
 `48fc8692f0ca8a557092bea936960af2317b540c`. To repeat the check:
 
 ```sh
-mbx xtask sample-gate --exact --filter samples/cli/arithmetic/sensor_min_max < /dev/null
+./target/release/xtask sample-gate --exact --filter samples/cli/arithmetic/sensor_min_max < /dev/null
 ```
 
 Windows execution remains unverified.

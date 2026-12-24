@@ -18,7 +18,7 @@ omega run samples/cli/algorithms/dutch_flag/main.omg < samples/cli/algorithms/du
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/algorithms/dutch_flag` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/algorithms/dutch_flag` from the repository root.
 
 The input supplies one newline and then EOF. `expected_stdout.txt` pins the
 complete 141-byte transcript, including the success message and final prompt.

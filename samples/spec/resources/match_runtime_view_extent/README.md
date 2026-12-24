@@ -7,7 +7,7 @@ The consumer stores 41 at `selected.length - 1`. The program exercises both choi
 The [negative program](invalid_local/main.omg) selects a zero-length view in one arm. Computing the last index can then underflow. The checker rejects the subtraction that initializes `last` in `store`.
 
 ```sh
-mbx xtask sample-gate --filter samples/spec/resources/match_runtime_view_extent
+./target/release/xtask sample-gate --filter samples/spec/resources/match_runtime_view_extent
 ```
 
 The pre-consolidation nine-place family records the original join failure, macOS ARM64 execution and the negative controls. A related maintained program checks selection between subranges of equal length. [Archived family](https://github.com/CathedralOS/Omega/tree/d4ff115f7cab0d96fad8fe6db0b0799553863ff2/samples/cli/facts/core/match_runtime_view_extent) · [Exclusive subrange loan](../descriptor_range_exclusive_loan/README.md)

@@ -29,7 +29,7 @@ build/heat-grid/omega-program
 ```
 
 For the full package review and native/Psi comparison, run
-`mbx xtask sample-gate --filter samples/programs/collections/heat_grid` on the
+`./target/release/xtask sample-gate --filter samples/programs/collections/heat_grid` on the
 target host.
 
 ## Qualification

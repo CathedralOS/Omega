@@ -8,7 +8,7 @@ tickets, then checks each selected component and its worker association before
 returning a checksum. A separate state cycle writes through rotating projected
 worker references, which the caller observes after return.
 
-Run `mbx xtask sample-gate --filter samples/cli/systems/round_robin_jobs --target linux_x86_64`
+Run `./target/release/xtask sample-gate --filter samples/cli/systems/round_robin_jobs --target linux_x86_64`
 from the repository root to check the native executable and Psi. Both must exit 0.
 Zero and even rounds select checksum 20; odd rounds select checksum 30. The
 worker write cycle leaves last-round values 1 and 2. Incorrect contents,

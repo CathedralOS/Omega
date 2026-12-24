@@ -6,4 +6,4 @@ The [root](main.omg) reads the coordinates through the caller’s record. The [l
 
 The [invalid local variant](invalid_local/main.omg) removes only the upper bound. The store must also be safe for other callers of `guarded_store`, including one whose index is 200. Keeping initialization in `run_main` makes that distinction observable.
 
-Run all three with `mbx xtask sample-gate --filter compound_index_guard`. The original verification record includes the archived placements and their cross-target runs. [Historical results](https://github.com/CathedralOS/Omega/blob/80e97c97d721a48a756fddef33b2a03c7308c3ff/samples/spec/language/compound_index_guard/README.md)
+Run all three with `./target/release/xtask sample-gate --filter compound_index_guard`. The original verification record includes the archived placements and their cross-target runs. [Historical results](https://github.com/CathedralOS/Omega/blob/80e97c97d721a48a756fddef33b2a03c7308c3ff/samples/spec/language/compound_index_guard/README.md)

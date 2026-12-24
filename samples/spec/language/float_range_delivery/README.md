@@ -42,10 +42,10 @@ and carries an authored `expected_native_exit.txt` containing `0` beside its ent
 
 Every positive has an authored native exit oracle of zero and exercises both
 an interior payload 0.125 and the inclusive upper endpoint 0.25. The match also
-exercises its arms across both values. Run with `mbx xtask sample-gate --filter samples/cli/facts/float_range_delivery`:
+exercises its arms across both values. Run with `./target/release/xtask sample-gate --filter samples/cli/facts/float_range_delivery`:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/float_range_delivery
+./target/release/xtask sample-gate --filter samples/cli/facts/float_range_delivery
 ```
 
 All 10 samples report `native exit 0` and `interp exit: 0`.

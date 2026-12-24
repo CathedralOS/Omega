@@ -8,4 +8,4 @@ The hosted entry initializes its own `Registers` record with status 41 and trans
 | [Local](local/main.omg) | A local code value of 9 satisfies the write requirement. |
 | [Invalid local](invalid_local/main.omg) | Changing the code to 8 fails that requirement at the call. |
 
-Run the family with `mbx xtask sample-gate --filter samples/spec/build/installed_entry_storage`. Earlier host-injected allocations used a different entry contract. [Historical qualification](https://github.com/CathedralOS/Omega/blob/5fcd756f80db08756a1e95e6db1aab57eff40568/samples/spec/build/installed_entry_storage/README.md)
+Run the family with `./target/release/xtask sample-gate --filter samples/spec/build/installed_entry_storage`. Earlier host-injected allocations used a different entry contract. [Historical qualification](https://github.com/CathedralOS/Omega/blob/5fcd756f80db08756a1e95e6db1aab57eff40568/samples/spec/build/installed_entry_storage/README.md)

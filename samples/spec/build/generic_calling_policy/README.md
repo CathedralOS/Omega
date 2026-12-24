@@ -40,7 +40,7 @@ Every positive below, including the root, declares `Expected exit: 0` and binds
 | Another target body | [main](target_body/main.omg) | [invalid](invalid_target_body/main.omg) |
 
 Run the maintained family, including the helper controls, with
-`mbx xtask sample-gate --filter samples/spec/build/generic_calling_policy`.
+`./target/release/xtask sample-gate --filter samples/spec/build/generic_calling_policy`.
 The gate compares native and Psi observations for positive programs and
 checks each negative against its authored diagnostic.
 The nine width-4 placement twins must report
@@ -63,7 +63,7 @@ validation at width 4. The other five controls rejected an unranked call
 cycle, a missing policy provider, a missing nested provider, an explicit
 helper rejection and an unselected implementation's stronger precondition.
 
-The Linux run selected all 33 projects with `mbx xtask qualify`. The release
+The Linux run selected all 33 projects with `./target/release/xtask qualify`. The release
 compiler's SHA-256 was
 `e52a140793c4aafc3f5d8a27c95830e41898501ea4e659c4430580b350ffd7b8`.
 Earlier runs covered [local Psi](https://github.com/CathedralOS/Omega/pull/7758),

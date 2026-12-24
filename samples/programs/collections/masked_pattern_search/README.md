@@ -13,7 +13,7 @@ omega run samples/cli/collections/masked_pattern_search/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/collections/masked_pattern_search` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/collections/masked_pattern_search` from the repository root.
 
 Expected exit: 0, no output. Empty patterns deliberately produce no match.
 The Linux x86-64 executable exits 0 on omega-linux and matches Psi on stdout

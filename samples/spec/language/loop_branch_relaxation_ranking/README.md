@@ -22,7 +22,7 @@ Every place carries the same construct and operation: a terminating, ranked mult
 Each positive place and root `main.omg` compiles and executes with agreement between Terminal Psi and native code, exiting 0 on all four hosted platforms (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`):
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/loop_branch_relaxation_ranking
+./target/release/xtask sample-gate --filter samples/cli/facts/loop_branch_relaxation_ranking
 ```
 
 ### The oracle discriminates

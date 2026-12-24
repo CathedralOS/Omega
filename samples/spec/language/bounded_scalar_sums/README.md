@@ -32,7 +32,7 @@ declares `Expected exit: 0`, and carries `expected_native_exit.txt` containing `
 Each is an application that runs under both engines:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/bounded_scalar_sums
+./target/release/xtask sample-gate --filter samples/cli/facts/bounded_scalar_sums
 ```
 
 Every positive place and the root witness observe `native exit 0` and `interp exit: 0`.

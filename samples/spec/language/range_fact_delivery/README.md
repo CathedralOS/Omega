@@ -59,7 +59,7 @@ introduces no new scalar type or proof authority. The target-body twin checks
 all four authored target bodies. Positive and twin differ only in the
 construct's own bound — never in a caller guard.
 
-Run `mbx xtask sample-gate --filter samples/cli/facts/range_fact_delivery/<place>`
+Run `./target/release/xtask sample-gate --filter samples/cli/facts/range_fact_delivery/<place>`
 with finite stdin. Check a twin with `omega --check <place>/invalid/main.omg` or
 `omega --check <place>/controls/missing_bound/main.omg`.
 
@@ -147,7 +147,7 @@ rejection diagnostic. (The `float_range_delivery_through_*` family pins the
 sibling `samples/cli/facts/float_range_delivery/` row, not this folder.)
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/range_fact_delivery/local
+./target/release/xtask sample-gate --filter samples/cli/facts/range_fact_delivery/local
 omega --check samples/cli/facts/range_fact_delivery/local/controls/missing_bound/main.omg
 ```
 

@@ -9,7 +9,7 @@ mbx run -p omega -- run samples/cli/rendering/bouncing_ball_2d/build.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/rendering/bouncing_ball_2d` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/rendering/bouncing_ball_2d` from the repository root.
 
 The Build supplies the clock and console services. Enter or EOF closes the native program.
 

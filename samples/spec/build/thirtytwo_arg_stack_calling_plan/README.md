@@ -37,7 +37,7 @@ Only the transport mechanism of the 32-argument calling plan and its bounded sta
 Each positive place is an application that exits 0, and every positive place (and the root `main.omg`) carries an authored `expected_native_exit.txt` declaring `0`. The sample gate verifies agreement between Terminal Psi interpreter and native compilation:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/thirtytwo_arg_stack_calling_plan
+./target/release/xtask sample-gate --filter samples/cli/facts/thirtytwo_arg_stack_calling_plan
 ```
 
 All ten positive places produce `native exit 0` and `interp exit: 0`.

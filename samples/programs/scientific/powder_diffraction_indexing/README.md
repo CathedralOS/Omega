@@ -37,7 +37,7 @@ invariant failure and must never appear on admitted scientific inputs.
 From the repository root, run the face-centred example and its reflection-bound control through the sample gate.
 
 ```sh
-mbx xtask sample-gate --target linux_x86_64 --filter samples/programs/scientific/powder_diffraction_indexing
+./target/release/xtask sample-gate --target linux_x86_64 --filter samples/programs/scientific/powder_diffraction_indexing
 ```
 
 The gate compares the face-centred example with `expected_stdout.txt`. Its negative control indexes slot 8 of an eight-element array and must be rejected at that access. To run the same input through Psi, use the public driver from the sample directory. It writes the program output to stdout and reports `Psi exit 0` on stderr.

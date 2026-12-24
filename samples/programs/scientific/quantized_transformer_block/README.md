@@ -13,7 +13,7 @@ variance, epsilon 0.00001, unit gain and zero bias) followed by the
 tanh approximation to GELU.
 
 Run from the repository root with
-`mbx xtask sample-gate --filter samples/programs/scientific/quantized_transformer_block --no-cache`.
+`./target/release/xtask sample-gate --filter samples/programs/scientific/quantized_transformer_block --no-cache`.
 
 The reference arrays in `main.omg` come from independent double-precision
 dot products, direct exponentials and tanh. Each of the 48 probabilities,

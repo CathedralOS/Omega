@@ -44,7 +44,7 @@ silently widening.
 ## Execution
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/float_comparison_route
+./target/release/xtask sample-gate --filter samples/cli/facts/float_comparison_route
 omega run samples/cli/facts/float_comparison_route/<place>/main.omg
 omega run samples/cli/facts/float_comparison_route/invalid_<place>/build.omg
 ```

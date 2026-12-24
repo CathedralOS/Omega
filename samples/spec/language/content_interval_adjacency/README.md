@@ -61,7 +61,7 @@ in its own `build.omg` and declares `Expected exit: 0`. The authored acceptance
 command is
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/content_interval_adjacency
+./target/release/xtask sample-gate --filter samples/cli/facts/content_interval_adjacency
 ```
 
 ### Measured on an Intel macOS host

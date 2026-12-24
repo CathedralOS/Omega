@@ -42,7 +42,7 @@ that each spare stays untouched. The const place supplies the same 73 through
 `WRITTEN`; it creates no compile-time exclusive reference.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/non_owning_reference_erasure
+./target/release/xtask sample-gate --filter samples/cli/facts/non_owning_reference_erasure
 ```
 
 ## Requirements and controls

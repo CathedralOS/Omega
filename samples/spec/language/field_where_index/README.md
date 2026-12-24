@@ -26,7 +26,7 @@ All nine places verify at runtime (`Expected exit: 0` with `crashes Trap`) that
 Every positive place (and root `main.omg`) binds `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and declares `Expected exit: 0`. The native/Psi comparison reports Terminal Psi interpreter and native execution agreement (`interp exit: 0` and `native exit 0`):
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/field_where_index
+./target/release/xtask sample-gate --filter samples/cli/facts/field_where_index
 ```
 
 ### The oracle discriminates

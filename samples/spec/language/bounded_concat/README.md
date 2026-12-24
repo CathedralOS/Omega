@@ -21,4 +21,4 @@ mbx run -p omega -- run samples/cli/probes/bounded_concat/main.omg < /dev/null
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/probes/bounded_concat` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/probes/bounded_concat` from the repository root.

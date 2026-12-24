@@ -32,10 +32,10 @@ The nine positive places and nine reject twins are pinned in the compiler corpus
 
 ## Execution
 
-Run each positive place with `mbx xtask sample-gate --filter samples/cli/facts/narrow_to_wide_unsigned_16to64_extension`:
+Run each positive place with `./target/release/xtask sample-gate --filter samples/cli/facts/narrow_to_wide_unsigned_16to64_extension`:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/narrow_to_wide_unsigned_16to64_extension
+./target/release/xtask sample-gate --filter samples/cli/facts/narrow_to_wide_unsigned_16to64_extension
 ```
 
 All 10 samples report `native exit 0` and `interp exit: 0`.

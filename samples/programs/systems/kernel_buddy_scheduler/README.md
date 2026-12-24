@@ -1,6 +1,6 @@
 # Kernel Buddy Allocator, Weighted Scheduler, and Ring IPC
 
-Run `mbx xtask sample-gate --filter samples/programs/systems/kernel_buddy_scheduler --no-cache` from the repository root.
+Run `./target/release/xtask sample-gate --filter samples/programs/systems/kernel_buddy_scheduler --no-cache` from the repository root.
 
 This sample models three cooperating OS kernel subsystems over an 8-page physical frame pool:
 

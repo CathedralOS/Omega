@@ -22,7 +22,7 @@ accepts tag 29. The selected service permits a `Trap`, so the call belongs in
 a machine that covers that outcome. See [crash coverage](../../../../wiki/spec/language/effects.md).
 
 Run the maintained programs and their controls on the host with
-`mbx xtask sample-gate --filter samples/spec/verification/erased_reference_contract`.
+`./target/release/xtask sample-gate --filter samples/spec/verification/erased_reference_contract`.
 The other archived cases carry the same references through a field, parameter,
 completed call, match, constant, nested machine, or separate machine. Their
 sources remain in [the archived sample directory](https://github.com/CathedralOS/Omega/tree/270d993d/samples/cli/facts/core/erased_reference_contract).

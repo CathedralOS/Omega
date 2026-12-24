@@ -9,7 +9,7 @@ Run the sample gate on the target host to check the published executable and
 the Psi interpreter against the same expected status.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/basics/standalone
+./target/release/xtask sample-gate --filter samples/cli/basics/standalone
 ```
 
 For compile-time measurements, the benchmark can still use `--no-run` to

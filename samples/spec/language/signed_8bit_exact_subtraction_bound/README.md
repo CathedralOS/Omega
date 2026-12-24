@@ -30,7 +30,7 @@ Each positive place and the root `main.omg` is an application that exits 0 in bo
 native execution:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/signed_8bit_exact_subtraction_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/signed_8bit_exact_subtraction_bound
 ```
 
 ### Acceptance Gate

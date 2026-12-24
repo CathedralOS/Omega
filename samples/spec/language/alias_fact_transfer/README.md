@@ -29,10 +29,10 @@ and carries an authored `expected_native_exit.txt` containing `0` beside its ent
 
 Every positive place has an authored native exit oracle of zero and exercises an interior
 case (`health: 42`) and the minimum boundary case (`health: 1`). A wrong result crashes `Trap`.
-Run with `mbx xtask sample-gate --filter samples/cli/facts/alias_fact_transfer`:
+Run with `./target/release/xtask sample-gate --filter samples/cli/facts/alias_fact_transfer`:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/alias_fact_transfer
+./target/release/xtask sample-gate --filter samples/cli/facts/alias_fact_transfer
 ```
 
 All 10 samples report `native exit 0` and `interp exit: 0`.

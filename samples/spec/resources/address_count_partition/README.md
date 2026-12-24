@@ -42,7 +42,7 @@ declares `Expected exit: 0`, and must pass the native/Psi comparison with Termin
 and native execution agreeing:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/address_count_partition
+./target/release/xtask sample-gate --filter samples/cli/facts/address_count_partition
 ```
 
 ### Historical oracle checks

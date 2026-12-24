@@ -14,7 +14,7 @@ and zero denotes a failed chain. Reads and writes must fit in one page.
 Run both execution paths and the duplicate mutable borrow control from the repository root.
 
 ```sh
-mbx xtask sample-gate --filter samples/programs/systems/memory_scanner_patcher --no-cache
+./target/release/xtask sample-gate --filter samples/programs/systems/memory_scanner_patcher --no-cache
 ```
 
 ## Session and oracle

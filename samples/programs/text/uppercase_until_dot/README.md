@@ -23,7 +23,7 @@ omega run samples/cli/text/uppercase_until_dot/main.omg < samples/cli/text/upper
 ```
 
 To compare the default input on the published native program and the Psi interpreter, run
-`mbx xtask sample-gate --filter samples/cli/text/uppercase_until_dot` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/text/uppercase_until_dot` from the repository root.
 
 The sample gate reads `input.txt` and the expected output files. To qualify
 the cases in `cases.json`, feed each decoded input to both engines and check

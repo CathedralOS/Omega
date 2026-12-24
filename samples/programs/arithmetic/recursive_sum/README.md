@@ -11,7 +11,7 @@ omega run samples/cli/arithmetic/recursive_sum/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/arithmetic/recursive_sum` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/arithmetic/recursive_sum` from the repository root.
 
 EOF and Enter must each complete with native and Terminal exit 70. The complete
 native stdout is 144 bytes, with LF after each line including the final line:

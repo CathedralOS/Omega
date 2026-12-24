@@ -1,6 +1,6 @@
 # Framed RPC router
 
-Run `mbx xtask sample-gate --filter samples/programs/systems/framed_rpc_router --no-cache` from the repository root. The sample feeds a deterministic byte stream to a connection in memory. It needs no socket or clock.
+Run `./target/release/xtask sample-gate --filter samples/programs/systems/framed_rpc_router --no-cache` from the repository root. The sample feeds a deterministic byte stream to a connection in memory. It needs no socket or clock.
 
 ## Wire format
 

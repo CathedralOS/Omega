@@ -34,5 +34,5 @@ omega run samples/cli/text/huffman_codec/main.omg < /dev/null
 Run the positive and its rejection control together from the repository root:
 
 ```sh
-mbx xtask sample-gate --exact --filter samples/cli/text/huffman_codec,samples/cli/text/invalid_huffman_codec
+./target/release/xtask sample-gate --exact --filter samples/cli/text/huffman_codec,samples/cli/text/invalid_huffman_codec
 ```

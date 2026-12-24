@@ -25,7 +25,7 @@ return `0` as `i32` to exit `0`. Only the transport of the quotient changes.
 Every positive place (and root `main.omg`) binds `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and declares `Expected exit: 0`. The native/Psi comparison reports Terminal Psi interpreter and native execution agreement (`interp exit: 0` and `native exit 0`):
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/signed_division_quotient
+./target/release/xtask sample-gate --filter samples/cli/facts/signed_division_quotient
 ```
 
 ### The oracle discriminates

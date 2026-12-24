@@ -28,7 +28,7 @@ and declares `Expected exit: 0`. The native/Psi comparison reports Terminal Psi 
 and native execution agreement:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/record_layout_geometry
+./target/release/xtask sample-gate --filter samples/cli/facts/record_layout_geometry
 ```
 
 Every positive place and the root witness observe `native exit 0` and `interp exit: 0`.

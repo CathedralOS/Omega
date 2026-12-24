@@ -192,7 +192,7 @@ timeout 240 omega --check --verify "$sample/exponential_series.omg" </dev/null
 timeout 330 omega --check --verify "$sample/row_snapshot.omg" </dev/null
 timeout 1050 omega --check --verify "$sample/exponential_real.omg" </dev/null
 timeout 30 omega --check --verify "$sample/arithmetic.omg" </dev/null
-timeout 1800 mbx xtask sample-gate --filter "$sample" --no-cache </dev/null
+timeout 1800 ./target/release/xtask sample-gate --filter "$sample" --no-cache </dev/null
 ```
 
 To check the reference separately, use Lean 4.36.0 and set MATHLIB to a Mathlib checkout

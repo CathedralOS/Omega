@@ -14,7 +14,7 @@ three field values and the words on either side of both regions.
 | [Selected decoder](target_body/main.omg) | Keeps the result in a record field. The selected provider must return a view for 42 and no view for 41. |
 | [Unchecked selected decoder](invalid_target_body/main.omg) | Removes the same field guard in the selected implementation. |
 
-Run all four projects with `mbx xtask sample-gate --target linux_x86_64 --filter samples/spec/layouts/fixed_layout_byte_roundtrip`.
+Run all four projects with `./target/release/xtask sample-gate --target linux_x86_64 --filter samples/spec/layouts/fixed_layout_byte_roundtrip`.
 The two unchecked decoders must be refused when they return the unestablished view.
 
 [Historical host runs and the earlier sample set](https://github.com/CathedralOS/Omega/blob/80e97c97d721a48a756fddef33b2a03c7308c3ff/samples/spec/layouts/fixed_layout_byte_roundtrip/README.md)

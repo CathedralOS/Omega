@@ -22,7 +22,7 @@ Every place establishes an immutable byte-view literal of 14 bytes (`"0123456789
 Run each positive place or root with:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/readonly_byte_literal_subslice
+./target/release/xtask sample-gate --filter samples/cli/facts/readonly_byte_literal_subslice
 omega run samples/cli/facts/readonly_byte_literal_subslice/<place>/main.omg
 ```
 

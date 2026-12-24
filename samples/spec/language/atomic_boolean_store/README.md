@@ -23,7 +23,7 @@ existing nested-state transport spelling during the repository's separate
 nested-machine source migration.
 
 Run each positive with `omega packages update --project <place> --target linux_x86_64`,
-then `mbx xtask sample-gate --filter samples/cli/facts/atomic_boolean_store/<place>`; both engines must exit 0. Check each
+then `./target/release/xtask sample-gate --filter samples/cli/facts/atomic_boolean_store/<place>`; both engines must exit 0. Check each
 reject twin through the ordinary public CLI and require its ordering diagnostic.
 The root repeats the local witness. `composition` additionally tests true/false
 replacement, a distinct sibling cell, all three legal store/load ordering pairs,

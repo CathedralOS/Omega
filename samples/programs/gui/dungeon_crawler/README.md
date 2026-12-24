@@ -83,7 +83,7 @@ Check the Linux x86-64 game, engine, campaign and component sources together
 from the repository root.
 
 ```sh
-mbx xtask sample-gate --source-only --target linux_x86_64 --filter samples/programs/gui/dungeon_crawler
+./target/release/xtask sample-gate --source-only --target linux_x86_64 --filter samples/programs/gui/dungeon_crawler
 ```
 
 The campaign and component checks are sibling applications that import the

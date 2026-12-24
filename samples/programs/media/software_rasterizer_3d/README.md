@@ -1,6 +1,6 @@
 # Software rasterizer
 
-Run `mbx xtask sample-gate --filter samples/programs/media/software_rasterizer_3d --no-cache` from the repository root.
+Run `./target/release/xtask sample-gate --filter samples/programs/media/software_rasterizer_3d --no-cache` from the repository root.
 
 Two smooth-shaded triangles intersect in an 8×8 framebuffer. The sample uses
 a bottom-left origin, pixel centres, counterclockwise winding and a strict

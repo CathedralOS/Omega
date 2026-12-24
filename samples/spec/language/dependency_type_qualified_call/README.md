@@ -16,4 +16,4 @@ Each positive program supplies 250 and 10. The caller uses the result guarantee 
 | another machine | [`other_machine/main.omg`](other_machine/main.omg) | [`invalid_other_machine/main.omg`](invalid_other_machine/main.omg) | `relay` forwards to `observe`, which performs the call |
 | another target body | [`target_body/main.omg`](target_body/main.omg) | [`invalid_target_body/main.omg`](invalid_target_body/main.omg) | Build selects one implementation per hosted target; each performs the call |
 
-Run both the programs and their invalid twins on Linux with `mbx xtask sample-gate --target linux_x86_64 --filter samples/cli/facts/dependency_type_qualified_call`.
+Run both the programs and their invalid twins on Linux with `./target/release/xtask sample-gate --target linux_x86_64 --filter samples/cli/facts/dependency_type_qualified_call`.
