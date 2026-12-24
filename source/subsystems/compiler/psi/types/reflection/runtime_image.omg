@@ -43,7 +43,7 @@ machine put_word(
             let res: |cb|::WriteResult = |cb|::write_u64(buf, slot * 8u64, value);
             res.ok
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -53,7 +53,7 @@ machine get_word(
 ) -> |cb|::OptU64 {
     match slot <= 1048576u64 {
         true -> |cb|::u64_at(buf, slot * 8u64),
-        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        false -> |cb|::OptU64 { some: false, value: 0u64 }
     }
 }
 
@@ -66,7 +66,7 @@ machine zero_prefix(
             walk(buf, 0u64, byte_count);
             true
         },
-        _ -> false
+        false -> false
     }
 
     machine walk(
@@ -81,7 +81,7 @@ machine zero_prefix(
                 buf[byte_index] = 0u8;
                 walk(buf, byte_index + 1u64, byte_count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -98,7 +98,7 @@ machine append_bytes(
             $len = cur + src.length;
             true
         },
-        _ -> false
+        false -> false
     }
 
     machine copy(
@@ -118,20 +118,24 @@ machine append_bytes(
         )
             requires destination.length == source.length && offset <= source.length
             terminates by source.length - offset {
-            transition {
-                source.length - offset >= 8u64 -> {
-                    |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
-                    copy_words_loop(destination, source, offset + 8u64)
-                },
-                source.length - offset >= 4u64 -> {
-                    |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
-                    copy_words_loop(destination, source, offset + 4u64)
-                },
-                offset < source.length -> {
-                    destination[offset] = source[offset];
-                    copy_words_loop(destination, source, offset + 1u64)
-                },
-                _ -> {}
+            transition offset < source.length {
+                false -> {},
+                true -> {
+                    transition {
+                        source.length - offset >= 8u64 -> {
+                            |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                            copy_words_loop(destination, source, offset + 8u64)
+                        },
+                        source.length - offset >= 4u64 -> {
+                            |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+                            copy_words_loop(destination, source, offset + 4u64)
+                        },
+                        _ -> {
+                            destination[offset] = source[offset];
+                            copy_words_loop(destination, source, offset + 1u64)
+                        }
+                    }
+                }
             }
         }
     }
@@ -150,14 +154,14 @@ machine write_text_span_slice(
     let st: u64 = sp.start as u64;
     let ln: u64 = match sp.some {
         true -> sp.len as u64,
-        _ -> 0u64
+        false -> 0u64
     };
     let ok: bool8 = match ln == 0u64 {
         true -> true,
-        _ ->
+        false ->
             match bytes_len <= bytes.length && st <= bytes_len && ln <= bytes_len - st && st <= bytes.length && ln <= bytes.length - st {
                 true -> append_bytes(buf, len, @bytes[st..(st + ln)]),
-                _ -> false
+                false -> false
             }
     };
     ok && put_word(buf, slot, start) && put_word(buf, slot + 1u64, ln)
@@ -177,12 +181,12 @@ machine write_handle_span_slice(
     let ln: u64 = range.len as u64;
     let ok: bool8 = match handles_len <= handles.length && st <= handles_len && ln <= handles_len - st && st <= handles.length && ln <= handles.length - st {
         true -> walk(buf, len, handles, st, ln, 0u64),
-        _ -> false
+        false -> false
     };
     let cur_len: u64 = $len;
     let byte_len: u64 = match cur_len >= start {
         true -> cur_len - start,
-        _ -> 0u64
+        false -> 0u64
     };
     ok && put_word(buf, slot, start) && put_word(buf, slot + 1u64, byte_len)
 
@@ -201,10 +205,10 @@ machine write_handle_span_slice(
                 let w: [u8; 8] = |cb|::u64_to_le_bytes(handles[st + handle_index] as u64);
                 match append_bytes(buf, len, @w[..]) {
                     true -> walk(buf, len, handles, st, ln, handle_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -223,12 +227,12 @@ machine write_u64_span_slice(
     let ln: u64 = range.len as u64;
     let ok: bool8 = match u64s_len <= u64s.length && st <= u64s_len && ln <= u64s_len - st && st <= u64s.length && ln <= u64s.length - st {
         true -> walk(buf, len, u64s, st, ln, 0u64),
-        _ -> false
+        false -> false
     };
     let cur_len: u64 = $len;
     let byte_len: u64 = match cur_len >= start {
         true -> cur_len - start,
-        _ -> 0u64
+        false -> 0u64
     };
     ok && put_word(buf, slot, start) && put_word(buf, slot + 1u64, byte_len)
 
@@ -247,10 +251,10 @@ machine write_u64_span_slice(
                 let w: [u8; 8] = |cb|::u64_to_le_bytes(u64s[st + value_index]);
                 match append_bytes(buf, len, @w[..]) {
                     true -> walk(buf, len, u64s, st, ln, value_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -267,7 +271,7 @@ machine encode_node_record_slice(
     let hdr_bytes: u64 = SCHEMA_NODE_WORDS * 8u64;
     match !zero_prefix(scratch, hdr_bytes) {
         true -> ImageEncodeResult { ok: false, len: 0u64 },
-        _ -> {
+        false -> {
             mutable len: u64 = hdr_bytes;
             let ok: bool8 = match nd.kind {
                 0u8 -> allow_invalid_sentinel,
@@ -279,18 +283,18 @@ machine encode_node_record_slice(
                                 3u64,
                                 match nd.prim_signed {
                                     true -> 1u64,
-                                    _ -> 0u64
+                                    false -> 0u64
                                 }
                             ),
-                        _ -> true
+                        false -> true
                     };
                     let herm: u64 = match nd.identity_is_hermetic {
                         true -> 1u64,
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     let pr_ok: bool8 = match nd.handles_b.len > 0u32 {
                         true -> write_handle_span_slice(scratch, @mutable len, 28u64, handles, hdr.handles_len, nd.handles_b),
-                        _ -> true
+                        false -> true
                     };
                     put_word(scratch, 0u64, 1u64) && put_word(scratch, 6u64, nd.shape as u64) && p_ok && put_word(scratch, 7u64, herm) && write_text_span_slice(
                         scratch,
@@ -329,14 +333,14 @@ machine encode_node_record_slice(
                         2u64,
                         match nd.has_stable_number {
                             true -> 1u64,
-                            _ -> 0u64
+                            false -> 0u64
                         }
                     ) && put_word(scratch, 3u64, nd.stable_number) && put_word(
                         scratch,
                         4u64,
                         match nd.erased {
                             true -> 1u64,
-                            _ -> 0u64
+                            false -> 0u64
                         }
                     ) && put_word(scratch, 5u64, nd.owner_case as u64) && write_text_span_slice(scratch, @mutable len, 8u64, bytes, hdr.bytes_len, nd.text_a)
                         && write_text_span_slice(scratch, @mutable len, 10u64, bytes, hdr.bytes_len, nd.text_b) && write_text_span_slice(
@@ -353,7 +357,7 @@ machine encode_node_record_slice(
                         2u64,
                         match nd.has_stable_number {
                             true -> 1u64,
-                            _ -> 0u64
+                            false -> 0u64
                         }
                     ) && put_word(scratch, 3u64, nd.stable_number) && write_text_span_slice(scratch, @mutable len, 8u64, bytes, hdr.bytes_len, nd.text_a)
                         && write_text_span_slice(scratch, @mutable len, 10u64, bytes, hdr.bytes_len, nd.text_b) && write_handle_span_slice(
@@ -409,7 +413,7 @@ machine encode_node_record_slice(
                 ok: ok,
                 len: match ok {
                     true -> len,
-                    _ -> 0u64
+                    false -> 0u64
                 }
             }
         }
@@ -429,12 +433,12 @@ public machine schema_encode_image_slice(
 ) -> ImageEncodeResult {
     match hdr.node_count > nodes.length || hdr.node_count > 262144u64 || hdr.bytes_len > bytes.length || hdr.handles_len > handles.length || hdr.u64s_len > u64s.length {
         true -> ImageEncodeResult { ok: false, len: 0u64 },
-        _ -> {
+        false -> {
             let node_count: u64 = hdr.node_count;
             let table_bytes: u64 = (SCHEMA_HEADER_WORDS * 8u64) + (node_count * 16u64);
             match !zero_prefix(output, table_bytes) {
                 true -> ImageEncodeResult { ok: false, len: 0u64 },
-                _ -> {
+                false -> {
                     mutable len: u64 = table_bytes;
                     let hdr_ok: bool8 = put_word(output, 0u64, SCHEMA_IMAGE_VERSION) && put_word(output, 1u64, node_count) && put_word(
                         output,
@@ -451,22 +455,22 @@ public machine schema_encode_image_slice(
                     let nodes_ok: bool8 = hdr_ok && write_nodes(hdr, nodes, bytes, handles, u64s, output, @mutable len, scratch, 0u64, node_count);
                     let sr_len: u64 = match hdr.source_revision.some {
                         true -> hdr.source_revision.len as u64,
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     let sr_st: u64 = hdr.source_revision.start as u64;
                     let sr_ok: bool8 = nodes_ok && put_word(output, 7u64, sr_len) && match sr_len == 0u64 {
                         true -> true,
-                        _ ->
+                        false ->
                             match sr_st <= hdr.bytes_len && sr_len <= hdr.bytes_len - sr_st && sr_st <= bytes.length && sr_len <= bytes.length - sr_st {
                                 true -> append_bytes(output, @mutable len, @bytes[sr_st..(sr_st + sr_len)]) == true,
-                                _ -> false
+                                false -> false
                             }
                     };
                     ImageEncodeResult {
                         ok: sr_ok,
                         len: match sr_ok {
                             true -> len,
-                            _ -> 0u64
+                            false -> 0u64
                         }
                     }
                 }
@@ -499,10 +503,10 @@ public machine schema_encode_image_slice(
                 ) && put_word(output, SCHEMA_HEADER_WORDS + (node_index * 2u64) + 1u64, rec.len);
                 match ok {
                     true -> write_nodes(hdr, nodes, bytes, handles, u64s, output, len, scratch, node_index + 1u64, node_count),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -529,7 +533,7 @@ public machine schema_validate_image(
                 authority: 0u64,
                 source_rev_len: 0u64
             },
-        _ ->
+        false ->
             match w0.value != SCHEMA_IMAGE_VERSION {
                 true -> ImageHeaderInfo {
                         status: IMG_ERR_VERSION,
@@ -539,11 +543,11 @@ public machine schema_validate_image(
                         authority: 0u64,
                         source_rev_len: 0u64
                     },
-                _ -> {
+                false -> {
                     let hdr_bytes: u64 = SCHEMA_HEADER_WORDS * 8u64;
                     let avail: u64 = match bytes.length >= hdr_bytes {
                         true -> (bytes.length - hdr_bytes) / 16u64,
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     match w1.value == 0u64 || w1.value > avail || w1.value > 262144u64 {
                         true -> ImageHeaderInfo {
@@ -554,7 +558,7 @@ public machine schema_validate_image(
                                 authority: 0u64,
                                 source_rev_len: 0u64
                             },
-                        _ ->
+                        false ->
                             match w4.value > 1u64 {
                                 true ->
                                     ImageHeaderInfo {
@@ -565,7 +569,7 @@ public machine schema_validate_image(
                                         authority: 0u64,
                                         source_rev_len: 0u64
                                     },
-                                _ ->
+                                false ->
                                     match w2.value == 0u64 || w2.value >= w1.value {
                                         true ->
                                             ImageHeaderInfo {
@@ -576,7 +580,7 @@ public machine schema_validate_image(
                                                 authority: 0u64,
                                                 source_rev_len: 0u64
                                             },
-                                        _ ->
+                                        false ->
                                             match w5.value > bytes.length || w6.value > bytes.length - w5.value || w7.value > bytes.length {
                                                 true ->
                                                     ImageHeaderInfo {
@@ -587,7 +591,7 @@ public machine schema_validate_image(
                                                         authority: 0u64,
                                                         source_rev_len: 0u64
                                                     },
-                                                _ -> {
+                                                false -> {
                                                     let nst: u8 = check_nodes(bytes, w1.value, w2.value, 0u64);
                                                     ImageHeaderInfo {
                                                         status: nst,
@@ -620,7 +624,7 @@ public machine schema_validate_image(
                 let len_w: |cb|::OptU64 = get_word(bytes, SCHEMA_HEADER_WORDS + (node_index * 2u64) + 1u64);
                 match !off_w.some || !len_w.some || off_w.value > bytes.length || len_w.value > bytes.length - off_w.value || len_w.value < SCHEMA_NODE_WORDS * 8u64 {
                     true -> IMG_ERR_SPAN,
-                    _ -> {
+                    false -> {
                         let node_slice: @[u8] = @bytes[off_w.value..(off_w.value + len_w.value)];
                         let kind_w: |cb|::OptU64 = get_word(node_slice, 0u64);
                         let kind_ok: bool8 = kind_w.some && match node_index == 0u64 {
@@ -629,26 +633,26 @@ public machine schema_validate_image(
                         };
                         match !kind_ok {
                             true -> IMG_ERR_NODE_KIND,
-                            _ ->
+                            false ->
                                 match node_index == root_index && kind_w.value != 1u64 {
                                     true -> IMG_ERR_ROOT,
-                                    _ ->
+                                    false ->
                                         match kind_w.value == 1u64 {
                                             true -> {
                                                 let carry_len: |cb|::OptU64 = get_word(node_slice, 23u64);
                                                 match !carry_len.some || carry_len.value != 0u64 {
                                                     true -> IMG_ERR_CARRY_POLICY,
-                                                    _ -> check_nodes(bytes, node_count, root_index, node_index + 1u64)
+                                                    false -> check_nodes(bytes, node_count, root_index, node_index + 1u64)
                                                 }
                                             },
-                                            _ -> check_nodes(bytes, node_count, root_index, node_index + 1u64)
+                                            false -> check_nodes(bytes, node_count, root_index, node_index + 1u64)
                                         }
                                 }
                         }
                     }
                 }
             },
-            _ -> IMG_OK
+            false -> IMG_OK
         }
     }
 }

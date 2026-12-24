@@ -27,7 +27,7 @@ public machine append(
             writer.ok = next.ok;
             writer.length = next.next_pos;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -42,7 +42,7 @@ machine put(
             writer.ok = next.ok;
             writer.length = next.next_pos;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -88,28 +88,28 @@ public machine atom(
                                 writer.length = out_pos + 8u64;
                                 escape(output, writer, value, offset + 8u64)
                             },
-                            _ -> {
+                            false -> {
                                 let byte: u8 = value[offset];
                                 match byte == 92 || byte == 40 || byte == 41 || byte == 44 {
                                     true -> put(output, writer, 92),
-                                    _ -> {}
+                                    false -> {}
                                 };
                                 put(output, writer, byte);
                                 escape(output, writer, value, offset + 1u64)
                             }
                         }
                     },
-                    _ -> {
+                    false -> {
                         let byte: u8 = value[offset];
                         match byte == 92 || byte == 40 || byte == 41 || byte == 44 {
                             true -> put(output, writer, 92),
-                            _ -> {}
+                            false -> {}
                         };
                         put(output, writer, byte);
                         escape(output, writer, value, offset + 1u64)
                     }
                 },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -137,10 +137,10 @@ public machine decimal(
                 digits[position] = ((value % 10) + 48) as u8;
                 transition value >= 10 {
                     true -> fill(output, writer, value / 10, digits, position),
-                    _ -> append(output, writer, @digits[position..digits.length])
+                    false -> append(output, writer, @digits[position..digits.length])
                 }
             },
-            _ -> {
+            false -> {
                 writer.ok = false;
             }
         }
@@ -161,12 +161,12 @@ public machine hex(
                 true -> {
                     writer.length = position + result.out_len;
                 },
-                _ -> {
+                false -> {
                     writer.ok = false;
                 }
             }
         },
-        _ -> {
+        false -> {
             writer.ok = false;
         }
     }

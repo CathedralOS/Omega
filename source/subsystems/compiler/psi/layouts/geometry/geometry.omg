@@ -321,7 +321,7 @@ public machine is_power_of_two_u64(
     ensures !result || value > 0u64 {
     match value == 0u64 {
         true -> false,
-        _ -> (value & (value - 1u64)) == 0u64
+        false -> (value & (value - 1u64)) == 0u64
     }
 }
 
@@ -332,7 +332,7 @@ public machine is_aligned_pow2(
     ensures !result || alignment > 0u64 {
     match is_power_of_two_u64(alignment) {
         true -> (value & (alignment - 1u64)) == 0u64,
-        _ -> false
+        false -> false
     }
 }
 
@@ -356,7 +356,7 @@ public machine max_u64(
 ) -> u64 {
     match left >= right {
         true -> left,
-        _ -> right
+        false -> right
     }
 }
 
@@ -366,7 +366,7 @@ public machine checked_add_u64(
 ) -> CheckedU64 {
     match right <= U64_MAX - left {
         true -> CheckedU64 { ok: true, value: left + right },
-        _ -> CheckedU64 { ok: false, value: 0u64 }
+        false -> CheckedU64 { ok: false, value: 0u64 }
     }
 }
 
@@ -376,7 +376,7 @@ public machine checked_mul_u64(
 ) -> CheckedU64 {
     match left == 0u64 || right == 0u64 {
         true -> CheckedU64 { ok: true, value: 0u64 },
-        _ -> check_nonzero(left, right)
+        false -> check_nonzero(left, right)
     }
 
     machine check_nonzero(
@@ -391,7 +391,7 @@ public machine checked_mul_u64(
                 let product: u64 in |numeric_policy|::Wrapping = left_wrapping * right_wrapping;
                 CheckedU64 { ok: true, value: product as - |numeric_policy|::Wrapping }
             },
-            _ -> CheckedU64 { ok: false, value: 0u64 }
+            false -> CheckedU64 { ok: false, value: 0u64 }
         }
     }
 }
@@ -442,7 +442,7 @@ public machine case_for_tag(
             true ->
                 match case_tag_values[tag_index] == value {
                     true -> TagLookupResult { found: true, value: tag_index },
-                    _ -> scan_tags(case_tag_values, case_count, value, tag_index + 1u64)
+                    false -> scan_tags(case_tag_values, case_count, value, tag_index + 1u64)
                 }
         }
     }
@@ -457,7 +457,7 @@ machine tag_byte_shift(
     ensures result <= 56u64 {
     match little_endian {
         true -> byte_index * 8u64,
-        _ -> (width - 1u64 - byte_index) * 8u64
+        false -> (width - 1u64 - byte_index) * 8u64
     }
 }
 
@@ -475,10 +475,10 @@ public machine read_tag(
             let found: TagLookupResult = case_for_tag(header, case_tag_values, tag_value);
             match found.found {
                 true -> TagReadResult { error: TAG_ERR_NONE, ordinal: found.value },
-                _ -> TagReadResult { error: TAG_ERR_UNKNOWN_CASE, ordinal: 0u64 }
+                false -> TagReadResult { error: TAG_ERR_UNKNOWN_CASE, ordinal: 0u64 }
             }
         },
-        _ -> TagReadResult { error: TAG_ERR_INVALID_PLACEMENT, ordinal: 0u64 }
+        false -> TagReadResult { error: TAG_ERR_INVALID_PLACEMENT, ordinal: 0u64 }
     }
 
     machine decode_bytes(
@@ -497,7 +497,7 @@ public machine read_tag(
                 let shift_bits: u64 = tag_byte_shift(little_endian, width, byte_index);
                 decode_bytes(image, offset, width, little_endian, byte_index + 1u64, accumulator | (byte_value << shift_bits))
             },
-            _ -> accumulator
+            false -> accumulator
         }
     }
 }
@@ -523,7 +523,7 @@ public machine write_tag(
                 }
             }
         },
-        _ -> TAG_ERR_INVALID_PLACEMENT
+        false -> TAG_ERR_INVALID_PLACEMENT
     }
 
     machine encode_bytes(
@@ -542,7 +542,7 @@ public machine write_tag(
                 image[offset + byte_index] = ((tag >> shift_bits) & 255u64) as u8;
                 encode_bytes(tag, image, offset, width, little_endian, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

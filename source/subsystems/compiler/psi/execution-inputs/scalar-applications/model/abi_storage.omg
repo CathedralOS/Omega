@@ -39,11 +39,11 @@ public machine new_calling_abi_storage_demand(
     let signature_index: u64 = find_signature(signatures, declaration_id, 0u64);
     match signature_index < signatures.length {
         false -> ABI_ERR_NO_CANONICAL_DECLARATION,
-        _ -> {
+        true -> {
             let row: CallingAbiSignatureRow = signatures[signature_index];
             match row.key_hash != declaration_key_hash {
                 true -> ABI_ERR_DECLARATION_KEY_MISMATCH,
-                _ ->
+                false ->
                     match row.extent_start <= extent_pool.length && row.extent_len <= extent_pool.length - row.extent_start && row.extent_len <= out_applications.length {
                         false -> ABI_ERR_EXTENT_CAPACITY_EXCEEDED,
                         true -> {
@@ -71,9 +71,9 @@ public machine new_calling_abi_storage_demand(
             true ->
                 match signatures[signature_index].id == declaration_id {
                     true -> signature_index,
-                    _ -> find_signature(signatures, declaration_id, signature_index + 1u64)
+                    false -> find_signature(signatures, declaration_id, signature_index + 1u64)
                 },
-            _ -> signatures.length
+            false -> signatures.length
         }
     }
 
@@ -91,7 +91,7 @@ public machine new_calling_abi_storage_demand(
                 dst[extent_index] = pool[start + extent_index];
                 copy_extents(pool, start, extent_count, dst, extent_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -103,6 +103,6 @@ public machine require_artifact(
 ) -> u8 {
     match header.terminal_hash == artifact_terminal_hash {
         true -> ABI_OK,
-        _ -> ABI_ERR_ARTIFACT_MISMATCH
+        false -> ABI_ERR_ARTIFACT_MISMATCH
     }
 }

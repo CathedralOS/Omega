@@ -81,7 +81,7 @@ public machine mr_field_key(
     reaches none {
     match has_identity {
         true -> FieldIdentityKey { is_numbered: true, number: member_identity, name_id: 0u32 },
-        _ -> FieldIdentityKey { is_numbered: false, number: 0u64, name_id: name_id }
+        false -> FieldIdentityKey { is_numbered: false, number: 0u64, name_id: name_id }
     }
 }
 
@@ -101,12 +101,12 @@ machine field_key_less_than(
     reaches none {
     transition left.is_numbered != right.is_numbered {
         true -> left.is_numbered,
-        _ -> {
+        false -> {
             transition left.is_numbered {
                 true -> {
                     left.number < right.number
                 },
-                _ -> {
+                false -> {
                     left.name_id < right.name_id
                 }
             }
@@ -187,7 +187,7 @@ machine shift_supplied_by_key_slice(
             by_key[shift_index] = by_key[shift_index - 1u64];
             shift_supplied_by_key_slice(by_key, insert_index, shift_index - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -206,7 +206,7 @@ machine shift_supplied_by_name_slice(
             by_name_payload[shift_index] = by_name_payload[shift_index - 1u64];
             shift_supplied_by_name_slice(by_name_id, by_name_payload, insert_index, shift_index - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -230,20 +230,20 @@ machine index_supplied_fields_slice_at(
                     let name_insert_index: u64 = u32_lower_bound(@by_name_id[..], 0u64, current_count, member_spec.name_id);
                     let duplicate_name: bool8 = match name_insert_index < current_count {
                         true -> by_name_id[name_insert_index] == member_spec.name_id,
-                        _ -> false
+                        false -> false
                     };
                     transition duplicate_name {
                         true -> SuppliedIndexResult { status: MR_ERR_DUPLICATE_NAME, len: current_count },
-                        _ -> {
+                        false -> {
                             let key: FieldIdentityKey = mr_field_key(member_spec.name_id, member_spec.has_identity, member_spec.member_identity);
                             let key_insert_index: u64 = supplied_by_key_lower_bound_slice(@by_key[..], 0u64, current_count, key);
                             let duplicate_key: bool8 = match key_insert_index < current_count {
                                 true -> mr_key_eq(by_key[key_insert_index].key, key),
-                                _ -> false
+                                false -> false
                             };
                             transition duplicate_key {
                                 true -> SuppliedIndexResult { status: MR_ERR_DUPLICATE_IDENTITY, len: current_count },
-                                _ -> {
+                                false -> {
                                     shift_supplied_by_name_slice(by_name_id, by_name_payload, name_insert_index, current_count);
                                     by_name_id[name_insert_index] = member_spec.name_id;
                                     by_name_payload[name_insert_index] = spec_index as u32;
@@ -261,10 +261,10 @@ machine index_supplied_fields_slice_at(
                         }
                     }
                 },
-                _ -> SuppliedIndexResult { status: MR_ERR_OVERFLOW, len: current_count }
+                false -> SuppliedIndexResult { status: MR_ERR_OVERFLOW, len: current_count }
             }
         },
-        _ -> SuppliedIndexResult { status: MR_OK, len: current_count }
+        false -> SuppliedIndexResult { status: MR_OK, len: current_count }
     }
 }
 
@@ -291,7 +291,7 @@ machine clear_coverage_flags_slice(
             covered[field_index] = false;
             clear_coverage_flags_slice(covered, field_index + 1u64, field_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -316,13 +316,13 @@ machine mark_layout_entry_coverage_slice(
                             covered[match_index] = true;
                             mark_layout_entry_coverage_slice(layout_entries, by_key, covered, entry_index + 1u64)
                         },
-                        _ -> MR_ERR_MISSING_FIELD
+                        false -> MR_ERR_MISSING_FIELD
                     }
                 },
-                _ -> MR_ERR_MISSING_FIELD
+                false -> MR_ERR_MISSING_FIELD
             }
         },
-        _ -> MR_OK
+        false -> MR_OK
     }
 }
 
@@ -338,10 +338,10 @@ machine verify_all_supplied_covered_slice(
         true -> {
             transition !covered[field_index] {
                 true -> MR_ERR_EXTRA_FIELD,
-                _ -> verify_all_supplied_covered_slice(covered, field_index + 1u64, field_count)
+                false -> verify_all_supplied_covered_slice(covered, field_index + 1u64, field_count)
             }
         },
-        _ -> MR_OK
+        false -> MR_OK
     }
 }
 
@@ -359,10 +359,10 @@ public machine mr_validate_supplied_coverage_slice(
             let coverage_status: u8 = mark_layout_entry_coverage_slice(layout_entries, by_key, covered, 0u64);
             transition coverage_status != MR_OK {
                 true -> coverage_status,
-                _ -> verify_all_supplied_covered_slice(@covered[..], 0u64, field_count)
+                false -> verify_all_supplied_covered_slice(@covered[..], 0u64, field_count)
             }
         },
-        _ -> MR_ERR_OVERFLOW
+        false -> MR_ERR_OVERFLOW
     }
 }
 
@@ -411,7 +411,7 @@ machine shift_member_identity_keys_slice(
             key_names[shift_index] = key_names[shift_index - 1u64];
             shift_member_identity_keys_slice(keys, key_names, insert_index, shift_index - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -430,7 +430,7 @@ machine shift_member_identity_names_slice(
             name_keys[shift_index] = name_keys[shift_index - 1u64];
             shift_member_identity_names_slice(names, name_keys, insert_index, shift_index - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -456,7 +456,7 @@ machine validate_member_identities_slice_at(
             let key_insert_index: u64 = member_identity_key_lower_bound_slice(@keys[..], 0u64, keys_len, key);
             let key_exists: bool8 = match key_insert_index < keys_len {
                 true -> mr_key_eq(keys[key_insert_index], key),
-                _ -> false
+                false -> false
             };
             let key_step: MemberIdentityCounts = match key_exists {
                 true -> {
@@ -466,10 +466,10 @@ machine validate_member_identities_slice_at(
                                 keys_len: keys_len,
                                 names_len: names_len
                             },
-                        _ -> MemberIdentityCounts { status: MR_OK, keys_len: keys_len, names_len: names_len }
+                        false -> MemberIdentityCounts { status: MR_OK, keys_len: keys_len, names_len: names_len }
                     }
                 },
-                _ -> {
+                false -> {
                     match keys_len < keys.length && keys_len < key_names.length && key_insert_index <= keys_len {
                         true -> {
                             shift_member_identity_keys_slice(keys, key_names, key_insert_index, keys_len);
@@ -481,7 +481,7 @@ machine validate_member_identities_slice_at(
                                 names_len: names_len
                             }
                         },
-                        _ -> MemberIdentityCounts {
+                        false -> MemberIdentityCounts {
                                 status: MR_ERR_OVERFLOW,
                                 keys_len: keys_len,
                                 names_len: names_len
@@ -491,12 +491,12 @@ machine validate_member_identities_slice_at(
             };
             transition key_step.status != MR_OK {
                 true -> key_step,
-                _ -> {
+                false -> {
                     let next_keys_len: u64 = key_step.keys_len;
                     let name_insert_index: u64 = u32_lower_bound(@names[..], 0u64, names_len, member_entry.name_id);
                     let name_exists: bool8 = match name_insert_index < names_len {
                         true -> names[name_insert_index] == member_entry.name_id,
-                        _ -> false
+                        false -> false
                     };
                     let name_step: MemberIdentityCounts = match name_exists {
                         true -> {
@@ -506,10 +506,10 @@ machine validate_member_identities_slice_at(
                                         keys_len: next_keys_len,
                                         names_len: names_len
                                     },
-                                _ -> MemberIdentityCounts { status: MR_OK, keys_len: next_keys_len, names_len: names_len }
+                                false -> MemberIdentityCounts { status: MR_OK, keys_len: next_keys_len, names_len: names_len }
                             }
                         },
-                        _ -> {
+                        false -> {
                             match names_len < names.length && names_len < name_keys.length && name_insert_index <= names_len {
                                 true -> {
                                     shift_member_identity_names_slice(names, name_keys, name_insert_index, names_len);
@@ -521,7 +521,7 @@ machine validate_member_identities_slice_at(
                                         names_len: names_len + 1u64
                                     }
                                 },
-                                _ -> MemberIdentityCounts {
+                                false -> MemberIdentityCounts {
                                         status: MR_ERR_OVERFLOW,
                                         keys_len: next_keys_len,
                                         names_len: names_len
@@ -531,7 +531,7 @@ machine validate_member_identities_slice_at(
                     };
                     transition name_step.status != MR_OK {
                         true -> name_step,
-                        _ ->
+                        false ->
                             validate_member_identities_slice_at(
                                 entries,
                                 keys,
@@ -546,7 +546,7 @@ machine validate_member_identities_slice_at(
                 }
             }
         },
-        _ -> MemberIdentityCounts { status: MR_OK, keys_len: keys_len, names_len: names_len }
+        false -> MemberIdentityCounts { status: MR_OK, keys_len: keys_len, names_len: names_len }
     }
 }
 
@@ -645,7 +645,7 @@ public machine mr_validate_fragment(
         12u8 ->
             match width == 0u16 || width > 64u16 || source_lsb > 64u16 - width {
                 true -> MR_ERR_SOURCE_RANGE,
-                _ -> MR_ERR_DEST_RANGE
+                false -> MR_ERR_DEST_RANGE
             },
         13u8 -> MR_ERR_EXTENT_OVERFLOW,
         _ -> MR_ERR_OUTSIDE_BUFFER

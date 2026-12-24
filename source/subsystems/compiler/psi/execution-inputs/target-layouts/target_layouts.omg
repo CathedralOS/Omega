@@ -84,7 +84,7 @@ machine is_power_of_two_u64(
 ) -> bool8 {
     match n == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             (n & (n - 1u64)) == 0u64
         }
     }
@@ -103,14 +103,14 @@ public machine layout_target_facts_validate(
 ) -> bool8 {
     match facts.profile_len == 0u64 || facts.pointer_size == 0u64 || facts.case_tag_size == 0u64 {
         true -> false,
-        _ ->
+        false ->
             match is_power_of_two_u64(facts.pointer_alignment) && is_power_of_two_u64(facts.case_tag_alignment) {
                 false -> false,
                 true ->
                     match facts.pointer_alignment != 0u64 && facts.case_tag_alignment != 0u64 {
                         true ->
                             is_multiple_of_u64(facts.pointer_size, facts.pointer_alignment) && is_multiple_of_u64(facts.case_tag_size, facts.case_tag_alignment),
-                        _ -> false
+                        false -> false
                     }
             }
     }
@@ -149,9 +149,9 @@ public machine bytes_span_eq(
             true ->
                 match pool[a_start + byte_index] == pool[b_start + byte_index] {
                     true -> loop_eq(pool, a_start, b_start, span_len, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -190,20 +190,20 @@ public machine bytes_span_cmp(
                 let right_byte: u8 = pool[b_start + byte_index];
                 match left_byte < right_byte {
                     true -> CMP_LESS,
-                    _ ->
+                    false ->
                         match left_byte > right_byte {
                             true -> CMP_GREATER,
-                            _ -> loop_cmp(pool, a_start, a_len, b_start, b_len, byte_index + 1u64)
+                            false -> loop_cmp(pool, a_start, a_len, b_start, b_len, byte_index + 1u64)
                         }
                 }
             },
-            _ ->
+            false ->
                 match a_len < b_len {
                     true -> CMP_LESS,
-                    _ ->
+                    false ->
                         match a_len > b_len {
                             true -> CMP_GREATER,
-                            _ -> CMP_EQUAL
+                            false -> CMP_EQUAL
                         }
                 }
         }
@@ -224,13 +224,13 @@ public machine lifecycle_target_matches(
         true ->
             match input.pointer_size != target.pointer_size || input.pointer_alignment != target.pointer_alignment {
                 true -> LIFECYCLE_ERR_POINTER_GEOMETRY,
-                _ ->
+                false ->
                     match input.case_tag_size != target.case_tag_size || input.case_tag_alignment != target.case_tag_alignment {
                         true -> LIFECYCLE_ERR_CASE_TAG_GEOMETRY,
-                        _ ->
+                        false ->
                             match input.little_endian != target.little_endian {
                                 true -> LIFECYCLE_ERR_BYTE_ORDER,
-                                _ -> LIFECYCLE_MATCH
+                                false -> LIFECYCLE_MATCH
                             }
                     }
             }
@@ -255,16 +255,16 @@ public machine admit_target_layouts_header(
     requires target.profile_len <= pool.length - target.profile_start {
     match !|tc|::identity_eq(artifact_identity, selections.terminal_psi) {
         true -> LAYOUT_ERR_ARTIFACT_IDENTITY_MISMATCH,
-        _ ->
+        false ->
             match !layout_target_facts_validate(target) {
                 true -> LAYOUT_ERR_INVALID_TARGET_INPUT,
-                _ ->
+                false ->
                     match selections.target_start <= pool.length && selections.target_len <= pool.length - selections.target_start {
                         false -> LAYOUT_ERR_INVALID_TARGET_INPUT,
                         true ->
                             match bytes_span_eq(pool, target.profile_start, target.profile_len, selections.target_start, selections.target_len) {
                                 true -> LAYOUT_ADMIT_OK,
-                                _ -> LAYOUT_ERR_INVALID_TARGET_INPUT
+                                false -> LAYOUT_ERR_INVALID_TARGET_INPUT
                             }
                     }
             }
@@ -395,25 +395,25 @@ public machine find_realization_for_target(
                                 let ord: u8 = bytes_span_cmp(pool, row_start, row_len, target_start, target_len);
                                 match ord == CMP_EQUAL {
                                     true -> OptU64 { found: true, value: middle_index },
-                                    _ ->
+                                    false ->
                                         match ord == CMP_LESS {
                                             true -> {
                                                 let tail_span: u64 = remaining_span - half_span;
                                                 transition tail_span > 0u64 && middle_index + 1u64 <= realizations.length && tail_span - 1u64 <= realizations.length - (middle_index + 1u64) {
                                                     true -> binary_search(realizations, target_start, target_len, pool, middle_index + 1u64, tail_span - 1u64),
-                                                    _ -> OptU64 { found: false, value: 0u64 }
+                                                    false -> OptU64 { found: false, value: 0u64 }
                                                 }
                                             },
-                                            _ -> binary_search(realizations, target_start, target_len, pool, low_index, half_span)
+                                            false -> binary_search(realizations, target_start, target_len, pool, low_index, half_span)
                                         }
                                 }
                             }
                         }
                     },
-                    _ -> OptU64 { found: false, value: 0u64 }
+                    false -> OptU64 { found: false, value: 0u64 }
                 }
             },
-            _ -> OptU64 { found: false, value: 0u64 }
+            false -> OptU64 { found: false, value: 0u64 }
         }
     }
 }
@@ -424,7 +424,7 @@ public machine find_resolved_record(
 ) -> OptU64 {
     match record_ids.length == 0u64 || !ids_strictly_ascending(record_ids) {
         true -> OptU64 { found: false, value: 0u64 },
-        _ -> {
+        false -> {
             let dense_hit: bool8 = match id > 0u32 {
                 true -> {
                     let probe: u64 = (id - 1u32) as u64;
@@ -512,23 +512,23 @@ public machine find_resolved_record(
                         let current_id: u32 = record_ids[middle_index];
                         match current_id == id {
                             true -> OptU64 { found: true, value: middle_index },
-                            _ ->
+                            false ->
                                 match current_id < id {
                                     true -> {
                                         let tail_span: u64 = remaining_span - half_span;
                                         transition tail_span > 0u64 && middle_index + 1u64 <= record_ids.length && tail_span - 1u64 <= record_ids.length - (middle_index + 1u64) {
                                             true -> binary_search(record_ids, id, middle_index + 1u64, tail_span - 1u64),
-                                            _ -> OptU64 { found: false, value: 0u64 }
+                                            false -> OptU64 { found: false, value: 0u64 }
                                         }
                                     },
-                                    _ -> binary_search(record_ids, id, low_index, half_span)
+                                    false -> binary_search(record_ids, id, low_index, half_span)
                                 }
                         }
                     },
-                    _ -> OptU64 { found: false, value: 0u64 }
+                    false -> OptU64 { found: false, value: 0u64 }
                 }
             },
-            _ -> OptU64 { found: false, value: 0u64 }
+            false -> OptU64 { found: false, value: 0u64 }
         }
     }
 }
@@ -616,7 +616,7 @@ public machine admit_lifecycle_plans(
                 let status: u8 = plan_match_status(@plans[plan_index], target, pool);
                 match status == LIFECYCLE_NO_MATCH {
                     true -> validate_plans(plans, target, pool, plan_index + 1u64, matched_count),
-                    _ ->
+                    false ->
                         match status != LIFECYCLE_MATCH {
                             true ->
                                 LifecycleAdmissionResult {
@@ -626,7 +626,7 @@ public machine admit_lifecycle_plans(
                                     lifecycle_reason: status,
                                     duplicate_boundary: false
                                 },
-                            _ ->
+                            false ->
                                 match prior_matching_has_boundary(plans, target, pool, boundary, 0u64, plan_index) {
                                     true ->
                                         LifecycleAdmissionResult {
@@ -641,7 +641,7 @@ public machine admit_lifecycle_plans(
                         }
                 }
             },
-            _ ->
+            false ->
                 LifecycleAdmissionResult {
                     status: LAYOUT_ADMIT_OK,
                     admitted_count: matched_count,

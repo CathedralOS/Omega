@@ -74,10 +74,10 @@ machine cmp_u64(
     reaches none {
     match a < b {
         true -> -1i8,
-        _ ->
+        false ->
             match a > b {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
     }
 }
@@ -89,10 +89,10 @@ machine cmp_u8(
     reaches none {
     match a < b {
         true -> -1i8,
-        _ ->
+        false ->
             match a > b {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
     }
 }
@@ -105,15 +105,15 @@ public machine claim_projection_cmp(
     let c1: i8 = cmp_u64(a.claim, b.claim);
     match c1 != 0i8 {
         true -> c1,
-        _ -> {
+        false -> {
             let c2: i8 = cmp_u64(a.projection, b.projection);
             match c2 != 0i8 {
                 true -> c2,
-                _ -> {
+                false -> {
                     let c3: i8 = cmp_u64(a.place_root, b.place_root);
                     match c3 != 0i8 {
                         true -> c3,
-                        _ -> cmp_u64(a.path_hash, b.path_hash)
+                        false -> cmp_u64(a.path_hash, b.path_hash)
                     }
                 }
             }
@@ -129,15 +129,15 @@ public machine address_transport_cmp(
     let c1: i8 = cmp_u64(a.in_claim, b.in_claim);
     match c1 != 0i8 {
         true -> c1,
-        _ -> {
+        false -> {
             let c2: i8 = cmp_u64(a.in_place_root, b.in_place_root);
             match c2 != 0i8 {
                 true -> c2,
-                _ -> {
+                false -> {
                     let c3: i8 = cmp_u64(a.out_claim, b.out_claim);
                     match c3 != 0i8 {
                         true -> c3,
-                        _ -> cmp_u64(a.out_place_root, b.out_place_root)
+                        false -> cmp_u64(a.out_place_root, b.out_place_root)
                     }
                 }
             }
@@ -159,7 +159,7 @@ machine canonicalize_conservation(
                 right_proj: c.left_proj,
                 right_root: c.left_root
             },
-        _ -> c
+        false -> c
     }
 }
 
@@ -173,10 +173,10 @@ machine lookup_place_map_loop(
     terminates by mapping.length - idx {
     match idx >= mapping.length {
         true -> root,
-        _ ->
+        false ->
             match mapping[idx].old_root == root {
                 true -> mapping[idx].new_root,
-                _ -> lookup_place_map_loop(mapping, root, idx + 1u64)
+                false -> lookup_place_map_loop(mapping, root, idx + 1u64)
             }
     }
 }
@@ -191,7 +191,7 @@ machine map_projections_loop(
     terminates by projs.length - idx {
     match idx >= projs.length {
         true -> {},
-        _ -> {
+        false -> {
             let old_root: u64 = projs[idx].place_root;
             projs[idx].place_root = lookup_place_map_loop(mapping, old_root, 0u64);
             map_projections_loop(projs, mapping, idx + 1u64)
@@ -298,7 +298,7 @@ machine map_addrs_loop(
     terminates by addrs.length - idx {
     match idx >= addrs.length {
         true -> {},
-        _ -> {
+        false -> {
             let in_r: u64 = addrs[idx].in_place_root;
             let out_r: u64 = addrs[idx].out_place_root;
             addrs[idx].in_place_root = lookup_place_map_loop(mapping, in_r, 0u64);
@@ -406,10 +406,10 @@ machine projs_is_sorted(
     terminates by projs.length - i {
     match i == 0u64 || i >= projs.length {
         true -> true,
-        _ ->
+        false ->
             match claim_projection_cmp(projs[i - 1u64], projs[i]) > 0i8 {
                 true -> false,
-                _ -> projs_is_sorted(projs, i + 1u64)
+                false -> projs_is_sorted(projs, i + 1u64)
             }
     }
 }
@@ -423,10 +423,10 @@ machine addrs_is_sorted(
     terminates by addrs.length - i {
     match i == 0u64 || i >= addrs.length {
         true -> true,
-        _ ->
+        false ->
             match address_transport_cmp(addrs[i - 1u64], addrs[i]) > 0i8 {
                 true -> false,
-                _ -> addrs_is_sorted(addrs, i + 1u64)
+                false -> addrs_is_sorted(addrs, i + 1u64)
             }
     }
 }
@@ -451,18 +451,18 @@ public machine content_derivation_map_places(
     map_projections_loop(outputs, mapping, 0u64);
     match inputs.length > 1u64 && !projs_is_sorted(@inputs[..], 1u64) {
         true -> heapsort_projs(inputs),
-        _ -> {}
+        false -> {}
     };
     match outputs.length > 1u64 && !projs_is_sorted(@outputs[..], 1u64) {
         true -> heapsort_projs(outputs),
-        _ -> {}
+        false -> {}
     };
     match custody {
         Custody::Boundary -> {
             map_addrs_loop(addresses, mapping, 0u64);
             match addresses.length > 1u64 && !addrs_is_sorted(@addresses[..], 1u64) {
                 true -> heapsort_addrs(addresses),
-                _ -> {}
+                false -> {}
             };
         },
         Custody::Derived -> {}
@@ -510,15 +510,15 @@ public machine recursive_call_site_cmp(
     let c1: i8 = cmp_u8(a.kind, b.kind);
     match c1 != 0i8 {
         true -> c1,
-        _ -> {
+        false -> {
             let c2: i8 = cmp_u64(a.state_identity as u64, b.state_identity as u64);
             match c2 != 0i8 {
                 true -> c2,
-                _ -> {
+                false -> {
                     let c3: i8 = cmp_u64(a.statement_index, b.statement_index);
                     match c3 != 0i8 {
                         true -> c3,
-                        _ ->
+                        false ->
                             match a.kind {
                                 1u8 -> cmp_u64(a.expression_ordinal, b.expression_ordinal),
                                 2u8 -> cmp_u8(a.lane, b.lane),

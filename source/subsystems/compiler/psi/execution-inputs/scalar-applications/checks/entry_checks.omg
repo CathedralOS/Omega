@@ -166,9 +166,9 @@ public machine prepare_entry_prerequisites(
             true ->
                 match owners[owner_index].application_id == app_id {
                     true -> owners[owner_index],
-                    _ -> find_owner(owners, app_id, owner_index + 1u64)
+                    false -> find_owner(owners, app_id, owner_index + 1u64)
                 },
-            _ -> ApplicationOwnerRow {
+            false -> ApplicationOwnerRow {
                     application_id: app_id,
                     kind: APP_KIND_ABSENT,
                     entry_declaration_id: 0u64
@@ -192,14 +192,14 @@ public machine prepare_entry_prerequisites(
                 let condition: PrereqConditionMeta = conditions[condition_index];
                 match condition.role != ROLE_PREREQUISITE || condition.subject_kind == |cond|::SUBJECT_MODULE {
                     true -> scan(conditions, application, invocation_dependencies, owners, out_rows, condition_index + 1u64, written_count),
-                    _ -> {
+                    false -> {
                         let applies_status: u8 = check_subject(condition, application, invocation_dependencies, owners);
                         match applies_status {
                             2u8 -> PrepareResult { status: ENTRY_ERR_ABSENT_OWNER, row_count: 0u64 },
                             1u8 ->
                                 match written_count < out_rows.length {
                                     false -> PrepareResult { status: ENTRY_ERR_CAPACITY, row_count: 0u64 },
-                                    _ -> {
+                                    true -> {
                                         out_rows[written_count] = ConditionId { kind: condition.kind, position: condition.position };
                                         scan(conditions, application, invocation_dependencies, owners, out_rows, condition_index + 1u64, written_count + 1u64)
                                     }
@@ -209,7 +209,7 @@ public machine prepare_entry_prerequisites(
                     }
                 }
             },
-            _ -> PrepareResult { status: ENTRY_OK, row_count: written_count }
+            false -> PrepareResult { status: ENTRY_OK, row_count: written_count }
         }
     }
 
@@ -224,30 +224,30 @@ public machine prepare_entry_prerequisites(
             true ->
                 match |cond|::contains_u64(invocation_dependencies, condition.subject_id) {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 },
-            _ ->
+            false ->
                 match condition.subject_kind == |cond|::SUBJECT_APPLICATION {
                     true ->
                         match condition.subject_id == application {
                             true -> 1u8,
-                            _ -> {
+                            false -> {
                                 let owner: ApplicationOwnerRow = find_owner(owners, condition.subject_id, 0u64);
                                 match owner.kind == APP_KIND_EVALUATE {
                                     true ->
                                         match |cond|::contains_u64(invocation_dependencies, owner.entry_declaration_id) {
                                             true -> 1u8,
-                                            _ -> 0u8
+                                            false -> 0u8
                                         },
-                                    _ ->
+                                    false ->
                                         match owner.kind == APP_KIND_LAYOUT_OBSERVATION {
                                             true -> 0u8,
-                                            _ -> 2u8
+                                            false -> 2u8
                                         }
                                 }
                             }
                         },
-                    _ -> 0u8
+                    false -> 0u8
                 }
         }
     }
@@ -281,20 +281,20 @@ public machine collect_prerequisite_applications(
                 let spec: ConditionSpec = specs[spec_index];
                 match spec.input_start <= spec_inputs.length && spec.input_count <= spec_inputs.length - spec.input_start {
                     false -> PrepareResult { status: ENTRY_ERR_CAPACITY, row_count: 0u64 },
-                    _ -> {
+                    true -> {
                         let inner_res: PrepareResult = inner(spec_inputs, spec.input_start, spec.input_count, application, entry_machine, out_apps, 0u64, count);
                         match inner_res.status != ENTRY_OK {
                             true -> inner_res,
-                            _ ->
+                            false ->
                                 match inner_res.row_count <= out_apps.length {
                                     false -> PrepareResult { status: ENTRY_ERR_CAPACITY, row_count: 0u64 },
-                                    _ -> outer(specs, spec_inputs, application, entry_machine, out_apps, spec_index + 1u64, inner_res.row_count)
+                                    true -> outer(specs, spec_inputs, application, entry_machine, out_apps, spec_index + 1u64, inner_res.row_count)
                                 }
                         }
                     }
                 }
             },
-            _ -> PrepareResult { status: ENTRY_OK, row_count: count }
+            false -> PrepareResult { status: ENTRY_OK, row_count: count }
         }
     }
 
@@ -317,15 +317,15 @@ public machine collect_prerequisite_applications(
                     true ->
                         match count < out_apps.length {
                             false -> PrepareResult { status: ENTRY_ERR_CAPACITY, row_count: 0u64 },
-                            _ -> {
+                            true -> {
                                 out_apps[count] = obs.application_id;
                                 inner(spec_inputs, input_start, input_count, application, entry_machine, out_apps, input_index + 1u64, count + 1u64)
                             }
                         },
-                    _ -> inner(spec_inputs, input_start, input_count, application, entry_machine, out_apps, input_index + 1u64, count)
+                    false -> inner(spec_inputs, input_start, input_count, application, entry_machine, out_apps, input_index + 1u64, count)
                 }
             },
-            _ -> PrepareResult { status: ENTRY_OK, row_count: count }
+            false -> PrepareResult { status: ENTRY_OK, row_count: count }
         }
     }
 }
@@ -355,14 +355,14 @@ public machine find_dependency_reason(
                 let spec: ConditionSpec = specs[spec_index];
                 match spec.input_start <= spec_inputs.length && spec.input_count <= spec_inputs.length - spec.input_start {
                     false -> DependencyReasonResult { found: false, row: ConditionId { kind: 0u8, position: 0u64 } },
-                    _ ->
+                    true ->
                         match has_dep(spec_inputs, spec.input_start, spec.input_count, application, entry_machine, dependency, 0u64) {
                             true -> DependencyReasonResult { found: true, row: spec.id },
-                            _ -> outer(specs, spec_inputs, application, entry_machine, dependency, spec_index + 1u64)
+                            false -> outer(specs, spec_inputs, application, entry_machine, dependency, spec_index + 1u64)
                         }
                 }
             },
-            _ -> DependencyReasonResult { found: false, row: ConditionId { kind: 0u8, position: 0u64 } }
+            false -> DependencyReasonResult { found: false, row: ConditionId { kind: 0u8, position: 0u64 } }
         }
     }
 
@@ -382,10 +382,10 @@ public machine find_dependency_reason(
                 let obs: ObservationRef = spec_inputs[input_start + input_index];
                 match !obs_is_local(obs, application, entry_machine) && obs.application_id == dependency {
                     true -> true,
-                    _ -> has_dep(spec_inputs, input_start, input_count, application, entry_machine, dependency, input_index + 1u64)
+                    false -> has_dep(spec_inputs, input_start, input_count, application, entry_machine, dependency, input_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -397,10 +397,10 @@ public machine validate_address_model(
 ) -> u8 {
     match !model.present {
         true -> ENTRY_ERR_ADDRESS_MODEL_MISSING,
-        _ ->
+        false ->
             match model.target_hash != expected_target_hash || !model.is_address_carrier || model.semantics_version == 0u32 {
                 true -> ENTRY_ERR_ADDRESS_MODEL_MISMATCH,
-                _ -> ENTRY_OK
+                false -> ENTRY_OK
             }
     }
 }
@@ -420,17 +420,17 @@ machine eval_condition_inputs(
             let ok: bool8 = check_all_in_range(inputs, count, minimum, maximum, 0u64);
             match ok {
                 true -> ENTRY_OK,
-                _ -> ENTRY_ERR_RANGE_OUT_OF_BOUNDS
+                false -> ENTRY_ERR_RANGE_OUT_OF_BOUNDS
             }
         },
-        _ ->
+        false ->
             match count == 0u64 {
                 true -> ENTRY_ERR_PREDICATE_FALSE,
-                _ -> {
+                false -> {
                     let lhs: i64 = inputs[0u64].value;
                     let rhs: i64 = match count >= 2u64 {
                         true -> inputs[1u64].value,
-                        _ -> rhs_const
+                        false -> rhs_const
                     };
                     let holds: bool8 = match predicate_op {
                         0u8 -> lhs == rhs,
@@ -443,7 +443,7 @@ machine eval_condition_inputs(
                     };
                     match holds {
                         true -> ENTRY_OK,
-                        _ -> ENTRY_ERR_PREDICATE_FALSE
+                        false -> ENTRY_ERR_PREDICATE_FALSE
                     }
                 }
             }
@@ -463,10 +463,10 @@ machine eval_condition_inputs(
                 let value: i64 = inputs[input_index].value;
                 match value >= minimum && value <= maximum {
                     true -> check_all_in_range(inputs, count, minimum, maximum, input_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -483,10 +483,10 @@ machine validate_operand(
 ) -> u8 {
     match actual != expected {
         true -> ENTRY_ERR_CARRIER_MISMATCH,
-        _ ->
+        false ->
             match actual == |sa|::SCALAR_TYPE_SIGNED_INT || actual == |sa|::SCALAR_TYPE_UNSIGNED_INT {
                 true -> ENTRY_OK,
-                _ -> ENTRY_ERR_NOT_INTEGER
+                false -> ENTRY_ERR_NOT_INTEGER
             }
     }
 }
@@ -537,9 +537,9 @@ public machine admit_entry_checks(
             true ->
                 match obs_eq(known[known_index].obs, obs) {
                     true -> known_index,
-                    _ -> find_known(known, obs, known_index + 1u64)
+                    false -> find_known(known, obs, known_index + 1u64)
                 },
-            _ -> known.length
+            false -> known.length
         }
     }
 
@@ -557,10 +557,10 @@ public machine admit_entry_checks(
                 let capture: CapturedResultKey = results[capture_index];
                 match capture.result_value_id == result_value_id && capture.scalar_type_tag == scalar_type_tag {
                     true -> true,
-                    _ -> has_capture(results, count, result_value_id, scalar_type_tag, capture_index + 1u64)
+                    false -> has_capture(results, count, result_value_id, scalar_type_tag, capture_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -572,14 +572,14 @@ public machine admit_entry_checks(
     ) -> bool8 {
         let count: u64 = match header.result_count <= results.length {
             true -> header.result_count,
-            _ -> results.length
+            false -> results.length
         };
         match has_capture(@results[..], count, result_value_id, scalar_type_tag, 0u64) {
             true -> true,
-            _ ->
+            false ->
                 match count < results.length {
                     false -> false,
-                    _ -> {
+                    true -> {
                         results[count] = CapturedResultKey {
                             result_value_id: result_value_id,
                             scalar_type_tag: scalar_type_tag
@@ -618,7 +618,7 @@ public machine admit_entry_checks(
                     true ->
                         match capture_result_if_new(header, out_results, obs.result_value_id, obs.scalar_type_tag) {
                             false -> InputBinding::Refused { status: ENTRY_ERR_CAPACITY },
-                            _ -> {
+                            true -> {
                                 out_bound_inputs[bound_start + input_index] = EntryCheckInput { obs: obs, has_value: false, value: 0i64 };
                                 bind_inputs(
                                     spec_inputs,
@@ -636,15 +636,15 @@ public machine admit_entry_checks(
                                 )
                             }
                         },
-                    _ -> {
+                    false -> {
                         let known_index: u64 = find_known(known, obs, 0u64);
                         match known_index < known.length {
                             false -> InputBinding::Refused { status: ENTRY_ERR_MISSING_INDEPENDENT },
-                            _ -> {
+                            true -> {
                                 let status: u8 = validate_operand(obs.scalar_type_tag, known[known_index].scalar_type_tag);
                                 match status != ENTRY_OK {
                                     true -> InputBinding::Refused { status: status },
-                                    _ -> {
+                                    false -> {
                                         out_bound_inputs[bound_start + input_index] = EntryCheckInput {
                                             obs: obs,
                                             has_value: true,
@@ -671,10 +671,10 @@ public machine admit_entry_checks(
                     }
                 }
             },
-            _ ->
+            false ->
                 match has_local {
                     true -> InputBinding::Pending,
-                    _ -> InputBinding::Ready
+                    false -> InputBinding::Ready
                 }
         }
     }
@@ -700,18 +700,18 @@ public machine admit_entry_checks(
                 let spec: ConditionSpec = specs[spec_index];
                 let model_ok: u8 = match spec.id.kind == COND_RANGE && spec.requirement_kind == REQ_ADDRESS_MODEL {
                     true -> validate_address_model(address_model, target_hash),
-                    _ -> ENTRY_OK
+                    false -> ENTRY_OK
                 };
                 match model_ok != ENTRY_OK {
                     true -> model_ok,
-                    _ ->
+                    false ->
                         match spec.input_start <= spec_inputs.length && spec.input_count <= spec_inputs.length - spec.input_start {
                             false -> ENTRY_ERR_CAPACITY,
-                            _ -> {
+                            true -> {
                                 let bound_start: u64 = out_header.bound_input_count;
                                 match bound_start <= out_bound_inputs.length && spec.input_count <= out_bound_inputs.length - bound_start {
                                     false -> ENTRY_ERR_CAPACITY,
-                                    _ -> {
+                                    true -> {
                                         let binding: InputBinding = bind_inputs(
                                             spec_inputs,
                                             spec.input_start,
@@ -742,7 +742,7 @@ public machine admit_entry_checks(
                                                 );
                                                 match eval_rc != ENTRY_OK {
                                                     true -> eval_rc,
-                                                    _ ->
+                                                    false ->
                                                         step_spec(
                                                             specs,
                                                             spec_inputs,
@@ -762,7 +762,7 @@ public machine admit_entry_checks(
                                             InputBinding::Pending ->
                                                 match out_header.pending_count < out_pending.length {
                                                     false -> ENTRY_ERR_CAPACITY,
-                                                    _ -> {
+                                                    true -> {
                                                         out_pending[out_header.pending_count] = EntryCheck {
                                                             spec: spec,
                                                             bound_input_start: bound_start,
@@ -794,7 +794,7 @@ public machine admit_entry_checks(
                         }
                 }
             },
-            _ -> ENTRY_OK
+            false -> ENTRY_OK
         }
     }
 }
@@ -808,7 +808,7 @@ public machine discharge_entry_checks(
 ) -> u8 {
     match header.pending_count > pending.length {
         true -> ENTRY_ERR_CAPACITY,
-        _ -> loop_pending(pending, header.pending_count, bound_inputs, observed_results, 0u64)
+        false -> loop_pending(pending, header.pending_count, bound_inputs, observed_results, 0u64)
     }
 
     machine fill_inputs(
@@ -826,18 +826,18 @@ public machine discharge_entry_checks(
                 let input_item: EntryCheckInput = bound_inputs[bound_start + input_index];
                 match input_item.has_value {
                     true -> fill_inputs(bound_inputs, bound_start, input_count, observed, input_index + 1u64, any_missing),
-                    _ ->
+                    false ->
                         match input_item.obs.kind != OBS_ENTRY_RESULT {
                             true -> InputBinding::Refused { status: ENTRY_ERR_MISSING_INDEPENDENT },
-                            _ -> {
+                            false -> {
                                 let result: |sa|::EntryResult = |sa|::find_entry_result(observed, input_item.obs.result_value_id);
                                 match result.observed {
                                     false -> fill_inputs(bound_inputs, bound_start, input_count, observed, input_index + 1u64, true),
-                                    _ -> {
+                                    true -> {
                                         let status: u8 = validate_operand(input_item.obs.scalar_type_tag, result.scalar_type_tag);
                                         match status != ENTRY_OK {
                                             true -> InputBinding::Refused { status: status },
-                                            _ -> {
+                                            false -> {
                                                 bound_inputs[bound_start + input_index].has_value = true;
                                                 bound_inputs[bound_start + input_index].value = result.int_value;
                                                 fill_inputs(bound_inputs, bound_start, input_count, observed, input_index + 1u64, any_missing)
@@ -849,10 +849,10 @@ public machine discharge_entry_checks(
                         }
                 }
             },
-            _ ->
+            false ->
                 match any_missing {
                     true -> InputBinding::Pending,
-                    _ -> InputBinding::Ready
+                    false -> InputBinding::Ready
                 }
         }
     }
@@ -870,11 +870,11 @@ public machine discharge_entry_checks(
             true ->
                 match pending[pending_index].complete {
                     true -> loop_pending(pending, pending_count, bound_inputs, observed, pending_index + 1u64),
-                    _ -> {
+                    false -> {
                         let chk: EntryCheck = pending[pending_index];
                         match chk.bound_input_start <= bound_inputs.length && chk.bound_input_count <= bound_inputs.length - chk.bound_input_start {
                             false -> ENTRY_ERR_CAPACITY,
-                            _ -> {
+                            true -> {
                                 let binding: InputBinding = fill_inputs(bound_inputs, chk.bound_input_start, chk.bound_input_count, observed, 0u64, false);
                                 match binding {
                                     InputBinding::Pending -> loop_pending(pending, pending_count, bound_inputs, observed, pending_index + 1u64),
@@ -891,7 +891,7 @@ public machine discharge_entry_checks(
                                         );
                                         match eval_rc != ENTRY_OK {
                                             true -> eval_rc,
-                                            _ -> {
+                                            false -> {
                                                 pending[pending_index].complete = true;
                                                 loop_pending(pending, pending_count, bound_inputs, observed, pending_index + 1u64)
                                             }
@@ -903,7 +903,7 @@ public machine discharge_entry_checks(
                         }
                     }
                 },
-            _ -> ENTRY_OK
+            false -> ENTRY_OK
         }
     }
 }
@@ -915,7 +915,7 @@ public machine require_entry_checks_complete(
 ) -> u8 {
     match header.pending_count > pending.length {
         true -> ENTRY_ERR_CAPACITY,
-        _ -> scan(pending, header.pending_count, 0u64)
+        false -> scan(pending, header.pending_count, 0u64)
     }
 
     machine scan(
@@ -929,9 +929,9 @@ public machine require_entry_checks_complete(
             true ->
                 match pending[pending_index].complete {
                     false -> ENTRY_ERR_INCOMPLETE,
-                    _ -> scan(pending, pending_count, pending_index + 1u64)
+                    true -> scan(pending, pending_count, pending_index + 1u64)
                 },
-            _ -> ENTRY_OK
+            false -> ENTRY_OK
         }
     }
 }

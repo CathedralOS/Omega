@@ -43,7 +43,7 @@ public machine build_completed_scalar_conditions(
 ) -> bool8 {
     match ranges.length > out_ranges.length || predicates.length > out_predicates.length || completions.length > out_completions.length {
         true -> false,
-        _ -> {
+        false -> {
             copy_and_sort(ranges, out_ranges);
             copy_and_sort(predicates, out_predicates);
             copy_and_sort(completions, out_completions);
@@ -62,7 +62,7 @@ public machine build_completed_scalar_conditions(
         copy_slice(src, dst, 0u64);
         match !|cond|::is_sorted_u64(@dst[0u64..src.length]) {
             true -> sort_u64_heapsort(dst, src.length),
-            _ -> {}
+            false -> {}
         };
     }
 
@@ -78,7 +78,7 @@ public machine build_completed_scalar_conditions(
                 dst[element_index] = src[element_index];
                 copy_slice(src, dst, element_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -189,10 +189,10 @@ public machine find_entry_result(
                 let entry_result: EntryResult = results[result_index];
                 match entry_result.observed && entry_result.result_value_id == result_value_id {
                     true -> entry_result,
-                    _ -> scan(results, result_value_id, result_index + 1u64)
+                    false -> scan(results, result_value_id, result_index + 1u64)
                 }
             },
-            _ -> EntryResult {
+            false -> EntryResult {
                     observed: false,
                     result_value_id: 0u64,
                     scalar_type_tag: 0u8,

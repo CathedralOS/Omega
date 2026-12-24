@@ -60,10 +60,10 @@ public machine sort_and_dedup_bindings(
     requires len <= items.length {
     match len <= 1u64 {
         true -> len,
-        _ ->
+        false ->
             match is_strictly_ascending(@items[..], len, 1u64) {
                 true -> len,
-                _ -> {
+                false -> {
                     sort_bindings_heapsort(items, len);
                     dedup(items, len, 1u64, 1u64)
                 }
@@ -81,9 +81,9 @@ public machine sort_and_dedup_bindings(
             true ->
                 match binding_pair_lt(xs[i - 1u64], xs[i]) {
                     true -> is_strictly_ascending(xs, n, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -185,12 +185,12 @@ public machine sort_and_dedup_bindings(
             true ->
                 match binding_pair_eq(xs[read], xs[write - 1u64]) {
                     true -> dedup(xs, n, read + 1u64, write),
-                    _ -> {
+                    false -> {
                         xs[write] = xs[read];
                         dedup(xs, n, read + 1u64, write + 1u64)
                     }
                 },
-            _ -> write
+            false -> write
         }
     }
 }
@@ -203,13 +203,13 @@ public machine advance_binding_closure_step(
 ) -> u8 {
     match has_competing_boundary(next, 0u64) {
         true -> CLOSURE_ERR_COMPETING_BODIES,
-        _ ->
+        false ->
             match slices_equal(previous, next, 0u64) {
                 true -> CLOSURE_CONVERGED,
-                _ ->
+                false ->
                     match previous_retained(previous, next) {
                         true -> CLOSURE_CONTINUE,
-                        _ -> CLOSURE_ERR_CHANGED_BODY
+                        false -> CLOSURE_ERR_CHANGED_BODY
                     }
             }
     }
@@ -224,9 +224,9 @@ public machine advance_binding_closure_step(
             true ->
                 match i > 0u64 && xs[i - 1u64].boundary == xs[i].boundary {
                     true -> true,
-                    _ -> has_competing_boundary(xs, i + 1u64)
+                    false -> has_competing_boundary(xs, i + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -239,14 +239,14 @@ public machine advance_binding_closure_step(
         terminates by a.length - i {
         match a.length != b.length {
             true -> false,
-            _ -> {
+            false -> {
                 transition i < a.length {
                     true ->
                         match binding_pair_eq(a[i], b[i]) {
                             true -> slices_equal(a, b, i + 1u64),
-                            _ -> false
+                            false -> false
                         },
-                    _ -> true
+                    false -> true
                 }
             }
         }
@@ -258,13 +258,13 @@ public machine advance_binding_closure_step(
     ) -> bool8 {
         match prev.length == 0u64 {
             true -> true,
-            _ ->
+            false ->
                 match prev.length > nxt.length {
                     true -> false,
-                    _ ->
+                    false ->
                         match binding_pair_lt(prev[0u64], nxt[0u64]) || binding_pair_lt(nxt[nxt.length - 1u64], prev[prev.length - 1u64]) {
                             true -> false,
-                            _ -> all_previous_retained(prev, nxt, 0u64, 0u64)
+                            false -> all_previous_retained(prev, nxt, 0u64, 0u64)
                         }
                 }
         }
@@ -283,16 +283,16 @@ public machine advance_binding_closure_step(
             true ->
                 match prev.length - pi > nxt.length - ni {
                     true -> false,
-                    _ -> {
+                    false -> {
                         transition ni < nxt.length {
                             false -> false,
                             true ->
                                 match binding_pair_eq(nxt[ni], prev[pi]) {
                                     true -> all_previous_retained(prev, nxt, pi + 1u64, ni + 1u64),
-                                    _ ->
+                                    false ->
                                         match binding_pair_lt(nxt[ni], prev[pi]) {
                                             true -> all_previous_retained(prev, nxt, pi, ni + 1u64),
-                                            _ -> false
+                                            false -> false
                                         }
                                 }
                         }
@@ -313,10 +313,10 @@ public machine order_selected_provider_roots(
     let collected: SelectedRootOrderResult = collect_selected(bindings, selected_requirements, out, 0u64, 0u64);
     match !collected.ok || collected.count <= 1u64 || collected.count > out.length {
         true -> collected,
-        _ -> {
+        false -> {
             match is_roots_sorted(@out[..], collected.count, 1u64) {
                 true -> collected,
-                _ -> {
+                false -> {
                     sort_roots_heapsort(out, collected.count);
                     collected
                 }
@@ -335,9 +335,9 @@ public machine order_selected_provider_roots(
             true ->
                 match root_lt(xs[i], xs[i - 1u64]) {
                     true -> false,
-                    _ -> is_roots_sorted(xs, n, i + 1u64)
+                    false -> is_roots_sorted(xs, n, i + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -366,14 +366,14 @@ public machine order_selected_provider_roots(
                                 let v: u32 = reqs[mid];
                                 match v == target {
                                     true -> true,
-                                    _ ->
+                                    false ->
                                         match v < target {
                                             true ->
                                                 match rem >= 1u64 {
                                                     false -> false,
                                                     true -> req_contains_sorted(reqs, target, mid + 1u64, rem - 1u64)
                                                 },
-                                            _ -> req_contains_sorted(reqs, target, lo, half)
+                                            false -> req_contains_sorted(reqs, target, lo, half)
                                         }
                                 }
                             }
@@ -392,15 +392,15 @@ public machine order_selected_provider_roots(
         let first: u32 = reqs[0u64];
         match target <= first {
             true -> target == first,
-            _ -> {
+            false -> {
                 let last_index: u64 = reqs.length - 1u64;
                 let last: u32 = reqs[last_index];
                 match target >= last {
                     true -> target == last,
-                    _ ->
+                    false ->
                         match last_index <= 1u64 {
                             true -> false,
-                            _ -> req_contains_sorted(reqs, target, 1u64, last_index - 1u64)
+                            false -> req_contains_sorted(reqs, target, 1u64, last_index - 1u64)
                         }
                 }
             }
@@ -413,7 +413,7 @@ public machine order_selected_provider_roots(
     ) -> bool8 {
         match reqs.length == 0u64 {
             true -> false,
-            _ ->
+            false ->
                 match target > 0u32 {
                     true -> {
                         let probe: u64 = (target -1u32) as u64;
@@ -421,12 +421,12 @@ public machine order_selected_provider_roots(
                             true ->
                                 match reqs[probe] == target {
                                     true -> true,
-                                    _ -> req_contains_bounded(reqs, target)
+                                    false -> req_contains_bounded(reqs, target)
                                 },
-                            _ -> req_contains_bounded(reqs, target)
+                            false -> req_contains_bounded(reqs, target)
                         }
                     },
-                    _ -> req_contains_bounded(reqs, target)
+                    false -> req_contains_bounded(reqs, target)
                 }
         }
     }
@@ -449,11 +449,11 @@ public machine order_selected_provider_roots(
                                 dst[written] = bs[i];
                                 collect_selected(bs, reqs, dst, i + 1u64, written + 1u64)
                             },
-                            _ -> SelectedRootOrderResult { ok: false, count: written }
+                            false -> SelectedRootOrderResult { ok: false, count: written }
                         },
-                    _ -> collect_selected(bs, reqs, dst, i + 1u64, written)
+                    false -> collect_selected(bs, reqs, dst, i + 1u64, written)
                 },
-            _ -> SelectedRootOrderResult { ok: true, count: written }
+            false -> SelectedRootOrderResult { ok: true, count: written }
         }
     }
 
@@ -463,11 +463,11 @@ public machine order_selected_provider_roots(
     ) -> bool8 {
         let a_cf: u8 = match a.has_callable_formal {
             true -> 1u8,
-            _ -> 0u8
+            false -> 0u8
         };
         let b_cf: u8 = match b.has_callable_formal {
             true -> 1u8,
-            _ -> 0u8
+            false -> 0u8
         };
         a_cf < b_cf || (a_cf == b_cf && (a.boundary < b.boundary || (a.boundary == b.boundary && a.machine_id < b.machine_id)))
     }
@@ -570,16 +570,16 @@ public machine check_interpreted_provider_admission(
 ) -> u8 {
     match !has_target_selections {
         true -> INTERP_OK,
-        _ ->
+        false ->
             match !entry_is_machine {
                 true -> INTERP_ERR_REQUIRES_MACHINE_ENTRY,
-                _ ->
+                false ->
                     match composition_mode == COMP_MODE_INDEPENDENT {
                         true -> INTERP_ERR_REQUIRES_INDEPENDENT_COMPONENT,
-                        _ ->
+                        false ->
                             match realization_kind != REALIZE_CHECKED {
                                 true -> INTERP_ERR_NO_EXTERNAL_BACKING,
-                                _ -> INTERP_OK
+                                false -> INTERP_OK
                             }
                     }
             }

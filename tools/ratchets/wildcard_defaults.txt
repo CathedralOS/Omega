@@ -52,12 +52,6 @@
 1 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg
 1 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_row_writer.omg
-1 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
-2 source/subsystems/compiler/psi/execution-inputs/providers/reach/logical_reach.omg
-3 source/subsystems/compiler/psi/execution-inputs/scalar-applications/checks/entry_checks.omg
-2 source/subsystems/compiler/psi/execution-inputs/scalar-applications/model/identity_bytes.omg
-1 source/subsystems/compiler/psi/interfaces/service-surface/commitment.omg
-1 source/subsystems/compiler/psi/proofs/applications/proof_applications.omg
 1 source/subsystems/compiler/psi/semantics/closed-predicates/evaluators/ieee.omg
 1 source/subsystems/compiler/psi/semantics/proofs/bounded/admission/wrapping_forbidden_and_truth.omg
 1 source/subsystems/compiler/psi/semantics/proofs/bounded/proof/equality_closed_eval/equality_closed_eval.omg

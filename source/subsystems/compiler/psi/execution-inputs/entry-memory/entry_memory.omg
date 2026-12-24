@@ -152,7 +152,7 @@ machine max_u64(
     reaches none {
     transition a >= b {
         true -> a,
-        _ -> b
+        false -> b
     }
 }
 
@@ -206,7 +206,7 @@ public machine admit_extent(
     let empty: ExtentAdmission = ExtentAdmission { byte_count: 0u64, alignment: 0u64 };
     transition !base_admits_zero {
         true -> ExtentAdmissionResult { status: STATUS_NONZERO_BASE_CONGRUENCE, admission: empty },
-        _ -> {
+        false -> {
             let valid_extent: bool8 = byte_count > 0u64 && byte_count <= MAX_ENTRY_RAM_BYTES && contents_len == byte_count && is_power_of_two_u64(schema_alignment)
                 && is_power_of_two_u64(base_modulus);
             transition valid_extent {
@@ -238,7 +238,7 @@ public machine write_observation_header(
     reaches none {
     transition out.length < OBSERVATION_HEADER_LEN {
         true -> false,
-        _ -> {
+        false -> {
             let magic: @[u8] = observation_magic();
             write_magic(magic, out, 0u64);
             write_commitments(spec, out, 0u64);
@@ -266,7 +266,7 @@ public machine write_observation_header(
                 out[idx] = b;
                 write_magic(magic, out, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -284,7 +284,7 @@ public machine write_observation_header(
                 out[40u64 + idx] = spec.placement_commitment[idx];
                 write_commitments(spec, out, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -311,16 +311,16 @@ machine write_le_u32(
                                 true -> {
                                     out[p3] = ((value >> 24u32) & 255u32) as u8;
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -384,7 +384,7 @@ public machine decode_private_entry_observations(
     reaches none {
     transition out.length < specs.length {
         true -> DecodeObservationsResult { status: STATUS_OUTPUT_BUFFER_TOO_SMALL, count: 0u64 },
-        _ -> {
+        false -> {
             let status: u8 = validate_loop(specs, bytes, 0u64, 0u64);
             transition status == STATUS_OK {
                 false -> DecodeObservationsResult { status: status, count: 0u64 },
@@ -409,7 +409,7 @@ public machine decode_private_entry_observations(
             false -> {
                 transition offset != bytes.length {
                     true -> STATUS_EXTRA_OBSERVATION_ROW,
-                    _ -> STATUS_OK
+                    false -> STATUS_OK
                 }
             },
             true -> {
@@ -479,7 +479,7 @@ public machine bitset_word_count(
     reaches none {
     transition byte_len == 0u64 {
         true -> 0u64,
-        _ -> ((byte_len - 1u64) / 64u64) + 1u64
+        false -> ((byte_len - 1u64) / 64u64) + 1u64
     }
 }
 
@@ -495,10 +495,10 @@ public machine validate_record_fields(
     reaches none {
     transition !custody.no_code_affine_cleanup || custody.owns_linear_claim || custody.is_linear {
         true -> DecodeRecordResult { status: STATUS_INVALID_RECORD_CLEANUP, decoded_count: 0u64 },
-        _ -> {
+        false -> {
             transition custody.has_scalar_restriction {
                 true -> DecodeRecordResult { status: STATUS_HAS_SCALAR_RESTRICTION, decoded_count: 0u64 },
-                _ -> validate_record_fields_body(fields, changing_field_ids, requirement_field_ids, contents, occupied_words, decoded_out)
+                false -> validate_record_fields_body(fields, changing_field_ids, requirement_field_ids, contents, occupied_words, decoded_out)
             }
         }
     }
@@ -556,7 +556,7 @@ machine validate_record_fields_body(
                 words[idx] = 0u64;
                 zero_words(words, limit, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -632,13 +632,13 @@ machine decode_single_field(
     };
     transition field.has_field_qualifications {
         true -> SingleFieldResult { status: STATUS_DECLARED_FIELD_DOMAIN, decoded: empty },
-        _ -> {
+        false -> {
             transition field.requires_evidence && contains_u64(changing_field_ids, changing_sorted, field.field_id) {
                 true -> SingleFieldResult { status: STATUS_CHANGING_FIELD_NEEDS_PROOF, decoded: empty },
-                _ -> {
+                false -> {
                     transition field.is_erased {
                         true -> SingleFieldResult { status: STATUS_ERASED_CUSTODY, decoded: empty },
-                        _ -> decode_single_field_bytes(field, contents, occupied_words, empty)
+                        false -> decode_single_field_bytes(field, contents, occupied_words, empty)
                     }
                 }
             }
@@ -662,14 +662,14 @@ machine decode_single_field_bytes(
                         status: STATUS_FIELD_OVERLAP_OR_CARRIER_CHANGE,
                         decoded: empty
                     },
-                _ -> {
+                false -> {
                     let value_res: SingleFieldResult = decode_scalar_value(field, contents, empty);
                     transition value_res.status == STATUS_OK {
                         true -> {
                             mark_range_occupied(occupied_words, field.byte_offset, field.byte_width);
                             value_res
                         },
-                        _ -> value_res
+                        false -> value_res
                     }
                 }
             }
@@ -743,11 +743,11 @@ machine decode_integer_value(
                 status: STATUS_NON_WHOLE_BYTE_OR_ADDRESS_INTEGER,
                 decoded: empty
             },
-        _ -> {
+        false -> {
             let expected_width: u64 = bits_u64 / 8u64;
             transition field.byte_width == 0u64 || field.byte_width > MAX_INTEGER_BYTE_WIDTH || field.byte_width != expected_width {
                 true -> SingleFieldResult { status: STATUS_UNSUPPORTED_CODEC, decoded: empty },
-                _ -> {
+                false -> {
                     transition field.byte_offset <= contents.length && contents.length - field.byte_offset >= field.byte_width {
                         false -> SingleFieldResult { status: STATUS_FIELD_OUTSIDE_ALLOCATION, decoded: empty },
                         true -> {
@@ -806,7 +806,7 @@ machine decode_integer_value(
                         let next_lo: u64 = lo | ((byte_val as u64) << shift);
                         read_le_bytes(contents, base, width, idx + 1u64, next_lo, hi, byte_val)
                     },
-                    _ -> {
+                    false -> {
                         let shift: u64 = (idx - 8u64) * 8u64;
                         let next_hi: u64 = hi | ((byte_val as u64) << shift);
                         read_le_bytes(contents, base, width, idx + 1u64, lo, next_hi, byte_val)
@@ -833,7 +833,7 @@ machine decode_integer_value(
                         let next_lo: u64 = lo | (255u64 << shift);
                         sign_extend_bytes(idx + 1u64, next_lo, hi)
                     },
-                    _ -> {
+                    false -> {
                         let shift: u64 = (idx - 8u64) * 8u64;
                         let next_hi: u64 = hi | (255u64 << shift);
                         sign_extend_bytes(idx + 1u64, lo, next_hi)
@@ -850,7 +850,7 @@ public machine bits_to_i64(
     reaches none {
     transition lo <= U64_HALF_MAX {
         true -> lo as i64,
-        _ -> {
+        false -> {
             let mag_minus_1: u64 = U64_MAX - lo;
             -1i64 - (mag_minus_1 as i64)
         }
@@ -927,7 +927,7 @@ machine range_has_occupied_bit(
                                 let mask: u64 = 1u64 << bit_idx;
                                 transition (words[word_idx] & mask) != 0u64 {
                                     true -> true,
-                                    _ -> scan(words, start, width, idx + 1u64)
+                                    false -> scan(words, start, width, idx + 1u64)
                                 }
                             }
                         }
@@ -960,7 +960,7 @@ machine mark_range_occupied(
                 mark_one(words, start, idx);
                 mark(words, start, width, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -981,10 +981,10 @@ machine mark_range_occupied(
                         let mask: u64 = 1u64 << bit_idx;
                         words[word_idx] = words[word_idx] | mask;
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1028,7 +1028,7 @@ public machine padding_is_canonical_zero(
                         };
                         transition !is_live && contents[idx] != 0u8 {
                             true -> false,
-                            _ -> scan_padding(contents, words, idx + 1u64)
+                            false -> scan_padding(contents, words, idx + 1u64)
                         }
                     }
                 }
@@ -1072,7 +1072,7 @@ machine any_requirement_field_changing(
     reaches none {
     transition changing_field_ids.length == 0u64 {
         true -> false,
-        _ -> scan_reqs(requirement_field_ids, changing_field_ids, changing_sorted, 0u64)
+        false -> scan_reqs(requirement_field_ids, changing_field_ids, changing_sorted, 0u64)
     }
 
     machine scan_reqs(
@@ -1089,7 +1089,7 @@ machine any_requirement_field_changing(
             true -> {
                 transition contains_u64(changing, changing_sorted, reqs[idx]) {
                     true -> true,
-                    _ -> scan_reqs(reqs, changing, changing_sorted, idx + 1u64)
+                    false -> scan_reqs(reqs, changing, changing_sorted, idx + 1u64)
                 }
             }
         }
@@ -1197,7 +1197,7 @@ machine contains_u64(
             true -> {
                 transition items[idx] == needle {
                     true -> true,
-                    _ -> scan_u64(items, needle, idx + 1u64)
+                    false -> scan_u64(items, needle, idx + 1u64)
                 }
             }
         }

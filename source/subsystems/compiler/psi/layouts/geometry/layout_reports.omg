@@ -85,7 +85,7 @@ public machine name_bytes_cmp(
     let right_valid: bool8 = right.start <= right_pool.length && right.len <= right_pool.length - right.start;
     transition left_valid && right_valid {
         true -> compare_byte(left, left_pool, right, right_pool, 0u64),
-        _ -> 0i32
+        false -> 0i32
     }
 
     machine compare_byte(
@@ -103,21 +103,21 @@ public machine name_bytes_cmp(
                 let right_byte: u8 = right_pool[right.start + byte_index];
                 transition left_byte < right_byte {
                     true -> -1i32,
-                    _ -> {
+                    false -> {
                         transition left_byte > right_byte {
                             true -> 1i32,
-                            _ -> compare_byte(left, left_pool, right, right_pool, byte_index + 1u64)
+                            false -> compare_byte(left, left_pool, right, right_pool, byte_index + 1u64)
                         }
                     }
                 }
             },
-            _ ->
+            false ->
                 match left.len < right.len {
                     true -> -1i32,
-                    _ ->
+                    false ->
                         match left.len > right.len {
                             true -> 1i32,
-                            _ -> 0i32
+                            false -> 0i32
                         }
                 }
         }
@@ -139,7 +139,7 @@ public machine name_bytes_eq(
                 right_pool,
                 |source_text|::SourceByteRange { start: right.start, end: right.start + right.len }
             ),
-        _ -> false
+        false -> false
     }
 }
 
@@ -149,10 +149,10 @@ machine cmp_u64(
 ) -> i32 {
     match left < right {
         true -> -1i32,
-        _ ->
+        false ->
             match left > right {
                 true -> 1i32,
-                _ -> 0i32
+                false -> 0i32
             }
     }
 }
@@ -163,11 +163,11 @@ public machine layout_placement_sort_key_cmp(
 ) -> i32 {
     let left_tag: u64 = match left.kind == |sf|::PLACEMENT_AT {
         true -> 0u64,
-        _ -> 1u64
+        false -> 1u64
     };
     let right_tag: u64 = match right.kind == |sf|::PLACEMENT_AT {
         true -> 0u64,
-        _ -> 1u64
+        false -> 1u64
     };
     let tag_order: i32 = cmp_u64(left_tag, right_tag);
     let offset_order: i32 = cmp_u64(left.offset, right.offset);
@@ -197,7 +197,7 @@ machine member_identity_matches(
 ) -> bool8 {
     left_has_id == right_has_id && match left_has_id {
         true -> left_id == right_id,
-        _ -> name_bytes_eq(left_name, left_names, right_name, right_names) == true
+        false -> name_bytes_eq(left_name, left_names, right_name, right_names) == true
     }
 }
 
@@ -242,7 +242,7 @@ machine entry_sort_cmp(
     );
     transition member_order != 0i32 {
         true -> member_order,
-        _ -> layout_placement_sort_key_cmp(left.placement, right.placement)
+        false -> layout_placement_sort_key_cmp(left.placement, right.placement)
     }
 }
 
@@ -257,9 +257,9 @@ machine entries_are_sorted(
         true ->
             match entry_sort_cmp(entries[entry_index], entries[entry_index + 1u64], name_pool) > 0i32 {
                 true -> false,
-                _ -> entries_are_sorted(entries, name_pool, entry_index + 1u64)
+                false -> entries_are_sorted(entries, name_pool, entry_index + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -275,7 +275,7 @@ machine init_order_indices(
             order[entry_index] = entry_index;
             init_order_indices(order, count, entry_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -291,7 +291,7 @@ machine sort_entry_indices(
             heapify(entries, name_pool, order, entries.length, entries.length / 2u64);
             extract(entries, name_pool, order, entries.length - 1u64);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine index_gt(
@@ -322,9 +322,9 @@ machine sort_entry_indices(
                             true ->
                                 match index_gt(entries, name_pool, order[right_child], order[left_child]) {
                                     true -> right_child,
-                                    _ -> left_child
+                                    false -> left_child
                                 },
-                            _ -> left_child
+                            false -> left_child
                         };
                         transition best_child > current_index && best_child < end_index && end_index - best_child < end_index - current_index
                                 && index_gt(entries, name_pool, order[best_child], order[current_index]) {
@@ -334,13 +334,13 @@ machine sort_entry_indices(
                                 order[best_child] = swapped_index;
                                 sift_down(entries, name_pool, order, best_child, end_index)
                             },
-                            _ -> {}
+                            false -> {}
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -358,7 +358,7 @@ machine sort_entry_indices(
                 sift_down(entries, name_pool, order, remaining_roots - 1u64, count);
                 heapify(entries, name_pool, order, count, remaining_roots - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -378,7 +378,7 @@ machine sort_entry_indices(
                 sift_down(entries, name_pool, order, 0u64, last_index);
                 extract(entries, name_pool, order, last_index - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -395,7 +395,7 @@ machine hash_optional_member_identity(
             |fnv|::fnv1a_byte(hasher, 1u8);
             |fnv|::fnv1a_u64(hasher, identity);
         },
-        _ -> {
+        false -> {
             |fnv|::fnv1a_byte(hasher, 0u8);
             hash_name_span(hasher, name, name_pool);
         }
@@ -412,7 +412,7 @@ machine hash_name_span(
             |fnv|::fnv1a_u64(hasher, name.len);
             |fnv|::fnv1a_bytes(hasher, name_pool[name.start..name.start + name.len]);
         },
-        _ -> {
+        false -> {
             |fnv|::fnv1a_u64(hasher, 0u64);
         }
     }
@@ -445,7 +445,7 @@ public machine normalized_layout_plan_report_fingerprint(
             true -> {
                 |fnv|::fnv1a_u64(hasher, size);
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -458,7 +458,7 @@ public machine normalized_layout_plan_report_fingerprint(
                 |fnv|::fnv1a_byte(hasher, 0u8);
                 |fnv|::fnv1a_u64(hasher, placement.offset);
             },
-            _ -> {
+            false -> {
                 |fnv|::fnv1a_byte(hasher, 1u8);
                 |fnv|::fnv1a_u64(hasher, placement.offset);
                 |fnv|::fnv1a_u64(hasher, placement.container_width);
@@ -488,10 +488,10 @@ public machine normalized_layout_plan_report_fingerprint(
                         hash_placement(hasher, entry.placement);
                         hash_entries(hasher, entries, name_pool, order, entry_index + 1u64)
                     },
-                    _ -> hash_entries(hasher, entries, name_pool, order, entry_index + 1u64)
+                    false -> hash_entries(hasher, entries, name_pool, order, entry_index + 1u64)
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -526,7 +526,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
                 |fnv|::fnv1a_u64(hasher, common_fields.length);
                 hash_fields(hasher, common_fields, name_pool, 0u64, common_fields.length);
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -539,7 +539,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
     ) {
         transition start <= fields.length && len <= fields.length - start {
             true -> hash_field_at(hasher, fields, name_pool, start, len, 0u64),
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -562,7 +562,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
                 |fnv|::fnv1a_u64(hasher, field_report.align);
                 hash_field_at(hasher, fields, name_pool, start, len, field_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -584,7 +584,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
                 hash_fields(hasher, payload_fields, name_pool, case_report.payload_start, case_report.payload_len);
                 hash_cases(hasher, cases, payload_fields, name_pool, case_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -677,7 +677,7 @@ public machine validate_materialization_field_identities(
                 let conflict: u8 = check_against_priors(entries, name_pool, entry_index, entries[entry_index], 0u64);
                 transition conflict != ID_ERR_NONE {
                     true -> conflict,
-                    _ -> validate_entry_at(entries, name_pool, entry_index + 1u64)
+                    false -> validate_entry_at(entries, name_pool, entry_index + 1u64)
                 }
             }
         }
@@ -701,10 +701,10 @@ public machine validate_materialization_field_identities(
                 transition prior.has_member_identity && current_entry.has_member_identity && prior.member_identity == current_entry.member_identity
                         && !same_name {
                     true -> ID_ERR_RENAMED_IDENTITY,
-                    _ -> {
+                    false -> {
                         transition same_name && !same_identity {
                             true -> ID_ERR_REFRAGMENTED_NAME,
-                            _ -> check_against_priors(entries, name_pool, entry_index, current_entry, prior_index + 1u64)
+                            false -> check_against_priors(entries, name_pool, entry_index, current_entry, prior_index + 1u64)
                         }
                     }
                 }
@@ -719,7 +719,7 @@ machine u64_slices_eq(
 ) -> bool8 {
     transition left.length == right.length {
         true -> compare_element(left, right, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine compare_element(
@@ -733,10 +733,10 @@ machine u64_slices_eq(
             true -> {
                 transition left[element_index] == right[element_index] {
                     true -> compare_element(left, right, element_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -766,15 +766,15 @@ public machine layout_plan_reports_match_for_replay(
             let retained_sorted: bool8 = entries_are_sorted(ret_entries, ret_names, 0u64);
             match !current_sorted {
                 true -> sort_entry_indices(cur_entries, cur_names, cur_order),
-                _ -> {}
+                false -> {}
             };
             match !retained_sorted {
                 true -> sort_entry_indices(ret_entries, ret_names, ret_order),
-                _ -> {}
+                false -> {}
             };
             compare_ordered(cur_entries, cur_names, current_sorted, @cur_order[..], ret_entries, ret_names, retained_sorted, @ret_order[..], 0u64)
         },
-        _ -> false
+        false -> false
     }
 
     machine entries_match_single(
@@ -812,11 +812,11 @@ public machine layout_plan_reports_match_for_replay(
             true -> {
                 let current_ordered_index: u64 = match current_sorted {
                     true -> entry_index,
-                    _ -> cur_order[entry_index]
+                    false -> cur_order[entry_index]
                 };
                 let retained_ordered_index: u64 = match retained_sorted {
                     true -> entry_index,
-                    _ -> ret_order[entry_index]
+                    false -> ret_order[entry_index]
                 };
                 transition current_ordered_index < cur_entries.length && retained_ordered_index < ret_entries.length {
                     true ->
@@ -833,12 +833,12 @@ public machine layout_plan_reports_match_for_replay(
                                     ret_order,
                                     entry_index + 1u64
                                 ),
-                            _ -> false
+                            false -> false
                         },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -908,7 +908,7 @@ machine sum_fields_have_duplicate(
             true ->
                 match matches_prior_field(fields, start, len, name_pool, field_index, fields[start + field_index], 0u64) {
                     true -> true,
-                    _ -> check_field_at(fields, start, len, name_pool, field_index + 1u64)
+                    false -> check_field_at(fields, start, len, name_pool, field_index + 1u64)
                 }
         }
     }
@@ -939,7 +939,7 @@ machine sum_fields_have_duplicate(
                         name_pool
                     ) {
                     true -> true,
-                    _ -> matches_prior_field(fields, start, len, name_pool, field_index, current_field, prior_index + 1u64)
+                    false -> matches_prior_field(fields, start, len, name_pool, field_index, current_field, prior_index + 1u64)
                 }
             }
         }
@@ -1005,7 +1005,7 @@ machine sum_cases_have_duplicate(
             true ->
                 match matches_prior_case(cases, name_pool, case_index, cases[case_index], 0u64) {
                     true -> true,
-                    _ -> check_case_at(cases, name_pool, case_index + 1u64)
+                    false -> check_case_at(cases, name_pool, case_index + 1u64)
                 }
         }
     }
@@ -1034,7 +1034,7 @@ machine sum_cases_have_duplicate(
                         name_pool
                     ) {
                     true -> true,
-                    _ -> matches_prior_case(cases, name_pool, case_index, current_case, prior_index + 1u64)
+                    false -> matches_prior_case(cases, name_pool, case_index, current_case, prior_index + 1u64)
                 }
             }
         }
@@ -1049,7 +1049,7 @@ machine sum_member_identities_unambiguous(
 ) -> bool8 {
     transition sum_fields_have_duplicate(common_fields, 0u64, common_fields.length, name_pool) || sum_cases_have_duplicate(cases, name_pool) {
         true -> false,
-        _ -> check_case_payloads(cases, payload_fields, name_pool, 0u64)
+        false -> check_case_payloads(cases, payload_fields, name_pool, 0u64)
     }
 
     machine check_case_payloads(
@@ -1065,10 +1065,10 @@ machine sum_member_identities_unambiguous(
                 let case_report: ConventionalSumCaseLayoutReport = cases[case_index];
                 transition sum_fields_have_duplicate(payload_fields, case_report.payload_start, case_report.payload_len, name_pool) {
                     true -> false,
-                    _ -> check_case_payloads(cases, payload_fields, name_pool, case_index + 1u64)
+                    false -> check_case_payloads(cases, payload_fields, name_pool, case_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -1087,7 +1087,7 @@ machine sum_field_slices_match(
         && ret_len <= ret_fields.length - ret_start;
     transition bounds_ok {
         true -> compare_field_at(cur_fields, cur_start, cur_names, ret_fields, ret_start, ret_names, cur_len, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine compare_field_at(
@@ -1118,10 +1118,10 @@ machine sum_field_slices_match(
                 );
                 transition same_member && current_field.offset == retained_field.offset && current_field.size == retained_field.size && current_field.align == retained_field.align {
                     true -> compare_field_at(cur_fields, cur_start, cur_names, ret_fields, ret_start, ret_names, len, field_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -1150,10 +1150,10 @@ public machine conventional_sum_layout_reports_match_for_replay(
         true -> {
             transition sum_field_slices_match(cur_common, 0u64, cur_common.length, cur_names, ret_common, 0u64, ret_common.length, ret_names) {
                 true -> compare_case_at(cur_cases, cur_payloads, cur_names, ret_cases, ret_payloads, ret_names, 0u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 
     machine compare_case_at(
@@ -1193,10 +1193,10 @@ public machine conventional_sum_layout_reports_match_for_replay(
                 );
                 transition same_member && current_case.ordinal == retained_case.ordinal && fields_match {
                     true -> compare_case_at(cur_cases, cur_payloads, cur_names, ret_cases, ret_payloads, ret_names, case_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -1209,7 +1209,7 @@ machine demand_sort_cmp(
     let slot_order: i32 = name_bytes_cmp(left.slot_identity, name_pool, right.slot_identity, name_pool);
     transition slot_order != 0i32 {
         true -> slot_order,
-        _ -> name_bytes_cmp(left.callback_requirement_identity, name_pool, right.callback_requirement_identity, name_pool)
+        false -> name_bytes_cmp(left.callback_requirement_identity, name_pool, right.callback_requirement_identity, name_pool)
     }
 }
 
@@ -1224,9 +1224,9 @@ machine demands_are_sorted(
         true ->
             match demand_sort_cmp(demands[demand_index], demands[demand_index + 1u64], name_pool) > 0i32 {
                 true -> false,
-                _ -> demands_are_sorted(demands, name_pool, demand_index + 1u64)
+                false -> demands_are_sorted(demands, name_pool, demand_index + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1242,7 +1242,7 @@ machine sort_demand_indices(
             heapify(demands, name_pool, order, demands.length, demands.length / 2u64);
             extract(demands, name_pool, order, demands.length - 1u64);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine index_gt(
@@ -1273,9 +1273,9 @@ machine sort_demand_indices(
                             true ->
                                 match index_gt(demands, name_pool, order[right_child], order[left_child]) {
                                     true -> right_child,
-                                    _ -> left_child
+                                    false -> left_child
                                 },
-                            _ -> left_child
+                            false -> left_child
                         };
                         transition best_child > current_index && best_child < end_index && end_index - best_child < end_index - current_index
                                 && index_gt(demands, name_pool, order[best_child], order[current_index]) {
@@ -1285,13 +1285,13 @@ machine sort_demand_indices(
                                 order[best_child] = swapped_index;
                                 sift_down(demands, name_pool, order, best_child, end_index)
                             },
-                            _ -> {}
+                            false -> {}
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1309,7 +1309,7 @@ machine sort_demand_indices(
                 sift_down(demands, name_pool, order, remaining_roots - 1u64, count);
                 heapify(demands, name_pool, order, count, remaining_roots - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1329,7 +1329,7 @@ machine sort_demand_indices(
                 sift_down(demands, name_pool, order, 0u64, last_index);
                 extract(demands, name_pool, order, last_index - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1345,9 +1345,9 @@ machine placements_prefix_is_sorted(
         true ->
             match layout_placement_sort_key_cmp(placements[placement_index], placements[placement_index + 1u64]) > 0i32 {
                 true -> false,
-                _ -> placements_prefix_is_sorted(placements, count, placement_index + 1u64)
+                false -> placements_prefix_is_sorted(placements, count, placement_index + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1361,7 +1361,7 @@ machine sort_placements(
             heapify(placements, count, count / 2u64);
             extract(placements, count - 1u64);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine sift_down(
@@ -1381,9 +1381,9 @@ machine sort_placements(
                             true ->
                                 match layout_placement_sort_key_cmp(placements[right_child], placements[left_child]) > 0i32 {
                                     true -> right_child,
-                                    _ -> left_child
+                                    false -> left_child
                                 },
-                            _ -> left_child
+                            false -> left_child
                         };
                         transition best_child > current_index && best_child < end_index && end_index - best_child < end_index - current_index
                                 && layout_placement_sort_key_cmp(placements[best_child], placements[current_index]) > 0i32 {
@@ -1393,13 +1393,13 @@ machine sort_placements(
                                 placements[best_child] = swapped_placement;
                                 sift_down(placements, best_child, end_index)
                             },
-                            _ -> {}
+                            false -> {}
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1415,7 +1415,7 @@ machine sort_placements(
                 sift_down(placements, remaining_roots - 1u64, count);
                 heapify(placements, count, remaining_roots - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1433,7 +1433,7 @@ machine sort_placements(
                 sift_down(placements, 0u64, last_index);
                 extract(placements, last_index - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1472,7 +1472,7 @@ public machine normalized_native_layout_plan_report_fingerprint(
                 destination[placement_index] = source[start + placement_index];
                 copy_placements(source, start, len, destination, placement_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1489,25 +1489,25 @@ public machine normalized_native_layout_plan_report_fingerprint(
                 let placement: |sf|::LayoutPlacementReport = placements[placement_index];
                 let tag: u64 = match placement.kind == |sf|::PLACEMENT_AT {
                     true -> 0u64,
-                    _ -> 1u64
+                    false -> 1u64
                 };
                 |fnv|::fnv1a_u64(hasher, tag);
                 |fnv|::fnv1a_u64(hasher, placement.offset);
                 let container_width: u64 = match tag == 0u64 {
                     true -> 0u64,
-                    _ -> placement.container_width
+                    false -> placement.container_width
                 };
                 let destination_lsb: u64 = match tag == 0u64 {
                     true -> 0u64,
-                    _ -> placement.destination_lsb
+                    false -> placement.destination_lsb
                 };
                 let source_lsb: u64 = match tag == 0u64 {
                     true -> 0u64,
-                    _ -> placement.source_lsb
+                    false -> placement.source_lsb
                 };
                 let width: u64 = match tag == 0u64 {
                     true -> 0u64,
-                    _ -> placement.width
+                    false -> placement.width
                 };
                 |fnv|::fnv1a_u64(hasher, container_width);
                 |fnv|::fnv1a_u64(hasher, destination_lsb);
@@ -1515,7 +1515,7 @@ public machine normalized_native_layout_plan_report_fingerprint(
                 |fnv|::fnv1a_u64(hasher, width);
                 hash_sorted_placements(hasher, placements, len, placement_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1533,7 +1533,7 @@ public machine normalized_native_layout_plan_report_fingerprint(
                 |fnv|::fnv1a_u64(hasher, len);
                 hash_sorted_placements(hasher, @placement_scratch[..], len, 0u64);
             },
-            _ -> {
+            false -> {
                 |fnv|::fnv1a_u64(hasher, 0u64);
             }
         }
@@ -1562,10 +1562,10 @@ public machine normalized_native_layout_plan_report_fingerprint(
                         hash_one_demand_placements(hasher, demand_placements, demand.placements_start, demand.placements_len, placement_scratch);
                         hash_demands(hasher, demands, demand_placements, name_pool, order, placement_scratch, demand_index + 1u64)
                     },
-                    _ -> hash_demands(hasher, demands, demand_placements, name_pool, order, placement_scratch, demand_index + 1u64)
+                    false -> hash_demands(hasher, demands, demand_placements, name_pool, order, placement_scratch, demand_index + 1u64)
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

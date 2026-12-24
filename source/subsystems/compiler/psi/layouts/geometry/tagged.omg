@@ -104,16 +104,16 @@ machine place_region(
                 let existing: ByteRange = live[live_index];
                 transition existing.start < end_offset && start_offset < existing.stop {
                     true -> PlaceResult { error: TAGGED_ERR_OVERLAPPING_FIELDS, live_count: live_count },
-                    _ -> scan_overlap(start_offset, end_offset, live, live_count, live_index + 1u64)
+                    false -> scan_overlap(start_offset, end_offset, live, live_count, live_index + 1u64)
                 }
             },
-            _ ->
+            false ->
                 match live_count < live.length {
                     true -> {
                         live[live_count] = byte_range(start_offset, end_offset);
                         PlaceResult { error: TAGGED_ERR_NONE, live_count: live_count + 1u64 }
                     },
-                    _ -> PlaceResult { error: TAGGED_ERR_SCRATCH_TOO_SMALL, live_count: live_count }
+                    false -> PlaceResult { error: TAGGED_ERR_SCRATCH_TOO_SMALL, live_count: live_count }
                 }
         }
     }
@@ -138,7 +138,7 @@ machine place_case_payload_regions(
                     let place_result: PlaceResult = place_region(storage, all_payloads[case_slice.payload_start + payload_index], live_scratch, live_count);
                     transition place_result.error != TAGGED_ERR_NONE {
                         true -> place_result.error,
-                        _ -> place_case_payload_regions(storage, all_payloads, case_slice, live_scratch, place_result.live_count, payload_index + 1u64)
+                        false -> place_case_payload_regions(storage, all_payloads, case_slice, live_scratch, place_result.live_count, payload_index + 1u64)
                     }
                 }
             }
@@ -164,7 +164,7 @@ public machine tagged_sum_layout_validate(
             let tag_place: PlaceResult = place_region(storage, tag, live_scratch, 0u64);
             transition tag_place.error != TAGGED_ERR_NONE {
                 true -> tag_place.error,
-                _ -> place_common_regions(storage, tag_bytes, common, cases, all_payloads, live_scratch, tag_place.live_count, tag_scratch, 0u64)
+                false -> place_common_regions(storage, tag_bytes, common, cases, all_payloads, live_scratch, tag_place.live_count, tag_scratch, 0u64)
             }
         }
     }
@@ -200,13 +200,13 @@ public machine tagged_sum_layout_validate(
                                     tag_scratch,
                                     common_index + 1u64
                                 ),
-                            _ -> place_result.error
+                            false -> place_result.error
                         }
                     },
-                    _ -> TAGGED_ERR_SCRATCH_TOO_SMALL
+                    false -> TAGGED_ERR_SCRATCH_TOO_SMALL
                 }
             },
-            _ ->
+            false ->
                 validate_cases_loop(
                     storage,
                     tag_bytes,
@@ -237,9 +237,9 @@ public machine tagged_sum_layout_validate(
             true ->
                 match cases[prior_index].tag == target_tag {
                     true -> true,
-                    _ -> case_prefix_contains_tag(cases, prefix_count, target_tag, prior_index + 1u64)
+                    false -> case_prefix_contains_tag(cases, prefix_count, target_tag, prior_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -255,7 +255,7 @@ public machine tagged_sum_layout_validate(
                 tag_scratch[case_index] = cases[case_index].tag;
                 copy_case_tags(cases, tag_scratch, case_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -282,7 +282,7 @@ public machine tagged_sum_layout_validate(
                 let case_slice: CaseLayoutSlice = cases[case_index];
                 transition !|geom|::tag_fits_width(case_slice.tag, tag_bytes) {
                     true -> TAGGED_ERR_UNREPRESENTABLE_TAG,
-                    _ -> {
+                    false -> {
                         let equal_to_previous: bool8 = strictly_ascending && has_previous_tag && case_slice.tag == previous_tag;
                         let broke_ascending: bool8 = strictly_ascending && has_previous_tag && case_slice.tag < previous_tag;
                         let next_strictly_ascending: bool8 = strictly_ascending && !broke_ascending;
@@ -290,22 +290,22 @@ public machine tagged_sum_layout_validate(
                             true ->
                                 match equal_to_previous {
                                     true -> true,
-                                    _ ->
+                                    false ->
                                         match !next_strictly_ascending {
                                             true -> case_prefix_contains_tag(cases, case_index, case_slice.tag, 0u64),
-                                            _ -> false
+                                            false -> false
                                         }
                                 },
-                            _ -> false
+                            false -> false
                         };
                         let next_duplicate_seen: bool8 = duplicate_tag_seen || equal_to_previous;
                         transition linear_duplicate {
                             true -> TAGGED_ERR_DUPLICATE_TAG,
-                            _ -> {
+                            false -> {
                                 let payload_status: u8 = place_case_payload_regions(storage, all_payloads, case_slice, live_scratch, shared_count, 0u64);
                                 transition payload_status != TAGGED_ERR_NONE {
                                     true -> payload_status,
-                                    _ ->
+                                    false ->
                                         validate_cases_loop(
                                             storage,
                                             tag_bytes,
@@ -344,7 +344,7 @@ public machine tagged_sum_layout_validate(
                 copy_case_tags(cases, tag_scratch, 0u64);
                 match |mod_analyses|::sort_dedup_u64(tag_scratch, cases.length) < cases.length {
                     true -> TAGGED_ERR_DUPLICATE_TAG,
-                    _ -> TAGGED_ERR_NONE
+                    false -> TAGGED_ERR_NONE
                 }
             },
             _ -> TAGGED_ERR_SCRATCH_TOO_SMALL
@@ -373,7 +373,7 @@ machine copy_one_case_payloads(
                     out_case_offsets[cursor] = field_offset;
                     let next_min: u64 = match has_min && current_min <= field_offset {
                         true -> current_min,
-                        _ -> field_offset
+                        false -> field_offset
                     };
                     copy_one_case_payloads(all_payloads, case_slice, out_case_offsets, payload_index + 1u64, cursor + 1u64, true, next_min)
                 }
@@ -419,7 +419,7 @@ public machine tagged_sum_geometry(
                 out_common_offsets[common_index] = common[common_index].offset;
                 copy_common(common, out_common_offsets, common_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
