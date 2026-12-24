@@ -960,7 +960,6 @@
 80 source/subsystems/compiler/psi/types/reflection/nodes.omg
 56 source/subsystems/compiler/psi/types/reflection/runtime_image.omg
 60 source/subsystems/compiler/psi/types/representation-views/scalars.omg
-120 source/subsystems/compiler/psi/types/structural/home-layout/home_layout.omg
 64 source/subsystems/compiler/psi/types/structural/queries/queries.omg
 64 source/subsystems/compiler/psi/verify/aspects.omg
 104 source/subsystems/compiler/source-to-psi/compile_time_invocations/calls/schema_input/schema_input.omg
