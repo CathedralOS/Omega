@@ -1,7 +1,7 @@
 // Each executed group can name two different Product files. Select a
 // deferred local import for one role at a time, before Product admission.
 use activation/returned_groups.omg as returned;
-use host/installed_requests.omg as installed;
+use host/bindings/installed_requests.omg as installed;
 use product/product_imports.omg as deferred;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;

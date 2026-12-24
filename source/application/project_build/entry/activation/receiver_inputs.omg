@@ -5,8 +5,8 @@ use {build_evaluation_activation}/arguments.omg;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_evaluation_activation}/proof_policy.omg as policy;
 use {omega_interpreter}/engine.omg;
-use host/selected_requests.omg as selections;
-use host/binding_requests.omg as binding_response;
+use host/bindings/selected_requests.omg as selections;
+use host/bindings/binding_requests.omg as binding_response;
 use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/instructions/values.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -25,7 +25,7 @@ use activation/returned_native.omg as native;
 use activation/returned_groups.omg as groups;
 use activation/returned_providers.omg as providers;
 use {checked_program_to_psi}/production/build_requests.omg as source;
-use host/installed_requests.omg as installed;
+use host/bindings/installed_requests.omg as installed;
 
 public data Invocation [copy] {
     case InvalidPublication;

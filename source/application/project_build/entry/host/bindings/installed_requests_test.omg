@@ -1,0 +1,614 @@
+use {lowered_program_names}/lowered_types.omg as published_types;
+use {lowered_program_names}/publication_facts.omg as published;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {omega_interpreter}/engine.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_declaration_encoding}/tags.omg;
+use {wire}/record_views.omg as views;
+use host/dependencies/dependency_requests.omg as dependencies;
+use host/bindings/installed_requests.omg as installed;
+use host/queries/query_sites.omg;
+use host/bindings/selected_requests.omg as selected;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use activation/receiver_inputs.omg as receiver;
+use activation/returned_product.omg as product;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use activation/receiver_inputs_test.omg as fixtures;
+
+public trait InstalledRequestTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine sites(
+    companion: @mutable |source|::Companions
+) {
+    companion.entry_id = 2;
+    companion.fingerprint[31] = 17;
+    companion.count = 3;
+    companion.calls[0] = |source|::Call {
+        machine_id: 8,
+        operation_id: 1,
+        boundary_id: 4,
+        request: |source|::Request::RegisterPath
+    };
+    companion.calls[1] = |source|::Call {
+        machine_id: 8,
+        operation_id: 2,
+        boundary_id: 5,
+        request: |source|::Request::RegisterBundled
+    };
+    companion.calls[2] = |source|::Call {
+        machine_id: 9,
+        operation_id: 1,
+        boundary_id: 6,
+        request: |source|::Request::RegisterGit
+    };
+}
+
+public machine test_a_query_cannot_bypass_registration_or_binding(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    |installed|::clear(@mutable buffers.session);
+    |fixtures|::check(|installed|::closed_local_check(@buffers.session));
+    buffers.session.call_count = 1;
+    |fixtures|::check(!|installed|::closed_local_check(@buffers.session));
+    buffers.session.query_length = 4;
+    |fixtures|::check(|installed|::closed_local_check(@buffers.session));
+    buffers.session.host.site_count = 1;
+    |fixtures|::check(!|installed|::closed_local_check(@buffers.session));
+    buffers.session.host.site_count = 0;
+    buffers.session.host.roots.count = 1;
+    |fixtures|::check(!|installed|::closed_local_check(@buffers.session));
+    buffers.session.host.roots.count = 0;
+    buffers.session.host.roots.provider_count = 1;
+    |fixtures|::check(!|installed|::closed_local_check(@buffers.session));
+    buffers.session.host.roots.provider_count = 0;
+    |installed|::clear(@mutable buffers.session);
+}
+
+public machine test_checked_sites_follow_the_publication_and_expire_between_builds(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    sites(@mutable buffers.companion);
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.host.site_count == 3 && buffers.session.calls[0].machine_id == 8 && buffers.session.calls[2].machine_id == 9);
+    |fixtures|::check(buffers.session.host.sites[0].source in |dependencies|::Source::Path && buffers.session.calls[0].boundary_id == 4);
+    |fixtures|::check(buffers.session.host.sites[1].source in |dependencies|::Source::Bundled && buffers.session.calls[1].operation_id == 2);
+    |fixtures|::check(buffers.session.host.sites[2].source in |dependencies|::Source::Git && buffers.session.host.sites[2].call.boundary_id == 6);
+    let first: u64 = buffers.session.host.registrations.owner.activation_id;
+    buffers.session.host.registrations.count = 1;
+    buffers.session.host.used = 4;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.host.registrations.count == 0 && buffers.session.host.used == 0);
+    buffers.companion.fingerprint[31] = 18;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.fingerprint = fingerprint;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(first != 0 && buffers.session.host.registrations.owner.activation_id != first);
+    buffers.companion.count = 0;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.host.registrations.owner.activation_id == 0);
+}
+
+public machine test_root_pairs_share_the_launch_order_but_not_dependency_slots(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    sites(@mutable buffers.companion);
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    let slot: u32 = |published|::intern_name(@mutable buffers.companion.roots.names, "linux_x86_64::ProgramEntry");
+    let implementation: u32 = |published|::intern_name(@mutable buffers.companion.roots.names, "main");
+    buffers.companion.roots.count = 1;
+    buffers.companion.roots.rows[0].request.slot = slot;
+    buffers.companion.roots.rows[0].request.implementation = implementation;
+    buffers.companion.roots.rows[0].request.source_span.span.end = 8;
+    buffers.companion.roots.rows[0].prepare = |roots|::Site { machine_id: 8, operation_id: 2, boundary_id: 7 };
+    buffers.companion.roots.rows[0].bind = |roots|::Site { machine_id: 8, operation_id: 4, boundary_id: 8 };
+    // A collision with the second dependency must expose neither prefix.
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0 && buffers.session.last_activation == 0);
+    buffers.companion.calls[1].operation_id = 3;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 5 && buffers.session.host.site_count == 3);
+    |fixtures|::check(buffers.session.calls[0].boundary_id == 4 && buffers.session.calls[1].boundary_id == 7);
+    |fixtures|::check(buffers.session.calls[2].boundary_id == 5 && buffers.session.calls[3].boundary_id == 8 && buffers.session.calls[4].machine_id == 9);
+    |fixtures|::check(buffers.session.host.sites[1].call.operation_id == 3 && buffers.session.host.sites[1].source in |dependencies|::Source::Bundled);
+    let first: u64 = buffers.session.last_activation;
+    buffers.companion.count = 0;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 2 && buffers.session.host.site_count == 0);
+    |fixtures|::check(buffers.session.host.registrations.owner.activation_id > first);
+    |fixtures|::check(buffers.session.calls[0].operation_id == 2 && buffers.session.calls[1].operation_id == 4);
+    buffers.session.host.roots.returned = true;
+    buffers.session.host.roots.committed = 1;
+    buffers.companion.roots.rows[0].request.slot = 0;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!buffers.session.host.roots.returned && buffers.session.host.roots.committed == 0 && buffers.session.call_count == 0);
+}
+
+public machine test_interleaved_services_and_provider_use_one_receiver_and_ticket_sequence(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    let atom: u8 = |vocabulary|::UNSAFE_RAW_MEMORY_READ;
+    buffers.companion.entry_id = 2;
+    buffers.companion.fingerprint[31] = 17;
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    buffers.companion.count = 7;
+    buffers.companion.calls[0] = published(2, 11, |source|::Request::PrepareService { occurrence: 1, service: 3 });
+    buffers.companion.calls[1] = published(3, 12, |source|::Request::RegisterBundled);
+    buffers.companion.calls[2] = published(4, 13, |source|::Request::DescribeService { occurrence: 1, service: 3 });
+    buffers.companion.calls[3] = published(5, 14, |source|::Request::PrepareUnsafe { occurrence: 2, atom: atom });
+    buffers.companion.calls[4] = published(7, 15, |source|::Request::EnableUnsafe { occurrence: 2, atom: atom });
+    mutable reference: |published_types|::ProductOperands;
+    // The Product service borrows the entry Build's import page.
+    reference.source_span.source_id = 0;
+    reference.source_span.span.start = 1;
+    reference.source_span.span.end = 15;
+    reference.subject.name = |published|::intern_name(@mutable buffers.companion.service_names, "|io|::Read");
+    reference.subject.written.start = 18;
+    reference.subject.written.end = 28;
+    buffers.companion.calls[5] = published(8, 18, |source|::Request::PrepareProductService { occurrence: 3, operand: reference });
+    buffers.companion.calls[6] = published(9, 19, |source|::Request::DescribeService { occurrence: 3, service: 3 });
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.calls[6] = published(9, 19, |source|::Request::DescribeProductService { occurrence: 3, operand: reference });
+    let subject: u32 = |published|::intern_name(@mutable buffers.companion.providers.names, "Host");
+    let implementation: u32 = |published|::intern_name(@mutable buffers.companion.providers.names, "Linux");
+    buffers.companion.providers.count = 1;
+    buffers.companion.providers.rows[0].request.source_span.span.end = 4;
+    buffers.companion.providers.rows[0].request.subject.name = subject;
+    buffers.companion.providers.rows[0].request.provider.name = implementation;
+    buffers.companion.providers.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 1, boundary_id: 16 };
+    buffers.companion.providers.rows[0].select = |roots|::Site { machine_id: 1, operation_id: 6, boundary_id: 17 };
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 9 && buffers.session.host.site_count == 1);
+    |fixtures|::check(buffers.session.calls[0].boundary_id == 16 && buffers.session.calls[5].boundary_id == 17);
+    |fixtures|::check(buffers.session.host.sites[0].call.operation_id == 3);
+
+    buffers.session.host.receiver_type = 8;
+    buffers.vm.next_root_id = 2;
+    buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
+    buffers.vm.waiting.summary.identity_count = 10;
+    buffers.vm.waiting.summary.sections.semantic_len = 4;
+    mutable names: [|prefix|::IdentitySlot; 10];
+    names[9] = |prefix|::IdentitySlot { start: 0, end: 4 };
+    buffers.vm.waiting.summary.counts.service_count = 1;
+    buffers.tables.services[0] = |wire|::ServiceDeclarationRow { service_id: 3, identity: 9, .. };
+    buffers.vm.tmp_places[0] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        root_id: 2,
+        type_id: 8,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    pause(buffers, 1, 0, |tags|::CALL_RESULT_SCALAR, 0);
+    let first: |engine|::RecordStart = |engine|::RecordStart::Requested { call: buffers.vm.waiting.call };
+    |fixtures|::check(|selected|::start(
+        @buffers.companion,
+        @mutable buffers.session.host,
+        first,
+        @buffers.vm.waiting.summary,
+        @buffers.tables,
+        "Read",
+        @names[..]
+    ));
+    prepared(buffers, 0);
+    pause(buffers, 2, 1, |tags|::CALL_RESULT_SCALAR, 0);
+    prepared(buffers, 1);
+    // The registration is in an untaken branch. It occupies no ticket.
+    pause(buffers, 3, 3, |tags|::CALL_RESULT_STRUCTURAL, 1);
+    match reply(buffers) {
+        |requests|::Response::Opaque { reply as service } -> {
+            |fixtures|::check(service.serial == 3 && service.result_type == 11 && service.identity != 0);
+            |fixtures|::check(buffers.session.host.roots.service_count == 1 && buffers.session.host.roots.services[0].opaque_identity == service.identity);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match reply(buffers) {
+        |requests|::Response::Opaque { reply as duplicate } -> |fixtures|::check(duplicate.identity == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+    pause(buffers, 4, 4, |tags|::CALL_RESULT_SCALAR, 0);
+    prepared(buffers, 2);
+    pause(buffers, 5, 5, |tags|::CALL_RESULT_UNIT, 0);
+    |fixtures|::check(reply(buffers) in |requests|::Response::Unit);
+    pause(buffers, 6, 6, |tags|::CALL_RESULT_UNIT, 2);
+    |fixtures|::check(reply(buffers) in |requests|::Response::Unit);
+    pause(buffers, 7, 7, |tags|::CALL_RESULT_SCALAR, 0);
+    prepared(buffers, 3);
+    pause(buffers, 8, 8, |tags|::CALL_RESULT_STRUCTURAL, 3);
+    match reply(buffers) {
+        |requests|::Response::Opaque { reply as deferred } -> {
+            |fixtures|::check(deferred.serial == 8 && deferred.result_type == 11 && deferred.identity != 0);
+            |fixtures|::check(buffers.session.host.roots.deferred_count == 1 && buffers.session.host.roots.deferred[0].opaque_identity == deferred.identity);
+            |fixtures|::check(buffers.session.host.roots.service_count == 1 && buffers.session.host.roots.service_bytes == 14);
+            |fixtures|::check(buffers.session.host.roots.catalog.names[0].offset == 0 && buffers.session.host.roots.catalog.names[0].len == 4);
+            |fixtures|::check(buffers.session.host.roots.deferred[0].path.offset == 4 && buffers.session.host.roots.deferred[0].path.len == 10);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let result: |engine|::RecordInvocation = |engine|::RecordInvocation { root_id: 2, event: |engine|::RunEvent::CompleteUnit };
+    |fixtures|::check(|dependencies|::complete(@mutable buffers.session.host, result).event in |engine|::RunEvent::CompleteUnit);
+    |fixtures|::check(buffers.session.host.roots.returned && buffers.session.host.roots.issued == 4 && buffers.session.host.roots.consumed == 4);
+    |fixtures|::check(buffers.session.host.roots.enabled_unsafe_atoms.bits == |vocabulary|::unsafe_atom_bit(atom));
+    |fixtures|::check(buffers.session.host.roots.provider_count == 1 && buffers.session.host.roots.providers[0].index == 0);
+    |fixtures|::check(buffers.session.host.registrations.count == 0);
+
+    machine published(
+        operation: u64,
+        boundary: u64,
+        action: |source|::Request
+    ) -> |source|::Call {
+        |source|::Call {
+            machine_id: 1,
+            operation_id: operation,
+            boundary_id: boundary,
+            request: action
+        }
+    }
+
+    machine pause(
+        buffers: @mutable |fixtures|::Buffers,
+        serial: u64,
+        index: u64,
+        tag: u8,
+        ticket: u64
+    )
+        requires index < buffers.session.calls.length {
+        let prepare: bool8 = tag == |tags|::CALL_RESULT_SCALAR;
+        let marker: bool8 = tag == |tags|::CALL_RESULT_STRUCTURAL;
+        buffers.vm.tmp_scalars[0] = |values|::u64_val(ticket);
+        buffers.vm.waiting.serial = serial;
+        buffers.vm.waiting.call = |requests|::Pending {
+            available: true,
+            serial: serial,
+            receiver_root: 2,
+            site: buffers.session.calls[index],
+            result_tag: tag,
+            aggregate: false,
+            scoped_reference: false,
+            scalar_count: match prepare {
+                true -> 0,
+                false -> 1
+            },
+            structural_count: match prepare {
+                true -> 1,
+                false -> 0
+            },
+            result_scalar: match prepare {
+                true -> 9,
+                false -> 0
+            },
+            result_place: match marker {
+                true -> 12,
+                false -> 0
+            },
+            result_type: match marker {
+                true -> 11,
+                false -> 0
+            }
+        };
+    }
+
+    machine reply(
+        buffers: @mutable |fixtures|::Buffers
+    ) -> |requests|::Response {
+        |selected|::response(
+            @buffers.companion,
+            @mutable buffers.session.host,
+            "",
+            "",
+            @buffers.identities[..0],
+            @buffers.tables.structural_types[..0],
+            @buffers.vm
+        )
+    }
+
+    machine prepared(
+        buffers: @mutable |fixtures|::Buffers,
+        expected: u64
+    )
+        crashes? Trap {
+        match reply(buffers) {
+            |requests|::Response::Unsigned { serial, value } -> |fixtures|::check(serial == buffers.vm.waiting.serial && value == expected),
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
+}
+
+public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launcher(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    sites(@mutable buffers.companion);
+    mutable query: |queries|::Query;
+    query.occurrence = 1;
+    query.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
+    query.result_type = 12;
+    query.selecting_machine.source_id = 3;
+    query.selecting_machine.span.start = 15;
+    query.selecting_machine.span.end = 20;
+    query.operand.source_span.source_id = 3;
+    query.operand.source_span.span.start = 41;
+    query.operand.source_span.span.end = 67;
+    query.operand.subject.name = |published|::intern_name(@mutable buffers.companion.service_names, "|app|::Pair::second");
+    buffers.companion.calls[1].request = |source|::Request::ProductQuery { query: query };
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 3 && buffers.session.host.site_count == 2);
+    |fixtures|::check(buffers.session.host.sites[1].source in |dependencies|::Source::Git);
+    buffers.session.host.receiver_type = 8;
+    buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
+    buffers.vm.waiting.serial = 13;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        aggregate: true,
+        serial: 13,
+        receiver_root: 2,
+        site: buffers.session.calls[1],
+        result_type: 12,
+        result_place: 1,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        ..
+    };
+    let first: |engine|::RecordStart = |engine|::RecordStart::Requested { call: buffers.vm.waiting.call };
+    |fixtures|::check(|selected|::start(
+        @buffers.companion,
+        @mutable buffers.session.host,
+        first,
+        @buffers.vm.waiting.summary,
+        @buffers.tables,
+        "",
+        @buffers.identities[..0]
+    ));
+    buffers.vm.waiting.call.receiver_root = 3;
+    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    buffers.vm.waiting.call.receiver_root = 2;
+    buffers.vm.waiting.call.scoped_reference = true;
+    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    buffers.vm.waiting.call.scoped_reference = false;
+    let paused: |engine|::RecordStart = |selected|::drive(
+        @buffers.companion,
+        @mutable buffers.session.host,
+        "",
+        "",
+        @buffers.identities[..],
+        @buffers.tables.structural_types[..],
+        @buffers.session.calls[..3],
+        first,
+        @buffers.tables,
+        @mutable buffers.vm
+    );
+    |fixtures|::check(paused in |engine|::RecordStart::Requested);
+    |fixtures|::check(buffers.vm.waiting.call.available && buffers.session.host.last_serial == 0 && !buffers.session.host.roots.returned);
+    // Simulate the declaration adapter admitting this serial after the pause.
+    buffers.session.host.last_serial = 13;
+    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    buffers.vm.waiting.serial = 14;
+    buffers.vm.waiting.call.serial = 14;
+    |fixtures|::check(|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    buffers.vm.waiting.call.site = buffers.session.calls[2];
+    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    // A caller cannot submit the same interpreter event as its own reply.
+    buffers.vm.waiting.call.site = buffers.session.calls[1];
+    buffers.vm.waiting.call.serial = 13;
+    buffers.vm.waiting.serial = 13;
+    buffers.session.query_serial = 13;
+    let activation: u64 = buffers.session.last_activation;
+    let replay: |receiver|::Invocation = |receiver|::after_query(
+        "",
+        @buffers.companion,
+        @mutable buffers.session,
+        activation,
+        13,
+        paused,
+        @buffers.identities[..],
+        @buffers.tables,
+        @mutable buffers.vm,
+        @mutable buffers.product_text[..]
+    );
+    |fixtures|::check(replay in |receiver|::Invocation::InvalidPublication);
+    |fixtures|::check(!buffers.vm.waiting.call.available && buffers.session.query_serial == 0);
+    |fixtures|::check(!buffers.session.host.roots.active && buffers.session.call_count == 0);
+}
+
+public machine test_a_described_product_must_survive_later_pauses_and_the_final_return(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    |installed|::clear(@mutable buffers.session);
+    let package: u8 = |project|::PRODUCT_VARIANT_PACKAGE;
+    let app: u8 = |project|::PRODUCT_VARIANT_APPLICATION;
+    let first: |receiver|::Invocation = |receiver|::Invocation::Query { activation: 9, serial: 3, variant: package, length: 4 };
+    let repeat: |receiver|::Invocation = |receiver|::Invocation::Query { activation: 9, serial: 5, variant: package, length: 4 };
+    let changed: |receiver|::Invocation = |receiver|::Invocation::Query { activation: 9, serial: 5, variant: app, length: 4 };
+    let returned: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 8,
+        root_id: 2,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: package, length: 4 },
+        tests_disabled: false
+    };
+    |fixtures|::check(keep(buffers, first, "math") in |receiver|::Invocation::Query);
+    |fixtures|::check(keep(buffers, repeat, "math") in |receiver|::Invocation::Query);
+    buffers.vm.waiting.call.available = true;
+    |fixtures|::check(keep(buffers, changed, "math") in |receiver|::Invocation::ChangedQueryProduct);
+    |fixtures|::check(!buffers.vm.waiting.call.available && buffers.session.query_length == 0);
+    |fixtures|::check(keep(buffers, first, "math") in |receiver|::Invocation::Query);
+    |fixtures|::check(keep(buffers, returned, "maze") in |receiver|::Invocation::ChangedQueryProduct);
+    |fixtures|::check(buffers.session.query_length == 0);
+    |fixtures|::check(keep(buffers, first, "maze") in |receiver|::Invocation::Query);
+    |fixtures|::check(keep(buffers, returned, "maze") in |receiver|::Invocation::Completed);
+
+    machine keep(
+        state: @mutable |fixtures|::Buffers,
+        step: |receiver|::Invocation,
+        name: @[u8]
+    ) -> |receiver|::Invocation {
+        |receiver|::retain(@mutable state.session, step, name, @mutable state.vm)
+    }
+}
+
+public machine test_invalid_last_site_never_installs_a_prefix(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    sites(@mutable buffers.companion);
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    buffers.companion.refused = true;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.refused = false;
+    buffers.companion.calls[2].operation_id = 0;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.calls[2].operation_id = 1;
+    buffers.companion.roots.count = 1;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.roots.count = 0;
+    buffers.companion.providers.count = 1;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.count = 0;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.count = 3;
+    buffers.companion.providers.count = 0;
+    buffers.companion.groups.count = 1;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.count = 0;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.groups.count = 0;
+    buffers.companion.count = 3;
+    buffers.companion.calls[2].request = |source|::Request::PrepareService { occurrence: 1, service: 4 };
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.calls[2].request = |source|::Request::DescribeService { occurrence: 1, service: 4 };
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.calls[2].request = |source|::Request::ExtendReach;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.calls[2].request = |source|::Request::Unsupported;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.last_activation == 0);
+}
+
+public machine test_extra_companion_cannot_install_a_service_on_a_closed_entry(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    let published: |publish|::CanonicalPublishResult = |fixtures|::program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    sites(@mutable buffers.companion);
+    mutable spans: [|views|::FieldSpan; 1];
+    match |fixtures|::invoke(buffers, published, 1, @spans[..0], "") {
+        |receiver|::Invocation::Stopped { event } -> |fixtures|::check(event in |engine|::RunEvent::NoTargetEntry),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.host.registrations.count == 0 && buffers.session.host.used == 0);
+}
+
+public machine test_full_call_order_keeps_registration_capacity_separate(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    buffers.companion.entry_id = 2;
+    buffers.companion.fingerprint[31] = 17;
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    let count: u64 = |publish|::BUILD_MAX_CALL_SITES - 2;
+    let registrations: u64 = buffers.session.host.sites.length;
+    |fixtures|::check(count >= registrations + 2);
+    buffers.companion.count = count;
+    fill(@mutable buffers.companion.calls[..count], registrations, 0);
+    buffers.companion.roots.count = 1;
+    buffers.companion.roots.rows[0].request.slot = |published|::intern_name(@mutable buffers.companion.roots.names, "linux_x86_64::ProgramEntry");
+    buffers.companion.roots.rows[0].request.implementation = |published|::intern_name(@mutable buffers.companion.roots.names, "main");
+    buffers.companion.roots.rows[0].request.source_span.span.end = 8;
+    buffers.companion.roots.rows[0].prepare = |roots|::Site {
+        machine_id: 1,
+        operation_id: count + 1,
+        boundary_id: count + 1
+    };
+    buffers.companion.roots.rows[0].bind = |roots|::Site {
+        machine_id: 1,
+        operation_id: count + 2,
+        boundary_id: count + 2
+    };
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == count + 2 && buffers.session.host.site_count == registrations);
+    let last: |requests|::Site = buffers.session.calls[count - 1];
+    |fixtures|::check(|query_sites|::ordinary(@buffers.companion, @buffers.session.calls[..count + 2], last) == count);
+    let issued: u64 = buffers.session.last_activation;
+    buffers.companion.count = count + 1;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0);
+    buffers.companion.count = registrations + 1;
+    buffers.companion.calls[registrations].request = |source|::Request::RegisterBundled;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0 && buffers.session.last_activation == issued);
+
+    machine fill(
+        calls: @mutable [|source|::Call],
+        registrations: u64,
+        index: u64
+    )
+        requires index <= calls.length && calls.length <= |publish|::BUILD_MAX_CALL_SITES
+        terminates by calls.length - index {
+        transition index < calls.length {
+            true -> {
+                let id: u64 = index + 1;
+                let occurrence: u32 = (index as u32) / 2 + 1;
+                let atom: u8 = |vocabulary|::UNSAFE_RAW_MEMORY_READ;
+                let action: |source|::Request = match {
+                    index < registrations -> |source|::Request::RegisterPath,
+                    index % 2 == 0 -> |source|::Request::PrepareUnsafe { occurrence: occurrence, atom: atom },
+                    _ -> |source|::Request::EnableUnsafe { occurrence: occurrence, atom: atom }
+                };
+                calls[index] = |source|::Call {
+                    machine_id: 1,
+                    operation_id: id,
+                    boundary_id: id,
+                    request: action
+                };
+                fill(calls, registrations, index + 1)
+            },
+            false -> {}
+        }
+    }
+}

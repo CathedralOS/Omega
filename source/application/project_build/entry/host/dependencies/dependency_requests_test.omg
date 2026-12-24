@@ -1,0 +1,437 @@
+use host/bundled/bundled_query_identity.omg as query;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {build_host_requests}/workspace_catalogs.omg as paths;
+use {wire}/codec_bytes.omg as codec;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_host_requests}/dependency_options.omg as sets;
+use host/bundled/bundled_requests.omg as bundled;
+use {pm_bundled_build_store}/catalog.omg;
+use {pm_bundled_build_store}/member.omg;
+use {wire}/record_views.omg as views;
+use host/dependencies/dependency_requests.omg as adapter;
+use activation/receiver_inputs_test.omg as fixtures;
+use {build_host_requests}/registrations.omg;
+use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/instructions/values.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_declaration_encoding}/tags.omg;
+
+public trait DependencyRequestTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine home(
+    root: u64,
+    access: u8
+) -> |storage|::PlaceBinding {
+    |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        access: access,
+        root_id: root,
+        type_id: root,
+        ..
+    }
+}
+
+machine text(
+    start: u64,
+    length: u64
+) -> |storage|::PlaceBinding {
+    |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_SEMANTIC,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        offset: start,
+        len: length,
+        ..
+    }
+}
+
+machine stage(
+    host: @mutable |adapter|::Host,
+    vm: @mutable |storage|::InterpreterState
+) {
+    let site: |requests|::Site = |requests|::Site { machine_id: 1, operation_id: 6, boundary_id: 8 };
+    host.site_count = 1;
+    host.sites[0] = |adapter|::Site { call: site, source: |adapter|::Source::Bundled };
+    host.receiver_type = 7;
+    host.registrations.owner.activation_id = 41;
+    vm.next_root_id = 9;
+    vm.waiting.serial = 11;
+    vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 11,
+        receiver_root: 7,
+        site: site,
+        scalar_count: 1,
+        structural_count: 5,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        aggregate: false,
+        scoped_reference: false,
+        result_scalar: 0,
+        result_place: 3,
+        result_type: 16
+    };
+    vm.waiting.summary.sections.semantic_start = 1;
+    vm.waiting.summary.sections.semantic_len = 6;
+    vm.tmp_places[0] = home(7, |tags|::ACCESS_SHARED_BORROW);
+    vm.tmp_places[1] = text(0, 0);
+    vm.tmp_places[2] = text(0, 6);
+    vm.tmp_places[3] = home(8, |tags|::ACCESS_OWNED);
+    vm.tmp_places[4] = home(9, |tags|::ACCESS_SHARED_BORROW);
+    vm.tmp_scalars[0] = |values|::bool_val(false);
+}
+
+machine next_request(
+    vm: @mutable |storage|::InterpreterState
+) {
+    vm.waiting.serial = vm.waiting.serial +| 1;
+    vm.waiting.call.serial = vm.waiting.serial;
+}
+
+public machine test_bundled_and_path_requests_retain_evaluated_bytes(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    terminates?
+    crashes? Trap {
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.vm);
+    let first: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    check(first.identity != 0 && first.serial == 11 && first.result_type == 16);
+    check(host.registrations.count == 1 && host.dependencies[0].source in |adapter|::Source::Bundled);
+    check(host.used == 6 && host.text[0] == 115 && host.text[5] == 109);
+    check(|registrations|::lookup(@host.registrations, @host.issued[..], first.identity, first.result_type) in |registrations|::Lookup::Registered);
+    let repeated: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    check(repeated.identity == 0 && host.registrations.count == 1);
+    next_request(@mutable buffers.vm);
+    host.sites[0].source = |adapter|::Source::Path;
+    buffers.vm.tmp_scalars[0] = |values|::bool_val(true);
+    buffers.vm.tmp_places[1] = text(0, 3);
+    buffers.vm.tmp_places[2] = text(0, 1);
+    buffers.vm.tmp_places[2].kind = |storage|::PLACE_BYTES_ARENA;
+    buffers.vm.byte_arena[0] = 46;
+    buffers.vm.byte_arena_used = 1;
+    let second: |requests|::Reply = |adapter|::answer(@mutable host, "#pkgabc", @buffers.vm);
+    buffers.vm.byte_arena[0] = 0;
+    check(second.identity != 0 && second.identity != first.identity);
+    check(host.registrations.count == 2 && host.dependencies[1].alias.offset == 6 && host.dependencies[1].locator.offset == 9);
+    check(host.used == 10 && host.text[6] == 112 && host.text[9] == 46 && host.text[0] == 115);
+}
+
+public machine test_registration_retains_issued_service_closure(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    terminates?
+    crashes? Trap {
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.vm);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 41, .. };
+    |tickets|::begin(@mutable host.roots, owner, |tickets|::Receiver { root: 7, record_type: 7 });
+    host.roots.catalog.count = 2;
+    host.roots.catalog.services[0] = |sets|::ServiceNode { identity_index: 3, .. };
+    host.roots.catalog.services[1] = |sets|::ServiceNode { identity_index: 5, parent_count: 1, .. };
+    host.roots.catalog.parent_count = 1;
+    host.roots.catalog.parents[0] = 0;
+    let service: |sets|::OptionIssueResult = |sets|::issue_reflected_service(@mutable host.roots.services[..], @mutable host.roots.service_count, 5, 11);
+    let deferred: [|sets|::DeferredServiceRow; 0] = [];
+    let issued: |sets|::OptionIssueResult = |sets|::extend_service_option(
+        @host.roots.catalog.services[..],
+        2,
+        @host.roots.services[..],
+        host.roots.service_count,
+        @deferred[..],
+        0,
+        @mutable host.roots.options[..],
+        @mutable host.roots.option_count,
+        0,
+        8,
+        service.opaque_identity,
+        11,
+        8
+    );
+    check(issued.status == |sets|::OPT_OK);
+    buffers.vm.frame_depth = 1;
+    buffers.vm.frames[0].place_base = 0;
+    buffers.vm.frames[0].place_count = 0;
+    buffers.vm.cell_count = 0;
+    buffers.vm.waiting.summary.identity.program_fingerprint = owner.fingerprint;
+    check(|storage|::bind_opaque_result(@mutable buffers.vm, 12, 8, issued.opaque_identity));
+    let options: |storage|::PlaceBinding = |storage|::frame_get_place(@buffers.vm, 12).binding;
+    buffers.vm.tmp_places[3] = options;
+    buffers.vm.tmp_places[3].type_id = 11;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_places[3] = options;
+    host.registrations.owner.activation_id = 42;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    next_request(@mutable buffers.vm);
+    host.registrations.owner.activation_id = 41;
+    buffers.vm.waiting.summary.identity.program_fingerprint[0] = 1;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(host.registrations.count == 0 && host.used == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.waiting.summary.identity.program_fingerprint = owner.fingerprint;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(host.dependencies[0].service_start == 0 && host.dependencies[0].service_count == 2);
+    check(host.service_ids[0] == 5 && host.service_ids[1] == 3);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_places[3] = home(8, |tags|::ACCESS_OWNED);
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(host.dependencies[1].service_start == 2 && host.dependencies[1].service_count == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_places[3] = options;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(host.dependencies[2].service_start == 2 && host.dependencies[2].service_count == 2);
+    check(host.registrations.count == 3 && host.service_ids[2] == 5 && host.service_ids[3] == 3);
+
+    let written: |codec|::WriteResult = |codec|::write_bytes(@mutable host.roots.service_paths[..], 0, "|fs|::Read");
+    check(written.ok);
+    host.roots.service_bytes = written.next_pos;
+    let pending: |sets|::OptionIssueResult = |sets|::issue_deferred_service(
+        @host.roots.service_paths[..],
+        @mutable host.roots.deferred[..],
+        @mutable host.roots.deferred_count,
+        |paths|::PathSpan { offset: 0, len: written.next_pos },
+        11
+    );
+    check(pending.status == |sets|::OPT_OK);
+    let both: |sets|::OptionIssueResult = |sets|::extend_service_option(
+        @host.roots.catalog.services[..],
+        2,
+        @host.roots.services[..],
+        host.roots.service_count,
+        @host.roots.deferred[..],
+        host.roots.deferred_count,
+        @mutable host.roots.options[..],
+        @mutable host.roots.option_count,
+        issued.opaque_identity,
+        8,
+        pending.opaque_identity,
+        11,
+        8
+    );
+    check(both.status == |sets|::OPT_OK);
+    check(|storage|::bind_opaque_result(@mutable buffers.vm, 13, 8, both.opaque_identity));
+    buffers.vm.tmp_places[3] = |storage|::frame_get_place(@buffers.vm, 13).binding;
+    next_request(@mutable buffers.vm);
+    host.roots.service_bytes = 0;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(host.registrations.count == 3 && host.used == 18);
+    host.roots.service_bytes = written.next_pos;
+    next_request(@mutable buffers.vm);
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(host.dependencies[3].service_start == 4 && host.dependencies[3].service_count == 2);
+    check(host.dependencies[3].deferred_start == 0 && host.dependencies[3].deferred_count == 1);
+    check(host.deferred[0].offset == 0 && host.deferred[0].len == written.next_pos);
+}
+
+public machine test_git_selection_and_revoked_arguments(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    terminates?
+    crashes? Trap {
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.vm);
+    host.sites[0].source = |adapter|::Source::Git;
+    buffers.vm.waiting.call.scalar_count = 2;
+    buffers.vm.waiting.call.structural_count = 7;
+    buffers.vm.waiting.summary.sections.semantic_len = 10;
+    buffers.vm.tmp_scalars[1] = |values|::bool_val(true);
+    buffers.vm.tmp_places[5] = buffers.vm.tmp_places[3];
+    buffers.vm.tmp_places[6] = buffers.vm.tmp_places[4];
+    buffers.vm.tmp_places[2] = text(0, 4);
+    buffers.vm.tmp_places[3] = text(4, 3);
+    buffers.vm.tmp_places[4] = text(7, 3);
+    let valid: |requests|::Reply = |adapter|::answer(@mutable host, "#reporevpkg", @buffers.vm);
+    check(valid.identity != 0 && host.used == 10 && host.dependencies[0].revision.offset == 4 && host.dependencies[0].package_name.offset == 7);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_scalars[1] = |values|::bool_val(false);
+    let invalid: |requests|::Reply = |adapter|::answer(@mutable host, "#reporevpkg", @buffers.vm);
+    check(invalid.identity == 0 && host.registrations.count == 1 && host.used == 10);
+}
+
+public machine test_reject_substituted_receiver_or_request(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    terminates?
+    crashes? Trap {
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.vm);
+    // Reject a packed Boolean and a noncanonical byte before issuing a marker.
+    buffers.vm.tmp_scalars[0].width_bits = 1;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_scalars[0] = |values|::bool_val(false);
+    buffers.vm.tmp_scalars[0].lo = 2;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_scalars[0] = |values|::bool_val(false);
+    // A field destination cannot accept an opaque dependency marker.
+    // It still consumes this single-use serial, without issuing a marker.
+    buffers.vm.waiting.call.aggregate = true;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    buffers.vm.waiting.call.aggregate = false;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(host.registrations.count == 0 && host.used == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.waiting.call.scoped_reference = true;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    buffers.vm.waiting.call.scoped_reference = false;
+    check(host.registrations.count == 0 && host.used == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.waiting.call.result_tag = |tags|::CALL_RESULT_UNIT;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    buffers.vm.waiting.call.result_tag = |tags|::CALL_RESULT_STRUCTURAL;
+    next_request(@mutable buffers.vm);
+    buffers.vm.tmp_places[0].root_id = 6;
+    let wrong_root: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    check(wrong_root.identity == 0);
+    buffers.vm.tmp_places[0].root_id = 7;
+    next_request(@mutable buffers.vm);
+    buffers.vm.waiting.call.site.operation_id = 5;
+    let wrong_op: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    check(wrong_op.identity == 0);
+    buffers.vm.waiting.call.site.operation_id = 6;
+    next_request(@mutable buffers.vm);
+    let invalid_name: |requests|::Reply = |adapter|::answer(@mutable host, "#System", @buffers.vm);
+    check(invalid_name.identity == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.cell_count = 1;
+    buffers.vm.cells[0] = |storage|::LeafCell { root_id: 8, opaque_identity: 73, opaque_type: 8, .. };
+    let delegated: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    check(delegated.identity == 0 && host.registrations.count == 0 && host.used == 0);
+}
+
+// The library digest covers lib/, lib/build.omg and packages.tsv in
+// canonical order. The member digest covers build.omg alone. Independent
+// BLAKE3 framing uses omega-source-tree-v4 and omega-source-content-v1.
+machine acquire(
+    host: @|adapter|::Host,
+    reply: |requests|::Reply,
+    limit: u64,
+    output: @mutable [|member|::Entry]
+) -> |bundled|::Acquisition {
+    let identity: [u8; 32] = [
+        19, 186, 249, 8, 231, 156, 211, 238, 251, 85, 42, 157, 48, 211, 104, 86, 242, 106, 169, 96, 14, 76, 89, 146, 173, 23, 4, 225, 140, 78, 24, 73
+    ];
+    mutable inventory: [|member|::Entry; 3];
+    inventory[0] = |member|::Entry { start: 0, end: 3, body: 3, limit: 3, directory: true, .. };
+    inventory[1] = |member|::Entry { start: 3, end: 16, body: 16, limit: 19, .. };
+    inventory[2] = |member|::Entry { start: 19, end: 31, body: 31, limit: 42, .. };
+    mutable scratch: [|catalog|::Entry; 1];
+    |bundled|::acquire(
+        host,
+        reply.identity,
+        reply.result_type,
+        @identity,
+        "liblib/build.omgabcpackages.tsvsystem\tlib\n",
+        @inventory[..],
+        |member|::Limits { entries: 1, bytes: limit, depth: 1 },
+        @mutable scratch[..],
+        output
+    )
+}
+
+public machine test_bundled_acquisition_uses_the_issued_name_and_preserves_alias(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    terminates?
+    crashes? Trap {
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.vm);
+    buffers.vm.waiting.summary.sections.semantic_len = 9;
+    buffers.vm.tmp_scalars[0] = |values|::bool_val(true);
+    buffers.vm.tmp_places[1] = text(0, 3);
+    buffers.vm.tmp_places[2] = text(3, 6);
+    let issued: |requests|::Reply = |adapter|::answer(@mutable host, "#pkgsystem", @buffers.vm);
+    mutable output: [|member|::Entry; 1];
+    let result: |bundled|::Acquisition = acquire(@host, issued, 3, @mutable output[..]);
+    match result {
+        |bundled|::Acquisition::Acquired { slot, alias, name, package_key, directory, count, byte_count, content, entry, library } -> {
+            let expected: [u8; 32] = [
+                71, 38, 0, 67, 63, 241, 254, 131, 74, 62, 241, 150, 82, 86, 206, 4, 157, 201, 139, 157, 66, 196, 219, 48, 246, 60, 36, 110, 194, 234, 171, 239
+            ];
+            // Independent BLAKE3 vector for system, this library digest and lib.
+            let expected_key: [u8; 32] = [
+                43, 250, 231, 156, 75, 84, 128, 175, 150, 236, 65, 170, 47, 121, 57, 239, 199, 192, 173, 162, 12, 237, 183, 180, 202, 41, 13, 93, 228, 240, 11,
+                206
+            ];
+            check(|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected_key[..]));
+            let role: u8 = |project|::PRODUCT_VARIANT_PACKAGE;
+            mutable row: |member|::Entry = |member|::Entry { start: 0, end: 3, body: 3, limit: 3, directory: true, .. };
+            check(|query|::matches(@package_key, library, row, "lib", role, "system"));
+            check(!|query|::matches(@package_key, library, row, "lib", role, "pkg"));
+            check(!|query|::matches(@package_key, library, row, "lib", role, "lib"));
+            check(!|query|::matches(@package_key, library, row, "lib", |project|::PRODUCT_VARIANT_APPLICATION, "system"));
+            check(!|query|::matches(@package_key, content, row, "lib", role, "system"));
+            check(!|query|::matches(@package_key, library, row, "src", role, "system"));
+            check(!|query|::matches(@package_key, library, row, "li", role, "system"));
+            row.directory = false;
+            check(!|query|::matches(@package_key, library, row, "lib", role, "system"));
+            check(slot == 0 && directory == 0 && count == 1 && byte_count == 3);
+            check(output[0].start == 7 && output[0].end == 16 && output[0].body == 16);
+            match entry {
+                |member|::EntryPath::Build { file } -> check(file.start == 7 && file.body == 16 && file.limit == 19),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|views|::view_bytes_equal(@host.text[..], alias, "pkg") && |views|::view_bytes_equal(@host.text[..], name, "system"));
+            check(|views|::view_bytes_equal(@content[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected[..]));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!host.issued[0].prepared && !host.registrations.awaiting.found);
+    check(acquire(@host, issued, 2, @mutable output[..]) in |bundled|::Acquisition::Capacity);
+    host.dependencies[0].locator.length = 18446744073709551615u64;
+    check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
+    host.dependencies[0].locator.length = 6;
+    host.dependencies[0].alias.length = 4;
+    check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
+    host.dependencies[0].alias.length = 3;
+    host.used = 8;
+    check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
+}
+
+public machine test_bundled_acquisition_rejects_stale_markers_and_other_sources(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    terminates?
+    crashes? Trap {
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.vm);
+    let issued: |requests|::Reply = |adapter|::answer(@mutable host, "#absent", @buffers.vm);
+    mutable output: [|member|::Entry; 1];
+    check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::MissingPackage);
+    next_request(@mutable buffers.vm);
+    host.sites[0].source = |adapter|::Source::Path;
+    mutable second: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    check(acquire(@host, second, 3, @mutable output[..]) in |bundled|::Acquisition::OtherSource);
+    second.result_type = 1;
+    check(acquire(@host, second, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
+    host.registrations.owner.activation_id = 42;
+    check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
+}

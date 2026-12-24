@@ -1,8 +1,8 @@
 // A Build service operand chooses a file using the issuer's imports.
 // The Product reads that file in its own package scope. Only its checked
 // boundary trait can become a permission on the dependency edge.
-use host/package_closure.omg as packages;
-use host/dependency_ceilings.omg as ceilings;
+use host/dependencies/package_closure.omg as packages;
+use host/dependencies/dependency_ceilings.omg as ceilings;
 use product/product_imports.omg as operands;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_facade}/source_imports.omg as imports;

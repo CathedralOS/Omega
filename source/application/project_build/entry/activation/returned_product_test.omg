@@ -1,5 +1,5 @@
-use host/query_product.omg as named;
-use host/installed_requests.omg as installed;
+use host/queries/query_product.omg as named;
+use host/bindings/installed_requests.omg as installed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {checked_program_to_psi}/production/build_requests.omg as companion;
 use {source_admission}/custody.omg;

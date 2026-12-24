@@ -17,7 +17,7 @@ use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 
 use {build_entry}/activation/returned_groups.omg as returned;
 use {compiler_facade}/build_publication.omg as publication;
-use {build_entry}/host/installed_requests.omg as installed;
+use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;

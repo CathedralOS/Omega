@@ -1,0 +1,1423 @@
+use product/local_product.omg as product_plan;
+use {backend_target}/target_profile.omg as targets;
+use host/dependencies/dependency_ceilings.omg as ceilings;
+use host/dependencies/package_closure.omg as closure;
+use host/dependencies/dependency_scope.omg as descent;
+use {build_inputs}/dependency_graph.omg as graph;
+use host/dependencies/planned_children.omg as planned;
+use {pm_dependency_declarations_edit}/identity.omg;
+use host/successor/successor_return.omg as predecessor;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as scope;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use host/successor/successor_libraries.omg as libraries;
+use host/successor/successor_supply.omg as supply;
+use host/successor/successor_pages.omg as pages;
+use host/successor/successor_batch.omg as batch;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use host/bundled/bundled_requests.omg as bundled;
+use {build_host_requests}/activation_handles.omg as handles;
+use {pm_bundled_build_store}/catalog.omg;
+use {pm_bundled_build_store}/member.omg;
+use host/successor/successor_plan.omg as successor;
+use host/successor/successor_imports.omg as supplied;
+use host/dependencies/staged_children_test.omg as staged;
+use host/dependencies/staged_children.omg as children;
+use host/dependencies/dependency_requests.omg as requests;
+use activation/receiver_inputs.omg as receiver;
+use activation/returned_product.omg as product;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_host_requests}/registrations.omg;
+use {build_host_requests}/workspace_catalogs.omg as paths;
+use {build_host_requests}/dependency_options.omg as options;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as codec;
+use {compiler_facade}/source_imports.omg as imports;
+use product/service_declarations.omg as services;
+use {build_inputs_build_execution_inputs}/local_sources.omg as local;
+
+public trait SuccessorPlanTests {
+    machine run(
+        buffers: @mutable |staged|::Buffers
+    )
+        crashes? Trap;
+}
+
+machine check(
+    accepted: bool8
+)
+    crashes? Trap {
+    transition accepted {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine issue(
+    host: @mutable |requests|::Host
+)
+    crashes? Trap {
+    host.receiver_type = 8;
+    host.registrations.owner.activation_id = 7;
+    _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
+    check(host.registrations.count == 1);
+    check(|codec|::patch_bytes(@mutable host.text[..], 0, "system"));
+    host.used = 6;
+    host.dependencies[0] = |requests|::Dependency {
+        source: |requests|::Source::Bundled,
+        locator: |views|::FieldSpan { offset: 0, length: 6 },
+        ..
+    };
+}
+
+machine plan_next(
+    buffers: @mutable |staged|::Buffers,
+    root: u64,
+    target: @[u8],
+    plan: @mutable |planner|::ValidatedBuildPlan
+) -> |successor|::Result
+    crashes? Trap {
+    plan_member(buffers, root, target, |children|::Member::Unavailable, plan)
+}
+
+machine plan_member(
+    buffers: @mutable |staged|::Buffers,
+    root: u64,
+    target: @[u8],
+    member: |children|::Member,
+    plan: @mutable |planner|::ValidatedBuildPlan
+) -> |successor|::Result
+    crashes? Trap {
+    let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 2,
+        receiver_type: 9,
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+    };
+    check(|children|::retain_bundled(0, buffers.host.issued[0].marker, member, child, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
+    let parent: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: root,
+        receiver_type: 8,
+        tests_disabled: true,
+        proof: |receiver|::ProofLimit::Terms { value: 128 },
+        destination: |product|::Destination::Successor { length: 11 }
+    };
+    mutable manifest: |planner|::ParsedBuildManifest;
+    |successor|::prepare(
+        |planner|::EntryDeclarations { free_build_machine_count: 1, .. },
+        "build.omg",
+        target,
+        |planner|::default_plan_request(),
+        parent,
+        "product.omg",
+        @buffers.host,
+        @mutable buffers.work,
+        @mutable manifest,
+        plan
+    )
+}
+
+public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "clockslib"));
+    buffers.host.used = 9;
+    buffers.host.dependencies[0] = |requests|::Dependency {
+        source: |requests|::Source::Path,
+        alias: |views|::FieldSpan { offset: 0, length: 6 },
+        locator: |views|::FieldSpan { offset: 6, length: 3 },
+        ..
+    };
+    let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 2,
+        receiver_type: 9,
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+    };
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    buffers.host.roots.descriptions = 1;
+    buffers.host.roots.service_count = 1;
+    buffers.host.roots.catalog.count = 1;
+    buffers.host.roots.catalog.services[0] = |options|::ServiceNode { identity_index: 3, .. };
+    buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 4 };
+    buffers.host.roots.service_bytes = 4;
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Read"));
+    buffers.host.dependencies[0].service_count = 1;
+    buffers.host.service_ids[0] = 3;
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    // The nested issuer is timing. Its own registration binds clocks
+    // to a different package. Restore the parent's workspace before the
+    // parent supplies its identically spelled alias.
+    check(|descent|::enter(@buffers.host, "/project/lib", child, "timing", @mutable buffers.work, @mutable buffers.stack, @mutable buffers.packages) in |descent|::Step::Entered);
+    // Reuse both the catalog and identity index before the child returns.
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Time"));
+    check(|children|::retain_external(
+        @buffers.host,
+        0,
+        buffers.host.issued[0].marker,
+        buffers.host.dependencies[0].alias,
+        "/project/lib",
+        "/project/lib/lib",
+        child,
+        0,
+        "source",
+        @mutable buffers.work
+    ) in |children|::Result::Retained);
+    mutable product_name: [u8; 6];
+    check(|descent|::leave(@mutable buffers.stack, @mutable buffers.packages, @mutable buffers.host, @mutable buffers.work, @mutable product_name[..]) in |descent|::Return::Joined);
+    check(buffers.packages.length == 1 && buffers.packages.count == 2);
+    check(|children|::retain_external(
+        @buffers.host,
+        0,
+        buffers.host.issued[0].marker,
+        buffers.host.dependencies[0].alias,
+        "/project",
+        "/project/lib",
+        child,
+        0,
+        "timing",
+        @mutable buffers.work
+    ) in |children|::Result::Retained);
+    mutable manifest: |planner|::ParsedBuildManifest;
+    |planner|::manifest_init(@mutable manifest);
+    check(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Checked);
+    let expected: [u8; 32] = |identity|::package_key_identity_local_project("timing", "/project/lib");
+    let selected: |planner|::DependencyIdentity = manifest.dependencies[0].identity;
+    match selected {
+        |planner|::DependencyIdentity::Acquired { digest } ->
+            check(|views|::view_bytes_equal(@digest[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected[..])),
+        _ -> {
+            crash Trap;
+        }
+    };
+    mutable plan: |planner|::ValidatedBuildPlan;
+    plan.status = |planner|::PLAN_OK;
+    plan.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+    plan.dependency_count = 1;
+    plan.product_name = |planner|::ManifestTextSpan { offset: 1, length: 3 };
+    check(|codec|::patch_bytes(@mutable plan.normalized_pool[..], 0, "/app"));
+    plan.normalized_pool_len = 4;
+    check(|closure|::finish_application(
+        @mutable buffers.packages,
+        |closure|::Issuer::Local { directory: "/project" },
+        @buffers.host,
+        @buffers.work,
+        @mutable plan
+    ) in |closure|::Status::Closed);
+    check(!buffers.packages.requires_admission);
+    let root: [u8; 32] = |identity|::package_key_identity_local_project("app", "/project");
+    check(|views|::view_bytes_equal(@plan.root_package_digest.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @root[..]));
+    |children|::reset(@mutable buffers.work);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "broken"));
+    check(buffers.packages.count == 3 && buffers.packages.length == 2);
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "xxxx"));
+    check(buffers.packages.ceilings.count == 2 && buffers.packages.ceilings.bound == 2);
+    check(buffers.packages.ceilings.services[0].alias_offset == 0 && buffers.packages.ceilings.services[1].alias_offset == 6);
+    check(|views|::view_bytes_equal(@buffers.packages.ceilings.names[..], buffers.packages.ceilings.services[0].name, "Read"));
+    check(|views|::view_bytes_equal(@buffers.packages.ceilings.names[..], buffers.packages.ceilings.services[1].name, "Time"));
+    check(|codec|::patch_bytes(@mutable buffers.work.names[..], 0, "overwritten child workspace"));
+    let timing: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: expected };
+    let source: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest {
+        bytes: |identity|::package_key_identity_local_project("source", "/project/lib/lib")
+    };
+    let parent: u64 = 1 +| |graph|::binary_search_package(@buffers.packages.packages[..3], @timing);
+    let nested: u64 = 1 +| |graph|::binary_search_package(@buffers.packages.packages[..3], @source);
+    check(|views|::view_bytes_equal(@buffers.packages.paths[..], |closure|::location(@buffers.packages, parent).text, "/project/lib"));
+    check(|views|::view_bytes_equal(@buffers.packages.paths[..], |closure|::location(@buffers.packages, nested).text, "/project/lib/lib"));
+    check(|closure|::location(@buffers.packages, 0).text.length == 0 && |closure|::location(@buffers.packages, 4).text.length == 0);
+    buffers.packages.requires_admission = true;
+    check(|closure|::location(@buffers.packages, nested).text.length == 0);
+    check(|views|::view_bytes_equal(@buffers.packages.aliases[..], |views|::FieldSpan { offset: 0, length: 12 }, "clocksclocks"));
+    |descent|::reset(@mutable buffers.stack, @mutable buffers.packages);
+    check(buffers.packages.length == 0 && buffers.packages.count == 0 && buffers.packages.used == 0);
+    check(buffers.packages.ceilings.count == 0 && buffers.packages.ceilings.used == 0 && buffers.packages.ceilings.bound == 0);
+    check(buffers.packages.extent == 0 && |closure|::location(@buffers.packages, parent).text.length == 0);
+    check(|closure|::validate(@mutable buffers.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Invalid);
+}
+
+machine registered_package(
+    buffers: @mutable |staged|::Buffers,
+    planning: @mutable |product_plan|::Planning
+)
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    buffers.host.roots.group_sites = 1;
+    buffers.host.roots.group_count = 1;
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "../system"));
+    buffers.host.used = 9;
+    buffers.host.dependencies[0].source = |requests|::Source::Path;
+    buffers.host.dependencies[0].locator.length = 9;
+    let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 2,
+        receiver_type: 9,
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+    };
+    check(|children|::retain_external(
+        @buffers.host,
+        0,
+        buffers.host.issued[0].marker,
+        buffers.host.dependencies[0].alias,
+        "/project",
+        "/system",
+        child,
+        0,
+        "timing",
+        @mutable buffers.work
+    ) in |children|::Result::Retained);
+    let returned: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 3,
+        receiver_type: 8,
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 5 }
+    };
+    mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    request.run_tests = true;
+    request.base_directory_depth = 1;
+    let status: |product_plan|::PlanResult = |product_plan|::plan_test_package(
+        |planner|::EntryDeclarations { free_build_machine_count: 1, .. },
+        "build.omg",
+        request,
+        |targets|::PROFILE_LINUX_X64,
+        returned,
+        "suite",
+        @buffers.host,
+        @mutable buffers.work,
+        planning
+    );
+    check(status in |product_plan|::PlanResult::NeedsPackages);
+}
+
+public machine test_registered_package_closes_only_the_checked_local_plan(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    mutable planning: |product_plan|::Planning;
+    registered_package(buffers, @mutable planning);
+    check(|closure|::finish_test_package(@mutable buffers.packages, "/project", @buffers.host, @buffers.work, @mutable planning.validated) in |closure|::Status::Closed);
+    check(|closure|::readable(@buffers.packages) && buffers.packages.count == 2 && buffers.packages.length == 1);
+    let root: [u8; 32] = |identity|::package_key_identity_local_project("suite", "/project");
+    check(|views|::view_bytes_equal(@planning.validated.root_package_digest.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @root[..]));
+    check(|views|::view_bytes_equal(@buffers.packages.aliases[..], |views|::FieldSpan { offset: 0, length: buffers.packages.used }, "timing"));
+    planning.validated.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+    refuse_test_package(buffers, @mutable planning.validated);
+    planning.validated.product_kind = |planner|::PRODUCT_KIND_PACKAGE;
+    planning.validated.dependency_count = 2;
+    refuse_test_package(buffers, @mutable planning.validated);
+    planning.validated.dependency_count = 1;
+    buffers.host.registrations.owner.activation_id = 8;
+    refuse_test_package(buffers, @mutable planning.validated);
+}
+
+machine refuse_test_package(
+    buffers: @mutable |staged|::Buffers,
+    plan: @mutable |planner|::ValidatedBuildPlan
+)
+    crashes? Trap {
+    check(|closure|::finish_test_package(@mutable buffers.packages, "/project", @buffers.host, @buffers.work, plan) in |closure|::Status::Invalid);
+    check(!|closure|::readable(@buffers.packages));
+    |closure|::reset(@mutable buffers.packages);
+}
+
+public machine test_registered_package_refuses_authority_from_any_issuer(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    mutable planning: |product_plan|::Planning;
+    registered_package(buffers, @mutable planning);
+    buffers.host.roots.issued = 2;
+    buffers.host.roots.consumed = 2;
+    buffers.host.roots.provider_count = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+    buffers.host.roots.provider_count = 0;
+    buffers.host.roots.native_count = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+    buffers.host.roots.native_count = 0;
+    buffers.host.roots.descriptions = 1;
+    buffers.host.roots.service_count = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+    buffers.host.roots.descriptions = 0;
+    buffers.host.roots.service_count = 0;
+    // A bundled child may validly enable unsafe atoms. Its parent returns
+    // only the group ticket and cannot erase this earlier request.
+    buffers.host.roots.unsafe_enables = 1;
+    buffers.host.roots.enabled_unsafe_atoms.bits = 1;
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    buffers.host.roots.unsafe_enables = 0;
+    buffers.host.roots.enabled_unsafe_atoms.bits = 0;
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+    buffers.packages.ceilings.count = 1;
+    buffers.packages.ceilings.bound = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+    check(|closure|::finish_test_package(@mutable buffers.packages, "/project", @buffers.host, @buffers.work, @mutable planning.validated) in |closure|::Status::Closed);
+}
+
+public machine test_nested_admission_requests_survive_the_return_to_an_ordinary_issuer(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.dependencies[0].source = |requests|::Source::Path;
+    buffers.host.dependencies[0].deferred_count = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    buffers.host.dependencies[0].deferred_count = 0;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission);
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    buffers.host.roots.committed = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.roots.provider_count = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission);
+}
+
+public machine test_returned_package_tests_are_separate_from_product_requests(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    buffers.host.roots.group_sites = 1;
+    buffers.host.roots.group_count = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(!buffers.packages.requires_admission && buffers.packages.pending_providers == 0);
+    buffers.host.registrations.owner.activation_id = 8;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.registrations.owner.activation_id = 7;
+    buffers.host.roots.issued = 2;
+    buffers.host.roots.consumed = 2;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+}
+
+public machine test_root_service_paths_survive_the_issuing_build(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 3;
+    buffers.host.roots.consumed = 3;
+    buffers.host.roots.committed = 1;
+    buffers.host.roots.descriptions = 2;
+    buffers.host.roots.service_count = 1;
+    buffers.host.roots.deferred_count = 1;
+    buffers.host.roots.option_count = 1;
+    buffers.host.roots.catalog.count = 1;
+    buffers.host.roots.catalog.services[0] = |options|::ServiceNode { identity_index: 3, .. };
+    buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 4 };
+    buffers.host.roots.service_bytes = 13;
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Read|t|::Time"));
+    buffers.host.dependencies[0].service_count = 1;
+    buffers.host.dependencies[0].deferred_count = 1;
+    buffers.host.service_ids[0] = 3;
+    buffers.host.deferred[0] = |paths|::PathSpan { offset: 4, len: 9 };
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    let saved: |ceilings|::Capture = |ceilings|::capture(@mutable buffers.packages.ceilings, @buffers.host);
+    match saved {
+        |ceilings|::Capture::Saved { batch as span } -> {
+            check(|ceilings|::bind(@mutable buffers.packages.ceilings, span, buffers.host.dependencies[0], 7));
+            check(buffers.packages.ceilings.bound == 2 && buffers.packages.ceilings.services[1].alias_offset == 7);
+            check(buffers.packages.ceilings.services[0].identity in |ceilings|::Identity::Reflected);
+            check(buffers.packages.ceilings.services[1].identity in |ceilings|::Identity::Deferred);
+            check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "xxxxxxxxxxxxx"));
+            check(|views|::view_bytes_equal(@buffers.packages.ceilings.names[..], buffers.packages.ceilings.services[1].name, "|t|::Time"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    buffers.host.roots.descriptions = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission);
+}
+
+public machine test_reflected_ceilings_follow_the_returning_issuer(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 3;
+    buffers.host.roots.consumed = 3;
+    buffers.host.roots.committed = 1;
+    buffers.host.roots.service_count = 1;
+    buffers.host.roots.descriptions = 2;
+    buffers.host.roots.option_count = 1;
+    buffers.host.dependencies[0].service_count = 1;
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    buffers.host.roots.descriptions = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission);
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.roots.descriptions = 2;
+    buffers.host.roots.committed = 0;
+    buffers.host.roots.issued = 2;
+    buffers.host.roots.consumed = 2;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(!buffers.packages.requires_admission);
+    // A later issuer without a ceiling is independently checked.
+    buffers.host.roots.issued = 0;
+    buffers.host.roots.consumed = 0;
+    buffers.host.roots.service_count = 0;
+    buffers.host.roots.descriptions = 0;
+    buffers.host.roots.option_count = 0;
+    buffers.host.dependencies[0].service_count = 0;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    buffers.host.roots.issued = 2;
+    buffers.host.roots.consumed = 2;
+    buffers.host.roots.service_count = 1;
+    buffers.host.roots.descriptions = 2;
+    buffers.host.roots.option_count = 1;
+    buffers.host.dependencies[0].service_count = 1;
+    buffers.host.dependencies[0].service_start = buffers.host.service_ids.length;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.dependencies[0].service_start = 0;
+    buffers.host.dependencies[0].deferred_count = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+}
+
+public machine test_successor_uses_the_normalized_dependency_alias_for_each_import(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    mutable plan: |planner|::ValidatedBuildPlan;
+    check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
+    mutable input: |authored|::EntryImports;
+    let path: [|ids|::Identifier; 1] = [name(13, 22)];
+    let root: |ids|::Identifier = name(5, 11);
+    check(|authored|::request("use {system}/time_host.omg;", 5, 6, root, @path[..], 7, @mutable input));
+    check(|authored|::request("use {clocks}/time_host.omg as timer;", 5, 6, root, @path[..], 8, @mutable input));
+    check(|supplied|::select(@plan, @input, 0) in |supplied|::Selection::Direct);
+    check(|supplied|::select(@plan, @input, 1) in |supplied|::Selection::Missing);
+    // The locator stays "system", but only the new alias is exported.
+    |children|::reset(@mutable buffers.work);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 6, "clocks"));
+    buffers.host.used = 12;
+    buffers.host.dependencies[0].alias = |views|::FieldSpan { offset: 6, length: 6 };
+    check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 6, "broken"));
+    check(|supplied|::select(@plan, @input, 0) in |supplied|::Selection::Missing);
+    match |supplied|::select(@plan, @input, 1) {
+        |supplied|::Selection::Direct { dependency, request } -> {
+            check(dependency == 0 && request.source_id == 5 && request.generation == 6 && request.ordinal == 8);
+            check(|views|::view_bytes_equal(@input.paths[..], |views|::FieldSpan { offset: request.path.start, length: request.path.len }, "time_host.omg"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!buffers.host.issued[0].prepared);
+    check(|supplied|::select(@plan, @input, 2) in |supplied|::Selection::Invalid);
+    input.used = input.used -| 1;
+    check(|supplied|::select(@plan, @input, 1) in |supplied|::Selection::Invalid);
+    input.used = input.used +| 1;
+    plan.resolved_dependencies[1] = plan.resolved_dependencies[0];
+    plan.dependency_count = 2;
+    check(|supplied|::select(@plan, @input, 1) in |supplied|::Selection::Invalid);
+    plan.dependency_count = 1;
+    plan.status = |planner|::PLAN_ERR_INVALID_TARGET;
+    check(|supplied|::select(@plan, @input, 1) in |supplied|::Selection::Invalid);
+
+    machine name(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(6, |rel|::SyntaxSourceSpan { source_id: 5, span: |rel|::SyntaxSpan { start: start, end: end } })
+    }
+}
+
+public machine test_successor_keeps_child_alias_and_permitted_services_after_reuse(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Read"));
+    buffers.host.roots.service_bytes = 4;
+    buffers.host.roots.catalog.count = 1;
+    buffers.host.roots.catalog.services[0] = |options|::ServiceNode { identity_index: 3, .. };
+    buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 4 };
+    buffers.host.dependencies[0].service_count = 1;
+    buffers.host.service_ids[0] = 3;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::InvalidReturn);
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
+    check(plan.status == |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD);
+    check(plan.dependency_count == 1 && plan.service_count == 1 && plan.resolved_dependencies[0].service_count == 1);
+    check(plan.evaluated_settings.tests_disabled && plan.evaluated_settings.proof_index_expansion_terms == 128);
+    check(|codec|::patch_bytes(@mutable buffers.work.names[..], 0, "xxxxxx"));
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "xxxx"));
+    check(|views|::view_bytes_equal(
+        @plan.normalized_pool[..],
+        |views|::FieldSpan {
+            offset: plan.entry_path.offset,
+            length: plan.entry_path.length
+        },
+        "product.omg"
+    ));
+    let name: |planner|::ManifestTextSpan = plan.resolved_dependencies[0].alias;
+    check(|views|::view_bytes_equal(@plan.normalized_pool[..], |views|::FieldSpan { offset: name.offset, length: name.length }, "system"));
+    check(|views|::view_bytes_equal(@plan.normalized_pool[..], |views|::FieldSpan { offset: plan.services[0].offset, length: plan.services[0].length }, "Read"));
+
+    |children|::reset(@mutable buffers.work);
+    check(plan_next(buffers, 4, "linux_x86_64", @mutable plan) in |successor|::Result::InvalidReturn);
+    check(plan.status != |planner|::PLAN_OK && plan.dependency_count == 0 && plan.service_count == 0 && buffers.work.pending == 0);
+}
+
+public machine test_bundled_name_prefix_mismatch_retires_the_previous_successor_plan(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    mutable plan: |planner|::ValidatedBuildPlan;
+    check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
+    check(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 1);
+    |children|::reset(@mutable buffers.work);
+    buffers.host.dependencies[0].locator.length = 3;
+    buffers.host.used = 3;
+    match plan_next(buffers, 3, "linux_x86_64", @mutable plan) {
+        |successor|::Result::Children { reason } -> check(reason in |children|::Result::InvalidRegistration),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(plan.status != |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_NONE && plan.dependency_count == 0);
+    check(buffers.work.pending == 0 && buffers.work.used == 0 && !buffers.host.issued[0].prepared);
+}
+
+public machine test_successor_checks_executed_selections_and_returned_settings(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    let absent: |receiver|::ProofLimit = |receiver|::ProofLimit::Absent;
+    |tickets|::begin(@mutable buffers.host.roots, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
+    // The static companion may include sites that never ran.
+    buffers.host.roots.root_count = 1;
+    buffers.host.roots.group_sites = 1;
+    buffers.host.roots.native_sites = 1;
+    buffers.host.roots.provider_count = 1;
+    check(|predecessor|::supports(@buffers.host, absent, false));
+    check(|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 64 }, false));
+    check(!|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 63 }, false));
+    check(!|predecessor|::supports(@buffers.host, absent, true));
+    buffers.host.roots.committed = 1;
+    check(!|predecessor|::supports(@buffers.host, absent, false));
+    buffers.host.roots.committed = 0;
+    buffers.host.roots.native_count = 1;
+    check(!|predecessor|::supports(@buffers.host, absent, false));
+    buffers.host.roots.native_count = 0;
+    buffers.host.roots.group_count = 1;
+    check(!|predecessor|::supports(@buffers.host, absent, false));
+    |tickets|::begin(@mutable buffers.host.roots, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
+    check(|predecessor|::supports(@buffers.host, absent, false));
+}
+
+public machine test_plain_registration_still_requires_valid_target_and_issued_child(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    mutable plan: |planner|::ValidatedBuildPlan;
+    check(plan_next(buffers, 3, "invalid", @mutable plan) in |successor|::Result::InvalidPlan);
+    check(plan.status == |planner|::PLAN_ERR_INVALID_TARGET && buffers.work.pending == 0);
+    check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
+    check(plan.bundled_dependency_count == 1 && plan.service_count == 0 && !buffers.host.issued[0].prepared);
+    |children|::reset(@mutable buffers.work);
+    buffers.host.issued[0].prepared = true;
+    check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Children);
+    check(plan.status != |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_NONE && buffers.work.pending == 0);
+}
+
+public machine test_successor_selects_only_members_of_the_returned_bundled_binding(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "clocksystem"));
+    buffers.host.used = 11;
+    buffers.host.dependencies[0].alias = |views|::FieldSpan { offset: 0, length: 5 };
+    buffers.host.dependencies[0].locator.offset = 5;
+    let marker: |handles|::MintedMarker = buffers.host.issued[0].marker;
+    // The catalog directory, declared package and importing alias differ.
+    let bytes: @[u8] = "liblib/build.omgmachine build(b: @mutable BuildPlan) { b.product = BuildProduct::Package { name: \"system\" }; }lib/time_host.omgpublic data Clock { n: u64; }lib/virtual_memory.omgpublic data Memory { n: u64; }packages.tsvsystem\tlib\n";
+    let digest: [u8; 32] = [
+        1, 125, 42, 76, 226, 195, 7, 94, 100, 185, 238, 26, 106, 175, 122, 140, 253, 81, 33, 187, 205, 149, 34, 41, 147, 208, 1, 2, 3, 167, 9, 172
+    ];
+    mutable inventory: [|member|::Entry; 5];
+    inventory[0] = |member|::Entry { start: 0, end: 3, body: 3, limit: 3, directory: true, .. };
+    inventory[1] = |member|::Entry { start: 3, end: 16, body: 16, limit: 110, .. };
+    inventory[2] = |member|::Entry { start: 110, end: 127, body: 127, limit: 156, .. };
+    inventory[3] = |member|::Entry { start: 156, end: 178, body: 178, limit: 208, .. };
+    inventory[4] = |member|::Entry { start: 208, end: 220, body: 220, limit: 231, .. };
+    mutable scratch: [|catalog|::Entry; 1];
+    mutable members: [|member|::Entry; 3];
+    let acquired: |bundled|::Acquisition = |bundled|::acquire(
+        @buffers.host,
+        marker.opaque_identity,
+        marker.structural_type,
+        @digest,
+        bytes,
+        @inventory[..],
+        |member|::Limits { entries: 3, bytes: 512, depth: 1 },
+        @mutable scratch[..],
+        @mutable members[..]
+    );
+    transition acquired {
+        |bundled|::Acquisition::Acquired { slot, package_key, directory, count, entry, content,.. } -> {
+            check(directory == 0 && count == 3 && entry in |member|::EntryPath::Build);
+            mutable plan: |planner|::ValidatedBuildPlan;
+            let retained: |children|::Member = |children|::Member::Installed {
+                directory: directory,
+                package_key: package_key,
+                content: content
+            };
+            check(plan_member(buffers, 3, "linux_x86_64", retained, @mutable plan) in |successor|::Result::Ready);
+            // Product imports use the same checked directory after workspace reuse.
+            |closure|::reset(@mutable buffers.packages);
+            |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+            |closure|::retain(
+                @mutable buffers.packages,
+                "app",
+                |closure|::Issuer::Local { directory: "/project" },
+                @buffers.host,
+                @buffers.work,
+                |ceilings|::Batch { .. }
+            );
+            check(|closure|::validate(@mutable buffers.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Closed);
+            let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: package_key };
+            let package_slot: u64 = 1 +| |graph|::binary_search_package(@buffers.packages.packages[..2], @key);
+            let location: |closure|::Location = |closure|::location(@buffers.packages, package_slot);
+            check(|views|::view_bytes_equal(@buffers.packages.paths[..], location.text, "system"));
+            check(
+                match location.root {
+                    |closure|::Root::Bundled { directory as retained_directory } -> retained_directory == directory,
+                    _ -> false
+                }
+            );
+            check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            check(|views|::view_bytes_equal(
+                @plan.resolved_dependencies[0].package_digest.bytes[..],
+                |views|::FieldSpan { offset: 0, length: 32 },
+                @package_key[..]
+            ));
+            plan.resolved_dependencies[0].package_digest.bytes[0] = package_key[0] ^ 1u8;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            plan.resolved_dependencies[0].package_digest.bytes = package_key;
+            check(!|supply|::requires_providers(@buffers.host));
+            buffers.host.roots.provider_count = 1;
+            check(|supply|::requires_providers(@buffers.host));
+            check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.host.roots.provider_count = 0;
+            let declared: |planner|::ManifestTextSpan = plan.resolved_dependencies[0].normalized_locator;
+            let explicit: |planner|::ManifestTextSpan = plan.resolved_dependencies[0].alias;
+            plan.resolved_dependencies[0].alias = declared;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.host.dependencies[0].alias.length = 0;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.host.dependencies[0].alias.length = 5;
+            plan.resolved_dependencies[0].alias = explicit;
+            buffers.host.dependencies[0].deferred_count = 1;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.host.dependencies[0].deferred_count = 0;
+            plan.resolved_dependencies[0].service_count = 1;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            plan.resolved_dependencies[0].service_count = 0;
+            buffers.work.pending = 2;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.work.pending = 1;
+            mutable other_snapshot: [u8; 32] = digest;
+            other_snapshot[0] = 0;
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, other_snapshot, bytes, @inventory[..]));
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..0]));
+            check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            let original: [|member|::Entry; 3] = members;
+            let installed: |libraries|::Catalog = |libraries|::Catalog::Installed { digest: digest };
+            members = [
+                |member|::Entry { .. },
+                |member|::Entry { .. },
+                |member|::Entry { .. }
+            ];
+            mutable imports: |authored|::EntryImports;
+            check(request("use {clock}/time_host.omg as time;", 5, 21, 6, @mutable imports));
+            check(request("use {clock}/virtual_memory.omg;", 5, 26, 7, @mutable imports));
+            check(request("use {system}/time_host.omg;", 6, 22, 8, @mutable imports));
+            check(request("use {clock}/build.omg;", 5, 17, 9, @mutable imports));
+            check(request("use {clock}/missing.omg;", 5, 19, 10, @mutable imports));
+            check(request("use {clock}/time_host.omg as again;", 5, 21, 11, @mutable imports));
+            let selected: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, installed, bytes, @inventory[..]);
+            match selected {
+                |libraries|::Selection::Captured { slot as index, package_key as owner, file,.. } -> {
+                    supplied_file(selected, bytes, owner);
+                    check(index == 0 && file.body == inventory[2].body && file.limit == inventory[2].limit);
+                    check(|views|::view_bytes_equal(@owner[..], |views|::FieldSpan { offset: 0, length: 32 }, @package_key[..]));
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            let second: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 1, 25, 26, 7, slot, @buffers.work, installed, bytes, @inventory[..]);
+            check(second in |libraries|::Selection::Captured);
+            let repeated: |libraries|::Selection = |libraries|::resolve(@plan, @imports, 5, 25, 26, 11, slot, @buffers.work, installed, bytes, @inventory[..]);
+            supplied_pages(selected, repeated, second, bytes);
+            supplied_batch(@plan, @buffers.work, @imports, installed, bytes, @inventory[..]);
+            check(|libraries|::resolve(@plan, @imports, 2, 25, 26, 8, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, 1, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 3, 25, 26, 9, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 4, 25, 26, 10, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Absent);
+            check(|libraries|::resolve(@plan, @imports, 0, 24, 26, 6, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 27, 6, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 7, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            mutable changed: [u8; 32] = digest;
+            changed[31] = 0;
+            check(|libraries|::resolve(
+                @plan,
+                @imports,
+                0,
+                25,
+                26,
+                6,
+                slot,
+                @buffers.work,
+                |libraries|::Catalog::Installed { digest: changed },
+                bytes,
+                @inventory[..]
+            ) in |libraries|::Selection::Refused);
+            // The same alias and occurrence bind only within the supplier range.
+            let request_catalog: |libraries|::Catalog = |libraries|::Catalog::Request;
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, request_catalog, bytes, @original[..]) in |libraries|::Selection::Refused);
+            let captured: |children|::Member = |children|::Member::Snapshot {
+                first: 0,
+                end: 3,
+                root: 0,
+                limit: 3,
+                package_key: package_key
+            };
+            |children|::reset(@mutable buffers.work);
+            check(plan_member(buffers, 3, "linux_x86_64", captured, @mutable plan) in |successor|::Result::Ready);
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, request_catalog, bytes, @original[..2]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 3, 25, 26, 9, slot, @buffers.work, request_catalog, bytes, @original[..]) in |libraries|::Selection::Refused);
+            match |libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, request_catalog, bytes, @original[..]) {
+                |libraries|::Selection::Captured { file,.. } -> check(file.body == inventory[2].body && file.limit == inventory[2].limit),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            supplied_batch(@plan, @buffers.work, @imports, request_catalog, bytes, @original[..]);
+            plan.resolved_dependencies[0].package_digest.bytes[0] = package_key[0] ^ 1u8;
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, request_catalog, bytes, @original[..]) in |libraries|::Selection::Refused);
+            check(!buffers.host.issued[0].prepared);
+            |children|::reset(@mutable buffers.work);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(plan_next(buffers, 3, "absent", @mutable plan) in |successor|::Result::InvalidPlan);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @buffers.work, installed, bytes, @inventory[..]) in |libraries|::Selection::Refused);
+            check(!|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+            buffers.host.dependencies[0].alias.length = 0;
+            check(plan_member(buffers, 3, "linux_x86_64", retained, @mutable plan) in |successor|::Result::Ready);
+            check(|supply|::matches_closed_bundles(@plan, @buffers.host, @buffers.work, digest, bytes, @inventory[..]));
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine request(
+    source: @[u8],
+    length: u64,
+    end: u64,
+    ordinal: u64,
+    imports: @mutable |authored|::EntryImports
+) -> bool8 {
+    let part: [|ids|::Identifier; 1] = [name(7 +| length, end)];
+    |authored|::request(source, 25, 26, name(5, 5 +| length), @part[..], ordinal, imports)
+
+    machine name(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start, end: end } })
+    }
+}
+
+machine supplied_pages(
+    first: |libraries|::Selection,
+    repeated: |libraries|::Selection,
+    second: |libraries|::Selection,
+    snapshot: @[u8]
+)
+    crashes? Trap {
+    mutable files: [|custody|::SourceFile; 28];
+    mutable chosen: |scope|::SourceSelection;
+    mutable prepared: |prelude|::PreparedSources;
+    mutable pool: [u8; 128];
+    check(|codec|::patch_bytes(@mutable pool[..], 0, "old"));
+    prepared.file_count = 26;
+    prepared.byte_count = 3;
+    chosen.kind = |scope|::SEL_EXPLICIT;
+    chosen.flag_len = 26;
+    chosen.flags[25] = true;
+    files[25].source_id.index = 25;
+    files[25].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[25].resolution_stratum = |custody|::STRATUM_BASE;
+    files[25].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[25].source = |custody|::TextSpan { start: 0, len: 3 };
+    check(|pages|::install(first, snapshot, "lib", @mutable files[..], @mutable pool[..48], @mutable chosen, @mutable prepared) in |pages|::Result::Capacity);
+    check(prepared.file_count == 26 && prepared.byte_count == 3 && prepared.import_count == 0 && chosen.flag_len == 26);
+    check(|pages|::install(first, snapshot, "lib", @mutable files[..], @mutable pool[..49], @mutable chosen, @mutable prepared) in |pages|::Result::Bound);
+    check(prepared.file_count == 27 && prepared.byte_count == 49 && prepared.import_count == 1 && chosen.flag_len == 27);
+    check(chosen.flags[26] && files[26].source_id.index == 26 && files[26].has_package_identity);
+    check(prepared.imports[0].importer_source_id == 25 && prepared.imports[0].import_ordinal == 6 && prepared.imports[0].declaration_source_id == 26);
+    check(|views|::view_bytes_equal(@pool[..], |views|::FieldSpan { offset: 0, length: 49 }, "oldlib/time_host.omgpublic data Clock { n: u64; }"));
+    check(|pages|::install(first, snapshot, "lib", @mutable files[..], @mutable pool[..], @mutable chosen, @mutable prepared) in |pages|::Result::Refused);
+    // The same key and name with different contents may not be shadowed.
+    pool[48] = 0;
+    check(|pages|::install(repeated, snapshot, "lib", @mutable files[..], @mutable pool[..], @mutable chosen, @mutable prepared) in |pages|::Result::Refused);
+    check(prepared.import_count == 1 && prepared.file_count == 27 && prepared.byte_count == 49 && chosen.flag_len == 27 && !chosen.flags[27]);
+    pool[48] = 125;
+    // Another occurrence needs one edge but no new page or byte.
+    check(|pages|::install(repeated, snapshot, "lib", @mutable files[..27], @mutable pool[..49], @mutable chosen, @mutable prepared) in |pages|::Result::Bound);
+    check(prepared.import_count == 2 && prepared.file_count == 27 && prepared.byte_count == 49);
+    check(prepared.imports[1].import_ordinal == 11 && prepared.imports[1].declaration_source_id == 26);
+    check(|pages|::install(second, snapshot, "lib", @mutable files[..], @mutable pool[..], @mutable chosen, @mutable prepared) in |pages|::Result::Bound);
+    check(prepared.import_count == 3 && prepared.file_count == 28 && chosen.flag_len == 28 && chosen.flags[27]);
+    check(prepared.imports[2].import_ordinal == 7 && prepared.imports[2].declaration_source_id == 27);
+}
+
+machine supplied_file(
+    selected: |libraries|::Selection,
+    snapshot: @[u8],
+    key: [u8; 32]
+)
+    crashes? Trap {
+    mutable files: [|custody|::SourceFile; 27];
+    mutable chosen: |scope|::SourceSelection;
+    chosen.kind = |scope|::SEL_EXPLICIT;
+    chosen.flag_len = files.length;
+    chosen.flags[25] = true;
+    chosen.flags[3] = true;
+    files[25].source_id.index = 25;
+    files[25].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[25].resolution_stratum = |custody|::STRATUM_BASE;
+    files[25].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[3] = files[25];
+    files[3].source_id.index = 3;
+    files[3].has_package_identity = true;
+    files[3].package_identity.digest = key;
+    files[3].package_root = |custody|::TextSpan { start: 110, len: 3 };
+    files[3].path = |custody|::TextSpan { start: 110, len: 17 };
+    files[3].source = |custody|::TextSpan { start: 127, len: 29 };
+    match |libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) {
+        |libraries|::Binding::Bound { edge } -> {
+            check(edge.importer_source_id == 25 && edge.import_ordinal == 6 && edge.declaration_source_id == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|libraries|::bind_supplied(selected, 27, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "clock", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    chosen.flags[3] = false;
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    chosen.flags[3] = true;
+    files[3].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    files[3].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[3].package_identity.digest[31] = key[31] ^ 1u8;
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    files[3].package_identity.digest = key;
+    files[3].source.start = 126;
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    files[3].source.start = 127;
+    files[4] = files[3];
+    files[4].source_id.index = 4;
+    chosen.flags[4] = true;
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+}
+
+machine supplied_batch(
+    plan: @|planner|::ValidatedBuildPlan,
+    children: @|children|::Workspace,
+    imports: @|authored|::EntryImports,
+    catalog: |libraries|::Catalog,
+    snapshot: @[u8],
+    inventory: @[|member|::Entry]
+)
+    crashes? Trap {
+    mutable files: [|custody|::SourceFile; 29];
+    mutable chosen: |scope|::SourceSelection;
+    mutable pool: [u8; 128];
+    mutable prepared: |prelude|::PreparedSources;
+    mutable next: |batch|::Extension;
+    mutable pending: |authored|::EntryImports = $imports;
+    check(|codec|::patch_bytes(@mutable pool[..], 0, "old"));
+    prepared.file_count = 27;
+    prepared.byte_count = 3;
+    chosen.kind = |scope|::SEL_EXPLICIT;
+    chosen.flag_len = 27;
+    chosen.flags[25] = true;
+    chosen.flags[26] = true;
+    files[25].source_id.index = 25;
+    files[25].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[25].resolution_stratum = |custody|::STRATUM_BASE;
+    files[25].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[25].source = |custody|::TextSpan { start: 0, len: 3 };
+    files[26] = files[25];
+    files[26].source_id.index = 26;
+    prepared.import_count = 1;
+    prepared.imports[0] = |scope|::SourceImportBinding {
+        importer_source_id: 26,
+        import_ordinal: 0,
+        declaration_source_id: 25
+    };
+    let roots: [|custody|::TextSpan; 1] = [|custody|::TextSpan { start: 2, len: 3 }];
+    mutable generations: [u32; 27];
+    generations[25] = 26;
+    generations[26] = 27;
+
+    // Reject a later alias, missing file, duplicate occurrence or short
+    // buffer. None can change the previously published selection.
+    check(|batch|::bind(
+        plan,
+        children,
+        @pending,
+        catalog,
+        snapshot,
+        inventory,
+        @roots[..],
+        "xxlib",
+        @mutable files[..],
+        @generations[..],
+        @chosen,
+        @mutable pool[..],
+        @prepared,
+        @mutable next
+    ) in |batch|::Result::Refused);
+    pending.package_count = 2;
+    pending.packages[1] = imports.packages[4];
+    match |batch|::bind(
+            plan,
+            children,
+            @pending,
+            catalog,
+            snapshot,
+            inventory,
+            @roots[..],
+            "xxlib",
+            @mutable files[..],
+            @generations[..],
+            @chosen,
+            @mutable pool[..],
+            @prepared,
+            @mutable next
+        ) {
+        |batch|::Result::Absent { index } -> check(index == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    pending.packages[1] = imports.packages[0];
+    check(|batch|::bind(
+        plan,
+        children,
+        @pending,
+        catalog,
+        snapshot,
+        inventory,
+        @roots[..],
+        "xxlib",
+        @mutable files[..],
+        @generations[..],
+        @chosen,
+        @mutable pool[..],
+        @prepared,
+        @mutable next
+    ) in |batch|::Result::Refused);
+    pending.packages[1] = imports.packages[1];
+    // A checkout span that wraps past u64 must never select a prefix.
+    let wrapped: [|custody|::TextSpan; 1] = [|custody|::TextSpan { start: 2, len: 18446744073709551615u64 }];
+    check(|batch|::bind(
+        plan,
+        children,
+        @pending,
+        catalog,
+        snapshot,
+        inventory,
+        @wrapped[..],
+        "xxlib",
+        @mutable files[..],
+        @generations[..],
+        @chosen,
+        @mutable pool[..],
+        @prepared,
+        @mutable next
+    ) in |batch|::Result::Refused);
+    generations[25] = 27;
+    check(|batch|::bind(
+        plan,
+        children,
+        @pending,
+        catalog,
+        snapshot,
+        inventory,
+        @roots[..],
+        "xxlib",
+        @mutable files[..],
+        @generations[..],
+        @chosen,
+        @mutable pool[..],
+        @prepared,
+        @mutable next
+    ) in |batch|::Result::Refused);
+    generations[25] = 26;
+    check(|batch|::bind(
+        plan,
+        children,
+        @pending,
+        catalog,
+        snapshot,
+        inventory,
+        @roots[..],
+        "xxlib",
+        @mutable files[..],
+        @generations[..],
+        @chosen,
+        @mutable pool[..100],
+        @prepared,
+        @mutable next
+    ) in |batch|::Result::Capacity);
+    check(chosen.flag_len == 27 && !chosen.flags[27] && !chosen.flags[28]);
+    check(prepared.file_count == 27 && prepared.byte_count == 3 && prepared.import_count == 1 && prepared.imports[0].importer_source_id == 26);
+
+    pending.package_count = 3;
+    pending.packages[2] = imports.packages[5];
+    match |batch|::bind(
+            plan,
+            children,
+            @pending,
+            catalog,
+            snapshot,
+            inventory,
+            @roots[..],
+            "xxlib",
+            @mutable files[..],
+            @generations[..],
+            @chosen,
+            @mutable pool[..],
+            @prepared,
+            @mutable next
+        ) {
+        |batch|::Result::Bound { count } -> check(count == 3),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(next.prepared.file_count == 29 && next.prepared.byte_count == 101 && next.prepared.import_count == 4);
+    check(next.selection.flag_len == 29 && next.selection.flags[27] && next.selection.flags[28]);
+    check(next.prepared.imports[0].importer_source_id == 25 && next.prepared.imports[0].import_ordinal == 6 && next.prepared.imports[0].declaration_source_id == 27);
+    check(next.prepared.imports[1].importer_source_id == 25 && next.prepared.imports[1].import_ordinal == 7 && next.prepared.imports[1].declaration_source_id == 28);
+    check(next.prepared.imports[2].importer_source_id == 25 && next.prepared.imports[2].import_ordinal == 11 && next.prepared.imports[2].declaration_source_id == 27);
+    check(next.prepared.imports[3].importer_source_id == 26 && next.prepared.imports[3].declaration_source_id == 25);
+}
+
+public machine test_child_provider_and_native_requests_require_returned_accounting(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 5;
+    buffers.host.roots.consumed = 5;
+    buffers.host.roots.provider_count = 2;
+    buffers.host.roots.native_count = 3;
+    // Negative 1: unreturned child activation with provider/native selections fails closed.
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    // Positive: returned and fully ticket-accounted child activation is retained.
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(!buffers.packages.requires_admission && buffers.packages.child_providers == 2 && buffers.packages.child_natives == 3);
+    // Negative 2: mismatched ticket accounting fails closed.
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.roots.issued = 6;
+    buffers.host.roots.consumed = 6;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    // Negative 3: child package committing an Application entry fails closed.
+    |closure|::reset(@mutable buffers.packages);
+    buffers.host.roots.committed = 1;
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    // Positive/Negative 4: only bundled toolchain children may enable unsafe atoms.
+    buffers.host.roots.committed = 0;
+    buffers.host.roots.issued = 8;
+    buffers.host.roots.consumed = 8;
+    buffers.host.roots.enabled_unsafe_atoms.bits = 7;
+    buffers.host.roots.unsafe_enables = 3;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, false);
+    check(buffers.packages.requires_admission);
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission && buffers.packages.child_providers == 2 && buffers.packages.child_natives == 3);
+    // One additional retired ticket needs its own request. A duplicate
+    // enable changes the count without adding a bit to the permission set.
+    buffers.host.roots.issued = 9;
+    buffers.host.roots.consumed = 9;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission);
+    buffers.host.roots.unsafe_enables = 4;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    buffers.host.roots.enabled_unsafe_atoms.bits = 0;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(buffers.packages.requires_admission);
+}
+
+// Both ceiling checks use the same two path components. Only the
+// identifier after the second slash names the service module.
+machine capture_time_import(
+    table: @mutable |ceilings|::Table
+) -> bool8 {
+    let src: @[u8] = "use {system}/time/time_host.omg;";
+    let members: [|ids|::Identifier; 2] = [name(13, 17), name(18, 27)];
+    let items: [|imports|::Row; 1] = [|imports|::declared(name(5, 11), 0, 2, 1, members[1], |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: src.length } })];
+    |services|::capture(src, @items[..], @members[..], table, 0)
+
+    machine name(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
+    }
+}
+
+public machine test_deferred_product_service_ceilings_resolve_canonically_and_fail_closed(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 2;
+    buffers.host.roots.consumed = 2;
+    buffers.host.roots.committed = 1;
+    buffers.host.roots.descriptions = 1;
+    buffers.host.roots.deferred_count = 1;
+    let written: |codec|::WriteResult = |codec|::write_bytes(@mutable buffers.host.roots.service_paths[..], 0, "|time_host|::TimeHost");
+    check(written.ok);
+    buffers.host.roots.service_bytes = written.next_pos;
+    buffers.host.deferred[0] = |paths|::PathSpan { offset: 0, len: written.next_pos };
+    buffers.host.dependencies[0].deferred_start = 0;
+    buffers.host.dependencies[0].deferred_count = 1;
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    // Positive 1: child packages with accounted deferred services (committed == 0) are retained.
+    buffers.host.roots.committed = 0;
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, false);
+    check(!buffers.packages.requires_admission);
+    // Positive 2: root Application with accounted deferred service is retained and captured.
+    buffers.host.roots.committed = 1;
+    buffers.host.roots.issued = 2;
+    buffers.host.roots.consumed = 2;
+    |closure|::reset(@mutable buffers.packages);
+    |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    let captured: |ceilings|::Capture = |ceilings|::capture(@mutable buffers.packages.ceilings, @buffers.host);
+    match captured {
+        |ceilings|::Capture::Saved { batch } -> {
+            check(batch.declared == 0 && batch.count == 1 && buffers.packages.ceilings.count == 1);
+            check(|ceilings|::bind(@mutable buffers.packages.ceilings, batch, buffers.host.dependencies[0], 0));
+            check(buffers.packages.ceilings.bound == 1 && buffers.packages.ceilings.services[0].identity in |ceilings|::Identity::Deferred);
+        },
+        _ -> check(false)
+    };
+    // Prepare a closed single-edge graph (`system` -> target_key) and matching `use {system}/time/time_host.omg;`.
+    buffers.packages.status = |closure|::Status::Closed;
+    buffers.packages.root.bytes[0] = 1u8;
+    mutable target_key: |graph|::PackageKeyDigest;
+    target_key.bytes[0] = 2u8;
+    buffers.packages.packages[0] = target_key;
+    buffers.packages.count = 1;
+    let alias_write: |codec|::WriteResult = |codec|::write_bytes(@mutable buffers.packages.aliases[..], 0, "system");
+    check(alias_write.ok);
+    buffers.packages.used = alias_write.next_pos;
+    buffers.packages.edges[0] = |graph|::PackageDependencyEdge {
+        requester: buffers.packages.root,
+        target: target_key,
+        purpose: |graph|::PURPOSE_PRODUCT,
+        alias_offset: 0,
+        alias_len: alias_write.next_pos
+    };
+    buffers.packages.length = 1;
+    mutable files: |authored|::EntryImports;
+    check(|local|::begin("main.omg", @mutable files));
+    check(!|services|::reserve(@mutable buffers.packages, @mutable files));
+    check(capture_time_import(@mutable buffers.packages.ceilings));
+    check(|services|::reserve(@mutable buffers.packages, @mutable files));
+    check(files.local_count == 1 && files.owners[0] == 1);
+    let path: |custody|::TextSpan = files.local_paths[0];
+    check(|views|::view_bytes_equal(@files.paths[..], |views|::FieldSpan { offset: path.start, length: path.len }, "time/time_host.omg"));
+    check(
+        match buffers.packages.ceilings.services[0].identity {
+            |ceilings|::Identity::Selected { page, member } -> page == 1 && |views|::view_bytes_equal(@buffers.packages.ceilings.names[..], member, "TimeHost"),
+            _ -> false
+        }
+    );
+}
+
+public machine test_deferred_product_service_ceilings_unimported_alias_fails_closed(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    |closure|::reset(@mutable buffers.packages);
+    buffers.packages.status = |closure|::Status::Closed;
+    buffers.packages.root.bytes[0] = 1u8;
+    let bad: |codec|::WriteResult = |codec|::write_bytes(@mutable buffers.packages.ceilings.names[..], 0, "|missing|::TimeHost");
+    check(bad.ok);
+    buffers.packages.ceilings.count = 1;
+    buffers.packages.ceilings.bound = 1;
+    buffers.packages.ceilings.used = bad.next_pos;
+    buffers.packages.ceilings.services[0].name = |views|::FieldSpan { offset: 0, length: 19 };
+    buffers.packages.ceilings.services[0].identity = |ceilings|::Identity::Deferred;
+    check(!capture_time_import(@mutable buffers.packages.ceilings));
+    check(buffers.packages.ceilings.services[0].identity in |ceilings|::Identity::Deferred);
+}
+
+public machine test_request_closure_preserves_member_keys_and_ranges_after_issuer_reuse(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    let root: [u8; 32] = |identity|::package_key_identity_local_project("app", "/unrelated/root");
+    let supplier: [u8; 32] = |identity|::package_key_identity_local_project("system", "/unrelated/supplier");
+    let child: |children|::Member = |children|::Member::Snapshot { first: 1, end: 4, root: 3, limit: 6, package_key: supplier };
+    let parent: |children|::Member = |children|::Member::Snapshot { first: 0, end: 1, root: 0, limit: 3, package_key: root };
+    let issuer: |closure|::Issuer = |closure|::Issuer::Request { bytes: "applib", count: 4, member: parent };
+    mutable plan: |planner|::ValidatedBuildPlan;
+    check(plan_member(buffers, 3, "linux_x86_64", child, @mutable plan) in |successor|::Result::Ready);
+    plan.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+    plan.product_name = |planner|::ManifestTextSpan { offset: 0, length: 3 };
+    check(|codec|::patch_bytes(@mutable plan.normalized_pool[..], 0, "app"));
+    plan.normalized_pool_len = 3;
+    |closure|::reset(@mutable buffers.packages);
+    check(|closure|::finish_application(
+        @mutable buffers.packages,
+        |closure|::Issuer::Local { directory: "/project" },
+        @buffers.host,
+        @buffers.work,
+        @mutable plan
+    ) in |closure|::Status::Unavailable);
+    |closure|::reset(@mutable buffers.packages);
+    check(|closure|::finish_application(
+        @mutable buffers.packages,
+        |closure|::Issuer::Request { bytes: "applib", count: 3, member: parent },
+        @buffers.host,
+        @buffers.work,
+        @mutable plan
+    ) in |closure|::Status::Invalid);
+    |closure|::reset(@mutable buffers.packages);
+    buffers.work.keys[0] = |planner|::DependencyIdentity::Acquired { digest: root };
+    check(|closure|::finish_application(@mutable buffers.packages, issuer, @buffers.host, @buffers.work, @mutable plan) in |closure|::Status::Invalid);
+    buffers.work.keys[0] = |planner|::DependencyIdentity::Acquired { digest: supplier };
+    |closure|::reset(@mutable buffers.packages);
+    check(|closure|::finish_application(@mutable buffers.packages, issuer, @buffers.host, @buffers.work, @mutable plan) in |closure|::Status::Closed);
+    |children|::reset(@mutable buffers.work);
+    check(|views|::view_bytes_equal(@plan.root_package_digest.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @root[..]));
+    check(buffers.packages.count == 2 && buffers.packages.length == 1);
+    let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: supplier };
+    let slot: u64 = 1 +| |graph|::binary_search_package(@buffers.packages.packages[..2], @key);
+    let retained: |closure|::Location = |closure|::location(@buffers.packages, slot);
+    check(|views|::view_bytes_equal(@buffers.packages.paths[..], retained.text, "lib"));
+    check(
+        match retained.root {
+            |closure|::Root::Snapshot { first, end } -> first == 1 && end == 4,
+            _ -> false
+        }
+    );
+}

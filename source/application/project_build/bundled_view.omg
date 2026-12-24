@@ -2,7 +2,7 @@
 // Kept separate from `bundled_input.omg` so standalone Alpha code can pass
 // snapshot views without importing hosted package/filesystem modules.
 use commands/packages/toolchain_snapshot.omg as snapshot;
-use {build_entry}/host/successor_libraries.omg as libraries;
+use {build_entry}/host/successor/successor_libraries.omg as libraries;
 use {pm_bundled_build_store}/member.omg;
 
 // The per-issuer batch can have been reused. Only the verified snapshot

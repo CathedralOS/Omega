@@ -3,7 +3,7 @@ use publication_inputs.omg as retained_inputs;
 // bindings.rs::ExecutedProductSelection. One published call can execute
 // repeatedly with different options. Keep its two paths with each result
 // while the publication still owns the names. Product resolves them later.
-use host/dependency_requests.omg as dependencies;
+use host/dependencies/dependency_requests.omg as dependencies;
 use {build_evaluation_result}/executed_bindings.omg as paths;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {syntax_trees_text}/storage/relocation.omg as syntax;

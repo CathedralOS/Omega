@@ -1,0 +1,105 @@
+use host/queries/local_query_pages.omg as pages;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {wire}/codec_bytes.omg as codec;
+
+public trait LocalQueryPageTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool8
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_local_query_relocates_the_issuing_file_without_replacing_the_product()
+    satisfies LocalQueryPageTests::run
+    crashes? Trap {
+    let inputs: @[u8] = "build.omguse entry.omg as app;";
+    mutable pool: [u8; 55];
+    check(|codec|::write_bytes(@mutable pool[..], 0, "entry.omgpublic data X {}").ok);
+    mutable selected: |authored|::EntryImports;
+    selected.local_count = 1;
+    selected.used = 9;
+    selected.local_paths[0].len = 9;
+    check(|codec|::write_bytes(@mutable selected.paths[..], 0, "entry.omg").ok);
+    mutable author: |custody|::SourceFile;
+    author.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    author.origin = |custody|::SOURCE_ORIGIN_USER;
+    author.resolution_stratum = |custody|::STRATUM_BASE;
+    author.source_id.index = 3;
+    author.path.len = 9;
+    author.source = |custody|::TextSpan { start: 9, len: 21 };
+    mutable page: |custody|::SourceFile = author;
+    page.source_id.index = 0;
+    page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    page.source.len = 16;
+
+    pool[25] = 99;
+    check(|pages|::join("/work/demo", "example", @selected, author, inputs, page, @mutable pool[..54], 25) in |pages|::Pages::Refused);
+    check(pool[25] == 99);
+    match |pages|::join("/work/demo", "example", @selected, author, inputs, page, @mutable pool[..], 25) {
+        |pages|::Pages::Joined { build, member, used } -> {
+            check(used == 55 && build.has_package_identity && member.has_package_identity);
+            check(|provenance|::package_key_eq(build.package_identity, member.package_identity));
+            check(build.package_identity.digest[0] == 246 && build.package_identity.digest[31] == 31);
+            check(build.source_id.index == 3 && member.source_id.index == 0);
+            check(build.path.start == 25 && build.source.start == 34 && member.path.start == 0 && member.source.start == 9);
+            check(|custody|::text_span_eq(build.source, @pool[..], author.source, inputs) == true);
+            check(|custody|::text_span_eq(member.source, @pool[..], page.source, "entry.omgpublic data X {}") == true);
+            page = member;
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Reusing the same path under a new root or name must not re-key it.
+    check(|pages|::join("/work/other", "example", @selected, author, inputs, page, @mutable pool[..], 25) in |pages|::Pages::Refused);
+    check(|pages|::join("/work/demo", "other", @selected, author, inputs, page, @mutable pool[..], 25) in |pages|::Pages::Refused);
+    check(|pages|::join("/work/../demo", "example", @selected, author, inputs, page, @mutable pool[..], 25) in |pages|::Pages::Refused);
+    selected.paths[0] = 120;
+    check(|pages|::join("/work/demo", "example", @selected, author, inputs, page, @mutable pool[..], 25) in |pages|::Pages::Refused);
+    selected.paths[0] = 101;
+    author.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    check(|pages|::join("/work/demo", "example", @selected, author, inputs, page, @mutable pool[..], 25) in |pages|::Pages::Refused);
+    author.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    author.source.len = 22;
+    check(|pages|::join("/work/demo", "example", @selected, author, inputs, page, @mutable pool[..], 25) in |pages|::Pages::Refused);
+}
+
+public machine test_local_issuer_binds_the_named_root_and_keeps_the_input()
+    satisfies LocalQueryPageTests::run
+    crashes? Trap {
+    let pool: @[u8] = "build.omgbody";
+    mutable author: |custody|::SourceFile;
+    author.origin = |custody|::SOURCE_ORIGIN_USER;
+    author.resolution_stratum = |custody|::STRATUM_BASE;
+    author.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    author.path.len = 9;
+    author.source = |custody|::TextSpan { start: 9, len: 4 };
+    match |pages|::issuer("/work/demo", "example", author, pool) {
+        |pages|::Issuer::Refused -> {
+            crash Trap;
+        },
+        |pages|::Issuer::Local { file } -> {
+            check(!author.has_package_identity && file.has_package_identity && |provenance|::package_key_is_valid(file.package_identity));
+            check(|pages|::issuer("/work/demo", "example", file, pool) in |pages|::Issuer::Local);
+            check(|pages|::issuer("/work/other", "example", file, pool) in |pages|::Issuer::Refused);
+            check(|pages|::issuer("/work/demo", "other", file, pool) in |pages|::Issuer::Refused);
+        }
+    };
+    check(|pages|::issuer("/work/demo", "", author, pool) in |pages|::Issuer::Refused);
+    check(|pages|::issuer("relative", "example", author, pool) in |pages|::Issuer::Refused);
+    author.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    check(|pages|::issuer("/work/demo", "example", author, pool) in |pages|::Issuer::Refused);
+}

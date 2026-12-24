@@ -2,7 +2,7 @@
 // The interpreter materializes every scalar in its zeroed input. An absent
 // declaration defaults to enabled, but a lost declared cell is an error.
 use {omega_interpreter}/memory/storage.omg;
-use host/binding_arguments.omg as arguments;
+use host/bindings/binding_arguments.omg as arguments;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/declarations/places.omg;

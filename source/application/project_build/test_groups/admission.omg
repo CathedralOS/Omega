@@ -6,7 +6,7 @@ use {build_entry}/product/group_imports.omg;
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
-use {build_entry}/host/installed_requests.omg as installed;
+use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_entry}/product/declarations/group_declarations.omg as declarations;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;

@@ -1,6 +1,6 @@
 // Continue the executed poll request through its selected Product file.
 // The Product text comes from system/time/platforms/linux/x86_64/clock_native.omg.
-use host/installed_requests.omg as installed;
+use host/bindings/installed_requests.omg as installed;
 use product/native/native_declarations.omg as declarations;
 use product/declarations/requirement_declarations.omg as requirements;
 use product/declarations/group_declarations_test.omg as fixtures;

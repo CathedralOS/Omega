@@ -1,6 +1,6 @@
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_tests.omg as tests;
-use host/installed_requests.omg as installed;
+use host/bindings/installed_requests.omg as installed;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use activation/returned_product.omg as product;
 use {omega_interpreter}/engine.omg;

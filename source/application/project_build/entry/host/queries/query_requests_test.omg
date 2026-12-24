@@ -1,0 +1,218 @@
+use {lowered_program_names}/publication_facts.omg as published;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {compiler_facade}/source_imports.omg as imports;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use host/queries/query_requests.omg as adapter;
+use host/queries/query_results_test.omg as wire;
+use product/queries/query_answers_test.omg as local;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/memory/aggregate_results.omg as results;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {wire}/record_views.omg as views;
+
+public trait QueryRequestTests {
+    machine run(
+        product: @mutable |symbols|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool8
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine span(
+    start: u64,
+    end: u64
+) -> |syntax|::SyntaxSourceSpan {
+    |syntax|::SyntaxSourceSpan {
+        source_id: 3,
+        span: |syntax|::SyntaxSpan { start: start, end: end }
+    }
+}
+
+machine prepare(
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    waiting: @|requests|::Waiting,
+    fixture: @mutable |wire|::Fixture,
+    files: @|local|::Files,
+    alias_end: u64,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    payload: @mutable [u8]
+) -> u64 {
+    let pool: @[u8] = "/p/page.omguse page.omg as h; machine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); _ = |reflect|::field(|h|::Data::item); _ = |reflect|::case_of(|h|::Choice::Some); }public boundary trait Ops { machine run(this: u64) reaches none; } public data Data { id: u32; item: u64; } public data Choice { case Some; }";
+    let identities: @[u8] = "sig|slot|formal|u64|record|instance|field|sum|app|variant";
+    mutable members: [|ids|::Identifier; 1];
+    members[0] = |ids|::ident_source_backed(1, span(4, 8));
+    mutable items: [|imports|::Row; 1];
+    items[0] = |imports|::declared(|imports|::local_root(), 0, 1, 1, |ids|::ident_source_backed(1, span(16, alias_end)), span(0, 17));
+    |adapter|::prepare(
+        publication,
+        3,
+        sites,
+        waiting,
+        @fixture.bytes[..],
+        @fixture.names[..],
+        @fixture.rows[..],
+        @files.build,
+        1,
+        @items[..],
+        @members[..],
+        @files.page,
+        product,
+        @files.rows[..],
+        identities,
+        pool,
+        payload,
+        @mutable fixture.result
+    )
+}
+
+// The pending operation, the Product member and the names of the Build
+// result fields come from different tables. Only their checked join may
+// supply the suspended call, even for two calls to the same boundary.
+public machine test_only_the_suspended_query_receives_the_live_formal(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QueryRequestTests::run
+    crashes? Trap {
+    mutable files: |local|::Files;
+    |local|::prepare(product, @mutable files);
+    files.build.package_root = files.page.package_root;
+    files.build.source.len = 188;
+    files.page.source.start = 199;
+    mutable query: |queries|::Query = |local|::query(@mutable files, |ops|::BUILD_OP_PARAMETER_DESCRIPTION, 73, 83, "|h|::Ops::run::this");
+    query.selecting_machine = |published|::Origin {
+        source_id: 3,
+        span: |published|::Range { start: 27, end: 32 }
+    };
+    query.result_type = 12;
+    mutable fixture: |wire|::Fixture;
+    |wire|::fixture(@mutable fixture, |places|::INT_WIRE_UNSIGNED);
+    let first: |requests|::Site = |requests|::Site { machine_id: 3, operation_id: 1, boundary_id: 7 };
+    let second: |requests|::Site = |requests|::Site { machine_id: 3, operation_id: 2, boundary_id: 7 };
+    mutable sites: [|requests|::Site; 2] = [first, second];
+    mutable publication: |source|::Companions;
+    publication.entry_id = 3;
+    publication.count = 2;
+    publication.fingerprint[1] = 6;
+    check(query.operand.subject.name == |published|::intern_name(@mutable publication.service_names, "|h|::Ops::run::this"));
+    publication.calls[0] = |source|::Call {
+        machine_id: 3,
+        operation_id: 1,
+        boundary_id: 7,
+        request: |source|::Request::ProductQuery { query: query }
+    };
+    query.occurrence = 2;
+    publication.calls[1] = |source|::Call {
+        machine_id: 3,
+        operation_id: 2,
+        boundary_id: 7,
+        request: |source|::Request::ProductQuery { query: query }
+    };
+    mutable waiting: |requests|::Waiting;
+    waiting.call = fixture.call;
+    waiting.call.site = second;
+    waiting.call.receiver_root = 11;
+    waiting.summary.identity.program_fingerprint = publication.fingerprint;
+    waiting.summary.sections.semantic_len = fixture.bytes.length;
+    waiting.summary.identity_count = fixture.names.length;
+    waiting.summary.counts.structural_type_count = fixture.rows.length;
+    waiting.serial = fixture.call.serial;
+    let selected: |adapter|::Selection = |adapter|::select(@publication, 3, @sites[..], @waiting);
+    check(
+        match selected {
+            |adapter|::Selection::Selected { serial, query as found } -> serial == 15 && found.occurrence == 2,
+            _ -> false
+        }
+    );
+    mutable payload: [u8; 512];
+    // A query can execute between the preparation and commit of a pair.
+    // Keep the full, sorted interpreter roster throughout the reply.
+    mutable mixed: [|requests|::Site; 6];
+    mixed[0] = first;
+    mixed[1] = |requests|::Site { machine_id: 3, operation_id: 2, boundary_id: 8 };
+    mixed[2] = |requests|::Site { machine_id: 3, operation_id: 3, boundary_id: 9 };
+    mixed[3] = |requests|::Site { machine_id: 3, operation_id: 4, boundary_id: 7 };
+    mixed[4] = |requests|::Site { machine_id: 3, operation_id: 5, boundary_id: 10 };
+    mixed[5] = |requests|::Site { machine_id: 3, operation_id: 6, boundary_id: 11 };
+    publication.calls[1].operation_id = 4;
+    publication.roots.count = 1;
+    publication.roots.rows[0].prepare = |roots|::Site { machine_id: 3, operation_id: 2, boundary_id: 8 };
+    publication.roots.rows[0].bind = |roots|::Site { machine_id: 3, operation_id: 6, boundary_id: 11 };
+    publication.providers.count = 1;
+    publication.providers.rows[0].prepare = |roots|::Site { machine_id: 3, operation_id: 3, boundary_id: 9 };
+    publication.providers.rows[0].select = |roots|::Site { machine_id: 3, operation_id: 5, boundary_id: 10 };
+    waiting.call.site = mixed[3];
+    check(prepare(@publication, @mixed[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]) > 0);
+    check(|adapter|::select(@publication, 3, @mixed[..5], @waiting) in |adapter|::Selection::Refused);
+    mixed[5].boundary_id = 12;
+    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    mixed[5].boundary_id = 11;
+    publication.providers.rows[0].prepare = publication.roots.rows[0].prepare;
+    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    publication.providers.rows[0].prepare = |roots|::Site { machine_id: 3, operation_id: 3, boundary_id: 9 };
+    waiting.call.site = mixed[2];
+    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    publication.providers.count = 0;
+    // A group may surround the same query without becoming a Product
+    // request. Changing only its commit identity invalidates the roster.
+    publication.groups.count = 1;
+    publication.groups.rows[0].prepare = publication.providers.rows[0].prepare;
+    publication.groups.rows[0].registration = publication.providers.rows[0].select;
+    waiting.call.site = mixed[3];
+    check(prepare(@publication, @mixed[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]) > 0);
+    waiting.call.site = mixed[4];
+    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    waiting.call.site = mixed[3];
+    publication.groups.rows[0].registration.boundary_id = 12;
+    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    publication.groups.count = 0;
+    publication.roots.count = 0;
+    publication.calls[1].operation_id = 2;
+    waiting.call.site = second;
+    let used: u64 = prepare(@publication, @sites[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]);
+    check(used > 0 && fixture.result.serial == 15 && fixture.result.structural_type == 12 && fixture.result.count == 6);
+    check(
+        fixture.result.fields[3].id == 93 && match fixture.result.fields[3].value {
+            |results|::Value::Bytes { offset, length } ->
+                |views|::view_bytes_equal(@payload[..], |views|::FieldSpan { offset: offset, length: length }, "formal") == true,
+            _ -> false
+        }
+    );
+    check(prepare(@publication, @sites[..], @waiting, @mutable fixture, @files, 16, product, @mutable payload[..]) == 0);
+    check(fixture.result.serial == 0 && fixture.result.count == 0);
+    check(prepare(@publication, @sites[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..1]) == 0);
+    files.page.path.len = 10;
+    check(prepare(@publication, @sites[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]) == 0);
+    check(fixture.result.serial == 0 && fixture.result.count == 0);
+    check(|adapter|::select(@publication, 4, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    publication.fingerprint[1] = 7;
+    check(|adapter|::select(@publication, 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    publication.fingerprint[1] = 6;
+    sites[0] = second;
+    check(|adapter|::select(@publication, 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    publication.calls[0].operation_id = 2;
+    check(|adapter|::select(@publication, 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    publication.calls[0].operation_id = 1;
+    sites[0] = first;
+    waiting.call.result_type = 24;
+    check(|adapter|::select(@publication, 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    waiting.call.result_type = 12;
+    waiting.serial = 16;
+    check(|adapter|::select(@publication, 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
+}
