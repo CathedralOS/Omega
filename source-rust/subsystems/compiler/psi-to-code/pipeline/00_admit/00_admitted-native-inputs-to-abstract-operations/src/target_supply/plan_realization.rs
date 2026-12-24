@@ -357,14 +357,17 @@ fn external_provider_applies_to_target(
     {
         return false;
     }
-    match row.sealed_intrinsic {
-        Some(terminal_psi::TerminalSealedNativeIntrinsic::Wasm(_)) => {
+    let Some(intrinsic) = row.sealed_intrinsic else {
+        return true;
+    };
+    match intrinsic {
+        terminal_psi::TerminalSealedNativeIntrinsic::Wasm(_) => {
             language_core::sealed_intrinsics::WasmOperation::is_wasm_target(target)
         }
-        Some(terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(_)) => {
+        terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(_) => {
             target == language_core::sealed_intrinsics::FixedImageOperation::TARGET
         }
-        Some(terminal_psi::TerminalSealedNativeIntrinsic::Hosted(_)) | None => true,
+        terminal_psi::TerminalSealedNativeIntrinsic::Hosted(_) => true,
     }
 }
 
