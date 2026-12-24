@@ -70,7 +70,7 @@ fn external(input: &Input, rows: &[Site], position: usize) -> Option<usize> {
             .then_some(source);
         };
         let copy = &prefix[index];
-        if copy.kind != "CopyI64" {
+        if copy.kind.as_ref() != "CopyI64" {
             return None;
         }
         let &[parent] = copy.reads.as_slice() else {
@@ -306,7 +306,7 @@ fn output_index(
         position += 1;
         position += rows[position..]
             .iter()
-            .position(|site| site.kind == "CopyI64" && site.reads == [output])?;
+            .position(|site| site.kind.as_ref() == "CopyI64" && site.reads == [output])?;
     }
 }
 
@@ -355,7 +355,7 @@ fn folded_zero(
             Some(writer) => values.get(writer).copied(),
             None => input_class(graph, leaves, source).map(Some),
         };
-        let result = match (site.kind.as_str(), site.reads.as_slice()) {
+        let result = match (site.kind.as_ref(), site.reads.as_slice()) {
             (_, &[source]) if index == position => {
                 let (_, _, producer) = checked
                     .literals
@@ -421,7 +421,7 @@ fn nested_shift(
         .zip(region.instructions.split_terminator(';'))
     {
         let bind = || {
-            let (name, bytes, flags, arity) = match site.kind.as_str() {
+            let (name, bytes, flags, arity) = match site.kind.as_ref() {
                 "SignExtendI32" => ("Sext(_,32)~1", "3", "[]", 1),
                 "ZeroExtendU8" => ("Zext(_,8)~1", "3", "[]", 1),
                 "WrappingSubtractI64" => ("Sub(_,_)~1", "6", "[RegisterUnitId(160)]", 2),
@@ -454,7 +454,7 @@ fn nested_shift(
                 for action in class {
                     if action.name.as_ref() == name
                         && (action.children == children
-                            || (site.kind == "BitwiseAndI64"
+                            || (site.kind.as_ref() == "BitwiseAndI64"
                                 && action.children == [children[1], children[0]]))
                     {
                         if found.is_some() || action.bytes != Some(bytes.parse().ok()?) {
@@ -524,7 +524,7 @@ fn produced_shift(
         if !references_preserved(fields[8], region.retained, region.checked.is_some()) {
             return None;
         }
-        if rows[index].kind != "CopyI64" {
+        if rows[index].kind.as_ref() != "CopyI64" {
             break (index, Producer::read(&rows[index].kind)?, fields);
         }
         if fields[4..8] != ["3", "[]", "[]", "[]"] {

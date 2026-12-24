@@ -123,16 +123,19 @@ pub(super) fn initial(
                 formal: format!(
                     "0~{scalar}~{}~Some(FunctionParameter({slot}))",
                     source.get()
-                ),
+                )
+                .into(),
                 parameter: format!(
                     "0~{scalar}~{}~Some(BlockParameter{{block:{target:?},position:{index}}})",
                     destination.id.get()
-                ),
+                )
+                .into(),
                 literal: format!(
                     "0~{scalar}~{}~Some(Node{{block:{:?},node:{node}}})",
                     actual.get(),
                     caller.id
-                ),
+                )
+                .into(),
                 value,
             })
         })
@@ -252,7 +255,7 @@ pub(super) fn excluded(
                 slot,
                 actual: actual.get(),
                 formal: parameter.get(),
-                scalar: format!("{kind:?}").replace(' ', ""),
+                scalar: format!("{kind:?}").replace(' ', "").into(),
                 value,
                 definition: caller.operations[node].id.get(),
                 block: caller.id.get(),

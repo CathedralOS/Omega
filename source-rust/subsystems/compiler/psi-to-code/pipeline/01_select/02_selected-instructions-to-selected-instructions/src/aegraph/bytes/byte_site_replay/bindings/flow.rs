@@ -66,7 +66,7 @@ fn comparison(
         ) => 97,
         _ => return None,
     };
-    let (taken_less, unsigned) = match branch.kind.as_str() {
+    let (taken_less, unsigned) = match branch.kind.as_ref() {
         "ConditionalBranchI64LessThan" => (true, false),
         "ConditionalBranchI64GreaterOrEqual" => (false, false),
         "ConditionalBranchU64LessThan" => (true, true),
@@ -75,7 +75,7 @@ fn comparison(
     };
     // Unsigned limit >= word is the same edge as word < limit + 1.
     // Use a mathematical limit so MAX + 1 cannot wrap to zero.
-    if compare.kind == "CompareI64" && unsigned {
+    if compare.kind.as_ref() == "CompareI64" && unsigned {
         let [literal, source] = compare.reads.as_slice() else {
             return None;
         };
@@ -98,7 +98,7 @@ fn comparison(
     let [source] = compare.reads.as_slice() else {
         return None;
     };
-    let limit = match compare.kind.as_str() {
+    let limit = match compare.kind.as_ref() {
         "CompareI64Zero" => 0,
         immediate => immediate
             .strip_prefix("CompareI64Immediate{immediate:Unsigned(")?
@@ -218,10 +218,10 @@ impl Flow {
                 }
             };
             if let Some(expected) = condition {
-                assert_eq!(branch.kind, expected);
+                assert_eq!(branch.kind.as_ref(), expected);
             } else {
                 assert!(!matches!(
-                    branch.kind.as_str(),
+                    branch.kind.as_ref(),
                     "ConditionalBranchI64LessThan"
                         | "ConditionalBranchI64GreaterOrEqual"
                         | "ConditionalBranchU64LessThan"

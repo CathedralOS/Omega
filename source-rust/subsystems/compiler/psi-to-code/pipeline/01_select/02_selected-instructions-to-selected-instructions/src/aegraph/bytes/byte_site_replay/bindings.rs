@@ -30,7 +30,7 @@ mod stack;
 use super::super::byte_replay::correspondence::ExactCarrier;
 use super::Span;
 pub(super) use stack::Pointer;
-use std::fmt::Write;
+use std::{fmt::Write, sync::Arc};
 
 // Register and instruction numbers are local to a snapshot, so we keep only
 // stable evidence from the first non-copy definition.
@@ -38,7 +38,7 @@ use std::fmt::Write;
 pub(super) struct CallSource {
     pub(super) expected: u64, // `ValueId` declared on the call-site argument register.
     pub(super) actual: u64,   // `ValueId` declared on the root non-copy definition.
-    pub(super) kind: String,  // Scalar type string from the argument register declaration.
+    pub(super) kind: Arc<str>, // Scalar type string from the argument register declaration.
     pub(super) definition: Definition, // Root producer provenance (literal, parameter, or result).
 }
 
@@ -46,14 +46,14 @@ pub(super) struct CallSource {
 pub(super) enum Definition {
     Literal(u64), // Zero-input `MaterializeI64` constant bits.
     Parameter {
-        value: u64,       // Source `ValueId` on the parameter declaration.
-        identity: String, // `kind~origin~site` tuple identifying the parameter.
-        incoming: usize,  // Edge-write count (>0 for block parameters, 0 for entry parameters).
+        value: u64,         // Source `ValueId` on the parameter declaration.
+        identity: Arc<str>, // `kind~origin~site` tuple identifying the parameter.
+        incoming: usize,    // Edge-write count (>0 for block parameters, 0 for entry parameters).
     },
     Result {
         value: u64,           // Source `ValueId` on the producing instruction's declaration.
-        site: String,         // `kind~site` tuple from the producer's declaration.
-        opcode: String,       // Preserved for loads/calls; empty for excluded arithmetic opcodes.
+        site: Arc<str>,       // `kind~site` tuple from the producer's declaration.
+        opcode: Arc<str>,     // Preserved for loads/calls; empty for excluded arithmetic opcodes.
         arity: usize,         // Number of read operands on the producing instruction.
         operations: Vec<u64>, // Leading numeric Psi operation IDs attached to the producer.
     },
@@ -76,11 +76,11 @@ struct Register {
 }
 
 struct Site {
-    id: u32,            // Unique `SelectedInstructionId` within this function snapshot.
-    operations: String, // Trailing-comma Psi operation/value/obligation references.
-    reads: Vec<usize>,  // Read virtual register indices.
-    writes: Vec<usize>, // Written virtual register indices.
-    kind: String,       // Serialized opcode debug name (empty for plain terminators).
+    id: u32,              // Unique `SelectedInstructionId` within this function snapshot.
+    operations: Arc<str>, // Trailing-comma Psi operation/value/obligation references.
+    reads: Vec<usize>,    // Read virtual register indices.
+    writes: Vec<usize>,   // Written virtual register indices.
+    kind: Arc<str>,       // Serialized opcode debug name (empty for plain terminators).
 }
 
 // None means the edge has effects beyond a checked scalar jump.
@@ -88,13 +88,13 @@ type EdgeCopies = Option<Vec<(usize, usize)>>;
 pub(super) struct Input {
     edge_copies: Vec<EdgeCopies>, // Per-edge `(src, dst)` scalar copies verified by `flow`.
     pub(super) serial: usize,     // Snapshot sequence number from `DAGPASS2`.
-    pub(super) psi_entries: Vec<(u32, String)>, // Entry-parameter `(reg, decl)` pairs with ranges.
-    remaining: usize,             // Unconsumed region witnesses left before retiring this snapshot.
-    blocks: Vec<usize>,           // Block start offsets into `rows` (sentinel `rows.len()` at end).
-    registers: Vec<Register>,     // Dense virtual register table indexed by register ID.
-    rows: Vec<Site>,              // Flattened instructions across all blocks in layout order.
-    fresh: Vec<(usize, u32)>,     // Previously allocated `(scratch_reg, scratch_inst_id)` pairs.
-    flow: flow::Flow,             // Parsed CFG, dominance, and branch-guard facts.
+    pub(super) psi_entries: Vec<(u32, Arc<str>)>, // Entry-parameter `(reg, decl)` pairs with ranges.
+    remaining: usize, // Unconsumed region witnesses left before retiring this snapshot.
+    blocks: Vec<usize>, // Block start offsets into `rows` (sentinel `rows.len()` at end).
+    registers: Vec<Register>, // Dense virtual register table indexed by register ID.
+    rows: Vec<Site>,  // Flattened instructions across all blocks in layout order.
+    fresh: Vec<(usize, u32)>, // Previously allocated `(scratch_reg, scratch_inst_id)` pairs.
+    flow: flow::Flow, // Parsed CFG, dominance, and branch-guard facts.
     kept_decrements: Vec<(usize, u64)>, // Tracked unsigned decrement sites for bound propagation.
     largest_input_id: u32, // Maximum `Site::id` in the incoming snapshot; scratch IDs must exceed it.
 }
@@ -132,7 +132,7 @@ fn check_placement(
                 .find(|row| row.writes == [destination])
                 .expect("unrelated register overwritten");
             assert_eq!(id, site.id, "wrong output identity");
-            site.operations.as_str()
+            site.operations.as_ref()
         } else {
             assert!(
                 id > largest_input_id,
@@ -246,7 +246,8 @@ impl Input {
             assert_eq!(expected.1, kind, "changed foreign result type");
             if position != 0 {
                 assert_eq!(
-                    writer.kind, "CopyI64",
+                    writer.kind.as_ref(),
+                    "CopyI64",
                     "unverified foreign result operation"
                 );
                 let [source] = writer.reads[..] else {
@@ -346,7 +347,7 @@ impl Input {
             }
             rows.push(Site {
                 id,
-                operations,
+                operations: Arc::from(operations),
                 reads,
                 writes,
                 kind: kind.into(),
@@ -409,7 +410,7 @@ impl Input {
         {
             if register.entry_range.is_some() && register.definitions == 1 && register.class == 0 {
                 self.psi_entries
-                    .push((index as u32, declaration.to_owned()));
+                    .push((index as u32, Arc::from(declaration)));
             }
         }
     }
@@ -472,7 +473,7 @@ impl Input {
                 block = defining;
                 crossed = true;
             }
-            if row.kind != "CopyI64" {
+            if row.kind.as_ref() != "CopyI64" {
                 return Some((current, crossed));
             }
             let [source] = row.reads.as_slice() else {
@@ -500,7 +501,7 @@ impl Input {
     ) -> (CallSource, bool) {
         let (root, crossed) = self.call_root(input).expect("unproved scalar copy chain");
         let mut fields = declarations[input.register].split('~').skip(2);
-        let kind = fields.next().unwrap().to_owned();
+        let kind = Arc::from(fields.next().unwrap());
         let expected = fields
             .next()
             .unwrap()
@@ -546,7 +547,7 @@ impl Input {
                 Definition::Parameter {
                     value,
                     incoming: register.edge_writes,
-                    identity: format!("{kind}~{origin}~{site}"),
+                    identity: Arc::from(format!("{kind}~{origin}~{site}")),
                 },
             );
         };
@@ -569,9 +570,9 @@ impl Input {
         // Preserve the Psi operation and arity. Loads and calls always
         // carry their full opcode in call captures.
         let opcode = if writer.kind.contains("Call") || writer.kind.starts_with("Load") {
-            writer.kind.as_str()
+            writer.kind.clone()
         } else {
-            ""
+            Arc::from("")
         };
         let operations = writer
             .operations
@@ -583,8 +584,8 @@ impl Input {
             value,
             Definition::Result {
                 value,
-                site: format!("{kind}~{site}"),
-                opcode: opcode.to_owned(),
+                site: Arc::from(format!("{kind}~{site}")),
+                opcode,
                 arity: writer.reads.len(),
                 operations,
             },
@@ -642,7 +643,7 @@ impl Input {
         }
         let producer = register.producer?;
         let site = self.rows.get(producer)?;
-        if site.kind == "BitwiseAndI64" {
+        if site.kind.as_ref() == "BitwiseAndI64" {
             // AND can only clear bits. Either operand alone supplies
             // an unsigned upper bound. Only inspect an immediate
             // extension or a single copy chain ending in zero.
@@ -725,7 +726,7 @@ impl Input {
                 .unwrap_or((i128::from(i64::MIN), i128::from(i64::MAX)));
             return Some((low >> amount, high >> amount));
         }
-        match site.kind.as_str() {
+        match site.kind.as_ref() {
             "CopyI64" => prior(),
             "SignExtendI8" => Some((i128::from(i8::MIN), i128::from(i8::MAX))),
             "SignExtendI16" => Some((i128::from(i16::MIN), i128::from(i16::MAX))),
@@ -813,8 +814,8 @@ impl Input {
                 .collect::<Vec<_>>();
             assert_eq!(row.len(), 9);
             assert_eq!(row[0].parse::<u32>().unwrap(), site.id, "wrong instruction");
-            assert_eq!(row[8], site.operations, "wrong operation");
-            assert_eq!(row[1], site.kind, "wrong incoming instruction");
+            assert_eq!(row[8], site.operations.as_ref(), "wrong operation");
+            assert_eq!(row[1], site.kind.as_ref(), "wrong incoming instruction");
             if site.kind.starts_with("Exact") {
                 premises.exact_inputs += 1;
                 premises
@@ -925,10 +926,10 @@ mod placement_tests {
     fn output_references_remain_attached_to_their_instruction() {
         let region = [1, 2, 3].map(|number| Site {
             id: number,
-            operations: format!("v{number},"),
+            operations: super::Arc::from(format!("v{number},")),
             writes: vec![number as usize],
             reads: Vec::new(),
-            kind: String::new(),
+            kind: super::Arc::from(""),
         });
         let valid = concat!(
             "6~PackedCopy128Reg~0.2.Use,4.2.Def,~0~4~[]~[]~[]~;",

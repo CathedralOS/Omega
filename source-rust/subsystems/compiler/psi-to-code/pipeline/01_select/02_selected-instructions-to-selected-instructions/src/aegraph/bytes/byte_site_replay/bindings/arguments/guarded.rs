@@ -5,6 +5,7 @@ use super::{Arguments, Input};
 use semantic_vocabulary::{
     CallableInvocationSite, IntegerSign, IntegerValue, InvocationSite, ScalarType,
 };
+use std::sync::Arc;
 use terminal_psi::execution::callable_reach::CallableInvocationTarget;
 use terminal_psi::{OperationKind, TerminalMachine, Terminator};
 
@@ -12,7 +13,7 @@ struct Receiver {
     slot: usize,              // Callee parameter position in 0..X86_ARGUMENTS.len().
     formal: u64,              // Callee formal parameter `ValueId`.
     actual: u64,              // Caller actual argument `ValueId`.
-    kind: String,             // Compact `ScalarType` debug string (whitespace stripped).
+    kind: Arc<str>,           // Compact `ScalarType` debug string (whitespace stripped).
     parameter: Option<usize>, // Caller `EntryParameter` index, or None for the computed compared slot.
 }
 
@@ -101,7 +102,7 @@ impl Arguments {
                 .enumerate()
             {
                 let parameter = caller.parameters.iter().position(|item| item.id == *actual);
-                let kind = format!("{:?}", formal.scalar_type).replace(' ', "");
+                let kind = Arc::from(format!("{:?}", formal.scalar_type).replace(' ', ""));
                 if let Some(index) = parameter {
                     assert_eq!(caller.parameters[index].scalar_type, formal.scalar_type);
                     self.check_forward(
@@ -213,13 +214,15 @@ impl Group {
             .collect::<Vec<_>>();
         for (block, bounds) in input.blocks.windows(2).enumerate() {
             let (branch, body) = input.rows[bounds[0]..bounds[1]].split_last()?;
-            if branch.operations != tag || branch.kind != "ConditionalBranchU64GreaterOrEqual" {
+            if branch.operations.as_ref() != tag
+                || branch.kind.as_ref() != "ConditionalBranchU64GreaterOrEqual"
+            {
                 continue;
             }
             let Some((guard, prefix)) = body.split_last() else {
                 continue;
             };
-            if guard.kind != comparison
+            if guard.kind.as_ref() != comparison
                 || guard.operations.split_terminator(',').next_back()
                     != Some(self.operation.to_string().as_str())
             {
@@ -240,7 +243,7 @@ impl Group {
             let rows = &prefix[start..];
             if !rows
                 .iter()
-                .all(|row| row.kind == "CopyI64" && row.operations == tag)
+                .all(|row| row.kind.as_ref() == "CopyI64" && row.operations.as_ref() == tag)
             {
                 continue;
             }
@@ -293,7 +296,7 @@ impl Group {
                     let [original] = parent.reads.as_slice() else {
                         return None;
                     };
-                    if parent.kind != "CopyI64"
+                    if parent.kind.as_ref() != "CopyI64"
                         || input.registers[*original].definitions != 1
                         || provenance != format!("Some(FunctionParameter({parameter}))")
                     {

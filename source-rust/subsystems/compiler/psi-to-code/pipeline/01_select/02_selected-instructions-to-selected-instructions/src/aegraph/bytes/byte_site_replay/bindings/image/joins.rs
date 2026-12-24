@@ -43,7 +43,7 @@ impl Input {
                     .map(|number| ValueId::new(number.parse().unwrap()).unwrap());
                 let result = values.next_back().unwrap();
                 assert_eq!(*widened.get_or_insert(result), result);
-                if row.kind == "CopyI64" {
+                if row.kind.as_ref() == "CopyI64" {
                     assert_eq!(row.reads.len(), 1);
                     argument = row.reads[0];
                     if let Some(source) = values.next_back() {
@@ -51,7 +51,7 @@ impl Input {
                         let read_position = self.registers[argument].producer.unwrap();
                         assert!(read_position < position);
                         let input = &self.rows[read_position];
-                        assert_eq!(input.kind, "Load8Indexed");
+                        assert_eq!(input.kind.as_ref(), "Load8Indexed");
                         assert_eq!(input.reads.len(), 2);
                         assert_eq!(input.writes, [argument]);
                         assert_eq!(self.registers[argument].definitions, 1);
@@ -66,12 +66,13 @@ impl Input {
                     }
                 } else {
                     assert_eq!(
-                        self.rows[position - 1].kind,
+                        self.rows[position - 1].kind.as_ref(),
                         "ConditionalBranchU64GreaterOrEqual"
                     );
                     let compare = &self.rows[position - 2];
                     assert_eq!(
-                        compare.kind, "CompareI64",
+                        compare.kind.as_ref(),
+                        "CompareI64",
                         "joined index requires explicit CompareI64 evidence"
                     );
                     let values_of = |position: usize| {
@@ -93,7 +94,7 @@ impl Input {
                         let input = &self.registers[register];
                         assert_eq!(input.definitions, 1);
                         let copy = &self.rows[input.producer.unwrap()];
-                        assert_eq!(copy.kind, "CopyI64");
+                        assert_eq!(copy.kind.as_ref(), "CopyI64");
                         assert_eq!(values_of(input.producer.unwrap()), [value]);
                     }
                     let immediate = row

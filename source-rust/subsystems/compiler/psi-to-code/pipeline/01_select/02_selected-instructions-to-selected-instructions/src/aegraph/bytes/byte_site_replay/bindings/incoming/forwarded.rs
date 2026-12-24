@@ -67,7 +67,7 @@ fn chain(
             let offset = root
                 .checked_sub(super::super::super::visits::X86_ARGUMENTS.len())?
                 .checked_mul(8)?;
-            if row.kind
+            if row.kind.as_ref()
                 != format!(
                     "Load64Frame{{slot:Incoming{{parameter_index:{root},abi_stack_byte_offset:{offset}}},byte_offset:0}}"
                 )
@@ -86,7 +86,7 @@ fn chain(
         let [prior] = row.reads.as_slice() else {
             return None;
         };
-        if row.kind != "CopyI64"
+        if row.kind.as_ref() != "CopyI64"
             || row.operations != call.operations
             || register.uses != 1
             || places.len() > input.rows.len()
@@ -126,7 +126,7 @@ struct Graph<'a> {
 struct Parameter {
     index: usize,
     place: PlaceId,
-    placement: String,
+    placement: std::sync::Arc<str>,
 }
 
 impl Graph<'_> {
@@ -206,7 +206,7 @@ impl Graph<'_> {
         }
         assert_eq!(
             field(target, "destination: "),
-            child.placement,
+            child.placement.as_ref(),
             "wrong inline pointer destination"
         );
         let placement = field(target, "source: ")

@@ -96,7 +96,7 @@ impl Input {
             }
             block = parent;
         }
-        match (row.kind.as_str(), row.reads.as_slice()) {
+        match (row.kind.as_ref(), row.reads.as_slice()) {
             ("CopyI64", [parent]) => self.upper_at(*parent, writer, flags, budget),
             (kind, [left, right])
                 if self.registers[source].unsigned_word

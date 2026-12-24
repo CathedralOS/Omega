@@ -2,6 +2,7 @@
 // foreign-borrow pointer transports against each call's ABI parameter order.
 use super::super::visits::{field, list};
 use super::Input;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::aegraph::byte_site_replay) struct Pointer {
@@ -11,9 +12,9 @@ pub(in crate::aegraph::byte_site_replay) struct Pointer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Writer {
-    Local(String),    // `FrameAddress{slot:Local(Structural{..})}`
-    Register(String), // Entry `StructuralParameter` declaration tail
-    Incoming(String), // Entry `Load64Frame{slot:Incoming{..}}` opcode
+    Local(Arc<str>),    // `FrameAddress{slot:Local(Structural{..})}`
+    Register(Arc<str>), // Entry `StructuralParameter` declaration tail
+    Incoming(Arc<str>), // Entry `Load64Frame{slot:Incoming{..}}` opcode
 }
 
 impl Pointer {
@@ -25,9 +26,9 @@ impl Pointer {
         let place = self.place;
         assert_eq!(
             self.writer,
-            Writer::Register(format!(
+            Writer::Register(Arc::from(format!(
                 "0~Integer(IntegerType{{kind:Fixed(Bits(64)),sign:Unsigned}})~StructuralParameter{{place:PlaceId({place}),parameter_index:{ordinal}}}~None~Some(RegisterViewId({view}))~"
-            )),
+            ))),
             "wrong pointer register"
         );
     }
@@ -55,9 +56,9 @@ impl Pointer {
             let offset = (index - views.len()) * 8;
             assert_eq!(
                 self.writer,
-                Writer::Incoming(format!(
+                Writer::Incoming(Arc::from(format!(
                     "Load64Frame{{slot:Incoming{{parameter_index:{index},abi_stack_byte_offset:{offset}}},byte_offset:0}}"
-                )),
+                ))),
                 "wrong stack pointer load"
             );
             format!("Stack {{ stack_byte_offset: {offset}, alignment: 8 }}")
@@ -89,7 +90,7 @@ impl Input {
             let size = field(shape, "byte_size: ");
             let alignment = field(shape, "alignment: ");
             assert_eq!(
-                row.kind,
+                row.kind.as_ref(),
                 format!(
                     "FrameAddress{{slot:Local(Structural{{operation:{operation},place:PlaceId({place})}}),byte_offset:0}}#{size}:{alignment}"
                 ),
@@ -104,7 +105,7 @@ impl Input {
                 "pointer outside entry"
             );
             assert!(row.operations.is_empty());
-            match (row.kind.as_str(), row.reads.as_slice()) {
+            match (row.kind.as_ref(), row.reads.as_slice()) {
                 ("CopyI64", [raw]) => {
                     assert_eq!(
                         self.registers[*raw].definitions, 1,
@@ -198,7 +199,7 @@ impl Input {
             cursor -= 1;
             let store = &self.rows[cursor];
             assert_eq!(
-                store.kind,
+                store.kind.as_ref(),
                 format!("{opcode}{slot}"),
                 "wrong outgoing store"
             );
@@ -221,7 +222,7 @@ impl Input {
             if !scalar {
                 assert_eq!(alignment, "8");
                 assert_eq!(
-                    store.operations,
+                    store.operations.as_ref(),
                     format!("{operation},"),
                     "wrong pointer store operation"
                 );
@@ -254,7 +255,11 @@ impl Input {
             assert_eq!(field(shape, "byte_size: "), bytes);
             assert_eq!(field(shape, "alignment: "), alignment);
             let references = format!("{operation},v{value},");
-            assert_eq!(store.operations, references, "wrong stack value provenance");
+            assert_eq!(
+                store.operations.as_ref(),
+                references,
+                "wrong stack value provenance"
+            );
             self.check_stack_source(&declarations, *source, block, cursor, &kind, value);
             if cursor > self.blocks[block]
                 && self.rows[cursor - 1].kind.starts_with("FrameAddress{")
@@ -262,11 +267,11 @@ impl Input {
                 cursor -= 1;
                 let address = &self.rows[cursor];
                 assert_eq!(
-                    address.kind,
+                    address.kind.as_ref(),
                     format!("FrameAddress{slot}"),
                     "wrong outgoing address"
                 );
-                assert_eq!(address.operations, references);
+                assert_eq!(address.operations.as_ref(), references);
                 assert!(address.reads.is_empty() && address.writes.len() == 1);
                 let destination = address.writes[0];
                 assert_eq!(
@@ -431,7 +436,11 @@ impl Input {
                 "late foreign pointer writer"
             );
             let row = &self.rows[position];
-            assert_eq!(row.kind, expected, "wrong foreign pointer computation");
+            assert_eq!(
+                row.kind.as_ref(),
+                expected,
+                "wrong foreign pointer computation"
+            );
             assert_eq!(row.writes, [register]);
             let current = transport_place(declarations[register], register, row.id);
             assert_eq!(
@@ -449,7 +458,7 @@ impl Input {
         assert!(
             self.rows[start..call]
                 .iter()
-                .all(|row| matches!(row.kind.as_str(), "CopyI64" | "Load64{byte_offset:0}")),
+                .all(|row| matches!(row.kind.as_ref(), "CopyI64" | "Load64{byte_offset:0}")),
             "unverified operation before foreign export"
         );
         assert_eq!(

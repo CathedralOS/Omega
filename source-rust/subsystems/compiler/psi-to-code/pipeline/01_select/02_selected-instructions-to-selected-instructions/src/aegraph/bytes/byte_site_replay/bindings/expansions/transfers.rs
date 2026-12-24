@@ -16,7 +16,7 @@ impl Moves {
         }
         let first = body
             .iter()
-            .position(|row| row.kind == "CopyI64")
+            .position(|row| row.kind.as_ref() == "CopyI64")
             .unwrap_or(body.len());
         let sequential = body[first..]
             .iter()
