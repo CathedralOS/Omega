@@ -434,28 +434,51 @@ public machine test_load_and_store_retained_toolchain_sources()
         compiler: |files|::ByteSliceRange { offset: 0, len: 2 },
         toolchain: |files|::ByteSliceRange { offset: 2, len: 3 }
     };
-    mutable loaded: |files|::LoadedSources;
-    |files|::loaded_sources_init(@mutable loaded);
-    require_true(|files|::loaded_sources_push(@mutable loaded, 1, "local.omg", "data Item {}", |files|::SOURCE_ORIGIN_USER, 0));
-    require_true(|files|::loaded_sources_push(@mutable loaded, 2, "core.omg", "data Item {}", |files|::SOURCE_ORIGIN_TOOLCHAIN, 0));
-    require_true(|files|::loaded_sources_push(@mutable loaded, 3, "lib.omg", "data Else {}", |files|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY, 1));
-    require_true(|files|::loaded_sources_push(@mutable loaded, 4, "copy.omg", "data Item {}", |files|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT, 1));
     let original: [u64; 4] = [10, 20, 30, 0];
-    let bytes: @[u8] = @loaded.text_bytes[0..48];
-    let requests: @[|files|::LoadedSourceRecord] = @loaded.items[0..4];
-    let count: u64 = |toolchain_store|::store_retained_parses_into(@mutable entries[..], 0, "cclib", ids, bytes, requests, @original[..]);
+    let bytes: @[u8] = "data Item {}data Item {}data Else {}data Item {}";
+    let requests: [|files|::LoadedSourceRecord; 4] = [
+        |files|::LoadedSourceRecord {
+            source_id: 1u32,
+            path: |files|::ByteSliceRange { offset: 0u64, len: 0u64 },
+            text: |files|::ByteSliceRange { offset: 0u64, len: 12u64 },
+            origin: |files|::SOURCE_ORIGIN_USER,
+            scope: 0u8
+        },
+        |files|::LoadedSourceRecord {
+            source_id: 2u32,
+            path: |files|::ByteSliceRange { offset: 0u64, len: 0u64 },
+            text: |files|::ByteSliceRange { offset: 12u64, len: 12u64 },
+            origin: |files|::SOURCE_ORIGIN_TOOLCHAIN,
+            scope: 0u8
+        },
+        |files|::LoadedSourceRecord {
+            source_id: 3u32,
+            path: |files|::ByteSliceRange { offset: 0u64, len: 0u64 },
+            text: |files|::ByteSliceRange { offset: 24u64, len: 12u64 },
+            origin: |files|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY,
+            scope: 1u8
+        },
+        |files|::LoadedSourceRecord {
+            source_id: 4u32,
+            path: |files|::ByteSliceRange { offset: 0u64, len: 0u64 },
+            text: |files|::ByteSliceRange { offset: 36u64, len: 12u64 },
+            origin: |files|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT,
+            scope: 1u8
+        }
+    ];
+    let count: u64 = |toolchain_store|::store_retained_parses_into(@mutable entries[..], 0, "cclib", ids, bytes, @requests[..], @original[..]);
     require_true(count == 2);
     mutable found: [u64; 4] = [0, 0, 99, 0];
-    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, bytes, requests, @mutable found[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, bytes, @requests[..], @mutable found[..]);
     require_true(found[0] == 0 && found[1] == 20 && found[2] == 99 && found[3] == 20);
     mutable misses: [u64; 4];
-    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "CCLib", ids, bytes, requests, @mutable misses[..]);
-    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, @bytes[..10], requests, @mutable misses[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "CCLib", ids, bytes, @requests[..], @mutable misses[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, @bytes[..10], @requests[..], @mutable misses[..]);
     ids.toolchain_available = false;
-    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, bytes, requests, @mutable misses[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, bytes, @requests[..], @mutable misses[..]);
     ids.toolchain_available = true;
     ids.toolchain.offset = 18446744073709551615u64;
-    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, bytes, requests, @mutable misses[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@entries[0..count], "cclib", ids, bytes, @requests[..], @mutable misses[..]);
     require_true(misses[0] == 0 && misses[1] == 0 && misses[2] == 0 && misses[3] == 0);
 }
 
@@ -682,25 +705,36 @@ public machine test_slice_backed_retained_parse_store_above_512_units()
         compiler: |files|::ByteSliceRange { offset: 0, len: 2 },
         toolchain: |files|::ByteSliceRange { offset: 2, len: 3 }
     };
-    mutable loaded: |files|::LoadedSources;
-    |files|::loaded_sources_init(@mutable loaded);
-    require_true(|files|::loaded_sources_push(@mutable loaded, 2, "core.omg", "data Item {}", |files|::SOURCE_ORIGIN_TOOLCHAIN, 0));
-    require_true(|files|::loaded_sources_push(@mutable loaded, 3, "lib.omg", "data Else {}", |files|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY, 1));
+    let bytes: @[u8] = "data Item {}data Else {}";
+    let requests: [|files|::LoadedSourceRecord; 2] = [
+        |files|::LoadedSourceRecord {
+            source_id: 2u32,
+            path: |files|::ByteSliceRange { offset: 0u64, len: 0u64 },
+            text: |files|::ByteSliceRange { offset: 0u64, len: 12u64 },
+            origin: |files|::SOURCE_ORIGIN_TOOLCHAIN,
+            scope: 0u8
+        },
+        |files|::LoadedSourceRecord {
+            source_id: 3u32,
+            path: |files|::ByteSliceRange { offset: 0u64, len: 0u64 },
+            text: |files|::ByteSliceRange { offset: 12u64, len: 12u64 },
+            origin: |files|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY,
+            scope: 1u8
+        }
+    ];
     let original: [u64; 2] = [77, 88];
-    let bytes: @[u8] = @loaded.text_bytes[0..24];
-    let requests: @[|files|::LoadedSourceRecord] = @loaded.items[0..2];
     mutable small_slice: [|toolchain_store|::RetainedParseSlot; 4];
-    let stored_count: u64 = |toolchain_store|::store_retained_parses_into(@mutable small_slice[..], 0u64, "cclib", ids, bytes, requests, @original[..]);
+    let stored_count: u64 = |toolchain_store|::store_retained_parses_into(@mutable small_slice[..], 0u64, "cclib", ids, bytes, @requests[..], @original[..]);
     require_true(stored_count == 2u64);
     mutable found: [u64; 2] = [0, 0];
-    |toolchain_store|::load_retained_parses_in_slice(@small_slice[0..stored_count], "cclib", ids, bytes, requests, @mutable found[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@small_slice[0..stored_count], "cclib", ids, bytes, @requests[..], @mutable found[..]);
     require_true(found[0] == 77u64 && found[1] == 88u64);
 
     // Negative twin: zero-capacity store slice fails closed at 0, and loading from an empty slice leaves units unresolved.
-    let stored_empty: u64 = |toolchain_store|::store_retained_parses_into(@mutable small_slice[0..0], 0u64, "cclib", ids, bytes, requests, @original[..]);
+    let stored_empty: u64 = |toolchain_store|::store_retained_parses_into(@mutable small_slice[0..0], 0u64, "cclib", ids, bytes, @requests[..], @original[..]);
     require_true(stored_empty == 0u64);
     mutable missing: [u64; 2] = [0, 0];
-    |toolchain_store|::load_retained_parses_in_slice(@small_slice[0..0], "cclib", ids, bytes, requests, @mutable missing[..]);
+    |toolchain_store|::load_retained_parses_in_slice(@small_slice[0..0], "cclib", ids, bytes, @requests[..], @mutable missing[..]);
     require_true(missing[0] == 0u64 && missing[1] == 0u64);
 
     machine fill_slice(

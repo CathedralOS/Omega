@@ -2,11 +2,12 @@
 
 use {bundled_declarations}/bundled_declarations.omg as bd;
 use {source_admission}/custody.omg as cu;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use source_files.omg as sf;
 use file_set.omg as fs;
 use project_pool.omg as pp;
 
-public data SourceFilesTestBufs {
+public data SourceFilesTestBufs [linear] {
     sources: |sf|::LoadedSources;
 }
 
@@ -14,15 +15,26 @@ public trait SourceFilesTests {
     machine run(
         bufs: @mutable SourceFilesTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data SourceFilesTestFn = machine(bufs: @mutable SourceFilesTestBufs) crashes? Trap;
+public data SourceFilesTestFn = machine(bufs: @mutable SourceFilesTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_source_files_bufs<const Test: SourceFilesTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: SourceFilesTestBufs;
-    Test(@mutable bufs);
+    transition |sf|::loaded_sources_create() {
+        |sf|::LoadedSourcesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sf|::LoadedSourcesCreateOutcome::Ok { sources } -> {
+            mutable bufs: SourceFilesTestBufs = SourceFilesTestBufs { sources: move sources };
+            Test(@mutable bufs);
+            let { sources as done } = move bufs;
+            |sf|::loaded_sources_release(move done);
+        }
+    }
 }
 
 machine require_true(
@@ -43,10 +55,35 @@ machine require_true(
     }
 }
 
+machine push_many(
+    sources: |sf|::LoadedSources,
+    remaining: u64,
+    next_id: u32,
+    path: @[u8],
+    text: @[u8]
+) -> |sf|::LoadedSources
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> move sources,
+        false -> {
+            transition |sf|::loaded_sources_push(move sources, next_id, path, text, |sf|::SOURCE_ORIGIN_USER, |sf|::DEPENDENCY_SCOPE_PRODUCT) {
+                |sf|::LoadedSourcesPushOutcome::Failed { sources as failed } -> {
+                    |sf|::loaded_sources_release(move failed);
+                    crash Trap;
+                },
+                |sf|::LoadedSourcesPushOutcome::Ok { sources as grown } -> push_many(move grown, remaining - 1u64, next_id +% 1u32, path, text)
+            }
+        }
+    }
+}
+
 public machine test_loaded_sources_and_origin_classification(
     bufs: @mutable SourceFilesTestBufs
 )
     satisfies SourceFilesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // SourceOrigin::is_toolchain parity
     require_true(!|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_NONE));
@@ -63,25 +100,61 @@ public machine test_loaded_sources_and_origin_classification(
     require_true(def.origin == |sf|::SOURCE_ORIGIN_NONE);
     require_true(def.scope == |sf|::DEPENDENCY_SCOPE_PRODUCT);
 
-    // LoadedSources batch assembly & lookup
-    |sf|::loaded_sources_init(@mutable bufs.sources);
-    require_true(bufs.sources.batch.start == 0u64 && bufs.sources.batch.len == 0u64);
-
+    // LoadedSources batch assembly, lookup, and dynamic growth beyond legacy 64-item / 8 KiB caps.
     let p0: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8];
     let t0: [u8; 4] = [100u8, 97u8, 116u8, 97u8];
     let p1: [u8; 8] = [99u8, 111u8, 114u8, 101u8, 46u8, 111u8, 109u8, 103u8];
     let t1: [u8; 0] = [];
-    require_true(|sf|::loaded_sources_push(@mutable bufs.sources, 1u32, @p0[..], @t0[..], |sf|::SOURCE_ORIGIN_USER, |sf|::DEPENDENCY_SCOPE_PRODUCT));
-    require_true(|sf|::loaded_sources_push(@mutable bufs.sources, 2u32, @p1[..], @t1[..], |sf|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY, |sf|::DEPENDENCY_SCOPE_BUILD));
-    require_true(bufs.sources.batch.start == 0u64 && bufs.sources.batch.len == 2u64);
-    require_true(|sf|::loaded_sources_find_by_id(@bufs.sources, 1u32) == 0u64);
-    require_true(|sf|::loaded_sources_find_by_id(@bufs.sources, 2u32) == 1u64);
-    require_true(|sf|::loaded_sources_find_by_id(@bufs.sources, 9u32) == |sf|::SOURCE_FILES_MAX_ITEMS);
-    require_true(|sf|::loaded_sources_text_matches(@bufs.sources, 0u64, @t0[..]));
-    require_true(|sf|::loaded_sources_text_matches(@bufs.sources, 1u64, @t1[..]));
-    require_true(!|sf|::loaded_sources_text_matches(@bufs.sources, 0u64, @t1[..]));
-    require_true(!|sf|::source_origin_is_toolchain(bufs.sources.items[0].origin));
-    require_true(|sf|::source_origin_is_toolchain(bufs.sources.items[1].origin));
+    |sf|::loaded_sources_clear(@mutable bufs.sources);
+    require_true(bufs.sources.batch.start == 0u64 && bufs.sources.batch.len == 0u64);
+
+    transition |sf|::loaded_sources_create() {
+        |sf|::LoadedSourcesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sf|::LoadedSourcesCreateOutcome::Ok { sources as empty } -> {
+            transition |sf|::loaded_sources_push(move empty, 1u32, @p0[..], @t0[..], |sf|::SOURCE_ORIGIN_USER, |sf|::DEPENDENCY_SCOPE_PRODUCT) {
+                |sf|::LoadedSourcesPushOutcome::Failed { sources as failed } -> {
+                    |sf|::loaded_sources_release(move failed);
+                    crash Trap;
+                },
+                |sf|::LoadedSourcesPushOutcome::Ok { sources as one } -> {
+                    transition |sf|::loaded_sources_push(move one, 2u32, @p1[..], @t1[..], |sf|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY, |sf|::DEPENDENCY_SCOPE_BUILD) {
+                        |sf|::LoadedSourcesPushOutcome::Failed { sources as failed } -> {
+                            |sf|::loaded_sources_release(move failed);
+                            crash Trap;
+                        },
+                        |sf|::LoadedSourcesPushOutcome::Ok { sources as two } -> {
+                            require_true(two.batch.start == 0u64 && two.batch.len == 2u64);
+                            require_true(|sf|::loaded_sources_find_by_id(@two, 1u32) == 0u64);
+                            require_true(|sf|::loaded_sources_find_by_id(@two, 2u32) == 1u64);
+                            require_true(|sf|::loaded_sources_find_by_id(@two, 9u32) == 2u64);
+                            require_true(|sf|::loaded_sources_text_matches(@two, 0u64, @t0[..]));
+                            require_true(|sf|::loaded_sources_text_matches(@two, 1u64, @t1[..]));
+                            require_true(!|sf|::loaded_sources_text_matches(@two, 0u64, @t1[..]));
+                            let items: @[|sf|::LoadedSourceRecord] = |sf|::loaded_sources_items(@two);
+                            transition items.length == 2u64 {
+                                false -> {
+                                    |sf|::loaded_sources_release(move two);
+                                    crash Trap;
+                                },
+                                true -> {
+                                    require_true(!|sf|::source_origin_is_toolchain(items[0].origin));
+                                    require_true(|sf|::source_origin_is_toolchain(items[1].origin));
+                                    // Grow well past the retired 64-item cap.
+                                    let grown: |sf|::LoadedSources = push_many(move two, 160u64, 100u32, @p0[..], @t0[..]);
+                                    require_true(|sf|::loaded_sources_len(@grown) == 162u64);
+                                    require_true(|sf|::loaded_sources_find_by_id(@grown, 259u32) == 161u64);
+                                    require_true(|sf|::loaded_sources_text_matches(@grown, 161u64, @t0[..]));
+                                    |sf|::loaded_sources_release(move grown);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine test_wired_bundled_declarations_and_custody_entrypoints(
