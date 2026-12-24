@@ -142,23 +142,27 @@ machine slices_equal_loop(
     requires a.length == b.length
     requires byte_index <= a.length
     terminates by a.length - byte_index {
-    transition {
-        a.length >= 8u64 && byte_index <= a.length - 8u64 ->
-            match |byte_obs|::load_u64_le(a, byte_index) == |byte_obs|::load_u64_le(b, byte_index) {
-                true -> slices_equal_loop(a, b, byte_index + 8u64),
-                false -> false
-            },
-        a.length >= 4u64 && byte_index <= a.length - 4u64 ->
-            match |byte_obs|::load_u32_le(a, byte_index) == |byte_obs|::load_u32_le(b, byte_index) {
-                true -> slices_equal_loop(a, b, byte_index + 4u64),
-                false -> false
-            },
-        byte_index < a.length ->
-            match a[byte_index] == b[byte_index] {
-                true -> slices_equal_loop(a, b, byte_index + 1u64),
-                false -> false
-            },
-        _ -> true
+    match byte_index == a.length {
+        true -> true,
+        false -> {
+            transition {
+                a.length >= 8u64 && byte_index <= a.length - 8u64 ->
+                    match |byte_obs|::load_u64_le(a, byte_index) == |byte_obs|::load_u64_le(b, byte_index) {
+                        true -> slices_equal_loop(a, b, byte_index + 8u64),
+                        false -> false
+                    },
+                a.length >= 4u64 && byte_index <= a.length - 4u64 ->
+                    match |byte_obs|::load_u32_le(a, byte_index) == |byte_obs|::load_u32_le(b, byte_index) {
+                        true -> slices_equal_loop(a, b, byte_index + 4u64),
+                        false -> false
+                    },
+                _ ->
+                    match a[byte_index] == b[byte_index] {
+                        true -> slices_equal_loop(a, b, byte_index + 1u64),
+                        false -> false
+                    }
+            }
+        }
     }
 }
 

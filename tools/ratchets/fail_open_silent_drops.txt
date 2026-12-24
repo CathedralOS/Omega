@@ -255,7 +255,6 @@
 1 source/subsystems/compiler/build/providers/closure-recovery/closure_recovery.omg
 1 source/subsystems/compiler/build/providers/model/evaluated_bindings.omg
 2 source/subsystems/compiler/build/providers/model/plans.omg
-1 source/subsystems/compiler/build/providers/model/service_schemas.omg
 3 source/subsystems/compiler/build/providers/validation/acceptance.omg
 2 source/subsystems/compiler/build/publication/output.omg
 1 source/subsystems/compiler/build/publication/publication.omg
