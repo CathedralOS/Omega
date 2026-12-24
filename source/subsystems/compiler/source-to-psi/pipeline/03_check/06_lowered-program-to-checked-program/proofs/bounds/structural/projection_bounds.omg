@@ -1673,10 +1673,15 @@ public machine guarded_field_length(
                     a.op != b.op || a.type_id != b.type_id || a.imm_u64 != b.imm_u64 -> false,
                     a.op == |ir|::OP_FIELD_READ -> {
                         let local: u32 = local_subject(program, a.arg_a);
-                        a.arg_b == b.arg_b && (left == right || |bounds|::fixed_field(program, a, b) || (a.imm_u64 == 0 && local != 0 && local_subject(
+                        a.arg_b == b.arg_b && (left == right || |bounds|::fixed_field(program, a, b) || same_path_with_types(
                             program,
-                            b.arg_a
-                        ) == local && unchanged_with_types(
+                            facts,
+                            history,
+                            left,
+                            right,
+                            0u64,
+                            remaining
+                        ) || (a.imm_u64 == 0 && local != 0 && local_subject(program, b.arg_a) == local && unchanged_with_types(
                             program,
                             facts,
                             history,
