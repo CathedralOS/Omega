@@ -175,6 +175,12 @@ public const RANGE_TAG_UNKNOWN: u8 = 0u8;
 public const RANGE_TAG_U32: u8 = 1u8;
 public const RANGE_TAG_I32: u8 = 2u8;
 public const RANGE_TAG_WIDE: u8 = 3u8;
+public const RANGE_TAG_U64_TO_MAX: u8 = 4u8;
+public const RANGE_TAG_I64_FULL: u8 = 5u8;
+public const RANGE_TAG_U64_POINT: u8 = 6u8;
+const RANGE_U64_MAX: i128 = 18446744073709551615i128;
+const RANGE_I64_MIN: i128 = -9223372036854775808i128;
+const RANGE_I64_MAX: i128 = 9223372036854775807i128;
 const RANGE_I32_BIAS: i128 = 2147483648i128;
 const RANGE_I32_MIN: i128 = -2147483648i128;
 const RANGE_I32_MAX: i128 = 2147483647i128;
@@ -1544,6 +1550,16 @@ public machine value_range_at(
                         minimum: (verdict.range_lo[slot] as i128) - RANGE_I32_BIAS,
                         maximum: (verdict.range_hi[slot] as i128) - RANGE_I32_BIAS
                     },
+                tag == RANGE_TAG_U64_TO_MAX -> Interval {
+                        known: true,
+                        minimum: verdict.range_lo[slot] as i128,
+                        maximum: RANGE_U64_MAX
+                    },
+                tag == RANGE_TAG_I64_FULL -> Interval { known: true, minimum: RANGE_I64_MIN, maximum: RANGE_I64_MAX },
+                tag == RANGE_TAG_U64_POINT -> {
+                    let value: u64 = (verdict.range_lo[slot] as u64) | ((verdict.range_hi[slot] as u64) << 32u64);
+                    Interval { known: true, minimum: value as i128, maximum: value as i128 }
+                },
                 tag == RANGE_TAG_WIDE -> {
                     let raw: u64 = sparse_find_entry(@verdict.wide_ranges.buckets[..], @verdict.wide_ranges.keys[..], verdict.wide_ranges.count, slot);
                     match raw > 0u64 && raw - 1u64 < verdict.wide_ranges.values.length {
@@ -1586,33 +1602,24 @@ public machine set_value_range_slot(
                                     verdict.range_hi[slot] = (range.maximum + RANGE_I32_BIAS) as u32;
                                 },
                                 false -> {
-                                    let res: SparseInsert = sparse_insert_entry(
-                                        @mutable verdict.wide_ranges.buckets[..],
-                                        @mutable verdict.wide_ranges.keys[..],
-                                        @mutable verdict.wide_ranges.entry_buckets[..],
-                                        verdict.wide_ranges.count,
-                                        slot
-                                    );
-                                    match res.ok && res.entry_index < verdict.wide_ranges.values.length {
-                                        true -> {
-                                            verdict.wide_ranges.values[res.entry_index] = range;
-                                            verdict.range_tag[slot] = RANGE_TAG_WIDE;
-                                            verdict.range_lo[slot] = 0u32;
+                                    transition {
+                                        range.minimum >= 0i128 && range.minimum <= RANGE_U32_MAX && range.maximum == RANGE_U64_MAX -> {
+                                            verdict.range_tag[slot] = RANGE_TAG_U64_TO_MAX;
+                                            verdict.range_lo[slot] = range.minimum as u32;
                                             verdict.range_hi[slot] = 0u32;
-                                            match res.inserted && verdict.wide_ranges.count < verdict.wide_ranges.keys.length {
-                                                true -> {
-                                                    verdict.wide_ranges.count = verdict.wide_ranges.count + 1u64;
-                                                },
-                                                false -> {}
-                                            }
                                         },
-                                        false -> {
-                                            verdict.range_tag[slot] = RANGE_TAG_UNKNOWN;
+                                        range.minimum == RANGE_I64_MIN && range.maximum == RANGE_I64_MAX -> {
+                                            verdict.range_tag[slot] = RANGE_TAG_I64_FULL;
                                             verdict.range_lo[slot] = 0u32;
                                             verdict.range_hi[slot] = 0u32;
-                                            verdict.wide_ranges.overflowed = true;
-                                            record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
-                                        }
+                                        },
+                                        range.minimum == range.maximum && range.minimum >= 0i128 && range.minimum <= RANGE_U64_MAX -> {
+                                            let point: u64 = range.minimum as u64;
+                                            verdict.range_tag[slot] = RANGE_TAG_U64_POINT;
+                                            verdict.range_lo[slot] = (point & 4294967295u64) as u32;
+                                            verdict.range_hi[slot] = (point >> 32u64) as u32;
+                                        },
+                                        _ -> store_wide_range(verdict, slot, range)
                                     }
                                 }
                             }
@@ -1620,6 +1627,42 @@ public machine set_value_range_slot(
                     }
                 }
             }
+        }
+    }
+}
+
+machine store_wide_range(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    range: Interval
+)
+    requires slot < MAX_CHECKED_VALUES {
+    let res: SparseInsert = sparse_insert_entry(
+        @mutable verdict.wide_ranges.buckets[..],
+        @mutable verdict.wide_ranges.keys[..],
+        @mutable verdict.wide_ranges.entry_buckets[..],
+        verdict.wide_ranges.count,
+        slot
+    );
+    match res.ok && res.entry_index < verdict.wide_ranges.values.length {
+        true -> {
+            verdict.wide_ranges.values[res.entry_index] = range;
+            verdict.range_tag[slot] = RANGE_TAG_WIDE;
+            verdict.range_lo[slot] = 0u32;
+            verdict.range_hi[slot] = 0u32;
+            match res.inserted && verdict.wide_ranges.count < verdict.wide_ranges.keys.length {
+                true -> {
+                    verdict.wide_ranges.count = verdict.wide_ranges.count + 1u64;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            verdict.range_tag[slot] = RANGE_TAG_UNKNOWN;
+            verdict.range_lo[slot] = 0u32;
+            verdict.range_hi[slot] = 0u32;
+            verdict.wide_ranges.overflowed = true;
+            record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
         }
     }
 }
