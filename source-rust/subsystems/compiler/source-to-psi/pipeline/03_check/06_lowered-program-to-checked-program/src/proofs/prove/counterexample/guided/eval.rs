@@ -2,6 +2,51 @@
 
 use super::*;
 
+fn eval_integer_math_i128<V: ScalarLookup>(
+    term: &semantic_vocabulary::IntegerMathTerm,
+    values: &V,
+    depth: u8,
+) -> Option<i128> {
+    use semantic_vocabulary::{IntegerMathTerm, IntegerValue};
+    if depth == 0 {
+        return None;
+    }
+    match term {
+        IntegerMathTerm::IntegerLiteral(lit) => {
+            if lit.negative() {
+                if lit.magnitude() == (1u128 << 127) {
+                    Some(i128::MIN)
+                } else {
+                    Some(-i128::try_from(lit.magnitude()).ok()?)
+                }
+            } else {
+                i128::try_from(lit.magnitude()).ok()
+            }
+        }
+        IntegerMathTerm::MathValue { source_type, value } => {
+            match values.get_atomic(*value, ScalarType::Integer(*source_type))? {
+                AtomicScalar::Int(_, IntegerValue::Unsigned(v)) => i128::try_from(v).ok(),
+                AtomicScalar::Int(_, IntegerValue::Signed(v)) => Some(v),
+                AtomicScalar::Bool(_) => None,
+            }
+        }
+        IntegerMathTerm::Embed(scalar) => match eval_atomic_fast(scalar, values, depth - 1)? {
+            AtomicScalar::Int(_, IntegerValue::Unsigned(v)) => i128::try_from(v).ok(),
+            AtomicScalar::Int(_, IntegerValue::Signed(v)) => Some(v),
+            AtomicScalar::Bool(_) => None,
+        },
+        IntegerMathTerm::Add(left, right) => eval_integer_math_i128(left, values, depth - 1)?
+            .checked_add(eval_integer_math_i128(right, values, depth - 1)?),
+        IntegerMathTerm::Subtract(left, right) => eval_integer_math_i128(left, values, depth - 1)?
+            .checked_sub(eval_integer_math_i128(right, values, depth - 1)?),
+        IntegerMathTerm::Multiply(left, right) => eval_integer_math_i128(left, values, depth - 1)?
+            .checked_mul(eval_integer_math_i128(right, values, depth - 1)?),
+        IntegerMathTerm::Quotient(..)
+        | IntegerMathTerm::Remainder(..)
+        | IntegerMathTerm::ShiftLeft { .. } => None,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum AtomicScalar {
     Bool(bool),
@@ -811,11 +856,59 @@ pub(super) fn eval_prop_fast<V: ScalarLookup>(
             }
             known_predicate_with_literals(prop, |id| values.get_owned(id))
         }
+        Proposition::IntegerMathEqual(left, right)
+        | Proposition::IntegerMathLessThan(left, right)
+        | Proposition::IntegerMathLessOrEqual(left, right) => {
+            if let (Some(a), Some(b)) = (
+                eval_integer_math_i128(left, values, 8),
+                eval_integer_math_i128(right, values, 8),
+            ) {
+                return Some(match prop {
+                    Proposition::IntegerMathEqual(..) => a == b,
+                    Proposition::IntegerMathLessThan(..) => a < b,
+                    Proposition::IntegerMathLessOrEqual(..) => a <= b,
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => unreachable!(),
+                });
+            }
+            let lookup_owned = |id: ValueId| values.get_owned(id);
+            if !has_structural_reads || !proposition_has_structural_read(prop) {
+                return known_predicate_with_literals(prop, lookup_owned);
+            }
+            let mut bindings = ReadAwareBindings {
+                values: &lookup_owned,
+                reads,
+                default_read_upper,
+            };
+            let closed =
+                terminal_semantics::substitution::clauses::substitute_clause(prop, &mut bindings)
+                    .ok()?;
+            known_predicate_with_literals(&closed, |_| None)
+        }
         Proposition::Atom(_)
         | Proposition::CpuSupports(_)
-        | Proposition::IntegerMathEqual(..)
-        | Proposition::IntegerMathLessThan(..)
-        | Proposition::IntegerMathLessOrEqual(..)
         | Proposition::IeeeFloatComparison { .. }
         | Proposition::ScalarIeeeFloatComparison { .. }
         | Proposition::StructuralCaseMembership { .. }

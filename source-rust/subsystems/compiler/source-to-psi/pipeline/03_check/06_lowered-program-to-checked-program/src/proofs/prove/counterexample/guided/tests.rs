@@ -899,3 +899,74 @@ fn guided_counterexample_solves_difference_gaps_byte_predicates_and_post_call_st
     let prover = Prover::new(&context, &unsat, &axioms, &values, &mut activity);
     assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
 }
+
+#[test]
+fn guided_counterexample_collects_and_evaluates_integer_math_relations() {
+    use semantic_vocabulary::{IntegerMathLiteral, IntegerMathTerm};
+
+    let int = u64_ty();
+    let u64s = ScalarType::Integer(int);
+    let rows: Vec<(ValueId, ValueRow)> = vec![
+        (ValueId::new(1).unwrap(), val_row(u64s, 0)),
+        (ValueId::new(2).unwrap(), val_row(u64s, 1)),
+        (ValueId::new(3).unwrap(), val_row(ScalarType::Boolean, 2)),
+    ];
+    let context =
+        PropositionContext::from_value_types(rows.iter().map(|(id, row)| (*id, row.scalar_type)))
+            .unwrap();
+    let values = IdTable::from_rows(rows).unwrap();
+    let id1 = ValueId::new(1).unwrap();
+    let id2 = ValueId::new(2).unwrap();
+    let flag = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Boolean);
+    let m1 = IntegerMathTerm::MathValue {
+        source_type: int,
+        value: id1,
+    };
+    let m2 = IntegerMathTerm::MathValue {
+        source_type: int,
+        value: id2,
+    };
+    let one = IntegerMathTerm::IntegerLiteral(IntegerMathLiteral::new(false, 1).unwrap());
+    let two = IntegerMathTerm::IntegerLiteral(IntegerMathLiteral::new(false, 2).unwrap());
+    let neg_one = IntegerMathTerm::IntegerLiteral(IntegerMathLiteral::new(true, 1).unwrap());
+
+    // Positive: `1 == v1`, `v1 < v2`, `v2 <= 2`, plus a boolean choice disjunction
+    // has concrete model `v1 = 1, v2 = 2, flag = true`.
+    let sat = [
+        Proposition::IntegerMathEqual(one.clone(), m1.clone()),
+        Proposition::IntegerMathLessThan(m1.clone(), m2.clone()),
+        Proposition::IntegerMathLessOrEqual(m2.clone(), two.clone()),
+        Proposition::Disjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+        ]),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&context, &sat, &[], &values, &mut activity);
+    assert!(prover.has_scalar_counterexample(&Proposition::Falsehood));
+
+    // Negative twin 1: `1 == v1 && 2 == v1` is unsatisfiable.
+    let unsat_eq = [
+        Proposition::IntegerMathEqual(one.clone(), m1.clone()),
+        Proposition::IntegerMathEqual(two, m1.clone()),
+        Proposition::Disjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+        ]),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&context, &unsat_eq, &[], &values, &mut activity);
+    assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
+
+    // Negative twin 2: unsigned `v1 == -1` is unsatisfiable.
+    let unsat_neg = [
+        Proposition::IntegerMathEqual(neg_one, m1),
+        Proposition::Disjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+            Proposition::Equal(flag, ScalarTerm::Boolean(false)),
+        ]),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&context, &unsat_neg, &[], &values, &mut activity);
+    assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
+}
