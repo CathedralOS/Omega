@@ -37,17 +37,6 @@
 1 source/subsystems/compiler/build/providers/validation/acceptance.omg
 1 source/subsystems/compiler/build/publication/publication.omg
 1 source/subsystems/compiler/build/settings/optimization_requests.omg
-1 source/subsystems/compiler/foundation/language-core/core_vocabulary.omg
-1 source/subsystems/compiler/foundation/language-core/intrinsics/byte_predicates.omg
-1 source/subsystems/compiler/foundation/language-core/machine/cpu_features.omg
-1 source/subsystems/compiler/foundation/language-core/machine/native_arch.omg
-1 source/subsystems/compiler/foundation/numerics/arithmetic.omg
-1 source/subsystems/compiler/foundation/numerics/intrinsics.omg
-1 source/subsystems/compiler/foundation/optimization-selections/psi_selections.omg
-1 source/subsystems/compiler/foundation/optimization-selections/selections.omg
-1 source/subsystems/compiler/foundation/semantic-records/proofs/declaration_contracts.omg
-4 source/subsystems/compiler/foundation/semantic-records/scalars/byte_predicates.omg
-1 source/subsystems/compiler/foundation/semantic-records/source/source_records.omg
 1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/canonical_native_pipeline.omg
 16 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/selection/preparation/source_publication.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/atomic_access.omg

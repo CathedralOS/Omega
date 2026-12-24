@@ -33,7 +33,7 @@ machine bytes_eq(
     reaches none {
     transition a.length != b.length {
         true -> false,
-        _ -> cmp_at(a, b, 0u64)
+        false -> cmp_at(a, b, 0u64)
     }
 
     machine cmp_at(
@@ -211,7 +211,7 @@ public machine plan_failure(
     reaches none {
     transition plan.tag == PLAN_COMPARE_EXCHANGE || plan.tag == PLAN_COMPARE_EXCHANGE_ONCE {
         true -> MemoryOrderingResult { found: true, ordering: plan.failure },
-        _ -> MemoryOrderingResult { found: false, ordering: MEM_NO_ORDERING }
+        false -> MemoryOrderingResult { found: false, ordering: MEM_NO_ORDERING }
     }
 }
 
@@ -334,7 +334,7 @@ public machine outcome_identity_attempt(
     reaches none {
     transition id == OUTCOME_COMPARE_EXCHANGE || id == OUTCOME_TRY_EXCHANGE {
         true -> ATTEMPT_DECISIVE,
-        _ -> ATTEMPT_SINGLE_ATTEMPT
+        false -> ATTEMPT_SINGLE_ATTEMPT
     }
 }
 
@@ -344,7 +344,7 @@ public machine outcome_identity_observation(
     reaches none {
     transition id == OUTCOME_COMPARE_EXCHANGE || id == OUTCOME_COMPARE_EXCHANGE_ONCE {
         true -> OBSERVATION_OBSERVING,
-        _ -> OBSERVATION_NON_OBSERVING
+        false -> OBSERVATION_NON_OBSERVING
     }
 }
 
@@ -354,7 +354,7 @@ public machine outcome_identity_case_count(
     reaches none {
     transition outcome_identity_attempt(id) == ATTEMPT_DECISIVE {
         true -> 2u64,
-        _ -> 3u64
+        false -> 3u64
     }
 }
 
@@ -475,7 +475,7 @@ public machine observing_op_result_shape(
     reaches none {
     transition op == OBSERVING_OP_DECISIVE {
         true -> OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED,
-        _ -> OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED_OR_UNCOMMITTED
+        false -> OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED_OR_UNCOMMITTED
     }
 }
 
@@ -485,7 +485,7 @@ public machine observing_op_outcome_identity(
     reaches none {
     transition op == OBSERVING_OP_DECISIVE {
         true -> OUTCOME_COMPARE_EXCHANGE,
-        _ -> OUTCOME_COMPARE_EXCHANGE_ONCE
+        false -> OUTCOME_COMPARE_EXCHANGE_ONCE
     }
 }
 
@@ -495,7 +495,7 @@ public machine observing_shape_outcome_identity(
     reaches none {
     transition shape == OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED {
         true -> OUTCOME_COMPARE_EXCHANGE,
-        _ -> OUTCOME_COMPARE_EXCHANGE_ONCE
+        false -> OUTCOME_COMPARE_EXCHANGE_ONCE
     }
 }
 

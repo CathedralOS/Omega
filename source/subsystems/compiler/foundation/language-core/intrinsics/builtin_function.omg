@@ -143,7 +143,7 @@ machine bytes_eq(
     reaches none {
     transition a.length != b.length {
         true -> false,
-        _ -> cmp(a, b, 0u64)
+        false -> cmp(a, b, 0u64)
     }
 
     machine cmp(
@@ -170,7 +170,7 @@ machine match_fn(
     reaches none {
     match bytes_eq(candidate, expected) {
         true -> BuiltinFunctionResult { found: true, ordinal: ordinal },
-        _ -> BuiltinFunctionResult { found: false, ordinal: 0u64 }
+        false -> BuiltinFunctionResult { found: false, ordinal: 0u64 }
     }
 }
 
@@ -180,7 +180,7 @@ public machine builtin_fn_from_ordinal(
     reaches none {
     transition ordinal < BUILTIN_FUNCTION_COUNT {
         true -> BuiltinFunctionResult { found: true, ordinal: ordinal },
-        _ -> BuiltinFunctionResult { found: false, ordinal: 0u64 }
+        false -> BuiltinFunctionResult { found: false, ordinal: 0u64 }
     }
 }
 
@@ -326,7 +326,7 @@ machine lookup_float_suffix(
     let none: BuiltinFunctionResult = BuiltinFunctionResult { found: false, ordinal: 0u64 };
     transition tail.length == 0u64 {
         true -> none,
-        _ -> lookup_nonempty(tail, none)
+        false -> lookup_nonempty(tail, none)
     }
 
     machine lookup_nonempty(
@@ -518,7 +518,7 @@ machine lookup_asm_suffix(
     let none: BuiltinFunctionResult = BuiltinFunctionResult { found: false, ordinal: 0u64 };
     transition tail.length == 0u64 {
         true -> none,
-        _ -> lookup_nonempty(tail, none)
+        false -> lookup_nonempty(tail, none)
     }
 
     machine lookup_nonempty(
@@ -732,7 +732,7 @@ public machine builtin_fn_from_name(
     let none: BuiltinFunctionResult = BuiltinFunctionResult { found: false, ordinal: 0u64 };
     transition name.length == 0u64 {
         true -> none,
-        _ -> lookup_nonempty(name, none)
+        false -> lookup_nonempty(name, none)
     }
 
     machine lookup_nonempty(
@@ -766,7 +766,7 @@ public machine builtin_fn_from_name(
             102u8 -> {
                 transition name.length >= 6u64 && bytes_eq(@name[0..6], "float#") {
                     true -> lookup_float_suffix(@name[6..name.length]),
-                    _ -> none
+                    false -> none
                 }
             },
             108u8 ->

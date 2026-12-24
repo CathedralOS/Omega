@@ -9,7 +9,7 @@ machine bytes_eq(
     reaches none {
     transition a.length != b.length {
         true -> false,
-        _ -> cmp(a, b, 0u64)
+        false -> cmp(a, b, 0u64)
     }
 
     machine cmp(
@@ -327,17 +327,17 @@ public machine callable_axes_from_clauses(
     reaches none {
     transition declares_no_crash_route && has_crash_routes {
         true -> CallableContractAxesResult { ok: false, axes: callable_axes_open() },
-        _ -> {
+        false -> {
             let r: u8 = match has_reaches_clause {
                 true -> REACH_AXIS_CLOSED,
-                _ -> REACH_AXIS_OPEN
+                false -> REACH_AXIS_OPEN
             };
             let c: u8 = match declares_no_crash_route {
                 true -> CRASH_AXIS_CLOSED_NONE,
-                _ ->
+                false ->
                     match has_crash_routes {
                         true -> CRASH_AXIS_CLOSED_ROUTES,
-                        _ -> CRASH_AXIS_OPEN
+                        false -> CRASH_AXIS_OPEN
                     }
             };
             CallableContractAxesResult {
@@ -501,19 +501,19 @@ public machine carry_policy_intersect(
     reaches none {
     let susp: u8 = match a.suspension == CARRY_SUSPENSION_ALLOWED && b.suspension == CARRY_SUSPENSION_ALLOWED {
         true -> CARRY_SUSPENSION_ALLOWED,
-        _ -> CARRY_SUSPENSION_FORBIDDEN
+        false -> CARRY_SUSPENSION_FORBIDDEN
     };
     let cpu: u8 = match a.cpu == CARRY_CPU_ANY && b.cpu == CARRY_CPU_ANY {
         true -> CARRY_CPU_ANY,
-        _ -> CARRY_CPU_ORIGIN
+        false -> CARRY_CPU_ORIGIN
     };
     let thread: u8 = match a.host_thread == CARRY_HOST_THREAD_ANY && b.host_thread == CARRY_HOST_THREAD_ANY {
         true -> CARRY_HOST_THREAD_ANY,
-        _ -> CARRY_HOST_THREAD_ORIGIN
+        false -> CARRY_HOST_THREAD_ORIGIN
     };
     let addr: u8 = match a.address == CARRY_ADDRESS_MOVABLE && b.address == CARRY_ADDRESS_MOVABLE {
         true -> CARRY_ADDRESS_MOVABLE,
-        _ -> CARRY_ADDRESS_STABLE
+        false -> CARRY_ADDRESS_STABLE
     };
     CarryPolicy {
         suspension: susp,
@@ -657,13 +657,25 @@ public machine ack_require_modalities(
     let acknowledged_block: u8 = acknowledgement.block_modality;
     let suspend_ok: bool8 = modality_satisfies(suspends, acknowledged_suspend);
     let block_ok: bool8 = modality_satisfies(blocks, acknowledged_block);
-    transition {
-        !suspend_ok && !block_ok -> ACK_CHECK_NEED_BOTH,
-        !suspend_ok && acknowledged_suspend == MODALITY_MUST && suspends != MODALITY_MUST -> ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST,
-        !suspend_ok -> ACK_CHECK_NEED_SUSPEND,
-        !block_ok && acknowledged_block == MODALITY_MUST && blocks != MODALITY_MUST -> ACK_CHECK_BARE_BLOCK_REQUIRES_MUST,
-        !block_ok -> ACK_CHECK_NEED_BLOCK,
-        _ -> ACK_CHECK_OK
+    match suspend_ok {
+        false ->
+            match block_ok {
+                false -> ACK_CHECK_NEED_BOTH,
+                true ->
+                    match acknowledged_suspend == MODALITY_MUST && suspends != MODALITY_MUST {
+                        true -> ACK_CHECK_BARE_SUSPEND_REQUIRES_MUST,
+                        false -> ACK_CHECK_NEED_SUSPEND
+                    }
+            },
+        true ->
+            match block_ok {
+                true -> ACK_CHECK_OK,
+                false ->
+                    match acknowledged_block == MODALITY_MUST && blocks != MODALITY_MUST {
+                        true -> ACK_CHECK_BARE_BLOCK_REQUIRES_MUST,
+                        false -> ACK_CHECK_NEED_BLOCK
+                    }
+            }
     }
 }
 
@@ -685,7 +697,7 @@ public machine domain_pred_as_str(
     reaches none {
     transition p == DOMAIN_PRED_PRESENT {
         true -> "present",
-        _ -> "bodyless"
+        false -> "bodyless"
     }
 }
 
@@ -781,12 +793,12 @@ public machine write_place_label(
     reaches none {
     transition root.length >= out.length {
         true -> 0u64,
-        _ -> {
+        false -> {
             let prefix: u64 = root.length + 1u64;
             let avail: u64 = out.length - prefix;
             transition field.length > avail {
                 true -> 0u64,
-                _ -> {
+                false -> {
                     copy_bytes(root, out, 0u64, 0u64);
                     out[root.length] = PLACE_MEMBER_SEPARATOR;
                     copy_bytes(field, out, prefix, 0u64);
@@ -808,7 +820,7 @@ public machine write_place_label(
         terminates by src.length - idx {
         transition idx >= src.length {
             true -> {},
-            _ -> {
+            false -> {
                 dst[base + idx] = src[idx];
                 copy_bytes(src, dst, base, idx + 1u64)
             }
@@ -829,7 +841,7 @@ public machine logical_filename_is_component(
     reaches none {
     transition text.length == 0u64 {
         true -> false,
-        _ -> check_all(text, 0u64)
+        false -> check_all(text, 0u64)
     }
 
     machine check_all(
@@ -853,12 +865,12 @@ public machine logical_filename_is_valid(
     reaches none {
     transition text.length <= 4u64 {
         true -> false,
-        _ -> {
+        false -> {
             let stem_len: u64 = text.length - 4u64;
             let has_ext: bool8 = text[stem_len] == 46u8 && text[stem_len + 1u64] == 111u8 && text[stem_len + 2u64] == 109u8 && text[stem_len + 3u64] == 103u8;
             transition has_ext {
                 true -> check_stem(text, stem_len, 0u64, 0u64),
-                _ -> false
+                false -> false
             }
         }
     }
@@ -874,7 +886,7 @@ public machine logical_filename_is_valid(
         terminates by stem_len - idx {
         transition idx >= stem_len {
             true -> (comp_len > 0u64),
-            _ -> {
+            false -> {
                 let b: u8 = text[idx];
                 transition {
                     b == 47u8 && comp_len == 0u64 -> false,

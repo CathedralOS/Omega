@@ -554,9 +554,9 @@ machine shuffle_lanes_are_valid(
         true ->
             match lanes[lane_index] < 16u8 {
                 true -> shuffle_lanes_are_valid(lanes, lane_index + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -566,23 +566,21 @@ public machine validate_packed_int_binary(
     match operation.tag <= PACKED_INT_BIN_MAX_TAG {
         false -> PACKED_OP_ERR_INVALID_TAG,
         true ->
-            match operation.tag {
-                2u8 ->
+            match operation.tag == 2u8 {
+                true ->
                     match shuffle_lanes_are_valid(@operation.shuffle_lanes[..], 0u64) {
                         true -> PACKED_OP_OK,
-                        _ -> PACKED_OP_ERR_INVALID_IMMEDIATE
+                        false -> PACKED_OP_ERR_INVALID_IMMEDIATE
                     },
-                67u8 ->
-                    match operation.immediate < 16u8 {
-                        true -> PACKED_OP_OK,
-                        _ -> PACKED_OP_ERR_INVALID_IMMEDIATE
-                    },
-                148u8 ->
-                    match operation.immediate < 16u8 {
-                        true -> PACKED_OP_OK,
-                        _ -> PACKED_OP_ERR_INVALID_IMMEDIATE
-                    },
-                _ -> PACKED_OP_OK
+                false ->
+                    match operation.tag == 67u8 || operation.tag == 148u8 {
+                        true ->
+                            match operation.immediate < 16u8 {
+                                true -> PACKED_OP_OK,
+                                false -> PACKED_OP_ERR_INVALID_IMMEDIATE
+                            },
+                        false -> PACKED_OP_OK
+                    }
             }
     }
 }
@@ -628,7 +626,7 @@ public machine validate_packed_int_unary(
             let limit: u16 = packed_int_unary_immediate_limit(operation.tag);
             match limit == 0u16 || (operation.immediate as u16) < limit {
                 true -> PACKED_OP_OK,
-                _ -> PACKED_OP_ERR_INVALID_IMMEDIATE
+                false -> PACKED_OP_ERR_INVALID_IMMEDIATE
             }
         }
     }
@@ -639,7 +637,7 @@ public machine validate_packed_float_unary(
 ) -> u8 {
     match operation.tag <= PACKED_FLOAT_UNARY_MAX_TAG {
         true -> PACKED_OP_OK,
-        _ -> PACKED_OP_ERR_INVALID_TAG
+        false -> PACKED_OP_ERR_INVALID_TAG
     }
 }
 
@@ -657,10 +655,10 @@ machine write_shuffle_lanes(
             let written: |cb|::WriteResult = |cb|::write_byte(out, offset, lanes[lane_index]);
             match written.ok && written.next_pos <= out.length {
                 true -> write_shuffle_lanes(out, written.next_pos, lanes, lane_index + 1u64),
-                _ -> |cb|::WriteResult { ok: false, next_pos: offset }
+                false -> |cb|::WriteResult { ok: false, next_pos: offset }
             }
         },
-        _ -> |cb|::WriteResult { ok: true, next_pos: offset }
+        false -> |cb|::WriteResult { ok: true, next_pos: offset }
     }
 }
 
@@ -734,7 +732,7 @@ public machine decode_packed_int_binary(
                                                 next_offset: after_tag + 1u64,
                                                 operation: decoded
                                             },
-                                        _ -> PackedIntegerBinaryDecodeResult { status: status, next_offset: offset, operation: empty_op }
+                                        false -> PackedIntegerBinaryDecodeResult { status: status, next_offset: offset, operation: empty_op }
                                     }
                                 }
                             },
@@ -772,7 +770,7 @@ public machine decode_packed_int_binary(
                         decode_shuffle_i16x8_lanes(bytes, start_offset, cursor + 1u64, lanes, lane_index + 1u64)
                     }
                 },
-            _ -> {
+            false -> {
                 let copied_lanes: [u8; 8] = [
                     lanes[0u64],
                     lanes[1u64],
@@ -791,7 +789,7 @@ public machine decode_packed_int_binary(
                             next_offset: cursor,
                             operation: decoded
                         },
-                    _ -> PackedIntegerBinaryDecodeResult {
+                    false -> PackedIntegerBinaryDecodeResult {
                             status: status,
                             next_offset: start_offset,
                             operation: empty_op
@@ -817,7 +815,7 @@ public machine encode_packed_int_unary(
                 true ->
                     match packed_int_unary_immediate_limit(operation.tag) == 0u16 {
                         true -> tag_write,
-                        _ -> |cb|::write_byte(out, tag_write.next_pos, operation.immediate)
+                        false -> |cb|::write_byte(out, tag_write.next_pos, operation.immediate)
                     }
             }
         }
@@ -852,7 +850,7 @@ public machine decode_packed_int_unary(
                                 next_offset: after_tag,
                                 operation: packed_int_unary_plain(tag)
                             },
-                        _ ->
+                        false ->
                             match after_tag < bytes.length {
                                 false -> PackedIntegerUnaryDecodeResult {
                                         status: PACKED_OP_ERR_TRUNCATED,
@@ -868,7 +866,7 @@ public machine decode_packed_int_unary(
                                                 next_offset: after_tag + 1u64,
                                                 operation: decoded
                                             },
-                                        _ -> PackedIntegerUnaryDecodeResult { status: status, next_offset: offset, operation: empty_op }
+                                        false -> PackedIntegerUnaryDecodeResult { status: status, next_offset: offset, operation: empty_op }
                                     }
                                 }
                             }
@@ -893,7 +891,7 @@ public machine encode_packed_float_unary(
                 true ->
                     match operation.tag == PACKED_FLOAT_UNARY_SHUFFLE_F32X4 {
                         true -> |cb|::write_byte(out, tag_write.next_pos, operation.control),
-                        _ -> tag_write
+                        false -> tag_write
                     }
             }
         }
@@ -956,7 +954,7 @@ public machine encode_scalar_bit_op(
     requires offset <= out.length {
     match scalar_bit_op_tag_is_valid(tag) {
         true -> |cb|::write_byte(out, offset, tag),
-        _ -> |cb|::WriteResult { ok: false, next_pos: offset }
+        false -> |cb|::WriteResult { ok: false, next_pos: offset }
     }
 }
 
@@ -975,7 +973,7 @@ public machine decode_scalar_bit_op(
             let tag: u8 = bytes[offset];
             match scalar_bit_op_tag_is_valid(tag) {
                 true -> PackedTagDecodeResult { status: PACKED_OP_OK, next_offset: offset + 1u64, tag: tag },
-                _ -> PackedTagDecodeResult {
+                false -> PackedTagDecodeResult {
                         status: PACKED_OP_ERR_INVALID_TAG,
                         next_offset: offset,
                         tag: 0u8
@@ -993,7 +991,7 @@ public machine encode_packed_int_ternary(
     requires offset <= out.length {
     match packed_int_ternary_tag_is_valid(tag) {
         true -> |cb|::write_byte(out, offset, tag),
-        _ -> |cb|::WriteResult { ok: false, next_pos: offset }
+        false -> |cb|::WriteResult { ok: false, next_pos: offset }
     }
 }
 
@@ -1012,7 +1010,7 @@ public machine decode_packed_int_ternary(
             let tag: u8 = bytes[offset];
             match packed_int_ternary_tag_is_valid(tag) {
                 true -> PackedTagDecodeResult { status: PACKED_OP_OK, next_offset: offset + 1u64, tag: tag },
-                _ -> PackedTagDecodeResult {
+                false -> PackedTagDecodeResult {
                         status: PACKED_OP_ERR_INVALID_TAG,
                         next_offset: offset,
                         tag: 0u8
@@ -1030,7 +1028,7 @@ public machine encode_packed_float_binary(
     requires offset <= out.length {
     match packed_float_binary_tag_is_valid(tag) {
         true -> |cb|::write_byte(out, offset, tag),
-        _ -> |cb|::WriteResult { ok: false, next_pos: offset }
+        false -> |cb|::WriteResult { ok: false, next_pos: offset }
     }
 }
 
@@ -1049,7 +1047,7 @@ public machine decode_packed_float_binary(
             let tag: u8 = bytes[offset];
             match packed_float_binary_tag_is_valid(tag) {
                 true -> PackedTagDecodeResult { status: PACKED_OP_OK, next_offset: offset + 1u64, tag: tag },
-                _ -> PackedTagDecodeResult {
+                false -> PackedTagDecodeResult {
                         status: PACKED_OP_ERR_INVALID_TAG,
                         next_offset: offset,
                         tag: 0u8
@@ -1067,7 +1065,7 @@ public machine encode_packed_float_ternary(
     requires offset <= out.length {
     match packed_float_ternary_tag_is_valid(tag) {
         true -> |cb|::write_byte(out, offset, tag),
-        _ -> |cb|::WriteResult { ok: false, next_pos: offset }
+        false -> |cb|::WriteResult { ok: false, next_pos: offset }
     }
 }
 
@@ -1086,7 +1084,7 @@ public machine decode_packed_float_ternary(
             let tag: u8 = bytes[offset];
             match packed_float_ternary_tag_is_valid(tag) {
                 true -> PackedTagDecodeResult { status: PACKED_OP_OK, next_offset: offset + 1u64, tag: tag },
-                _ -> PackedTagDecodeResult {
+                false -> PackedTagDecodeResult {
                         status: PACKED_OP_ERR_INVALID_TAG,
                         next_offset: offset,
                         tag: 0u8

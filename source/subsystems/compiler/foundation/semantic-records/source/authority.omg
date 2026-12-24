@@ -111,10 +111,10 @@ public machine disposition_try_from_canonical_tags(
                 let tag: u8 = tags[tag_index];
                 match tag < AUTH_CLASS_COUNT && (!has_prev || tag > prev) {
                     true -> scan(tags, tag_index + 1u64, true, tag, mask | authority_class_bit(tag)),
-                    _ -> OptDisposition { some: false, disposition: disposition_empty() }
+                    false -> OptDisposition { some: false, disposition: disposition_empty() }
                 }
             },
-            _ -> OptDisposition {
+            false -> OptDisposition {
                     some: true,
                     disposition: TerminalAuthorityDisposition { mask: mask }
                 }
@@ -137,7 +137,7 @@ public machine disposition_from_tags(
         terminates by tags.length - tag_index {
         transition tag_index < tags.length {
             true -> loop_tags(tags, tag_index + 1u64, mask | authority_class_bit(tags[tag_index])),
-            _ -> TerminalAuthorityDisposition { mask: mask }
+            false -> TerminalAuthorityDisposition { mask: mask }
         }
     }
 }
@@ -156,7 +156,7 @@ public machine disposition_from_fs_facets(
         terminates by facets.length - facet_index {
         transition facet_index < facets.length {
             true -> loop_facets(facets, facet_index + 1u64, mask | authority_class_bit(fs_facet_to_authority_class(facets[facet_index]))),
-            _ -> TerminalAuthorityDisposition { mask: mask }
+            false -> TerminalAuthorityDisposition { mask: mask }
         }
     }
 }
@@ -176,7 +176,7 @@ public machine disposition_first_missing(
     let missing: u16 = other.mask & (~self_disp.mask);
     match missing == 0u16 {
         true -> AUTH_CLASS_NONE,
-        _ -> find_first(missing, 0u64)
+        false -> find_first(missing, 0u64)
     }
 
     machine find_first(
@@ -190,10 +190,10 @@ public machine disposition_first_missing(
                 let tag: u8 = tag_index as u8;
                 match (missing & authority_class_bit(tag)) != 0u16 {
                     true -> tag,
-                    _ -> find_first(missing, tag_index + 1u64)
+                    false -> find_first(missing, tag_index + 1u64)
                 }
             },
-            _ -> AUTH_CLASS_NONE
+            false -> AUTH_CLASS_NONE
         }
     }
 }
@@ -222,10 +222,10 @@ public machine disposition_write_canonical_tags(
                         out[written] = tag;
                         emit(mask, tag_index + 1u64, out, written + 1u64)
                     },
-                    _ -> emit(mask, tag_index + 1u64, out, written)
+                    false -> emit(mask, tag_index + 1u64, out, written)
                 }
             },
-            _ -> written
+            false -> written
         }
     }
 }

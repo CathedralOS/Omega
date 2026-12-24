@@ -426,7 +426,7 @@ public machine packed_integer_from_ordinal(
     reaches none {
     transition ordinal < PACKED_INTEGER_PRIMITIVE_COUNT {
         true -> found_primitive(ordinal as u16),
-        _ -> missing_primitive()
+        false -> missing_primitive()
     }
 }
 
@@ -1721,14 +1721,14 @@ public machine packed_integer_classify_bundled(
                         ),
                         primitive: lookup.primitive
                     },
-                _ -> PackedSealedClassification {
+                false -> PackedSealedClassification {
                         found: false,
                         intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(0u8, 0u8, 0u8),
                         primitive: 0u16
                     }
             }
         },
-        _ -> PackedSealedClassification {
+        false -> PackedSealedClassification {
                 found: false,
                 intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(0u8, 0u8, 0u8),
                 primitive: 0u16

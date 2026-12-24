@@ -191,7 +191,7 @@ public machine scalar_node_type(
                         float_format: 0u8,
                         callable_contract_id: 0u64
                     },
-                _ ->
+                false ->
                     match n.scalar_type.float_format == |sc|::IEEE_FMT_BINARY64 {
                         true ->
                             |sc|::ScalarTypeDesc {
@@ -202,7 +202,8 @@ public machine scalar_node_type(
                                 float_format: 0u8,
                                 callable_contract_id: 0u64
                             },
-                        _ -> |sc|::ScalarTypeDesc {
+                        false ->
+                            |sc|::ScalarTypeDesc {
                                 kind: 0u8,
                                 int_carrier: 0u8,
                                 int_sign: 0u8,
@@ -251,12 +252,12 @@ public machine scalar_node_validate_slice(
                 match nodes[idx].scalar_type.kind == |sc|::SCALAR_TYPE_IEEE_FLOAT && (nodes[idx].scalar_type.float_format == |sc|::IEEE_FMT_BINARY32
                         || nodes[idx].scalar_type.float_format == |sc|::IEEE_FMT_BINARY64) {
                     true -> PROP_OK,
-                    _ -> PROP_ERR_TYPE_MISMATCH
+                    false -> PROP_ERR_TYPE_MISMATCH
                 },
             1u8 ->
                 match |it|::int_type_admits_val(nodes[idx].int_type, nodes[idx].int_val) {
                     true -> PROP_OK,
-                    _ -> PROP_ERR_LITERAL_OUTSIDE_TYPE
+                    false -> PROP_ERR_LITERAL_OUTSIDE_TYPE
                 },
             3u8 ->
                 match l < idx {
@@ -264,7 +265,7 @@ public machine scalar_node_validate_slice(
                     true ->
                         match scalar_node_type(@nodes[l]).kind == |sc|::SCALAR_TYPE_BOOLEAN {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_TYPE_MISMATCH
+                            false -> PROP_ERR_TYPE_MISMATCH
                         }
                 },
             4u8 ->
@@ -273,7 +274,7 @@ public machine scalar_node_validate_slice(
                     true ->
                         match scalar_node_type(@nodes[l]).kind == |sc|::SCALAR_TYPE_BOOLEAN && scalar_node_type(@nodes[r]).kind == |sc|::SCALAR_TYPE_BOOLEAN {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_TYPE_MISMATCH
+                            false -> PROP_ERR_TYPE_MISMATCH
                         }
                 },
             5u8 -> check_same_int(nodes, nodes[idx].int_type, l, r, idx),
@@ -296,7 +297,7 @@ public machine scalar_node_validate_slice(
                                 scalar_type_float(fmt)
                             ) {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_TYPE_MISMATCH
+                            false -> PROP_ERR_TYPE_MISMATCH
                         }
                     }
                 },
@@ -318,7 +319,7 @@ public machine scalar_node_validate_slice(
                 let exp: |sc|::ScalarTypeDesc = scalar_type_from_int(it_ty);
                 match scalar_type_eq(scalar_node_type(@nodes[l]), exp) && scalar_type_eq(scalar_node_type(@nodes[r]), exp) {
                     true -> PROP_OK,
-                    _ -> PROP_ERR_TYPE_MISMATCH
+                    false -> PROP_ERR_TYPE_MISMATCH
                 }
             }
         }
@@ -343,12 +344,12 @@ public machine scalar_node_validate_slice(
                     true ->
                         match (scalar_type_eq(lt, exp) && scalar_type_eq(rt, cnt)) || (scalar_type_eq(lt, cnt) && scalar_type_eq(rt, exp)) {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_TYPE_MISMATCH
+                            false -> PROP_ERR_TYPE_MISMATCH
                         },
                     false ->
                         match scalar_type_eq(lt, exp) && scalar_type_eq(rt, exp) {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_TYPE_MISMATCH
+                            false -> PROP_ERR_TYPE_MISMATCH
                         }
                 }
             }
@@ -384,7 +385,7 @@ public machine scalar_node_validate_slice(
                     true ->
                         match scalar_type_eq(scalar_node_type(@nodes[l]), scalar_type_from_int(it_ty)) {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_TYPE_MISMATCH
+                            false -> PROP_ERR_TYPE_MISMATCH
                         }
                 }
         }
@@ -403,7 +404,7 @@ public machine scalar_node_validate_slice(
             true ->
                 match |it|::int_type_can_widen_to(src, dst) && scalar_type_eq(scalar_node_type(@nodes[l]), scalar_type_from_int(src)) {
                     true -> PROP_OK,
-                    _ -> PROP_ERR_INVALID_CAST_OR_WIDEN
+                    false -> PROP_ERR_INVALID_CAST_OR_WIDEN
                 }
         }
     }
@@ -421,7 +422,7 @@ public machine scalar_node_validate_slice(
             true ->
                 match |it|::int_type_can_exact_cast_to(src, dst) && scalar_type_eq(scalar_node_type(@nodes[l]), scalar_type_from_int(src)) {
                     true -> PROP_OK,
-                    _ -> PROP_ERR_INVALID_CAST_OR_WIDEN
+                    false -> PROP_ERR_INVALID_CAST_OR_WIDEN
                 }
         }
     }
@@ -441,7 +442,7 @@ public machine scalar_node_validate_slice(
                         let d: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[l]);
                         match d.kind == |sc|::SCALAR_TYPE_INTEGER && d.int_carrier != |sc|::INT_CARRIER_ADDRESS {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_STRUCTURAL_READ_INDEX
+                            false -> PROP_ERR_STRUCTURAL_READ_INDEX
                         }
                     }
                 }
@@ -576,11 +577,11 @@ public machine scalar_arena_eval_all_into(
                         };
                         let out_ty: |it|::IntegerType = match k == 11u8 {
                             true -> nodes[i].int_type,
-                            _ -> nodes[i].target_type
+                            false -> nodes[i].target_type
                         };
                         match res.some {
                             true -> OptTypedInt { some: true, int_type: out_ty, value: res.value },
-                            _ -> none_int()
+                            false -> none_int()
                         }
                     }
                 }
@@ -612,7 +613,7 @@ public machine scalar_arena_eval_all_into(
                         };
                         match res.some {
                             true -> OptTypedInt { some: true, int_type: nodes[i].int_type, value: res.value },
-                            _ -> none_int()
+                            false -> none_int()
                         }
                     }
                 }
@@ -635,12 +636,12 @@ public machine scalar_arena_eval_all_into(
             3u8 ->
                 match l < i && out_bools[l].some {
                     true -> OptBool { some: true, value: !out_bools[l].value },
-                    _ -> none_bool()
+                    false -> none_bool()
                 },
             4u8 ->
                 match l < i && r < i && out_bools[l].some && out_bools[r].some {
                     true -> OptBool { some: true, value: out_bools[l].value == out_bools[r].value },
-                    _ -> none_bool()
+                    false -> none_bool()
                 },
             5u8 -> eval_int_cmp(nodes, out_ints, i, 5u8, l, r),
             6u8 -> eval_int_cmp(nodes, out_ints, i, 6u8, l, r),
@@ -709,27 +710,27 @@ public machine prop_node_validate_slice(
                 8u8 ->
                     match l < idx && r < idx {
                         true -> PROP_OK,
-                        _ -> PROP_ERR_OUT_OF_BOUNDS
+                        false -> PROP_ERR_OUT_OF_BOUNDS
                     },
                 9u8 ->
                     match l < idx {
                         true -> PROP_OK,
-                        _ -> PROP_ERR_OUT_OF_BOUNDS
+                        false -> PROP_ERR_OUT_OF_BOUNDS
                     },
                 10u8 ->
                     match l < idx {
                         true -> PROP_OK,
-                        _ -> PROP_ERR_OUT_OF_BOUNDS
+                        false -> PROP_ERR_OUT_OF_BOUNDS
                     },
                 11u8 ->
                     match l < idx {
                         true -> PROP_OK,
-                        _ -> PROP_ERR_OUT_OF_BOUNDS
+                        false -> PROP_ERR_OUT_OF_BOUNDS
                     },
                 12u8 ->
                     match l < idx {
                         true -> PROP_OK,
-                        _ -> PROP_ERR_OUT_OF_BOUNDS
+                        false -> PROP_ERR_OUT_OF_BOUNDS
                     },
                 13u8 -> check_hw_pair(scalar_nodes, l, 16u16, r, 8u16),
                 14u8 -> check_hw_pair(scalar_nodes, l, 32u16, r, 64u16),
@@ -748,7 +749,7 @@ public machine prop_node_validate_slice(
             true ->
                 match scalar_type_eq(scalar_node_type(@scalars[l]), scalar_node_type(@scalars[r])) {
                     true -> PROP_OK,
-                    _ -> PROP_ERR_TYPE_MISMATCH
+                    false -> PROP_ERR_TYPE_MISMATCH
                 }
         }
     }
@@ -768,7 +769,7 @@ public machine prop_node_validate_slice(
                     true ->
                         match lt.kind == |sc|::SCALAR_TYPE_INTEGER {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_ORDERED_REQUIRES_INT
+                            false -> PROP_ERR_ORDERED_REQUIRES_INT
                         }
                 }
             }
@@ -827,7 +828,7 @@ public machine prop_node_validate_slice(
                     && tb.int_bits == b_bits;
                 match ok_a && ok_b {
                     true -> PROP_OK,
-                    _ -> PROP_ERR_TYPE_MISMATCH
+                    false -> PROP_ERR_TYPE_MISMATCH
                 }
             }
         }
@@ -863,7 +864,7 @@ public machine prop_context_insert_value_into(
                     true ->
                         match scalar_type_eq(values[value_index].scalar_type, scalar_type) {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_CONFLICTING_VALUE
+                            false -> PROP_ERR_CONFLICTING_VALUE
                         },
                     false -> scan(values, value_len, cur_len, id, scalar_type, value_index + 1u64)
                 },
@@ -908,7 +909,7 @@ public machine prop_context_insert_place_into(
                     true ->
                         match places[place_index].kind == kind {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_CONFLICTING_PLACE
+                            false -> PROP_ERR_CONFLICTING_PLACE
                         },
                     false -> scan(places, place_len, cur_len, id, kind, place_index + 1u64)
                 },
@@ -935,14 +936,21 @@ public machine prop_context_check_scalar_slice(
         true -> PROP_ERR_OUT_OF_BOUNDS,
         false -> {
             let k: u8 = scalar_nodes[idx].kind;
-            match k {
-                2u8 -> find_val(values, scalar_nodes[idx].value_id, scalar_nodes[idx].scalar_type, 0u64),
-                14u8 ->
-                    match has_place(places, scalar_nodes[idx].root_place, 0u64) {
-                        true -> PROP_OK,
-                        false -> PROP_ERR_UNKNOWN_PLACE
-                    },
-                _ -> PROP_OK
+            match k == ST_VALUE {
+                true -> find_val(values, scalar_nodes[idx].value_id, scalar_nodes[idx].scalar_type, 0u64),
+                false ->
+                    match k == ST_STRUCTURAL_READ {
+                        true ->
+                            match has_place(places, scalar_nodes[idx].root_place, 0u64) {
+                                true -> PROP_OK,
+                                false -> PROP_ERR_UNKNOWN_PLACE
+                            },
+                        false ->
+                            match k <= ST_CALLABLE {
+                                true -> PROP_OK,
+                                false -> PROP_ERR_OUT_OF_BOUNDS
+                            }
+                    }
             }
         }
     }
@@ -962,7 +970,7 @@ public machine prop_context_check_scalar_slice(
                     true ->
                         match scalar_type_eq(values[value_index].scalar_type, expected) {
                             true -> PROP_OK,
-                            _ -> PROP_ERR_VALUE_TYPE_MISMATCH
+                            false -> PROP_ERR_VALUE_TYPE_MISMATCH
                         },
                     false -> find_val(values, id, expected, value_index + 1u64)
                 }

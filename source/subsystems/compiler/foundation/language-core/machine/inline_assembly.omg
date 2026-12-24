@@ -233,7 +233,7 @@ machine bytes_equal(
     reaches none {
     transition left_bytes.length != right_bytes.length {
         true -> false,
-        _ -> compare_from(left_bytes, right_bytes, 0u64)
+        false -> compare_from(left_bytes, right_bytes, 0u64)
     }
 
     machine compare_from(
@@ -354,7 +354,7 @@ public machine asm_register_view_from_scratch_slot(
     reaches none {
     transition scratch_slot >= |scratch_registers|::ASM_SCRATCH_SLOT_COUNT {
         true -> AsmRegisterViewResult { found: false, view: AsmRegisterView { slot: 0u8 } },
-        _ -> {
+        false -> {
             let register_name: @[u8] = |scratch_registers|::asm_scratch_name(scratch_slot);
             let scratch_lookup: |scratch_registers|::ScratchRegisterResult = |scratch_registers|::scratch_register(register_name);
             transition scratch_lookup.found {
@@ -362,7 +362,7 @@ public machine asm_register_view_from_scratch_slot(
                         found: true,
                         view: AsmRegisterView { slot: scratch_slot as u8 }
                     },
-                _ -> AsmRegisterViewResult { found: false, view: AsmRegisterView { slot: 0u8 } }
+                false -> AsmRegisterViewResult { found: false, view: AsmRegisterView { slot: 0u8 } }
             }
         }
     }
@@ -405,7 +405,7 @@ public machine asm_register_view_parent(
             let arm_start: u8 = |scratch_registers|::ASM_ARM_REGISTER_START as u8;
             transition view.slot >= arm_start {
                 true -> |native_arch|::reg_aarch64_x(view.slot - arm_start),
-                _ -> |native_arch|::reg_aarch64_x(0u8)
+                false -> |native_arch|::reg_aarch64_x(0u8)
             }
         }
     }
@@ -417,7 +417,7 @@ public machine asm_register_view_target(
     reaches none {
     transition (view.slot as u64) < |scratch_registers|::ASM_ZERO_FLAG_SLOT {
         true -> |scratch_registers|::ASM_TARGET_X86_64,
-        _ -> |scratch_registers|::ASM_TARGET_AARCH64
+        false -> |scratch_registers|::ASM_TARGET_AARCH64
     }
 }
 
@@ -823,7 +823,7 @@ public machine asm_fence_target(
     reaches none {
     transition fence_kind <= |register_operations|::FENCE_FULL {
         true -> |scratch_registers|::ASM_TARGET_X86_64,
-        _ -> |scratch_registers|::ASM_TARGET_AARCH64
+        false -> |scratch_registers|::ASM_TARGET_AARCH64
     }
 }
 
@@ -1409,7 +1409,7 @@ public machine asm_contract_operand_target_register(
                 0u64 -> {
                     transition contract.shape_payload <= 255u16 {
                         true -> asm_control_reg_name(contract.shape_payload as u8),
-                        _ -> ""
+                        false -> ""
                     }
                 },
                 _ -> ""
@@ -1420,7 +1420,7 @@ public machine asm_contract_operand_target_register(
                 0u64 -> {
                     transition contract.shape_payload <= 255u16 {
                         true -> asm_sysreg_name(contract.shape_payload as u8),
-                        _ -> ""
+                        false -> ""
                     }
                 },
                 _ -> ""
@@ -1580,13 +1580,13 @@ public machine asm_contract_operand_expected_type_name(
         contract.operand_table == OPERANDS_IRETQ -> {
             transition operand_index < 5u64 {
                 true -> "u64",
-                _ -> ""
+                false -> ""
             }
         },
         contract.operand_table == OPERANDS_SYSRET -> {
             transition operand_index < 2u64 {
                 true -> "u64",
-                _ -> ""
+                false -> ""
             }
         },
         _ -> ""
@@ -1608,7 +1608,7 @@ public machine asm_contract_operand_maximum_literal(
     reaches none {
     transition !asm_contract_operand_has_maximum_literal(contract, operand_index) {
         true -> 0u64,
-        _ -> {
+        false -> {
             let type_name: @[u8] = asm_contract_operand_expected_type_name(contract, operand_index);
             transition {
                 bytes_equal(type_name, "u8") -> 255u64,
@@ -2883,11 +2883,11 @@ machine lookup_core_or_refusal(
     let branch_entry: AsmCatalogEntry = lookup_core_branch_and_arith(mnemonic);
     transition branch_entry.entry_kind != ASM_CATALOG_NONE {
         true -> branch_entry,
-        _ -> {
+        false -> {
             let io_entry: AsmCatalogEntry = lookup_core_io_fence_control(mnemonic);
             transition io_entry.entry_kind != ASM_CATALOG_NONE {
                 true -> io_entry,
-                _ -> lookup_core_system_and_memory(mnemonic)
+                false -> lookup_core_system_and_memory(mnemonic)
             }
         }
     }
@@ -2954,13 +2954,13 @@ public machine asm_catalog_entry(
                         ))
                 }
             },
-            _ -> {
+            false -> {
                 let sys_write: |register_operations|::SysRegResult = asm_sysreg_from_write_mnemonic(mnemonic);
                 transition sys_write.found && sys_write.catalog_id != |register_operations|::SYSREG_RFLAGS {
                     true -> {
                         transition sys_write.catalog_id >= |register_operations|::SYSREG_CR0 {
                             true -> entry_none(),
-                            _ ->
+                            false ->
                                 entry_contract(contract_machine_authority(
                                     ASM_SHAPE_SYSTEM_REGISTER_WRITE,
                                     sys_write.catalog_id as u16,
@@ -2970,11 +2970,11 @@ public machine asm_catalog_entry(
                                 ))
                         }
                     },
-                    _ -> {
+                    false -> {
                         let packed: |packed_intrinsics|::PackedIntegerResult = |packed_intrinsics|::packed_integer_from_mnemonic(mnemonic);
                         transition packed.found {
                             true -> entry_contract(contract_without_side_effects(ASM_SHAPE_PACKED_INTEGER, packed.primitive, ASM_TARGET_ANY)),
-                            _ -> lookup_core_or_refusal(mnemonic)
+                            false -> lookup_core_or_refusal(mnemonic)
                         }
                     }
                 }
@@ -2994,7 +2994,7 @@ public machine x86_flags_env_new(
                 valid: false,
                 environment: X86FlagsEnvironment { rflags: 0u64 }
             },
-        _ -> X86FlagsEnvironmentResult {
+        false -> X86FlagsEnvironmentResult {
                 valid: true,
                 environment: X86FlagsEnvironment { rflags: rflags }
             }

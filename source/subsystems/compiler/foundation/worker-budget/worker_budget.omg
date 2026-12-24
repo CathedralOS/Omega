@@ -52,10 +52,10 @@ public machine default_host_workers(
 ) -> u64 {
     match available == 0u64 {
         true -> 1u64,
-        _ ->
+        false ->
             match available > DEFAULT_MAX_WORKERS {
                 true -> DEFAULT_MAX_WORKERS,
-                _ -> available
+                false -> available
             }
     }
 }
@@ -67,7 +67,7 @@ public machine configured_host_workers(
 ) -> u64 {
     match has_override && parsed_override > 0u64 {
         true -> parsed_override,
-        _ -> default_host_workers(available)
+        false -> default_host_workers(available)
     }
 }
 
@@ -76,7 +76,7 @@ public machine clamp_budget_workers(
 ) -> u64 {
     match requested == 0u64 {
         true -> 1u64,
-        _ -> requested
+        false -> requested
     }
 }
 
@@ -96,13 +96,13 @@ public machine deque_push_back(
             let raw: u64 = d.head + d.len;
             let tail: u64 = match raw >= WORK_DEQUE_CAP {
                 true -> raw - WORK_DEQUE_CAP,
-                _ -> raw
+                false -> raw
             };
             d.tasks[tail] = task_id;
             d.len = d.len + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -115,13 +115,13 @@ public machine deque_pop_front(
             let id: u64 = d.tasks[d.head];
             let next_head: u64 = match d.head + 1u64 >= WORK_DEQUE_CAP {
                 true -> 0u64,
-                _ -> d.head + 1u64
+                false -> d.head + 1u64
             };
             d.head = next_head;
             d.len = d.len - 1u64;
             PopTaskResult { found: true, task_id: id }
         },
-        _ -> PopTaskResult { found: false, task_id: 0u64 }
+        false -> PopTaskResult { found: false, task_id: 0u64 }
     }
 }
 
@@ -134,13 +134,13 @@ public machine deque_pop_back(
             let raw: u64 = d.head + (d.len - 1u64);
             let last: u64 = match raw >= WORK_DEQUE_CAP {
                 true -> raw - WORK_DEQUE_CAP,
-                _ -> raw
+                false -> raw
             };
             let id: u64 = d.tasks[last];
             d.len = d.len - 1u64;
             PopTaskResult { found: true, task_id: id }
         },
-        _ -> PopTaskResult { found: false, task_id: 0u64 }
+        false -> PopTaskResult { found: false, task_id: 0u64 }
     }
 }
 
@@ -172,11 +172,11 @@ public machine pool_worker_enter(
                 true -> {
                     pool.peak_workers = next_active;
                 },
-                _ -> {}
+                false -> {}
             };
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -188,7 +188,7 @@ public machine pool_worker_leave(
             pool.active_workers = pool.active_workers - 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -205,7 +205,7 @@ public machine pool_try_pop_help(
 ) -> PopTaskResult {
     match pool.deque.len == 0u64 {
         true -> PopTaskResult { found: false, task_id: 0u64 },
-        _ -> deque_pop_back(@mutable pool.deque)
+        false -> deque_pop_back(@mutable pool.deque)
     }
 }
 
@@ -215,7 +215,7 @@ public machine div_ceil_u64(
 ) -> u64 {
     match n == 0u64 || d == 0u64 {
         true -> 0u64,
-        _ -> ((n - 1u64) / d) + 1u64
+        false -> ((n - 1u64) / d) + 1u64
     }
 }
 
@@ -226,7 +226,7 @@ public machine plan_indexed_batch(
 ) -> BatchPlan {
     let eff_step: u64 = match step == 0u64 {
         true -> 1u64,
-        _ -> step
+        false -> step
     };
     match len == 0u64 {
         true -> BatchPlan {
@@ -236,7 +236,7 @@ public machine plan_indexed_batch(
                 helpers: 0u64,
                 runs_inline: true
             },
-        _ -> {
+        false -> {
             let chunks: u64 = div_ceil_u64(len, eff_step);
             match pool_workers <= 1u64 || chunks <= 1u64 {
                 true -> BatchPlan {
@@ -246,10 +246,10 @@ public machine plan_indexed_batch(
                         helpers: 0u64,
                         runs_inline: true
                     },
-                _ -> {
+                false -> {
                     let participants: u64 = match chunks < pool_workers {
                         true -> chunks,
-                        _ -> pool_workers
+                        false -> pool_workers
                     };
                     BatchPlan {
                         len: len,
@@ -275,16 +275,16 @@ public machine claim_next_chunk(
 ) -> ChunkClaim {
     let eff_step: u64 = match step == 0u64 {
         true -> 1u64,
-        _ -> step
+        false -> step
     };
     let start: u64 = cursor.next_idx;
     match start >= total {
         true -> ChunkClaim { has_work: false, start: total, end: total },
-        _ -> {
+        false -> {
             let rem: u64 = total - start;
             let take: u64 = match eff_step < rem {
                 true -> eff_step,
-                _ -> rem
+                false -> rem
             };
             let end: u64 = start + take;
             cursor.next_idx = end;
@@ -311,7 +311,7 @@ public machine scope_spawn_one(
             scope.pending = scope.pending + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -324,7 +324,7 @@ public machine scope_record_panic(
             scope.has_panic = true;
             scope.first_panic_code = code;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -339,11 +339,11 @@ public machine scope_finish_one(
                 true -> {
                     scope.done = true;
                 },
-                _ -> {}
+                false -> {}
             };
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -386,7 +386,7 @@ public machine context_current_workers(
 ) -> u64 {
     match context.on_budget_worker && context.pool_workers > 0u64 {
         true -> context.pool_workers,
-        _ -> 1u64
+        false -> 1u64
     }
 }
 
@@ -401,7 +401,7 @@ public machine plan_join_dispatch(
 ) -> JoinDispatchPlan {
     match pool_workers <= 1u64 {
         true -> JoinDispatchPlan { runs_inline: true, spawns_right_helper: false },
-        _ -> JoinDispatchPlan { runs_inline: false, spawns_right_helper: true }
+        false -> JoinDispatchPlan { runs_inline: false, spawns_right_helper: true }
     }
 }
 
@@ -413,14 +413,14 @@ public machine resolve_join_panic(
 ) -> JoinPanicOutcome {
     match left_panicked {
         true -> JoinPanicOutcome { panicked: true, from_left: true, panic_code: left_panic_code },
-        _ ->
+        false ->
             match right_panicked {
                 true -> JoinPanicOutcome {
                         panicked: true,
                         from_left: false,
                         panic_code: right_panic_code
                     },
-                _ -> JoinPanicOutcome { panicked: false, from_left: false, panic_code: 0u32 }
+                false -> JoinPanicOutcome { panicked: false, from_left: false, panic_code: 0u32 }
             }
     }
 }
@@ -453,7 +453,7 @@ public machine batch_claim_next_chunk(
                 start: state.item_count,
                 end: state.item_count
             },
-        _ -> {
+        false -> {
             let effective_step: u64 = match
             state.items_per_claim == 0u64 {
                 true -> 1u64, _ -> state.items_per_claim
@@ -462,7 +462,7 @@ public machine batch_claim_next_chunk(
             let remaining_items: u64 = state.item_count - start_index;
             let take_count: u64 = match effective_step < remaining_items {
                 true -> effective_step,
-                _ -> remaining_items
+                false -> remaining_items
             };
             let end_index: u64 = start_index + take_count;
             state.next_item_index = end_index;
@@ -480,7 +480,7 @@ public machine batch_record_helper_panic(
             state.has_helper_panic = true;
             state.helper_panic_code = panic_code;
         },
-        _ -> {}
+        false -> {}
     };
     state.next_item_index = state.item_count;
 }
@@ -505,11 +505,11 @@ public machine batch_finish_helper(
                 true -> {
                     state.done = true;
                 },
-                _ -> {}
+                false -> {}
             };
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -522,14 +522,14 @@ public machine batch_resolve_panic(
                 from_caller: true,
                 panic_code: state.caller_panic_code
             },
-        _ ->
+        false ->
             match state.has_helper_panic {
                 true -> BatchPanicOutcome {
                         panicked: true,
                         from_caller: false,
                         panic_code: state.helper_panic_code
                     },
-                _ -> BatchPanicOutcome { panicked: false, from_caller: false, panic_code: 0u32 }
+                false -> BatchPanicOutcome { panicked: false, from_caller: false, panic_code: 0u32 }
             }
     }
 }

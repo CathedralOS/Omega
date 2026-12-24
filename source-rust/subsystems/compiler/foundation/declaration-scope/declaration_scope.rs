@@ -179,10 +179,10 @@ impl PackageDeclarationScope {
         requesters: impl IntoIterator<Item = PackageKeyIdentity>,
     ) -> Result<(), &'static str> {
         let Some(current) = current else {
-            return match previous {
-                None => Ok(()),
-                Some(_) => Err("current source has lost its declaration selection authority"),
-            };
+            if previous.is_some() {
+                return Err("current source has lost its declaration selection authority");
+            }
+            return Ok(());
         };
         for requester in requesters {
             let current_owners = current

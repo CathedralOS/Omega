@@ -310,7 +310,7 @@ public machine slice_span_range_checked(
     let count: u64 = span.count as u64;
     match start <= arena_length && count <= arena_length - start {
         true -> CheckedSpanRange { ok: true, start: start, end: start + count },
-        _ -> CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
+        false -> CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
     }
 }
 
@@ -388,9 +388,9 @@ public machine count_ones_u16(
             true ->
                 match (remaining & 1u16) != 0u16 {
                     true -> count_loop(remaining >> 1u16, bit_index + 1u64, accum + 1u64),
-                    _ -> count_loop(remaining >> 1u16, bit_index + 1u64, accum)
+                    false -> count_loop(remaining >> 1u16, bit_index + 1u64, accum)
                 },
-            _ -> accum
+            false -> accum
         }
     }
 }
@@ -544,7 +544,7 @@ public machine scope_eq(
         true ->
             match left.kind == SCOPE_MACHINE_ENTRY {
                 true -> true,
-                _ -> left.site == right.site
+                false -> left.site == right.site
             }
     }
 }
@@ -556,25 +556,13 @@ public machine scope_widens_to(
     match scope_eq(prior, target) {
         true -> false,
         false ->
-            match prior.kind {
-                0u8 -> false,
-                1u8 ->
-                    match target.kind {
-                        2u8 -> false,
-                        3u8 -> false,
-                        5u8 -> false,
-                        6u8 -> false,
-                        _ -> true
-                    },
-                4u8 ->
-                    match target.kind {
-                        2u8 -> false,
-                        3u8 -> false,
-                        5u8 -> false,
-                        6u8 -> false,
-                        _ -> true
-                    },
-                _ -> true
+            match prior.kind == 0u8 {
+                true -> false,
+                false ->
+                    match prior.kind == 1u8 || prior.kind == 4u8 {
+                        true -> !(target.kind == 2u8 || target.kind == 3u8 || target.kind == 5u8 || target.kind == 6u8),
+                        false -> true
+                    }
             }
     }
 }
@@ -669,9 +657,9 @@ machine digest_is_non_zero(
             true ->
                 match bytes[byte_index] != 0u8 {
                     true -> true,
-                    _ -> scan_loop(bytes, byte_index + 1u64)
+                    false -> scan_loop(bytes, byte_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -682,7 +670,7 @@ machine bytes_equal(
 ) -> bool8 {
     match left.length == right.length {
         true -> cmp_loop(left, right, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine cmp_loop(
@@ -696,9 +684,9 @@ machine bytes_equal(
             true ->
                 match lhs[byte_index] == rhs[byte_index] {
                     true -> cmp_loop(lhs, rhs, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -865,7 +853,7 @@ machine saturating_add_u64(
 ) -> u64 {
     match left <= UNASSIGNED_SITE_ID - right {
         true -> left + right,
-        _ -> UNASSIGNED_SITE_ID
+        false -> UNASSIGNED_SITE_ID
     }
 }
 
@@ -875,7 +863,7 @@ machine checked_add_u64(
 ) -> CheckedU64 {
     match left <= UNASSIGNED_SITE_ID - right {
         true -> CheckedU64 { ok: true, value: left + right },
-        _ -> CheckedU64 { ok: false, value: 0u64 }
+        false -> CheckedU64 { ok: false, value: 0u64 }
     }
 }
 
@@ -885,7 +873,7 @@ machine saturating_sub_u64(
 ) -> u64 {
     match left >= right {
         true -> left - right,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -894,7 +882,7 @@ machine saturating_u64_to_u32(
 ) -> u32 {
     match value <= 4294967295u64 {
         true -> value as u32,
-        _ -> 4294967295u32
+        false -> 4294967295u32
     }
 }
 
@@ -969,14 +957,14 @@ public machine report_merge_same_boundary(
                 error_kind: PARSE_ERR_BOUNDARY_MISMATCH,
                 report: left
             },
-        _ ->
+        false ->
             match stage_boundary_violates_firewall_a(left.boundary) || stage_boundary_is_backward(left.boundary) {
                 true -> ReportMergeResult {
                         ok: false,
                         error_kind: PARSE_ERR_INVALID_STAGE_BOUNDARY,
                         report: left
                     },
-                _ -> merge_checked_pair(left, right)
+                false -> merge_checked_pair(left, right)
             }
     }
 
@@ -992,7 +980,7 @@ public machine report_merge_same_boundary(
                     error_kind: PARSE_ERR_DISPOSITION_CONSERVATION_MISMATCH,
                     report: lhs
                 },
-            _ -> {
+            false -> {
                 let lhs_fam_ok: bool8 = has_consistent_family_accounting(
                     lhs.inventoried_families_mask,
                     lhs.accounted_families_mask,
@@ -1015,7 +1003,7 @@ public machine report_merge_same_boundary(
                             error_kind: PARSE_ERR_INCONSISTENT_FAMILY_MASK,
                             report: lhs
                         },
-                    _ -> merge_counters(lhs, rhs)
+                    false -> merge_counters(lhs, rhs)
                 }
             }
         }
@@ -1067,10 +1055,10 @@ public machine report_merge_same_boundary(
                             error_kind: PARSE_ERR_INCONSISTENT_FAMILY_MASK,
                             report: lhs
                         },
-                    _ -> {
+                    false -> {
                         let merged_peak: u64 = match lhs.telemetry.peak_rss_kib >= rhs.telemetry.peak_rss_kib {
                             true -> lhs.telemetry.peak_rss_kib,
-                            _ -> rhs.telemetry.peak_rss_kib
+                            false -> rhs.telemetry.peak_rss_kib
                         };
                         ReportMergeResult {
                             ok: true,
@@ -1124,10 +1112,10 @@ public machine compiler_from_canonical_name(
 ) -> u8 {
     match bytes_equal(name, "rust") {
         true -> COMPILER_RUST,
-        _ ->
+        false ->
             match bytes_equal(name, "omega") {
                 true -> COMPILER_OMEGA,
-                _ -> COMPILER_NONE
+                false -> COMPILER_NONE
             }
     }
 }
@@ -1137,31 +1125,31 @@ public machine stage_from_canonical_name(
 ) -> u8 {
     match bytes_equal(name, "source_check_06") {
         true -> STAGE_SOURCE_CHECK_06,
-        _ ->
+        false ->
             match bytes_equal(name, "psi_optimize") {
                 true -> STAGE_PSI_OPTIMIZE,
-                _ ->
+                false ->
                     match bytes_equal(name, "psi_publish_07") {
                         true -> STAGE_PSI_PUBLISH_07,
-                        _ ->
+                        false ->
                             match bytes_equal(name, "native_admit_00") {
                                 true -> STAGE_NATIVE_ADMIT_00,
-                                _ ->
+                                false ->
                                     match bytes_equal(name, "native_target_lower_04") {
                                         true -> STAGE_NATIVE_TARGET_LOWER_04,
-                                        _ ->
+                                        false ->
                                             match bytes_equal(name, "native_select_05") {
                                                 true -> STAGE_NATIVE_SELECT_05,
-                                                _ ->
+                                                false ->
                                                     match bytes_equal(name, "native_optimize_06") {
                                                         true -> STAGE_NATIVE_OPTIMIZE_06,
-                                                        _ ->
+                                                        false ->
                                                             match bytes_equal(name, "native_allocate_07") {
                                                                 true -> STAGE_NATIVE_ALLOCATE_07,
-                                                                _ ->
+                                                                false ->
                                                                     match bytes_equal(name, "native_emit_11") {
                                                                         true -> STAGE_NATIVE_EMIT_11,
-                                                                        _ -> STAGE_NONE
+                                                                        false -> STAGE_NONE
                                                                     }
                                                             }
                                                     }
@@ -1178,31 +1166,31 @@ public machine family_from_canonical_name(
 ) -> u8 {
     match bytes_equal(name, "arithmetic_range") {
         true -> FAMILY_ARITHMETIC_RANGE,
-        _ ->
+        false ->
             match bytes_equal(name, "relational_order_equality") {
                 true -> FAMILY_RELATIONAL_ORDER_EQUALITY,
-                _ ->
+                false ->
                     match bytes_equal(name, "ownership_cleanup") {
                         true -> FAMILY_OWNERSHIP_CLEANUP,
-                        _ ->
+                        false ->
                             match bytes_equal(name, "borrow_loan_disjointness") {
                                 true -> FAMILY_BORROW_LOAN_DISJOINTNESS,
-                                _ ->
+                                false ->
                                     match bytes_equal(name, "field_path_storage_version") {
                                         true -> FAMILY_FIELD_PATH_STORAGE_VERSION,
-                                        _ ->
+                                        false ->
                                             match bytes_equal(name, "data_domain_invariant_window") {
                                                 true -> FAMILY_DATA_DOMAIN_INVARIANT_WINDOW,
-                                                _ ->
+                                                false ->
                                                     match bytes_equal(name, "control_flow_reachability_ranking") {
                                                         true -> FAMILY_CONTROL_FLOW_REACHABILITY_RANKING,
-                                                        _ ->
+                                                        false ->
                                                             match bytes_equal(name, "synchronization_effect") {
                                                                 true -> FAMILY_SYNCHRONIZATION_EFFECT,
-                                                                _ ->
+                                                                false ->
                                                                     match bytes_equal(name, "operation_safety_obligation") {
                                                                         true -> FAMILY_OPERATION_SAFETY_OBLIGATION,
-                                                                        _ -> FAMILY_NONE
+                                                                        false -> FAMILY_NONE
                                                                     }
                                                             }
                                                     }
@@ -1222,7 +1210,7 @@ machine append_bytes(
 ) {
     match $ok_flag && $cursor <= out_buf.length && src.length <= out_buf.length - $cursor {
         true -> copy_loop(out_buf, cursor, src, 0u64),
-        _ -> {
+        false -> {
             $ok_flag = false;
         }
     }
@@ -1241,7 +1229,7 @@ machine append_bytes(
                 $pos = $pos + 1u64;
                 copy_loop(dst, pos, bytes, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1257,11 +1245,11 @@ machine append_u64_decimal(
     ];
     match value == 0u64 {
         true -> append_bytes(out_buf, cursor, ok_flag, "0"),
-        _ -> {
+        false -> {
             let digit_count: u64 = extract_digits(@mutable digits[..], 0u64, value, 20u64);
             match digit_count <= digits.length {
                 true -> emit_reversed(out_buf, cursor, ok_flag, @digits[..], digit_count),
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -1280,7 +1268,7 @@ machine append_u64_decimal(
                 digits_buf[count] = digit;
                 extract_digits(digits_buf, count + 1u64, remaining / 10u64, steps_remaining - 1u64)
             },
-            _ -> count
+            false -> count
         }
     }
 
@@ -1299,7 +1287,7 @@ machine append_u64_decimal(
                 append_bytes(dst, pos, ok, @single[..]);
                 emit_reversed(dst, pos, ok, digits_buf, remaining - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1406,10 +1394,10 @@ machine line_has_bad_whitespace(
 ) -> bool8 {
     match line.length == 0u64 {
         true -> false,
-        _ ->
+        false ->
             match line[0u64] == 32u8 || line[line.length - 1u64] == 32u8 {
                 true -> true,
-                _ -> scan_ws(line, 0u64, false)
+                false -> scan_ws(line, 0u64, false)
             }
     }
 
@@ -1425,10 +1413,10 @@ machine line_has_bad_whitespace(
                 let current_byte: u8 = bytes[byte_index];
                 match is_ascii_whitespace_not_space(current_byte) || (prev_space && current_byte == 32u8) {
                     true -> true,
-                    _ -> scan_ws(bytes, byte_index + 1u64, current_byte == 32u8)
+                    false -> scan_ws(bytes, byte_index + 1u64, current_byte == 32u8)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -1464,19 +1452,19 @@ machine tokenize_spaces_28(
                             true -> {
                                 tokens[$count] = TokenBounds { start: token_start, end: byte_index };
                             },
-                            _ -> {}
+                            false -> {}
                         };
                         $count = saturating_add_u64($count, 1u64);
                         scan_tokens(bytes, tokens, byte_index + 1u64, byte_index + 1u64, count)
                     },
-                    _ -> scan_tokens(bytes, tokens, token_start, byte_index + 1u64, count)
+                    false -> scan_tokens(bytes, tokens, token_start, byte_index + 1u64, count)
                 },
-            _ -> {
+            false -> {
                 match $count < 28u64 {
                     true -> {
                         tokens[$count] = TokenBounds { start: token_start, end: bytes.length };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 $count = saturating_add_u64($count, 1u64);
             }
@@ -1509,9 +1497,9 @@ machine find_equals(
             true ->
                 match data_bytes[byte_index] == 61u8 {
                     true -> byte_index,
-                    _ -> scan_eq(data_bytes, byte_index + 1u64, limit)
+                    false -> scan_eq(data_bytes, byte_index + 1u64, limit)
                 },
-            _ -> limit
+            false -> limit
         }
     }
 }
@@ -1558,7 +1546,7 @@ machine parse_strict_u64(
 ) -> CheckedU64 {
     match bytes.length == 0u64 || (bytes.length > 1u64 && bytes[0u64] == 48u8) {
         true -> CheckedU64 { ok: false, value: 0u64 },
-        _ -> digit_loop(bytes, 0u64, 0u64)
+        false -> digit_loop(bytes, 0u64, 0u64)
     }
 
     machine digit_loop(
@@ -1582,7 +1570,7 @@ machine parse_strict_u64(
                     }
                 }
             },
-            _ -> CheckedU64 { ok: true, value: accum }
+            false -> CheckedU64 { ok: true, value: accum }
         }
     }
 }
@@ -1596,13 +1584,13 @@ machine parse_u64_field(
 ) {
     match $err_out != PARSE_OK {
         true -> {},
-        _ -> {
+        false -> {
             let kv: KeyValueSplit = parse_key_value_bounds(line, token, expected_key);
             match kv.error_kind != PARSE_OK {
                 true -> {
                     $err_out = kv.error_kind;
                 },
-                _ ->
+                false ->
                     match kv.value_start <= kv.value_end && kv.value_end <= line.length {
                         true -> {
                             let parsed: CheckedU64 = parse_strict_u64(line[kv.value_start..kv.value_end]);
@@ -1610,12 +1598,12 @@ machine parse_u64_field(
                                 true -> {
                                     $out_val = parsed.value;
                                 },
-                                _ -> {
+                                false -> {
                                     $err_out = PARSE_ERR_INVALID_INTEGER_VALUE;
                                 }
                             }
                         },
-                        _ -> {
+                        false -> {
                             $err_out = PARSE_ERR_MALFORMED_FIELD;
                         }
                     }
@@ -1639,11 +1627,11 @@ machine parse_u16_field(
                 true -> {
                     $out_val = wide as u16;
                 },
-                _ -> {
+                false -> {
                     $err_out = PARSE_ERR_INVALID_INTEGER_VALUE;
                 }
             },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1657,14 +1645,14 @@ public machine parse_canonical_report_line(
                 error_kind: PARSE_ERR_INVALID_PREFIX,
                 report: blank_report
             },
-        _ ->
+        false ->
             match line_has_bad_whitespace(line) {
                 true -> ReportParseResult {
                         ok: false,
                         error_kind: PARSE_ERR_MALFORMED_FIELD,
                         report: blank_report
                     },
-                _ -> parse_tokenized(line, blank_report)
+                false -> parse_tokenized(line, blank_report)
             }
     }
 
@@ -1718,14 +1706,14 @@ public machine parse_canonical_report_line(
                             error_kind: PARSE_ERR_INVALID_PREFIX,
                             report: blank
                         },
-                    _ ->
+                    false ->
                         match token_count != 28u64 {
                             true -> ReportParseResult {
                                     ok: false,
                                     error_kind: PARSE_ERR_UNEXPECTED_TOKEN_COUNT,
                                     report: blank
                                 },
-                            _ -> parse_fields(bytes, @tokens[..], blank)
+                            false -> parse_fields(bytes, @tokens[..], blank)
                         }
                 }
         }
@@ -1746,13 +1734,13 @@ public machine parse_canonical_report_line(
                     error_kind: PARSE_ERR_MALFORMED_FIELD,
                     report: blank
                 },
-            _ -> {
+            false -> {
                 let comp_kv: KeyValueSplit = parse_key_value_bounds(bytes, tokens[1u64], "compiler");
                 match comp_kv.error_kind != PARSE_OK {
                     true -> {
                         err_kind = comp_kv.error_kind;
                     },
-                    _ ->
+                    false ->
                         match comp_kv.value_start <= comp_kv.value_end && comp_kv.value_end <= bytes.length {
                             true -> {
                                 let comp: u8 = compiler_from_canonical_name(bytes[comp_kv.value_start..comp_kv.value_end]);
@@ -1760,12 +1748,12 @@ public machine parse_canonical_report_line(
                                     true -> {
                                         err_kind = PARSE_ERR_INVALID_ENUM_VALUE;
                                     },
-                                    _ -> {
+                                    false -> {
                                         report.compiler_implementation = comp;
                                     }
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 err_kind = PARSE_ERR_MALFORMED_FIELD;
                             }
                         }
@@ -1777,7 +1765,7 @@ public machine parse_canonical_report_line(
                             true -> {
                                 err_kind = from_kv.error_kind;
                             },
-                            _ ->
+                            false ->
                                 match from_kv.value_start <= from_kv.value_end && from_kv.value_end <= bytes.length {
                                     true -> {
                                         let from_stage: u8 = stage_from_canonical_name(bytes[from_kv.value_start..from_kv.value_end]);
@@ -1785,18 +1773,18 @@ public machine parse_canonical_report_line(
                                             true -> {
                                                 err_kind = PARSE_ERR_INVALID_ENUM_VALUE;
                                             },
-                                            _ -> {
+                                            false -> {
                                                 report.boundary.from_stage = from_stage;
                                             }
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         err_kind = PARSE_ERR_MALFORMED_FIELD;
                                     }
                                 }
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 match err_kind == PARSE_OK {
                     true -> {
@@ -1805,7 +1793,7 @@ public machine parse_canonical_report_line(
                             true -> {
                                 err_kind = to_kv.error_kind;
                             },
-                            _ ->
+                            false ->
                                 match to_kv.value_start <= to_kv.value_end && to_kv.value_end <= bytes.length {
                                     true -> {
                                         let to_stage: u8 = stage_from_canonical_name(bytes[to_kv.value_start..to_kv.value_end]);
@@ -1813,24 +1801,24 @@ public machine parse_canonical_report_line(
                                             true -> {
                                                 err_kind = PARSE_ERR_INVALID_ENUM_VALUE;
                                             },
-                                            _ -> {
+                                            false -> {
                                                 report.boundary.to_stage = to_stage;
                                             }
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         err_kind = PARSE_ERR_MALFORMED_FIELD;
                                     }
                                 }
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 match err_kind == PARSE_OK && (stage_boundary_violates_firewall_a(report.boundary) || stage_boundary_is_backward(report.boundary)) {
                     true -> {
                         err_kind = PARSE_ERR_INVALID_STAGE_BOUNDARY;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 parse_u64_field(bytes, tokens[4u64], "machine_id", @mutable report.machine_id, @mutable err_kind);
                 parse_u16_field(bytes, tokens[5u64], "inventoried_families_mask", @mutable report.inventoried_families_mask, @mutable err_kind);
@@ -1846,10 +1834,10 @@ public machine parse_canonical_report_line(
                             true -> {
                                 err_kind = PARSE_ERR_INCONSISTENT_FAMILY_MASK;
                             },
-                            _ -> {}
+                            false -> {}
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 parse_u64_field(bytes, tokens[9u64], "facts_in", @mutable report.facts_in, @mutable err_kind);
                 parse_u64_field(bytes, tokens[10u64], "preserved", @mutable report.preserved, @mutable err_kind);
@@ -1865,7 +1853,7 @@ public machine parse_canonical_report_line(
                             true -> {
                                 err_kind = PARSE_ERR_DISPOSITION_CONSERVATION_MISMATCH;
                             },
-                            _ ->
+                            false ->
                                 match !has_consistent_family_accounting(
                                         report.inventoried_families_mask,
                                         report.accounted_families_mask,
@@ -1877,11 +1865,11 @@ public machine parse_canonical_report_line(
                                     true -> {
                                         err_kind = PARSE_ERR_INCONSISTENT_FAMILY_MASK;
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 }
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 parse_u64_field(bytes, tokens[16u64], "avoidable_rediscovery_count", @mutable report.avoidable_rediscovery_count, @mutable err_kind);
                 parse_u64_field(bytes, tokens[17u64], "invalidated_reused_count", @mutable report.invalidated_reused_count, @mutable err_kind);
@@ -1897,7 +1885,7 @@ public machine parse_canonical_report_line(
                 parse_u64_field(bytes, tokens[27u64], "proof_verifications", @mutable report.telemetry.proof_verifications, @mutable err_kind);
                 match err_kind == PARSE_OK {
                     true -> ReportParseResult { ok: true, error_kind: PARSE_OK, report: report },
-                    _ -> ReportParseResult { ok: false, error_kind: err_kind, report: blank }
+                    false -> ReportParseResult { ok: false, error_kind: err_kind, report: blank }
                 }
             }
         }
@@ -1920,9 +1908,9 @@ public machine parse_canonical_report_line(
                 true ->
                     match toks[token_index].start <= toks[token_index].end && toks[token_index].end <= limit {
                         true -> check_loop(toks, limit, token_index + 1u64),
-                        _ -> false
+                        false -> false
                     },
-                _ -> true
+                false -> true
             }
         }
     }
@@ -1943,7 +1931,7 @@ machine push_error(
             errors_out[$error_count] = error_entry;
             $error_count = $error_count + 1u64;
         },
-        _ -> {
+        false -> {
             $overflowed = true;
             $error_count = saturating_add_u64($error_count, 1u64);
         }
@@ -1989,9 +1977,9 @@ machine slice_contains_subject(
             true ->
                 match subject_eq(members[member_index], needle) {
                     true -> true,
-                    _ -> scan_loop(members, member_index + 1u64, limit, needle)
+                    false -> scan_loop(members, member_index + 1u64, limit, needle)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -2310,7 +2298,7 @@ machine subject_covers_multi_set(
             match cand_range.ok && req_range.start <= req_range.end && req_range.end <= subject_members.length && cand_range.start <= cand_range.end
                     && cand_range.end <= subject_members.length {
                 true -> members_subset_of(subject_members, req_range.start, req_range.end, cand_range.start, cand_range.end),
-                _ -> false
+                false -> false
             }
         }
     }
@@ -2339,10 +2327,10 @@ machine many_to_one_preserves_leaves(
                             );
                             match prior_range.ok && prior_range.start <= prior_range.end && prior_range.end <= subject_members.length {
                                 true -> members_subset_of(subject_members, prior_range.start, prior_range.end, merged_range.start, merged_range.end),
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> slice_contains_subject(subject_members, merged_range.start, merged_range.end, prior_subject)
+                        false -> slice_contains_subject(subject_members, merged_range.start, merged_range.end, prior_subject)
                     }
             }
         }
@@ -2356,7 +2344,7 @@ machine subject_covers_subject(
 ) -> bool8 {
     match subject_eq(container_subject, required_subject) {
         true -> true,
-        _ ->
+        false ->
             match required_subject.kind == SUBJECT_MULTI_SUBJECT {
                 true ->
                     subject_covers_multi_set(
@@ -2367,7 +2355,7 @@ machine subject_covers_subject(
                             count: required_subject.count
                         }
                     ),
-                _ ->
+                false ->
                     match container_subject.kind == SUBJECT_MULTI_SUBJECT {
                         true -> {
                             let container_range: CheckedSpanRange = multi_subject_range_checked(
@@ -2379,10 +2367,10 @@ machine subject_covers_subject(
                             );
                             match container_range.ok && container_range.start <= container_range.end && container_range.end <= subject_members.length {
                                 true -> slice_contains_subject(subject_members, container_range.start, container_range.end, required_subject),
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
             }
     }
@@ -2395,7 +2383,7 @@ machine consumer_subject_matches(
 ) -> bool8 {
     match subject_eq(active_subject, observed_subject) {
         true -> true,
-        _ ->
+        false ->
             match active_subject.kind == SUBJECT_MULTI_SUBJECT {
                 true -> {
                     let active_range: CheckedSpanRange = multi_subject_range_checked(
@@ -2404,10 +2392,10 @@ machine consumer_subject_matches(
                     );
                     match active_range.ok && active_range.start <= active_range.end && active_range.end <= subject_members.length {
                         true -> slice_contains_subject(subject_members, active_range.start, active_range.end, observed_subject),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
     }
 }
@@ -2434,10 +2422,10 @@ machine rule_name_is_blank(
                 let ch: u8 = bytes[byte_index];
                 match ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 12u8 || ch == 13u8 {
                     true -> scan_non_ws(bytes, byte_index + 1u64, limit),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -2461,7 +2449,7 @@ machine validate_subject_entry(
                         overflowed,
                         make_error(ERR_INVALID_SUBJECT_COORDINATE, fact_id, 0u32, subject.primary, subject.secondary, boundary)
                     ),
-                _ -> {}
+                false -> {}
             },
         true -> {
             let range: CheckedSpanRange = multi_subject_range_checked(MultiSubjectSet { offset: subject.offset, count: subject.count }, subject_members.length);
@@ -2473,7 +2461,7 @@ machine validate_subject_entry(
                         overflowed,
                         make_error(ERR_INVALID_MULTI_SUBJECT_SET, fact_id, subject.offset, subject.count as u64, subject_members.length, boundary)
                     ),
-                _ -> validate_members_loop(subject_members, fact_id, boundary, range.start, range.start, range.end, errors_out, error_count, overflowed)
+                false -> validate_members_loop(subject_members, fact_id, boundary, range.start, range.start, range.end, errors_out, error_count, overflowed)
             }
         }
     }
@@ -2497,7 +2485,7 @@ machine validate_subject_entry(
                 let member_offset: u32 = saturating_u64_to_u32(member_index - base_start);
                 match subject_is_multi(member) {
                     true -> push_error(errs, err_cnt, ovf, make_error(ERR_NESTED_MULTI_SUBJECT_SET, fid, member_offset, 0u64, 0u64, bnd)),
-                    _ -> {
+                    false -> {
                         match !subject_is_valid_coordinate(member) {
                             true ->
                                 push_error(
@@ -2506,7 +2494,7 @@ machine validate_subject_entry(
                                     ovf,
                                     make_error(ERR_INVALID_SUBJECT_COORDINATE, fid, member_offset, member.primary, member.secondary, bnd)
                                 ),
-                            _ -> {}
+                            false -> {}
                         };
                         match slice_contains_subject(members, base_start, member_index, member) {
                             true ->
@@ -2516,13 +2504,13 @@ machine validate_subject_entry(
                                     ovf,
                                     make_error(ERR_DUPLICATE_MULTI_SUBJECT_MEMBER, fid, member_offset, member.primary, member.secondary, bnd)
                                 ),
-                            _ -> {}
+                            false -> {}
                         }
                     }
                 };
                 validate_members_loop(members, fid, bnd, base_start, member_index + 1u64, limit, errs, err_cnt, ovf)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -2547,11 +2535,11 @@ public machine analyze_boundary_ledger(
     mutable overflowed: bool8 = false;
     match stage_boundary_violates_firewall_a(boundary) {
         true -> push_error(errors_out, @mutable error_count, @mutable overflowed, make_error(ERR_FIREWALL_A_VIOLATION, 0u32, 0u32, 0u64, 0u64, boundary)),
-        _ -> {}
+        false -> {}
     };
     match stage_boundary_is_backward(boundary) {
         true -> push_error(errors_out, @mutable error_count, @mutable overflowed, make_error(ERR_BACKWARD_STAGE_BOUNDARY, 0u32, 0u32, 0u64, 0u64, boundary)),
-        _ -> {}
+        false -> {}
     };
     match (inventoried_families_mask & (~FACT_FAMILY_ALL_MASK)) != 0u16 {
         true ->
@@ -2561,7 +2549,7 @@ public machine analyze_boundary_ledger(
                 @mutable overflowed,
                 make_error(ERR_INVALID_FAMILY_MASK, 0u32, inventoried_families_mask as u32, 0u64, 0u64, boundary)
             ),
-        _ -> {}
+        false -> {}
     };
 
     mutable preserved: u64 = 0u64;
@@ -2642,7 +2630,7 @@ public machine analyze_boundary_ledger(
                 @mutable overflowed,
                 make_error(ERR_DISPOSITION_COUNT_MISMATCH, 0u32, 0u32, report.facts_in, disp_sum.value, boundary)
             ),
-        _ -> {}
+        false -> {}
     };
     LedgerValidationResult {
         report: report,
@@ -2718,7 +2706,7 @@ public machine analyze_boundary_ledger(
                     ovf
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2745,7 +2733,7 @@ public machine analyze_boundary_ledger(
     ) {
         match fact.fact_id != expected_fact_id {
             true -> push_error(errs, err_cnt, ovf, make_error(ERR_MISALIGNED_FACT_ID, fact.fact_id, expected_fact_id, 0u64, 0u64, ledger_boundary)),
-            _ -> {}
+            false -> {}
         };
         match fact.origin_stage == STAGE_PSI_OPTIMIZE {
             true ->
@@ -2755,7 +2743,7 @@ public machine analyze_boundary_ledger(
                     ovf,
                     make_error(ERR_FIREWALL_A_VIOLATION, fact.fact_id, 0u32, 0u64, 0u64, stage_boundary_new(fact.origin_stage, ledger_boundary.to_stage))
                 ),
-            _ ->
+            false ->
                 match fact.origin_stage > ledger_boundary.to_stage {
                     true ->
                         push_error(
@@ -2771,7 +2759,7 @@ public machine analyze_boundary_ledger(
                                 stage_boundary_new(fact.origin_stage, ledger_boundary.to_stage)
                             )
                         ),
-                    _ -> {}
+                    false -> {}
                 }
         };
         validate_subject_entry(all_members, fact.fact_id, fact.subject, ledger_boundary, errs, err_cnt, ovf);
@@ -2783,7 +2771,7 @@ public machine analyze_boundary_ledger(
                     ovf,
                     make_error(ERR_INVALID_SCOPE_COORDINATE, fact.fact_id, fact.validity_scope.kind as u32, fact.validity_scope.site, 0u64, ledger_boundary)
                 ),
-            _ -> {}
+            false -> {}
         };
         match !evidence_has_valid_witness(fact.evidence_kind) {
             true ->
@@ -2800,7 +2788,7 @@ public machine analyze_boundary_ledger(
                         ledger_boundary
                     )
                 ),
-            _ -> {}
+            false -> {}
         };
         let is_target_legalization: bool8 = fact.disposition.kind == DISPOSITION_TRANSLATED && fact.disposition.proof_rule == BASIS_TARGET_LOWERING_LEGALIZATION;
         match evidence_is_target_specific(fact.evidence_kind) && (stage_is_target_independent(fact.origin_stage) || stage_is_target_independent(ledger_boundary.to_stage)) {
@@ -2811,7 +2799,7 @@ public machine analyze_boundary_ledger(
                     ovf,
                     make_error(ERR_TARGET_SPECIFIC_EVIDENCE_LEAK, fact.fact_id, fact.origin_stage as u32, 0u64, 0u64, ledger_boundary)
                 ),
-            _ ->
+            false ->
                 match evidence_is_target_specific(fact.evidence_kind) && stage_is_target_independent(ledger_boundary.from_stage) && !is_target_legalization {
                     true ->
                         push_error(
@@ -2820,12 +2808,12 @@ public machine analyze_boundary_ledger(
                             ovf,
                             make_error(ERR_TARGET_SPECIFIC_EVIDENCE_LEAK, fact.fact_id, ledger_boundary.from_stage as u32, 0u64, 0u64, ledger_boundary)
                         ),
-                    _ -> {}
+                    false -> {}
                 }
         };
         let active_subject: FactSubjectIdentity = match fact.disposition.kind == DISPOSITION_TRANSLATED {
             true -> fact.disposition.new_subject,
-            _ -> fact.subject
+            false -> fact.subject
         };
         let keeps_subject_alive: bool8 = fact.disposition.kind == DISPOSITION_PRESERVED || fact.disposition.kind == DISPOSITION_TRANSLATED || fact.disposition.kind == DISPOSITION_RETAINED_AS_PROVENANCE;
         let steps_range: CheckedSpanRange = slice_span_range_checked(fact.transform_history, all_steps.length);
@@ -2845,7 +2833,7 @@ public machine analyze_boundary_ledger(
                         ledger_boundary
                     )
                 ),
-            _ ->
+            false ->
                 validate_steps_loop(
                     ledger_boundary,
                     fact,
@@ -2922,7 +2910,7 @@ public machine analyze_boundary_ledger(
                         && !has_steps {
                     true ->
                         push_error(errs, err_cnt, ovf, make_error(ERR_INVALID_TARGET_LOWERING_LEGALIZATION, fact.fact_id, 0u32, 0u64, 0u64, ledger_boundary)),
-                    _ -> {}
+                    false -> {}
                 };
                 match has_steps {
                     false ->
@@ -2942,7 +2930,7 @@ public machine analyze_boundary_ledger(
                                     ovf,
                                     make_error(ERR_TRANSLATION_BOUNDARY_MISMATCH, fact.fact_id, 0u32, 0u64, 0u64, final_step.boundary)
                                 ),
-                            _ -> {}
+                            false -> {}
                         };
                         match final_step.translation_basis != fact.disposition.proof_rule {
                             true ->
@@ -2959,7 +2947,7 @@ public machine analyze_boundary_ledger(
                                         ledger_boundary
                                     )
                                 ),
-                            _ -> {}
+                            false -> {}
                         };
                         match !subject_eq(final_step.prior_subject, fact.subject) {
                             true -> {
@@ -2978,7 +2966,7 @@ public machine analyze_boundary_ledger(
                                     )
                                 );
                             },
-                            _ -> {}
+                            false -> {}
                         }
                     }
                 };
@@ -3003,7 +2991,7 @@ public machine analyze_boundary_ledger(
                             )
                         );
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
             2u8 -> {
@@ -3017,7 +3005,7 @@ public machine analyze_boundary_ledger(
                             ovf,
                             make_error(ERR_MISSING_INVALIDATION_BARRIER, fact.fact_id, fact.disposition.reason as u32, 0u64, 0u64, ledger_boundary)
                         ),
-                    _ -> {}
+                    false -> {}
                 }
             },
             3u8 -> {
@@ -3031,7 +3019,7 @@ public machine analyze_boundary_ledger(
                             ovf,
                             make_error(ERR_MISSING_DISCHARGE_WITNESS, fact.fact_id, fact.disposition.reason as u32, 0u64, 0u64, ledger_boundary)
                         ),
-                    _ -> {}
+                    false -> {}
                 }
             },
             4u8 -> {
@@ -3039,7 +3027,7 @@ public machine analyze_boundary_ledger(
                 $clean_mask = $clean_mask | family_bit;
                 match fact.disposition.physical_carrier == UNASSIGNED_CARRIER_ID {
                     true -> push_error(errs, err_cnt, ovf, make_error(ERR_MISSING_PHYSICAL_CARRIER, fact.fact_id, 0u32, 0u64, 0u64, ledger_boundary)),
-                    _ -> {}
+                    false -> {}
                 }
             },
             _ -> {
@@ -3109,7 +3097,7 @@ public machine analyze_boundary_ledger(
                     ovf
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -3136,15 +3124,15 @@ public machine analyze_boundary_ledger(
         let is_final_step: bool8 = step_cursor + 1u64 == limit;
         match stage_boundary_violates_firewall_a(step.boundary) {
             true -> push_error(errs, err_cnt, ovf, make_error(ERR_FIREWALL_A_VIOLATION, fact.fact_id, step_index, 0u64, 0u64, step.boundary)),
-            _ -> {}
+            false -> {}
         };
         match stage_boundary_is_backward(step.boundary) {
             true -> push_error(errs, err_cnt, ovf, make_error(ERR_BACKWARD_STAGE_BOUNDARY, fact.fact_id, step_index, 0u64, 0u64, step.boundary)),
-            _ -> {}
+            false -> {}
         };
         let max_to_stage: u8 = match fact.disposition.kind == DISPOSITION_TRANSLATED {
             true -> ledger_boundary.to_stage,
-            _ -> ledger_boundary.from_stage
+            false -> ledger_boundary.from_stage
         };
         match step.boundary.to_stage > max_to_stage {
             true ->
@@ -3154,7 +3142,7 @@ public machine analyze_boundary_ledger(
                     ovf,
                     make_error(ERR_BACKWARD_STAGE_BOUNDARY, fact.fact_id, step_index, 0u64, 0u64, stage_boundary_new(step.boundary.to_stage, max_to_stage))
                 ),
-            _ -> {}
+            false -> {}
         };
         let rule_id_u64: u64 = step.rule_identifier as u64;
         match rule_id_u64 >= all_rule_spans.length {
@@ -3165,17 +3153,17 @@ public machine analyze_boundary_ledger(
                     ovf,
                     make_error(ERR_INVALID_RULE_IDENTIFIER, fact.fact_id, step_index, rule_id_u64, all_rule_spans.length, ledger_boundary)
                 ),
-            _ ->
+            false ->
                 match rule_name_is_blank(all_rule_bytes, all_rule_spans[rule_id_u64]) {
                     true -> push_error(errs, err_cnt, ovf, make_error(ERR_EMPTY_RULE_NAME, fact.fact_id, step_index, rule_id_u64, 0u64, ledger_boundary)),
-                    _ -> {}
+                    false -> {}
                 }
         };
         validate_subject_entry(all_members, fact.fact_id, step.prior_subject, ledger_boundary, errs, err_cnt, ovf);
         match !scope_is_valid_coordinate(step.prior_scope) {
             true ->
                 push_error(errs, err_cnt, ovf, make_error(ERR_INVALID_SCOPE_COORDINATE, fact.fact_id, step_index, step.prior_scope.site, 0u64, ledger_boundary)),
-            _ ->
+            false ->
                 match scope_widens_to(step.prior_scope, fact.validity_scope) {
                     true ->
                         push_error(
@@ -3184,7 +3172,7 @@ public machine analyze_boundary_ledger(
                             ovf,
                             make_error(ERR_INVALID_SCOPE_WIDENING, fact.fact_id, step_index, step.prior_scope.site, fact.validity_scope.site, ledger_boundary)
                         ),
-                    _ -> {}
+                    false -> {}
                 }
         };
         match !evidence_has_valid_witness(step.prior_evidence) {
@@ -3195,7 +3183,7 @@ public machine analyze_boundary_ledger(
                     ovf,
                     make_error(ERR_INVALID_SUPPORTING_EVIDENCE_WITNESS, fact.fact_id, step_index, step.prior_evidence.site_u64, 0u64, ledger_boundary)
                 ),
-            _ -> {}
+            false -> {}
         };
         match evidence_is_target_specific(step.prior_evidence) && (stage_is_target_independent(step.boundary.from_stage) || stage_is_target_independent(step.boundary.to_stage)) {
             true ->
@@ -3205,12 +3193,12 @@ public machine analyze_boundary_ledger(
                     ovf,
                     make_error(ERR_TARGET_SPECIFIC_EVIDENCE_LEAK, fact.fact_id, step.boundary.from_stage as u32, 0u64, 0u64, step.boundary)
                 ),
-            _ -> {}
+            false -> {}
         };
         match step.translation_basis == BASIS_TARGET_LOWERING_LEGALIZATION && (stage_is_target_independent(step.boundary.to_stage) || stage_is_target_independent(ledger_boundary.to_stage)
                 || fact.disposition.kind == DISPOSITION_PRESERVED) {
             true -> push_error(errs, err_cnt, ovf, make_error(ERR_INVALID_TARGET_LOWERING_LEGALIZATION, fact.fact_id, step_index, 0u64, 0u64, step.boundary)),
-            _ -> {}
+            false -> {}
         };
         validate_step_chain(
             ledger_boundary,
@@ -3269,7 +3257,7 @@ public machine analyze_boundary_ledger(
                                 stage_boundary_new(step.boundary.to_stage, next_step.boundary.from_stage)
                             )
                         ),
-                    _ -> {}
+                    false -> {}
                 };
                 match scope_is_valid_coordinate(step.prior_scope) && scope_is_valid_coordinate(next_step.prior_scope) && scope_widens_to(
                         step.prior_scope,
@@ -3282,7 +3270,7 @@ public machine analyze_boundary_ledger(
                             ovf,
                             make_error(ERR_INVALID_SCOPE_WIDENING, fact.fact_id, step_index, step.prior_scope.site, next_step.prior_scope.site, ledger_boundary)
                         ),
-                    _ -> {}
+                    false -> {}
                 };
                 match !evidence_eq(step.prior_evidence, next_step.prior_evidence) {
                     true -> {
@@ -3306,13 +3294,13 @@ public machine analyze_boundary_ledger(
                                     )
                                 );
                             },
-                            _ -> {}
+                            false -> {}
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ ->
+            false ->
                 match !evidence_eq(step.prior_evidence, fact.evidence_kind) {
                     true -> {
                         let allowed_final_leg: bool8 = step.translation_basis == BASIS_TARGET_LOWERING_LEGALIZATION && evidence_is_target_independent(step.prior_evidence)
@@ -3335,10 +3323,10 @@ public machine analyze_boundary_ledger(
                                     )
                                 );
                             },
-                            _ -> {}
+                            false -> {}
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 }
         };
         match keeps_subject_alive {
@@ -3349,11 +3337,11 @@ public machine analyze_boundary_ledger(
                             true -> {
                                 $checked_merge = true;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                         !many_to_one_preserves_leaves(all_members, step.prior_subject, active_subject)
                     },
-                    _ ->
+                    false ->
                         match step.prior_subject.kind == SUBJECT_MULTI_SUBJECT {
                             true ->
                                 !subject_covers_multi_set(
@@ -3364,7 +3352,7 @@ public machine analyze_boundary_ledger(
                                         count: step.prior_subject.count
                                     }
                                 ),
-                            _ -> false
+                            false -> false
                         }
                 };
                 match step_loses_subjects {
@@ -3384,7 +3372,7 @@ public machine analyze_boundary_ledger(
                             )
                         );
                     },
-                    _ ->
+                    false ->
                         match (fact.disposition.kind == DISPOSITION_PRESERVED && !subject_eq(step.prior_subject, fact.subject)) || (fact.disposition.kind == DISPOSITION_RETAINED_AS_PROVENANCE
                                 && !subject_covers_subject(all_members, fact.subject, step.prior_subject)) {
                             true -> {
@@ -3403,11 +3391,11 @@ public machine analyze_boundary_ledger(
                                     )
                                 );
                             },
-                            _ -> {}
+                            false -> {}
                         }
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -3441,7 +3429,7 @@ public machine analyze_boundary_ledger(
                 );
                 validate_consumer_uses_loop(ledger_boundary, all_facts, all_members, all_uses, use_index + 1u64, cnt_reused, cnt_silent, errs, err_cnt, ovf)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -3466,7 +3454,7 @@ public machine analyze_boundary_ledger(
                     ovf,
                     make_error(ERR_INVALID_CONSUMER_FACT_REFERENCE, consumer_use.fact_id, use_index_u32, all_facts.length, 0u64, ledger_boundary)
                 ),
-            _ -> {
+            false -> {
                 let fact: TrackedSemanticFact = all_facts[fact_idx];
                 match consumer_use.use_site == UNASSIGNED_SITE_ID {
                     true ->
@@ -3476,7 +3464,7 @@ public machine analyze_boundary_ledger(
                             ovf,
                             make_error(ERR_INVALID_CONSUMER_USE_SITE, consumer_use.fact_id, use_index_u32, consumer_use.use_site, 0u64, ledger_boundary)
                         ),
-                    _ -> {}
+                    false -> {}
                 };
                 match consumer_use.crossed_barrier_site != UNASSIGNED_SITE_ID {
                     true -> {
@@ -3495,7 +3483,7 @@ public machine analyze_boundary_ledger(
                             )
                         );
                     },
-                    _ ->
+                    false ->
                         match fact.disposition.kind == DISPOSITION_LEGITIMATELY_INVALIDATED && (fact.disposition.site == UNASSIGNED_SITE_ID || consumer_use.use_site == UNASSIGNED_SITE_ID
                                 || consumer_use.use_site >= fact.disposition.site) {
                             true -> {
@@ -3514,7 +3502,7 @@ public machine analyze_boundary_ledger(
                                     )
                                 );
                             },
-                            _ -> {}
+                            false -> {}
                         }
                 };
                 match fact.disposition.kind == DISPOSITION_DISCHARGED && fact.disposition.reason == DISCHARGE_PROVEN_DEAD_SITE_ELIMINATED {
@@ -3534,11 +3522,11 @@ public machine analyze_boundary_ledger(
                             )
                         );
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 let active_subject: FactSubjectIdentity = match fact.disposition.kind == DISPOSITION_TRANSLATED {
                     true -> fact.disposition.new_subject,
-                    _ -> fact.subject
+                    false -> fact.subject
                 };
                 match !consumer_subject_matches(all_members, active_subject, consumer_use.observed_subject) {
                     true -> {
@@ -3557,7 +3545,7 @@ public machine analyze_boundary_ledger(
                             )
                         );
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 match !evidence_eq(consumer_use.observed_evidence, fact.evidence_kind) {
                     true -> {
@@ -3576,7 +3564,7 @@ public machine analyze_boundary_ledger(
                             )
                         );
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 match !scope_is_valid_coordinate(consumer_use.use_scope) {
                     true ->
@@ -3586,7 +3574,7 @@ public machine analyze_boundary_ledger(
                             ovf,
                             make_error(ERR_INVALID_SCOPE_COORDINATE, consumer_use.fact_id, use_index_u32, consumer_use.use_scope.site, 0u64, ledger_boundary)
                         ),
-                    _ ->
+                    false ->
                         match scope_widens_to(fact.validity_scope, consumer_use.use_scope) {
                             true ->
                                 push_error(
@@ -3602,7 +3590,7 @@ public machine analyze_boundary_ledger(
                                         ledger_boundary
                                     )
                                 ),
-                            _ -> {}
+                            false -> {}
                         }
                 }
             }

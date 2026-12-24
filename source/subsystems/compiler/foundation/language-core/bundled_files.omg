@@ -74,7 +74,7 @@ machine bytes_eq(
     reaches none {
     transition a.length != b.length {
         true -> false,
-        _ -> cmp(a, b, 0u64)
+        false -> cmp(a, b, 0u64)
     }
 
     machine cmp(
@@ -100,7 +100,7 @@ machine match_bundled(
     reaches none {
     match bytes_eq(path, bundled_file_core_relative_path(file)) {
         true -> BundledFileResult { found: true, file: file },
-        _ -> BundledFileResult { found: false, file: 0u8 }
+        false -> BundledFileResult { found: false, file: 0u8 }
     }
 }
 
@@ -174,7 +174,7 @@ public machine bundled_file_from_core_relative_path(
     reaches none {
     transition path.length == 0u64 {
         true -> BundledFileResult { found: false, file: 0u8 },
-        _ -> lookup_nonempty(path)
+        false -> lookup_nonempty(path)
     }
 
     machine lookup_nonempty(
@@ -381,7 +381,7 @@ public machine companion_from_package_path(
         6u64 -> {
             transition bytes_eq(directory, "system") && bytes_eq(path, "filesystem.omg") {
                 true -> BuildCompanionResult { found: true, companion: COMPANION_SYSTEM_FILESYSTEM },
-                _ -> none
+                false -> none
             }
         },
         _ -> none

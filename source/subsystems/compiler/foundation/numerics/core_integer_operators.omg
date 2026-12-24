@@ -73,13 +73,13 @@ public machine scalar_bin_selected_policy(
 ) -> u8 {
     match scalar_bin_is_valid(op) && |arith|::arith_is_valid(left) && |arith|::arith_is_valid(right) {
         false -> |arith|::ARITH_NONE,
-        _ ->
+        true ->
             match scalar_bin_is_shift(op) || right == |arith|::ARITH_EXACT || right == left {
                 true -> left,
-                _ ->
+                false ->
                     match left == |arith|::ARITH_EXACT {
                         true -> right,
-                        _ -> |arith|::ARITH_NONE
+                        false -> |arith|::ARITH_NONE
                     }
             }
     }
@@ -125,13 +125,13 @@ public machine core_int_op_select(
         true ->
             match left.policy == |arith|::ARITH_EXACT && right.policy == |arith|::ARITH_EXACT {
                 true -> empty_opt_sig(),
-                _ ->
+                false ->
                     match !scalar_bin_is_shift(operation) && !|ic|::fixed_int_eq(left.carrier, right.carrier) {
                         true -> empty_opt_sig(),
-                        _ ->
+                        false ->
                             match scalar_bin_selected_policy(operation, left.policy, right.policy) == |arith|::ARITH_NONE {
                                 true -> empty_opt_sig(),
-                                _ ->
+                                false ->
                                     OptCoreIntegerOperatorSignature {
                                         some: true,
                                         signature: CoreIntegerOperatorSignature { operation: operation, left: left, right: right }
@@ -160,7 +160,7 @@ public machine core_int_op_result(
         true ->
             match scalar_bin_is_comparison(sig.operation) {
                 true -> CoreIntegerResult { kind: CORE_INT_RESULT_BOOLEAN, operand: empty_operand() },
-                _ ->
+                false ->
                     CoreIntegerResult {
                         kind: CORE_INT_RESULT_INTEGER,
                         operand: CoreIntegerOperand {

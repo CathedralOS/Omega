@@ -57,21 +57,21 @@ machine compare_bytes(
                 let right_byte: u8 = right[byte_index];
                 transition left_byte < right_byte {
                     true -> -1i8,
-                    _ -> {
+                    false -> {
                         transition left_byte > right_byte {
                             true -> 1i8,
-                            _ -> compare_at(left, right, byte_index + 1u64)
+                            false -> compare_at(left, right, byte_index + 1u64)
                         }
                     }
                 }
             },
-            _ -> {
+            false -> {
                 transition left.length < right.length {
                     true -> -1i8,
-                    _ -> {
+                    false -> {
                         transition left.length > right.length {
                             true -> 1i8,
-                            _ -> 0i8
+                            false -> 0i8
                         }
                     }
                 }
@@ -130,7 +130,7 @@ public machine extract_deferred_service_path(
                 end_offset: 0u64,
                 length: 0u64
             },
-        _ -> {
+        false -> {
             let prefix_matches: bool8 = compare_bytes(@entry[0u64..25u64], deferred_service_prefix()) == 0i8;
             let suffix_matches: bool8 = entry[entry.length - 1u64] == 41u8;
             match prefix_matches && suffix_matches {
@@ -172,7 +172,7 @@ machine find_service_slot(
                     let middle_index: u64 = low_index + half_span;
                     transition compare_span_against_bytes(pool, entries[middle_index], target) < 0i8 {
                         true -> find_service_slot(entries, pool, target, middle_index + 1u64, remaining_minus_one - half_span),
-                        _ -> find_service_slot(entries, pool, target, low_index, half_span)
+                        false -> find_service_slot(entries, pool, target, low_index, half_span)
                     }
                 },
                 false -> low_index
@@ -421,10 +421,10 @@ public machine dependency_reach_from_checked_into(
                 let status: u8 = append_service_span_compacting_slice(out_entries, out_count, pool, raw_spans[service_index]);
                 transition status != REACH_OK {
                     true -> status,
-                    _ -> append_all(pool, raw_spans, out_entries, out_count, service_index + 1u64)
+                    false -> append_all(pool, raw_spans, out_entries, out_count, service_index + 1u64)
                 }
             },
-            _ -> REACH_OK
+            false -> REACH_OK
         }
     }
 }
@@ -519,10 +519,10 @@ public machine dependency_reach_is_subset_of_slice(
     reaches none {
     transition candidate.length > limit.length {
         true -> false,
-        _ -> {
+        false -> {
             transition !all_spans_in_bounds_slice(candidate, candidate_pool, 0u64) || !all_spans_in_bounds_slice(limit, limit_pool, 0u64) {
                 true -> false,
-                _ -> check_subset(candidate, candidate_pool, limit, limit_pool, 0u64, 0u64)
+                false -> check_subset(candidate, candidate_pool, limit, limit_pool, 0u64, 0u64)
             }
         }
     }
@@ -542,10 +542,10 @@ public machine dependency_reach_is_subset_of_slice(
             true -> {
                 transition compare_spans(limit_pool, limit[limit_index], candidate_pool, service_span) < 0i8 {
                     true -> advance_limit(candidate_pool, service_span, limit, limit_pool, limit_index + 1u64),
-                    _ -> limit_index
+                    false -> limit_index
                 }
             },
-            _ -> limit_index
+            false -> limit_index
         }
     }
 
@@ -566,15 +566,15 @@ public machine dependency_reach_is_subset_of_slice(
                 let next_limit_index: u64 = advance_limit(candidate_pool, service_span, limit, limit_pool, limit_index);
                 transition next_limit_index == limit.length {
                     true -> false,
-                    _ -> {
+                    false -> {
                         transition compare_spans(limit_pool, limit[next_limit_index], candidate_pool, service_span) != 0i8 {
                             true -> false,
-                            _ -> check_subset(candidate, candidate_pool, limit, limit_pool, candidate_index + 1u64, next_limit_index + 1u64)
+                            false -> check_subset(candidate, candidate_pool, limit, limit_pool, candidate_index + 1u64, next_limit_index + 1u64)
                         }
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -608,12 +608,12 @@ public machine dependency_reach_has_deferred_slice(
                         let parsed: DeferredPathSlice = extract_deferred_service_path(@pool[start..end]);
                         transition parsed.is_deferred {
                             true -> true,
-                            _ -> scan_at(entries, pool, service_index + 1u64)
+                            false -> scan_at(entries, pool, service_index + 1u64)
                         }
                     }
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -645,7 +645,7 @@ public machine dependency_reach_resolve_deferred_into(
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     $out_count = 0u64;
                     let mappings_sorted: bool8 = mappings_are_strictly_sorted(pool, mappings);
                     let status: u8 = resolve_entries(input_entries, pool, mappings, mappings_sorted, resolved_spans, out_entries, out_count, 0u64);
@@ -674,7 +674,7 @@ public machine dependency_reach_resolve_deferred_into(
                 dst[service_index] = source[service_index];
                 copy_entries(source, dst, service_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -685,7 +685,7 @@ public machine dependency_reach_resolve_deferred_into(
         reaches none {
         transition mappings.length <= 1u64 {
             true -> true,
-            _ -> check_sorted_from(pool, mappings, 1u64)
+            false -> check_sorted_from(pool, mappings, 1u64)
         }
 
         machine check_sorted_from(
@@ -702,10 +702,10 @@ public machine dependency_reach_resolve_deferred_into(
                     let current_span: ServiceByteSpan = mappings[mapping_index].deferred_path;
                     transition compare_spans(pool, previous_span, pool, current_span) < 0i8 {
                         true -> check_sorted_from(pool, mappings, mapping_index + 1u64),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> true
+                false -> true
             }
         }
     }
@@ -732,10 +732,10 @@ public machine dependency_reach_resolve_deferred_into(
                         let ordering: i8 = compare_span_against_bytes(pool, mappings[middle_index].deferred_path, deferred_path);
                         transition ordering == 0i8 {
                             true -> middle_index,
-                            _ -> {
+                            false -> {
                                 transition ordering < 0i8 {
                                     true -> find_mapping_binary(pool, mappings, deferred_path, middle_index + 1u64, remaining_minus_one - half_span),
-                                    _ -> find_mapping_binary(pool, mappings, deferred_path, low_index, half_span)
+                                    false -> find_mapping_binary(pool, mappings, deferred_path, low_index, half_span)
                                 }
                             }
                         }
@@ -760,10 +760,10 @@ public machine dependency_reach_resolve_deferred_into(
             true -> {
                 transition compare_span_against_bytes(pool, mappings[mapping_index].deferred_path, deferred_path) == 0i8 {
                     true -> mapping_index,
-                    _ -> find_mapping_linear(pool, mappings, deferred_path, mapping_index + 1u64)
+                    false -> find_mapping_linear(pool, mappings, deferred_path, mapping_index + 1u64)
                 }
             },
-            _ -> mappings.length
+            false -> mappings.length
         }
     }
 
@@ -777,7 +777,7 @@ public machine dependency_reach_resolve_deferred_into(
         reaches none {
         transition mappings_sorted {
             true -> find_mapping_binary(pool, mappings, deferred_path, 0u64, mappings.length),
-            _ -> find_mapping_linear(pool, mappings, deferred_path, 0u64)
+            false -> find_mapping_linear(pool, mappings, deferred_path, 0u64)
         }
     }
 
@@ -796,10 +796,10 @@ public machine dependency_reach_resolve_deferred_into(
                 let status: u8 = append_service_span_compacting_slice(out_entries, out_count, pool, resolved_spans[resolved_index]);
                 transition status != REACH_OK {
                     true -> status,
-                    _ -> insert_resolved_slice(pool, resolved_spans, out_entries, out_count, resolved_index + 1u64)
+                    false -> insert_resolved_slice(pool, resolved_spans, out_entries, out_count, resolved_index + 1u64)
                 }
             },
-            _ -> REACH_OK
+            false -> REACH_OK
         }
     }
 
@@ -832,7 +832,7 @@ public machine dependency_reach_resolve_deferred_into(
                                 let status: u8 = append_service_span_compacting_slice(out_entries, out_count, pool, span);
                                 transition status != REACH_OK {
                                     true -> status,
-                                    _ ->
+                                    false ->
                                         resolve_entries(
                                             input_entries,
                                             pool,
@@ -845,7 +845,7 @@ public machine dependency_reach_resolve_deferred_into(
                                         )
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 let path_start: u64 = parsed.start_offset;
                                 let path_end: u64 = parsed.end_offset;
                                 transition path_start <= path_end && path_end <= entry_bytes.length {
@@ -855,7 +855,7 @@ public machine dependency_reach_resolve_deferred_into(
                                         let mapping_index: u64 = find_mapping_index(pool, mappings, mappings_sorted, deferred_path);
                                         transition mapping_index == mappings.length {
                                             true -> REACH_ERR_UNRESOLVED_DEFERRED,
-                                            _ -> {
+                                            false -> {
                                                 let mapping: DeferredServiceMapping = mappings[mapping_index];
                                                 let resolved_length: u64 = resolved_spans.length;
                                                 let slice_start: u64 = mapping.resolved_start;
@@ -873,7 +873,7 @@ public machine dependency_reach_resolve_deferred_into(
                                                         );
                                                         transition status != REACH_OK {
                                                             true -> status,
-                                                            _ ->
+                                                            false ->
                                                                 resolve_entries(
                                                                     input_entries,
                                                                     pool,
@@ -896,7 +896,7 @@ public machine dependency_reach_resolve_deferred_into(
                     }
                 }
             },
-            _ -> REACH_OK
+            false -> REACH_OK
         }
     }
 }

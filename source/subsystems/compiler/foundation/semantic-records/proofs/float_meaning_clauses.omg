@@ -71,10 +71,10 @@ machine fm_operands_eq(
             let ob: FloatMeaningOperand = b.operands[operand_index];
             transition oa.kind == ob.kind && oa.value == ob.value {
                 true -> fm_operands_eq(a, b, operand_index + 1u64, n),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -89,10 +89,10 @@ public machine fm_value_eq(
         true -> {
             transition a.kind == FM_VAL_PROJECTION {
                 true -> true,
-                _ -> fm_operands_eq(a, b, 0u64, n)
+                false -> fm_operands_eq(a, b, 0u64, n)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -111,10 +111,10 @@ machine fm_find_value_slice(
             let cur: FloatMeaningValue = values[value_index];
             transition fm_value_eq(@cur, target) {
                 true -> value_index,
-                _ -> fm_find_value_slice(values, target, value_index + 1u64, n)
+                false -> fm_find_value_slice(values, target, value_index + 1u64, n)
             }
         },
-        _ -> n
+        false -> n
     }
 }
 
@@ -135,10 +135,10 @@ machine fm_validate_operands_slice(
                 true -> {
                     transition op.value == (val.format as u32) {
                         true -> fm_validate_operands_slice(values, val, position, operand_index + 1u64, op_n),
-                        _ -> FM_ERR_FORMAT_MISMATCH
+                        false -> FM_ERR_FORMAT_MISMATCH
                     }
                 },
-                _ -> {
+                false -> {
                     transition op.kind == FM_OP_MEANING {
                         true -> {
                             let slot: u64 = op.value as u64;
@@ -146,23 +146,23 @@ machine fm_validate_operands_slice(
                                 true -> {
                                     transition !val.has_format_param && values[slot].format != val.format {
                                         true -> FM_ERR_FORMAT_MISMATCH,
-                                        _ -> fm_validate_operands_slice(values, val, position, operand_index + 1u64, op_n)
+                                        false -> fm_validate_operands_slice(values, val, position, operand_index + 1u64, op_n)
                                     }
                                 },
-                                _ -> FM_ERR_BAD_SLOT_ORDER
+                                false -> FM_ERR_BAD_SLOT_ORDER
                             }
                         },
-                        _ -> {
+                        false -> {
                             transition op.kind == FM_OP_INTEGER {
                                 true -> fm_validate_operands_slice(values, val, position, operand_index + 1u64, op_n),
-                                _ -> FM_ERR_INVALID_KIND
+                                false -> FM_ERR_INVALID_KIND
                             }
                         }
                     }
                 }
             }
         },
-        _ -> FM_OK
+        false -> FM_OK
     }
 }
 
@@ -178,12 +178,12 @@ machine fm_validate_values_slice_loop(
             let cur: FloatMeaningValue = values[slot_index];
             transition cur.format != FM_FMT_BINARY32 && cur.format != FM_FMT_BINARY64 {
                 true -> FM_ERR_FORMAT_MISMATCH,
-                _ -> {
+                false -> {
                     // Zero-allocation duplicate check against prefix `0..slot_index`.
                     let dup: u64 = fm_find_value_slice(values, @cur, 0u64, slot_index);
                     transition dup < slot_index {
                         true -> FM_ERR_DUPLICATE_VALUE,
-                        _ -> {
+                        false -> {
                             transition cur.kind == FM_VAL_APPLICATION {
                                 true -> {
                                     let op_n: u64 = cur.operand_count as u64;
@@ -192,21 +192,21 @@ machine fm_validate_values_slice_loop(
                                             let st: u8 = fm_validate_operands_slice(values, @cur, slot_index, 0u64, op_n);
                                             transition st != FM_OK {
                                                 true -> st,
-                                                _ -> fm_validate_values_slice_loop(values, slot_index + 1u64)
+                                                false -> fm_validate_values_slice_loop(values, slot_index + 1u64)
                                             }
                                         },
-                                        _ -> FM_ERR_OVERFLOW
+                                        false -> FM_ERR_OVERFLOW
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     transition cur.kind == FM_VAL_PROJECTION {
                                         true -> {
                                             transition cur.operand_count == 0u8 {
                                                 true -> fm_validate_values_slice_loop(values, slot_index + 1u64),
-                                                _ -> FM_ERR_OVERFLOW
+                                                false -> FM_ERR_OVERFLOW
                                             }
                                         },
-                                        _ -> FM_ERR_INVALID_KIND
+                                        false -> FM_ERR_INVALID_KIND
                                     }
                                 }
                             }
@@ -215,7 +215,7 @@ machine fm_validate_values_slice_loop(
                 }
             }
         },
-        _ -> FM_OK
+        false -> FM_OK
     }
 }
 
@@ -232,7 +232,7 @@ machine fm_clear_reached_slice(
             reached[slot_index] = false;
             fm_clear_reached_slice(reached, slot_index + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -264,25 +264,25 @@ machine fm_push_meaning_operands_slice(
                         true -> {
                             transition reached[slot] {
                                 true -> fm_push_meaning_operands_slice(val, reached, pending, n, operand_index + 1u64, op_n, sp),
-                                _ -> {
+                                false -> {
                                     transition sp < pending.length {
                                         true -> {
                                             reached[slot] = true;
                                             pending[sp] = op.value;
                                             fm_push_meaning_operands_slice(val, reached, pending, n, operand_index + 1u64, op_n, sp + 1u64)
                                         },
-                                        _ -> FmPushResult { status: FM_ERR_OVERFLOW, sp: sp }
+                                        false -> FmPushResult { status: FM_ERR_OVERFLOW, sp: sp }
                                     }
                                 }
                             }
                         },
-                        _ -> FmPushResult { status: FM_ERR_BAD_SLOT_ORDER, sp: sp }
+                        false -> FmPushResult { status: FM_ERR_BAD_SLOT_ORDER, sp: sp }
                     }
                 },
-                _ -> fm_push_meaning_operands_slice(val, reached, pending, n, operand_index + 1u64, op_n, sp)
+                false -> fm_push_meaning_operands_slice(val, reached, pending, n, operand_index + 1u64, op_n, sp)
             }
         },
-        _ -> FmPushResult { status: FM_OK, sp: sp }
+        false -> FmPushResult { status: FM_OK, sp: sp }
     }
 }
 
@@ -302,7 +302,7 @@ machine fm_mark_reachable_slice(
         true -> {
             transition rem_pops == 0u64 {
                 true -> FM_ERR_OVERFLOW,
-                _ -> {
+                false -> {
                     let top: u64 = sp - 1u64;
                     let slot: u64 = pending[top] as u64;
                     transition slot < values.length {
@@ -314,18 +314,18 @@ machine fm_mark_reachable_slice(
                                     let pushed: FmPushResult = fm_push_meaning_operands_slice(@val, reached, pending, values.length, 0u64, op_n, top);
                                     transition pushed.status != FM_OK {
                                         true -> pushed.status,
-                                        _ -> fm_mark_reachable_slice(values, reached, pending, rem_pops - 1u64, pushed.sp)
+                                        false -> fm_mark_reachable_slice(values, reached, pending, rem_pops - 1u64, pushed.sp)
                                     }
                                 },
-                                _ -> fm_mark_reachable_slice(values, reached, pending, rem_pops - 1u64, top)
+                                false -> fm_mark_reachable_slice(values, reached, pending, rem_pops - 1u64, top)
                             }
                         },
-                        _ -> FM_ERR_BAD_SLOT_ORDER
+                        false -> FM_ERR_BAD_SLOT_ORDER
                     }
                 }
             }
         },
-        _ -> FM_OK
+        false -> FM_OK
     }
 }
 
@@ -341,10 +341,10 @@ machine fm_all_reached_slice(
         true -> {
             transition !reached[slot_index] {
                 true -> false,
-                _ -> fm_all_reached_slice(reached, slot_index + 1u64, n)
+                false -> fm_all_reached_slice(reached, slot_index + 1u64, n)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -362,17 +362,17 @@ public machine fm_validate_slice(
             let val_st: u8 = fm_validate_values_slice_loop(values, 0u64);
             transition val_st != FM_OK {
                 true -> val_st,
-                _ -> {
+                false -> {
                     let li: u64 = left as u64;
                     let ri: u64 = right as u64;
                     transition li < n && ri < n {
                         true -> {
                             transition values[li].format != values[ri].format {
                                 true -> FM_ERR_FORMAT_MISMATCH,
-                                _ -> {
+                                false -> {
                                     transition li > ri {
                                         true -> FM_ERR_UNORDERED_ROOTS,
-                                        _ -> {
+                                        false -> {
                                             transition li == ri {
                                                 true -> {
                                                     transition pending.length >= 1u64 {
@@ -384,17 +384,17 @@ public machine fm_validate_slice(
                                                             let reach_st: u8 = fm_mark_reachable_slice(values, reached, pending, n, 1u64);
                                                             transition reach_st != FM_OK {
                                                                 true -> reach_st,
-                                                                _ -> {
+                                                                false -> {
                                                                     transition fm_all_reached_slice(@reached[..], 0u64, n) {
                                                                         true -> FM_OK,
-                                                                        _ -> FM_ERR_DISCONNECTED_VALUE
+                                                                        false -> FM_ERR_DISCONNECTED_VALUE
                                                                     }
                                                                 }
                                                             }
                                                         }
                                                     }
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     transition pending.length >= 2u64 {
                                                         false -> FM_ERR_OVERFLOW,
                                                         true -> {
@@ -406,10 +406,10 @@ public machine fm_validate_slice(
                                                             let reach_st: u8 = fm_mark_reachable_slice(values, reached, pending, n, 2u64);
                                                             transition reach_st != FM_OK {
                                                                 true -> reach_st,
-                                                                _ -> {
+                                                                false -> {
                                                                     transition fm_all_reached_slice(@reached[..], 0u64, n) {
                                                                         true -> FM_OK,
-                                                                        _ -> FM_ERR_DISCONNECTED_VALUE
+                                                                        false -> FM_ERR_DISCONNECTED_VALUE
                                                                     }
                                                                 }
                                                             }
@@ -422,12 +422,12 @@ public machine fm_validate_slice(
                                 }
                             }
                         },
-                        _ -> FM_ERR_INVALID_ROOT
+                        false -> FM_ERR_INVALID_ROOT
                     }
                 }
             }
         },
-        _ -> FM_ERR_OVERFLOW
+        false -> FM_ERR_OVERFLOW
     }
 }
 
@@ -439,7 +439,7 @@ machine fm_remap_source(
     reaches none {
     match source_id == remap_from {
         true -> remap_to,
-        _ -> source_id
+        false -> source_id
     }
 }
 
@@ -463,12 +463,12 @@ machine fm_remap_operands_slice(
                     let old_slot: u64 = op.value as u64;
                     let mapped_slot: u32 = match old_slot < slots.length {
                         true -> slots[old_slot],
-                        _ -> op.value
+                        false -> op.value
                     };
                     dst_val.operands[operand_index] = FloatMeaningOperand { kind: FM_OP_MEANING, value: mapped_slot };
                     fm_remap_operands_slice(src_val, dst_val, slots, remap_from, remap_to, operand_index + 1u64, n)
                 },
-                _ -> {
+                false -> {
                     transition op.kind == FM_OP_INTEGER {
                         true -> {
                             dst_val.operands[operand_index] = FloatMeaningOperand {
@@ -477,7 +477,7 @@ machine fm_remap_operands_slice(
                             };
                             fm_remap_operands_slice(src_val, dst_val, slots, remap_from, remap_to, operand_index + 1u64, n)
                         },
-                        _ -> {
+                        false -> {
                             dst_val.operands[operand_index] = op;
                             fm_remap_operands_slice(src_val, dst_val, slots, remap_from, remap_to, operand_index + 1u64, n)
                         }
@@ -485,7 +485,7 @@ machine fm_remap_operands_slice(
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -513,7 +513,7 @@ machine fm_intern_slice_loop(
                     mapped.source_id = fm_remap_source(sv.source_id, remap_from, remap_to);
                     FM_OK
                 },
-                _ ->
+                false ->
                     match sv.kind == FM_VAL_APPLICATION {
                         true -> {
                             let op_n: u64 = sv.operand_count as u64;
@@ -522,15 +522,15 @@ machine fm_intern_slice_loop(
                                     fm_remap_operands_slice(@sv, @mutable mapped, @slots[..], remap_from, remap_to, 0u64, op_n);
                                     FM_OK
                                 },
-                                _ -> FM_ERR_OVERFLOW
+                                false -> FM_ERR_OVERFLOW
                             }
                         },
-                        _ -> FM_ERR_INVALID_KIND
+                        false -> FM_ERR_INVALID_KIND
                     }
             };
             transition map_st != FM_OK {
                 true -> FloatMeaningInternLoopResult { status: map_st, dst_len: dlen },
-                _ -> {
+                false -> {
                     // Zero-BTreeMap in-place deduplication against already-interned `dst_values[0..dlen]`.
                     let hit: u64 = fm_find_value_slice(@dst_values[..], @mapped, 0u64, dlen);
                     transition hit < dlen && hit <= 4294967295u64 {
@@ -538,21 +538,21 @@ machine fm_intern_slice_loop(
                             slots[slot_index] = hit as u32;
                             fm_intern_slice_loop(src_values, dst_values, slots, remap_from, remap_to, slot_index + 1u64, dlen)
                         },
-                        _ -> {
+                        false -> {
                             transition dlen < dst_values.length && dlen <= 4294967295u64 {
                                 true -> {
                                     dst_values[dlen] = mapped;
                                     slots[slot_index] = dlen as u32;
                                     fm_intern_slice_loop(src_values, dst_values, slots, remap_from, remap_to, slot_index + 1u64, dlen + 1u64)
                                 },
-                                _ -> FloatMeaningInternLoopResult { status: FM_ERR_OVERFLOW, dst_len: dlen }
+                                false -> FloatMeaningInternLoopResult { status: FM_ERR_OVERFLOW, dst_len: dlen }
                             }
                         }
                     }
                 }
             }
         },
-        _ -> FloatMeaningInternLoopResult { status: FM_OK, dst_len: dlen }
+        false -> FloatMeaningInternLoopResult { status: FM_OK, dst_len: dlen }
     }
 }
 
@@ -574,7 +574,7 @@ public machine fm_intern_substituted_slice(
     let src_st: u8 = fm_validate_slice(src_values, src_left, src_right, reached, pending);
     transition src_st != FM_OK {
         true -> FloatMeaningInternResult { status: src_st, len: 0u64, left: 0u32, right: 0u32 },
-        _ -> {
+        false -> {
             transition n <= slots.length {
                 false -> FloatMeaningInternResult { status: FM_ERR_OVERFLOW, len: 0u64, left: 0u32, right: 0u32 },
                 true -> {
@@ -586,7 +586,7 @@ public machine fm_intern_substituted_slice(
                                 left: 0u32,
                                 right: 0u32
                             },
-                        _ -> {
+                        false -> {
                             let li: u64 = src_left as u64;
                             let ri: u64 = src_right as u64;
                             transition li < n && ri < n {
@@ -595,11 +595,11 @@ public machine fm_intern_substituted_slice(
                                     let new_r: u32 = slots[ri];
                                     let canon_l: u32 = match new_l <= new_r {
                                         true -> new_l,
-                                        _ -> new_r
+                                        false -> new_r
                                     };
                                     let canon_r: u32 = match new_l <= new_r {
                                         true -> new_r,
-                                        _ -> new_l
+                                        false -> new_l
                                     };
                                     let val_st: u8 = fm_validate_slice(@dst_values[0u64..loop_res.dst_len], canon_l, canon_r, reached, pending);
                                     FloatMeaningInternResult {
@@ -609,7 +609,7 @@ public machine fm_intern_substituted_slice(
                                         right: canon_r
                                     }
                                 },
-                                _ -> FloatMeaningInternResult {
+                                false -> FloatMeaningInternResult {
                                         status: FM_ERR_INVALID_ROOT,
                                         len: loop_res.dst_len,
                                         left: 0u32,

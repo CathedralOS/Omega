@@ -26,7 +26,7 @@ machine sat_add_u64(
     let max_u64: u64 = 18446744073709551615u64;
     match b <= max_u64 - a {
         true -> a + b,
-        _ -> max_u64
+        false -> max_u64
     }
 }
 
@@ -36,7 +36,7 @@ machine sat_sub_u64(
 ) -> u64 {
     match a >= b {
         true -> a - b,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 

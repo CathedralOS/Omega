@@ -78,7 +78,7 @@ public machine stage_write_label(
     let label: @[u8] = stage_label(stage_id);
     transition dst_pos <= out.length && label.length <= out.length - dst_pos {
         true -> write(label, out, dst_pos, 0u64),
-        _ -> dst_pos
+        false -> dst_pos
     }
 
     machine write(
@@ -109,7 +109,7 @@ public machine stage_matches_label(
     let label: @[u8] = stage_label(stage_id);
     transition buf_len != 0u64 && buf_len == label.length && buf_off <= buf.length && label.length <= buf.length - buf_off {
         true -> equal(label, buf, buf_off, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine equal(

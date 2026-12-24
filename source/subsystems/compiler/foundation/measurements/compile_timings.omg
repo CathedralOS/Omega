@@ -54,7 +54,7 @@ machine sat_add_u64(
     let max_u64: u64 = 18446744073709551615u64;
     match b <= max_u64 - a {
         true -> a + b,
-        _ -> max_u64
+        false -> max_u64
     }
 }
 
@@ -112,7 +112,7 @@ machine slices_eq(
 ) -> bool8 {
     match a_len == b_len && a_off <= a.length && a_len <= a.length - a_off && b_off <= b.length && b_len <= b.length - b_off {
         true -> cmp_loop(a, a_off, b, b_off, a_len, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine cmp_loop(
@@ -129,9 +129,9 @@ machine slices_eq(
             true ->
                 match a[a_off + byte_index] == b[b_off + byte_index] {
                     true -> cmp_loop(a, a_off, b, b_off, len, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -149,7 +149,7 @@ machine copy_into_kind_pool(
             t.kind_len = dst_off + k_len;
             dst_off
         },
-        _ -> TIMINGS_KIND_POOL_CAP + 1u64
+        false -> TIMINGS_KIND_POOL_CAP + 1u64
     }
 
     machine copy_loop(
@@ -171,7 +171,7 @@ machine copy_into_kind_pool(
                 t.kind_pool[dst_off + byte_index] = kind[k_off + byte_index];
                 copy_loop(t, kind, k_off, dst_off, len, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -189,7 +189,7 @@ machine copy_into_label_pool(
             t.label_len = dst_off + l_len;
             dst_off
         },
-        _ -> TIMINGS_LABEL_POOL_CAP + 1u64
+        false -> TIMINGS_LABEL_POOL_CAP + 1u64
     }
 
     machine copy_loop(
@@ -211,7 +211,7 @@ machine copy_into_label_pool(
                 t.label_pool[dst_off + byte_index] = label[l_off + byte_index];
                 copy_loop(t, label, l_off, dst_off, len, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -223,7 +223,7 @@ machine find_phase_by_stage_prefix(
 ) -> u64 {
     match limit <= TIMINGS_MAX_PHASES && limit <= t.phase_count {
         true -> scan(t, stage_id, limit, 0u64),
-        _ -> TIMINGS_MAX_PHASES
+        false -> TIMINGS_MAX_PHASES
     }
 
     machine scan(
@@ -239,14 +239,14 @@ machine find_phase_by_stage_prefix(
                 let p: PhaseTiming = t.phases[phase_index];
                 let matched: bool8 = match p.stage_id != |ms|::STAGE_NONE {
                     true -> p.stage_id == stage_id,
-                    _ -> |ms|::stage_matches_label(stage_id, @t.label_pool[..], p.phase_off as u64, p.phase_len as u64)
+                    false -> |ms|::stage_matches_label(stage_id, @t.label_pool[..], p.phase_off as u64, p.phase_len as u64)
                 };
                 match matched {
                     true -> phase_index,
-                    _ -> scan(t, stage_id, count, phase_index + 1u64)
+                    false -> scan(t, stage_id, count, phase_index + 1u64)
                 }
             },
-            _ -> TIMINGS_MAX_PHASES
+            false -> TIMINGS_MAX_PHASES
         }
     }
 }
@@ -267,7 +267,7 @@ machine find_phase_by_slice_prefix(
 ) -> u64 {
     match limit <= TIMINGS_MAX_PHASES && limit <= t.phase_count {
         true -> scan(t, label, l_off, l_len, limit, 0u64),
-        _ -> TIMINGS_MAX_PHASES
+        false -> TIMINGS_MAX_PHASES
     }
 
     machine scan(
@@ -285,10 +285,10 @@ machine find_phase_by_slice_prefix(
                 let p: PhaseTiming = t.phases[phase_index];
                 match slices_eq(@t.label_pool[..], p.phase_off as u64, p.phase_len as u64, label, l_off, l_len) {
                     true -> phase_index,
-                    _ -> scan(t, label, l_off, l_len, count, phase_index + 1u64)
+                    false -> scan(t, label, l_off, l_len, count, phase_index + 1u64)
                 }
             },
-            _ -> TIMINGS_MAX_PHASES
+            false -> TIMINGS_MAX_PHASES
         }
     }
 }
@@ -322,7 +322,7 @@ machine merge_phase_input(
                     t.phases[phase_index].input_kind_off = off as u32;
                     t.phases[phase_index].input_kind_len = in_len as u32;
                 },
-                _ -> {}
+                false -> {}
             }
         },
         true ->
@@ -330,7 +330,7 @@ machine merge_phase_input(
                 true -> {
                     t.phases[phase_index].input_units = sat_add_u64(cur.input_units, in_units);
                 },
-                _ -> {
+                false -> {
                     t.phases[phase_index].has_input = false;
                     t.phases[phase_index].input_units = 0u64;
                     t.phases[phase_index].input_kind_off = 0u32;
@@ -360,7 +360,7 @@ machine merge_phase_output(
                     t.phases[phase_index].output_kind_off = off as u32;
                     t.phases[phase_index].output_kind_len = out_len as u32;
                 },
-                _ -> {}
+                false -> {}
             }
         },
         true ->
@@ -368,7 +368,7 @@ machine merge_phase_output(
                 true -> {
                     t.phases[phase_index].output_units = sat_add_u64(cur.output_units, out_units);
                 },
-                _ -> {
+                false -> {
                     t.phases[phase_index].has_output = false;
                     t.phases[phase_index].output_units = 0u64;
                     t.phases[phase_index].output_kind_off = 0u32;
@@ -399,11 +399,11 @@ machine update_existing_phase(
     t.phases[phase_index].measurements = sat_add_u64(t.phases[phase_index].measurements, measurements);
     match has_input {
         true -> merge_phase_input(t, phase_index, in_units, in_kind, in_off, in_len),
-        _ -> {}
+        false -> {}
     };
     match has_output {
         true -> merge_phase_output(t, phase_index, out_units, out_kind, out_off, out_len),
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -446,15 +446,15 @@ machine insert_new_phase(
             t.phase_count = phase_index + 1u64;
             match has_input {
                 true -> merge_phase_input(t, phase_index, in_units, in_kind, in_off, in_len),
-                _ -> {}
+                false -> {}
             };
             match has_output {
                 true -> merge_phase_output(t, phase_index, out_units, out_kind, out_off, out_len),
-                _ -> {}
+                false -> {}
             };
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -521,7 +521,7 @@ public machine timings_add_stage_measurements(
                         true -> {
                             t.phases[existing].stage_id = stage_id;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     update_existing_phase(
                         t,
@@ -540,7 +540,7 @@ public machine timings_add_stage_measurements(
                         out_len
                     )
                 },
-                _ ->
+                false ->
                     match t.phase_count < TIMINGS_MAX_PHASES {
                         true -> {
                             let start: u64 = t.label_len;
@@ -567,14 +567,14 @@ public machine timings_add_stage_measurements(
                                         out_len
                                     );
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                         },
-                        _ -> {}
+                        false -> {}
                     }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -617,7 +617,7 @@ public machine timings_add_phase_slice(
                         out_off,
                         out_len
                     ),
-                _ ->
+                false ->
                     match t.phase_count < TIMINGS_MAX_PHASES {
                         true -> {
                             let off: u64 = copy_into_label_pool(t, label, l_off, l_len);
@@ -642,14 +642,14 @@ public machine timings_add_phase_slice(
                                         out_len
                                     );
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                         },
-                        _ -> {}
+                        false -> {}
                     }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -661,7 +661,7 @@ public machine timings_extend(
     let shared_count: u64 = shared.phase_count;
     match dst.enabled && shared_count > 0u64 && shared_count <= TIMINGS_MAX_PHASES && initial_count <= TIMINGS_MAX_PHASES {
         true -> extend_loop(dst, shared, initial_count, shared_count, 0u64),
-        _ -> {}
+        false -> {}
     }
 
     machine extend_loop(
@@ -680,10 +680,10 @@ public machine timings_extend(
                     true -> {
                         let existing: u64 = match initial_count == 0u64 {
                             true -> TIMINGS_MAX_PHASES,
-                            _ ->
+                            false ->
                                 match p.stage_id != |ms|::STAGE_NONE {
                                     true -> find_phase_by_stage_prefix(dst, p.stage_id, initial_count),
-                                    _ -> find_phase_by_slice_prefix(dst, @shared.label_pool[..], p.phase_off as u64, p.phase_len as u64, initial_count)
+                                    false -> find_phase_by_slice_prefix(dst, @shared.label_pool[..], p.phase_off as u64, p.phase_len as u64, initial_count)
                                 }
                         };
                         match existing < TIMINGS_MAX_PHASES {
@@ -692,7 +692,7 @@ public machine timings_extend(
                                     true -> {
                                         dst.phases[existing].stage_id = p.stage_id;
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 };
                                 update_existing_phase(
                                     dst,
@@ -711,7 +711,7 @@ public machine timings_extend(
                                     p.output_kind_len as u64
                                 );
                             },
-                            _ ->
+                            false ->
                                 match dst.phase_count < TIMINGS_MAX_PHASES {
                                     true -> {
                                         let label_len: u64 = p.phase_len as u64;
@@ -737,18 +737,18 @@ public machine timings_extend(
                                                     p.output_kind_len as u64
                                                 );
                                             },
-                                            _ -> {}
+                                            false -> {}
                                         }
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 }
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 extend_loop(dst, shared, initial_count, count, phase_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -763,7 +763,7 @@ public machine timings_phase_label_eq(
             let p: PhaseTiming = t.phases[phase_index];
             slices_eq(@t.label_pool[..], p.phase_off as u64, p.phase_len as u64, expected, 0u64, expected.length)
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -777,10 +777,10 @@ public machine timings_phase_input_kind_eq(
             let p: PhaseTiming = t.phases[phase_index];
             match p.has_input {
                 true -> slices_eq(@t.kind_pool[..], p.input_kind_off as u64, p.input_kind_len as u64, expected, 0u64, expected.length),
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -794,9 +794,9 @@ public machine timings_phase_output_kind_eq(
             let p: PhaseTiming = t.phases[phase_index];
             match p.has_output {
                 true -> slices_eq(@t.kind_pool[..], p.output_kind_off as u64, p.output_kind_len as u64, expected, 0u64, expected.length),
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }

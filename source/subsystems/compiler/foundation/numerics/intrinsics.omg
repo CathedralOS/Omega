@@ -90,96 +90,22 @@ public const FLOAT_BUILTIN_NONE: u8 = 255u8;
 const BUILTIN_NAME_POOL: [u8; 541] = "minimummaximumsquare_rootmultiply_then_addfused_multiply_addis_nanis_finiteis_infiniteis_normalis_subnormalclassifyadd_toward_zeroadd_toward_positiveadd_toward_negativesubtract_toward_zerosubtract_toward_positivesubtract_toward_negativemultiply_toward_zeromultiply_toward_positivemultiply_toward_negativedivide_toward_zerodivide_toward_positivedivide_toward_negativesquare_root_toward_zerosquare_root_toward_positivesquare_root_toward_negativefused_multiply_add_toward_zerofused_multiply_add_toward_positivefused_multiply_add_toward_negative";
 
 const BUILTIN_NAME_START: [u64; 29] = [
-    0u64,
-    7u64,
-    14u64,
-    25u64,
-    42u64,
-    60u64,
-    66u64,
-    75u64,
-    86u64,
-    95u64,
-    107u64,
-    115u64,
-    130u64,
-    149u64,
-    168u64,
-    188u64,
-    212u64,
-    236u64,
-    256u64,
-    280u64,
-    304u64,
-    322u64,
-    344u64,
-    366u64,
-    389u64,
-    416u64,
-    443u64,
-    473u64,
-    507u64
+    0u64, 7u64, 14u64, 25u64, 42u64, 60u64, 66u64, 75u64, 86u64, 95u64, 107u64, 115u64, 130u64, 149u64, 168u64, 188u64, 212u64, 236u64, 256u64, 280u64, 304u64,
+    322u64, 344u64, 366u64, 389u64, 416u64, 443u64, 473u64, 507u64
 ];
 
 const BUILTIN_NAME_LEN: [u64; 29] = [
-    7u64,
-    7u64,
-    11u64,
-    17u64,
-    18u64,
-    6u64,
-    9u64,
-    11u64,
-    9u64,
-    12u64,
-    8u64,
-    15u64,
-    19u64,
-    19u64,
-    20u64,
-    24u64,
-    24u64,
-    20u64,
-    24u64,
-    24u64,
-    18u64,
-    22u64,
-    22u64,
-    23u64,
-    27u64,
-    27u64,
-    30u64,
-    34u64,
-    34u64
+    7u64, 7u64, 11u64, 17u64, 18u64, 6u64, 9u64, 11u64, 9u64, 12u64, 8u64, 15u64, 19u64, 19u64, 20u64, 24u64, 24u64, 20u64, 24u64, 24u64, 18u64, 22u64, 22u64,
+    23u64, 27u64, 27u64, 30u64, 34u64, 34u64
 ];
 
 const OP_NAME_POOL_LEN: u64 = 85u64;
 const OP_NAME_POOL: [u8; 85] = "addsubtractmultiplydivideequalnot_equallessless_or_equalgreatergreater_or_equalnegate";
 const OP_NAME_START: [u64; 11] = [
-    0u64,
-    3u64,
-    11u64,
-    19u64,
-    25u64,
-    30u64,
-    39u64,
-    43u64,
-    56u64,
-    63u64,
-    79u64
+    0u64, 3u64, 11u64, 19u64, 25u64, 30u64, 39u64, 43u64, 56u64, 63u64, 79u64
 ];
 const OP_NAME_LEN: [u64; 11] = [
-    3u64,
-    8u64,
-    8u64,
-    6u64,
-    5u64,
-    9u64,
-    4u64,
-    13u64,
-    7u64,
-    16u64,
-    6u64
+    3u64, 8u64, 8u64, 6u64, 5u64, 9u64, 4u64, 13u64, 7u64, 16u64, 6u64
 ];
 
 public data NumericType [copy] {
@@ -320,7 +246,7 @@ public machine numeric_type_canonical_encoding(
         buf[0u64] = 0u8;
         buf[1u64] = match |ic|::fixed_int_is_signed(carrier) {
             true -> 1u8,
-            _ -> 0u8
+            false -> 0u8
         };
         let w: [u8; 8] = |cb|::u64_to_le_bytes(carrier.width);
         buf[2u64] = w[0u64];
@@ -351,9 +277,9 @@ machine tail_zero_10(
             true ->
                 match bytes[byte_index] == 0u8 {
                     true -> loop_z(bytes, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -366,12 +292,12 @@ public machine numeric_type_from_canonical_encoding(
         1u8 ->
             match tail_zero_10(@bytes[..], 1u64) {
                 true -> OptNumericType { some: true, value: numeric_type_f32() },
-                _ -> OptNumericType { some: false, value: numeric_type_f32() }
+                false -> OptNumericType { some: false, value: numeric_type_f32() }
             },
         2u8 ->
             match tail_zero_10(@bytes[..], 1u64) {
                 true -> OptNumericType { some: true, value: numeric_type_f64() },
-                _ -> OptNumericType { some: false, value: numeric_type_f32() }
+                false -> OptNumericType { some: false, value: numeric_type_f32() }
             },
         _ -> OptNumericType { some: false, value: numeric_type_f32() }
     }
@@ -394,7 +320,7 @@ public machine numeric_type_from_canonical_encoding(
         let c: |ic|::OptFixedInteger = |ic|::fixed_int_new(sign, width);
         match c.some {
             true -> OptNumericType { some: true, value: numeric_type_integer(c.carrier) },
-            _ -> OptNumericType { some: false, value: numeric_type_f32() }
+            false -> OptNumericType { some: false, value: numeric_type_f32() }
         }
     }
 }
@@ -595,7 +521,7 @@ machine pool_eq(
     requires start <= pool.length && len <= pool.length - start {
     match name.length == len {
         true -> loop_cmp(pool, start, name, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine loop_cmp(
@@ -610,9 +536,9 @@ machine pool_eq(
             true ->
                 match pool[start + byte_index] == name[byte_index] {
                     true -> loop_cmp(pool, start, name, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -635,10 +561,10 @@ public machine float_builtin_from_name(
                 let len: u64 = BUILTIN_NAME_LEN[row_index];
                 match pool_eq(@BUILTIN_NAME_POOL[..], start, len, name) {
                     true -> row_index as u8,
-                    _ -> scan(name, row_index + 1u64)
+                    false -> scan(name, row_index + 1u64)
                 }
             },
-            _ -> FLOAT_BUILTIN_NONE
+            false -> FLOAT_BUILTIN_NONE
         }
     }
 }
@@ -704,7 +630,7 @@ machine write_op_name(
     let len: u64 = OP_NAME_LEN[op_index];
     match start <= OP_NAME_POOL_LEN && len <= OP_NAME_POOL_LEN && start + len <= OP_NAME_POOL_LEN {
         true -> |cb|::write_bytes(out, pos, @OP_NAME_POOL[start..(start + len)]),
-        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        false -> |cb|::WriteResult { ok: false, next_pos: pos }
     }
 }
 
@@ -891,7 +817,7 @@ public machine numeric_intrinsic_signature(
     ) -> NumericSignature {
         let res_kind: u8 = match intrinsic.op_tag <= PFLOAT_DIVIDE {
             true -> NUMERIC_RES_PRIMITIVE,
-            _ -> NUMERIC_RES_BOOLEAN
+            false -> NUMERIC_RES_BOOLEAN
         };
         NumericSignature {
             valid: true,
@@ -950,7 +876,7 @@ public machine numeric_intrinsic_signature(
             && !numeric_type_is_float(intrinsic.target)) || (numeric_type_is_float(intrinsic.target) && intrinsic.op_tag != |arith|::ARITH_EXACT);
         match invalid {
             true -> invalid_signature(intrinsic),
-            _ ->
+            false ->
                 NumericSignature {
                     valid: true,
                     operand: intrinsic.source,
@@ -984,9 +910,9 @@ public machine numeric_signature_accepts(
             true ->
                 match parameters[param_index].some && numeric_type_eq(parameters[param_index].value, expected) {
                     true -> check_params(expected, parameters, param_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -1101,9 +1027,9 @@ machine tail_zero_24(
             true ->
                 match bytes[byte_index] == 0u8 {
                     true -> loop_z(bytes, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -1154,7 +1080,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
         let fmt: u8 = bytes[2u64];
         match tag < FLOAT_BUILTIN_COUNT && fmt <= FLOAT_FORMAT_F64 && tail_zero_24(@bytes[..], 4u64) {
             true -> OptNumericIntrinsic { some: true, value: numeric_intrinsic_builtin(tag, fmt) },
-            _ -> none_intrinsic()
+            false -> none_intrinsic()
         }
     }
 
@@ -1165,7 +1091,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
         let fmt: u8 = bytes[2u64];
         match op < PFLOAT_COUNT && fmt <= FLOAT_FORMAT_F64 && tail_zero_24(@bytes[..], 4u64) {
             true -> OptNumericIntrinsic { some: true, value: numeric_intrinsic_float_binary(op, fmt) },
-            _ -> none_intrinsic()
+            false -> none_intrinsic()
         }
     }
 
@@ -1185,7 +1111,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
     ) -> OptNumericIntrinsic {
         match t.some && !numeric_type_is_float(t.value) {
             true -> OptNumericIntrinsic { some: true, value: numeric_intrinsic_int_cmp(op, t.value) },
-            _ -> none_intrinsic()
+            false -> none_intrinsic()
         }
     }
 
@@ -1195,7 +1121,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
         let fmt: u8 = bytes[1u64];
         match fmt <= FLOAT_FORMAT_F64 && bytes[2u64] == 0u8 && tail_zero_24(@bytes[..], 4u64) {
             true -> OptNumericIntrinsic { some: true, value: numeric_intrinsic_negation(fmt) },
-            _ -> none_intrinsic()
+            false -> none_intrinsic()
         }
     }
 
@@ -1230,7 +1156,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
     ) -> OptNumericIntrinsic {
         match numeric_intrinsic_signature(val).valid {
             true -> OptNumericIntrinsic { some: true, value: val },
-            _ -> none_intrinsic()
+            false -> none_intrinsic()
         }
     }
 }

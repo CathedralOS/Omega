@@ -188,7 +188,7 @@ machine bytes_eq(
     reaches none {
     transition a.length != b.length {
         true -> false,
-        _ -> cmp(a, b, 0u64)
+        false -> cmp(a, b, 0u64)
     }
 
     machine cmp(
@@ -250,6 +250,8 @@ public machine unsafe_atom_name(
     }
 }
 
+const UNSAFE_ATOM_BIT_NONE: u8 = 0u8;
+
 public machine unsafe_atom_bit(
     atom: u8
 ) -> u8
@@ -259,7 +261,7 @@ public machine unsafe_atom_bit(
         1u8 -> 2u8,
         2u8 -> 4u8,
         3u8 -> 8u8,
-        _ -> 0u8
+        _ -> UNSAFE_ATOM_BIT_NONE
     }
 }
 
@@ -711,13 +713,13 @@ public machine core_vocabulary_bundled_file(
         35u8 ->
             match vocab.sub <= NET_SVC_RECEIVE {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NETWORK_AUTHORITY },
-                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         36u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_UNSAFE },
         37u8 ->
             match vocab.sub <= UNSAFE_FOREIGN_CODE_EXECUTION {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_UNSAFE },
-                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         38u8 -> BundledDeclarationCoord {
                 found: true,
@@ -729,21 +731,21 @@ public machine core_vocabulary_bundled_file(
                         found: true,
                         bundled_file: |bf|::BF_CORE_FILESYSTEM_AUTHORITY
                     },
-                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         40u8 ->
             match vocab.sub <= SEG_SEL_READ_CODE {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_CODE_SEGMENT },
-                _ ->
+                false ->
                     match vocab.sub <= SEG_SEL_READ_GS {
                         true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_DATA_SEGMENT },
-                        _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                        false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
                     }
             },
         41u8 ->
             match vocab.sub <= TASK_REG_READ {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_TASK_REGISTER },
-                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         42u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
         43u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTERRUPT },
@@ -753,7 +755,7 @@ public machine core_vocabulary_bundled_file(
         47u8 ->
             match vocab.sub <= REFL_VISIT_ACTIVE_FIELDS_MUT {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_REFLECT },
-                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         48u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
         49u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_LAYOUT },
@@ -761,22 +763,22 @@ public machine core_vocabulary_bundled_file(
         56u8 ->
             match vocab.sub <= ASM_EFF_ATOMIC_RELEASE_WRITTEN {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_ASSEMBLY_MODEL },
-                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         57u8 ->
             match vocab.sub <= EXT_BIND_FOREIGN_EXPORT {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_EXTERNAL_BINDING },
-                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         58u8 ->
             match vocab.sub <= INT_CARRIER_BOUNDS {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTEGER },
-                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         59u8 ->
             match vocab.sub <= INT_MATH_REMAINDER {
                 true -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_INTEGER },
-                _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
+                false -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
             },
         _ -> BundledDeclarationCoord { found: false, bundled_file: 0u8 }
     }

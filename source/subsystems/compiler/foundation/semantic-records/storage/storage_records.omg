@@ -118,7 +118,7 @@ public machine atomic_cell_from_scalar(
             };
             match atomic_cell_is_supported(candidate) {
                 true -> OptAtomicCellType { some: true, cell: candidate },
-                _ -> OptAtomicCellType { some: false, cell: atomic_cell_boolean() }
+                false -> OptAtomicCellType { some: false, cell: atomic_cell_boolean() }
             }
         },
         _ -> OptAtomicCellType { some: false, cell: atomic_cell_boolean() }
@@ -188,7 +188,7 @@ public machine structural_place_as_operation_result(
                 producer_op: place.producer_op,
                 structural_type: place.structural_type
             },
-        _ -> OptOperationResultPlace { some: false, producer_op: 0u64, structural_type: 0u64 }
+        false -> OptOperationResultPlace { some: false, producer_op: 0u64, structural_type: 0u64 }
     }
 }
 

@@ -124,7 +124,7 @@ public machine content_hash_projection_term(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -150,11 +150,11 @@ public machine content_conservation_fingerprint_pair(
     let ok_l: bool8 = content_hash_projection_term(@mutable h, left, left_segs, names);
     let ok_r: bool8 = match ok_l {
         true -> content_hash_projection_term(@mutable h, right, right_segs, names),
-        _ -> false
+        false -> false
     };
     match ok_r {
         true -> OptFingerprint { some: true, fingerprint: |fnv|::fnv1a_finish(h) },
-        _ -> OptFingerprint { some: false, fingerprint: 0u64 }
+        false -> OptFingerprint { some: false, fingerprint: 0u64 }
     }
 }
 

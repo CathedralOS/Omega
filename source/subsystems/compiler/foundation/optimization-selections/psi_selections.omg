@@ -93,7 +93,7 @@ public machine psi_selections_contains(
 ) -> bool8 {
     match tag >= 1u8 && tag <= 9u8 {
         true -> (sel.mask & psi_opt_bit(tag)) != 0u16,
-        _ -> false
+        false -> false
     }
 }
 
@@ -115,7 +115,7 @@ public machine psi_selections_count(
         terminates by 9u64 - step_index {
         transition mask != 0u16 && step_index < 9u64 {
             true -> count_loop(mask & (mask - 1u16), step_index + 1u64, acc + 1u64),
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -141,18 +141,18 @@ public machine psi_selections_from_tags(
                         let bit: u16 = psi_opt_bit(tag);
                         let next_dups: u16 = match (mask & bit) != 0u16 {
                             true -> dups | bit,
-                            _ -> dups
+                            false -> dups
                         };
                         scan(tags, tag_index + 1u64, mask | bit, next_dups)
                     },
-                    _ -> PsiSelectionsBuildResult {
+                    false -> PsiSelectionsBuildResult {
                             status: PSI_SEL_ERR_UNKNOWN_TAG,
                             bad_tag: tag,
                             selections: psi_selections_empty()
                         }
                 }
             },
-            _ ->
+            false ->
                 match dups != 0u16 {
                     true ->
                         PsiSelectionsBuildResult {
@@ -160,7 +160,7 @@ public machine psi_selections_from_tags(
                             bad_tag: first_set_psi_tag(dups, 1u8),
                             selections: psi_selections_empty()
                         },
-                    _ -> PsiSelectionsBuildResult {
+                    false -> PsiSelectionsBuildResult {
                             status: PSI_SEL_OK,
                             bad_tag: 0u8,
                             selections: PsiOptimizationSelections { mask: mask }
@@ -179,9 +179,9 @@ public machine psi_selections_from_tags(
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
                     true -> tag,
-                    _ -> first_set_psi_tag(mask, tag + 1u8)
+                    false -> first_set_psi_tag(mask, tag + 1u8)
                 },
-            _ -> 0u8
+            false -> 0u8
         }
     }
 }
@@ -212,9 +212,9 @@ public machine psi_selections_to_tags(
                         out[pos] = tag;
                         emit(mask, tag + 1u8, out, pos + 1u64)
                     },
-                    _ -> emit(mask, tag + 1u8, out, pos)
+                    false -> emit(mask, tag + 1u8, out, pos)
                 },
-            _ -> pos
+            false -> pos
         }
     }
 }
@@ -241,7 +241,7 @@ public machine psi_selections_encode(
             let written: u64 = emit_tags(sel.mask & VALID_PSI_OPT_MASK, 1u8, out, 16u64, total);
             PsiEncodeResult { ok: true, written: written }
         },
-        _ -> PsiEncodeResult { ok: false, written: 0u64 }
+        false -> PsiEncodeResult { ok: false, written: 0u64 }
     }
 
     machine copy_magic(
@@ -255,7 +255,7 @@ public machine psi_selections_encode(
                 out[byte_index] = PSI_ENCODING_MAGIC[byte_index];
                 copy_magic(out, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -278,11 +278,11 @@ public machine psi_selections_encode(
                                 out[pos] = tag;
                                 emit_tags(mask, tag + 1u8, out, pos + 1u64, limit)
                             },
-                            _ -> pos
+                            false -> pos
                         },
-                    _ -> emit_tags(mask, tag + 1u8, out, pos, limit)
+                    false -> emit_tags(mask, tag + 1u8, out, pos, limit)
                 },
-            _ -> pos
+            false -> pos
         }
     }
 }
@@ -297,7 +297,7 @@ public machine psi_selections_decode(
                 bad_version: 0u32,
                 selections: psi_selections_empty()
             },
-        _ ->
+        false ->
             match magic_matches(encoded, 0u64) {
                 false -> PsiDecodeResult {
                         status: PSI_DEC_WRONG_MAGIC,
@@ -305,7 +305,7 @@ public machine psi_selections_decode(
                         bad_version: 0u32,
                         selections: psi_selections_empty()
                     },
-                _ -> decode_header(encoded)
+                true -> decode_header(encoded)
             }
     }
 
@@ -319,9 +319,9 @@ public machine psi_selections_decode(
             true ->
                 match encoded[byte_index] == PSI_ENCODING_MAGIC[byte_index] {
                     true -> magic_matches(encoded, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -337,7 +337,7 @@ public machine psi_selections_decode(
                     bad_version: version,
                     selections: psi_selections_empty()
                 },
-            _ -> {
+            false -> {
                 let count: u64 = |cb|::u32_from_le_bytes(encoded[12u64], encoded[13u64], encoded[14u64], encoded[15u64]) as u64;
                 let expected: u64 = 16u64 + count;
                 match encoded.length < expected {
@@ -347,7 +347,7 @@ public machine psi_selections_decode(
                             bad_version: 0u32,
                             selections: psi_selections_empty()
                         },
-                    _ ->
+                    false ->
                         match encoded.length > expected {
                             true -> PsiDecodeResult {
                                     status: PSI_DEC_TRAILING_BYTES,
@@ -355,7 +355,7 @@ public machine psi_selections_decode(
                                     bad_version: 0u32,
                                     selections: psi_selections_empty()
                                 },
-                            _ -> decode_tags(encoded, 16u64, 0u8, 0u16)
+                            false -> decode_tags(encoded, 16u64, 0u8, 0u16)
                         }
                 }
             }
@@ -380,7 +380,7 @@ public machine psi_selections_decode(
                             bad_version: 0u32,
                             selections: psi_selections_empty()
                         },
-                    _ ->
+                    true ->
                         match prev_tag != 0u8 && tag == prev_tag {
                             true -> PsiDecodeResult {
                                     status: PSI_DEC_DUPLICATE,
@@ -388,7 +388,7 @@ public machine psi_selections_decode(
                                     bad_version: 0u32,
                                     selections: psi_selections_empty()
                                 },
-                            _ ->
+                            false ->
                                 match prev_tag != 0u8 && tag < prev_tag {
                                     true ->
                                         PsiDecodeResult {
@@ -397,12 +397,12 @@ public machine psi_selections_decode(
                                             bad_version: 0u32,
                                             selections: psi_selections_empty()
                                         },
-                                    _ -> decode_tags(encoded, byte_index + 1u64, tag, mask | psi_opt_bit(tag))
+                                    false -> decode_tags(encoded, byte_index + 1u64, tag, mask | psi_opt_bit(tag))
                                 }
                         }
                 }
             },
-            _ -> PsiDecodeResult {
+            false -> PsiDecodeResult {
                     status: PSI_DEC_OK,
                     bad_tag: 0u8,
                     bad_version: 0u32,
@@ -420,7 +420,7 @@ public machine psi_selections_identity(
     let res: PsiEncodeResult = psi_selections_encode(sel, @mutable buf[..]);
     let len: u64 = match res.written <= 25u64 {
         true -> res.written,
-        _ -> 25u64
+        false -> 25u64
     };
     |dde|::dde_init(enc, @PSI_IDENTITY_DOMAIN[..]);
     |dde|::dde_bytes(enc, @buf[..len]);

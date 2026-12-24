@@ -8,7 +8,7 @@ machine bytes_eq(
     reaches none {
     transition a.length != b.length {
         true -> false,
-        _ -> cmp(a, b, 0u64)
+        false -> cmp(a, b, 0u64)
     }
 
     machine cmp(
@@ -213,6 +213,8 @@ public machine reg_riscv_f(
     MachineRegister { wire_class: REG_CLASS_RISCV_F, index: index }
 }
 
+const REG_CODEC_INDEX_NONE: u8 = 0u8;
+
 public machine reg_codec_index(
     reg: MachineRegister
 ) -> u8
@@ -225,7 +227,7 @@ public machine reg_codec_index(
         reg.wire_class == REG_CLASS_AARCH64_V -> (128u8 + (reg.index & 31u8)),
         reg.wire_class == REG_CLASS_RISCV_X -> (160u8 + (reg.index & 31u8)),
         reg.wire_class == REG_CLASS_RISCV_F -> (192u8 + (reg.index & 31u8)),
-        _ -> 0u8
+        _ -> REG_CODEC_INDEX_NONE
     }
 }
 
@@ -293,7 +295,7 @@ public machine segment_reload_from_code(
     reaches none {
     transition code <= SEG_RELOAD_DATA {
         true -> CodeResult { found: true, code: code },
-        _ -> CodeResult { found: false, code: 0u8 }
+        false -> CodeResult { found: false, code: 0u8 }
     }
 }
 
@@ -303,7 +305,7 @@ public machine segment_register_from_code(
     reaches none {
     transition code <= SEG_REG_GS {
         true -> CodeResult { found: true, code: code },
-        _ -> CodeResult { found: false, code: 0u8 }
+        false -> CodeResult { found: false, code: 0u8 }
     }
 }
 
@@ -329,7 +331,7 @@ public machine static_interrupt_required_service_identity(
     reaches none {
     transition op == STATIC_INT_INSTALL {
         true -> "toolchain::MachineControl",
-        _ -> ""
+        false -> ""
     }
 }
 

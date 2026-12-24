@@ -102,49 +102,49 @@ public machine predicate_node_value_kind(
         4u8 ->
             match left_kind == KIND_BOOLEAN {
                 true -> KIND_BOOLEAN,
-                _ -> KIND_NONE
+                false -> KIND_NONE
             },
         5u8 ->
             match node.operator {
                 0u8 ->
                     match left_kind == KIND_BOOLEAN && right_kind == KIND_BOOLEAN {
                         true -> KIND_BOOLEAN,
-                        _ -> KIND_NONE
+                        false -> KIND_NONE
                     },
                 1u8 ->
                     match left_kind == KIND_BOOLEAN && right_kind == KIND_BOOLEAN {
                         true -> KIND_BOOLEAN,
-                        _ -> KIND_NONE
+                        false -> KIND_NONE
                     },
                 2u8 ->
                     match left_kind != KIND_NONE && left_kind == right_kind {
                         true -> KIND_BOOLEAN,
-                        _ -> KIND_NONE
+                        false -> KIND_NONE
                     },
                 3u8 ->
                     match left_kind != KIND_NONE && left_kind == right_kind {
                         true -> KIND_BOOLEAN,
-                        _ -> KIND_NONE
+                        false -> KIND_NONE
                     },
                 4u8 ->
                     match left_kind == KIND_INTEGER && right_kind == KIND_INTEGER {
                         true -> KIND_BOOLEAN,
-                        _ -> KIND_NONE
+                        false -> KIND_NONE
                     },
                 5u8 ->
                     match left_kind == KIND_INTEGER && right_kind == KIND_INTEGER {
                         true -> KIND_BOOLEAN,
-                        _ -> KIND_NONE
+                        false -> KIND_NONE
                     },
                 6u8 ->
                     match left_kind == KIND_INTEGER && right_kind == KIND_INTEGER {
                         true -> KIND_BOOLEAN,
-                        _ -> KIND_NONE
+                        false -> KIND_NONE
                     },
                 7u8 ->
                     match left_kind == KIND_INTEGER && right_kind == KIND_INTEGER {
                         true -> KIND_BOOLEAN,
-                        _ -> KIND_NONE
+                        false -> KIND_NONE
                     },
                 _ -> KIND_NONE
             },
@@ -207,9 +207,9 @@ public machine evaluate_predicate_nodes_with_scratch(
             true ->
                 match active[active_index] == target {
                     true -> true,
-                    _ -> active_contains(active, len, target, active_index + 1u64)
+                    false -> active_contains(active, len, target, active_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -253,7 +253,7 @@ public machine evaluate_predicate_nodes_with_scratch(
                         let idx: u64 = sref as u64;
                         match idx >= nodes.length || active_contains(@active[..], ap, sref, 0u64) || ap >= active.length || top + 3u64 > st_kind.length {
                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
-                            _ -> {
+                            false -> {
                                 active[ap] = sref;
                                 st_kind[top] = PSTEP_LEAVE;
                                 let nd: PredicateNode = nodes[idx];
@@ -297,7 +297,7 @@ public machine evaluate_predicate_nodes_with_scratch(
                                                     fuel + 1u64,
                                                     max_steps
                                                 ),
-                                            _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                                            false -> EvalScalarResult { some: false, value: scalar_unknown() }
                                         }
                                     },
                                     3u8 -> {
@@ -376,7 +376,7 @@ public machine evaluate_predicate_nodes_with_scratch(
                         // Leave
                         match ap == 0u64 {
                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
-                            _ ->
+                            false ->
                                 step_loop(
                                     nodes,
                                     leaf_present,
@@ -416,13 +416,13 @@ public machine evaluate_predicate_nodes_with_scratch(
                                     fuel + 1u64,
                                     max_steps
                                 ),
-                            _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                            false -> EvalScalarResult { some: false, value: scalar_unknown() }
                         },
                     3u8 ->
                         // Left(sop, right = sref)
                         match !has_val {
                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
-                            _ -> {
+                            false -> {
                                 let short_and: bool8 = cur_val.kind == SCALAR_BOOLEAN && !cur_val.bool_val && sop == PRED_OP_AND;
                                 let short_or: bool8 = cur_val.kind == SCALAR_BOOLEAN && cur_val.bool_val && sop == PRED_OP_OR;
                                 match short_and || short_or {
@@ -444,10 +444,10 @@ public machine evaluate_predicate_nodes_with_scratch(
                                             fuel + 1u64,
                                             max_steps
                                         ),
-                                    _ ->
+                                    false ->
                                         match top + 2u64 > st_kind.length {
                                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
-                                            _ -> {
+                                            false -> {
                                                 st_kind[top] = PSTEP_RIGHT;
                                                 st_op[top] = sop;
                                                 st_val[top] = cur_val;
@@ -479,13 +479,13 @@ public machine evaluate_predicate_nodes_with_scratch(
                         // Right(sop, left = sval)
                         match !has_val {
                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
-                            _ -> {
+                            false -> {
                                 let is_logic: bool8 = sop == PRED_OP_AND || sop == PRED_OP_OR;
                                 match sval.kind == SCALAR_BOOLEAN && cur_val.kind == SCALAR_BOOLEAN {
                                     true ->
                                         match !is_logic && !allow_bool_cmp {
                                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
-                                            _ -> {
+                                            false -> {
                                                 let ok_op: bool8 = sop == PRED_OP_AND || sop == PRED_OP_OR || sop == PRED_OP_EQUAL || sop == PRED_OP_NOT_EQUAL;
                                                 match ok_op {
                                                     true -> {
@@ -513,11 +513,11 @@ public machine evaluate_predicate_nodes_with_scratch(
                                                             max_steps
                                                         )
                                                     },
-                                                    _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                                                    false -> EvalScalarResult { some: false, value: scalar_unknown() }
                                                 }
                                             }
                                         },
-                                    _ ->
+                                    false ->
                                         match sval.kind == SCALAR_INTEGER && cur_val.kind == SCALAR_INTEGER {
                                             true -> {
                                                 let cmp: EvalScalarResult = pred_op_compare_i64(sop, sval.int_val, cur_val.int_val);
@@ -540,20 +540,20 @@ public machine evaluate_predicate_nodes_with_scratch(
                                                             fuel + 1u64,
                                                             max_steps
                                                         ),
-                                                    _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                                                    false -> EvalScalarResult { some: false, value: scalar_unknown() }
                                                 }
                                             },
-                                            _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                                            false -> EvalScalarResult { some: false, value: scalar_unknown() }
                                         }
                                 }
                             }
                         }
                 }
             },
-            _ ->
+            false ->
                 match sp == 0u64 && has_val {
                     true -> EvalScalarResult { some: true, value: cur_val },
-                    _ -> EvalScalarResult { some: false, value: scalar_unknown() }
+                    false -> EvalScalarResult { some: false, value: scalar_unknown() }
                 }
         }
     }

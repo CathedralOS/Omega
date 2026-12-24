@@ -206,7 +206,7 @@ machine bytes_eq(
     reaches none {
     transition a.length != b.length {
         true -> false,
-        _ -> cmp(a, b, 0u64)
+        false -> cmp(a, b, 0u64)
     }
 
     machine cmp(
@@ -329,9 +329,9 @@ public machine sealed_declaration_member_of(
         true ->
             match bytes_eq(@declaration[0u64..owner.length], owner) && declaration[owner.length] == 0x3au8 && declaration[owner.length + 1u64] == 0x3au8 {
                 true -> no_double_colon(declaration, owner.length + 2u64),
-                _ -> false
+                false -> false
             },
-        _ -> false
+        false -> false
     }
 
     machine no_double_colon(
@@ -561,27 +561,27 @@ public machine sealed_intrinsic_classify_bundled(
                 9u64 ->
                     match bytes_eq(declaration, "borrow_at") {
                         true -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_SHARED_AT),
-                        _ -> none_si()
+                        false -> none_si()
                     },
                 15u64 ->
                     match bytes_eq(declaration, "borrow_slice_at") {
                         true -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_SHARED_SLICE_AT),
-                        _ -> none_si()
+                        false -> none_si()
                     },
                 17u64 ->
                     match bytes_eq(declaration, "borrow_mutable_at") {
                         true -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_MUTABLE_AT),
-                        _ -> none_si()
+                        false -> none_si()
                     },
                 18u64 ->
                     match bytes_eq(declaration, "upgrade_mutability") {
                         true -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_UPGRADE),
-                        _ -> none_si()
+                        false -> none_si()
                     },
                 19u64 ->
                     match bytes_eq(declaration, "borrow_slice_mut_at") {
                         true -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_MUTABLE_SLICE_AT),
-                        _ -> none_si()
+                        false -> none_si()
                     },
                 _ -> none_si()
             }
@@ -606,24 +606,24 @@ public machine sealed_intrinsic_classify_bundled(
         |files|::BF_CORE_AARCH64 ->
             match bytes_eq(declaration, "cpu_supports") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cf|::CPU_ARCH_AARCH64),
-                _ -> none_si()
+                false -> none_si()
             },
         |files|::BF_CORE_CACHE_MEMORY -> {
             match declaration.length {
                 9u64 ->
                     match bytes_eq(declaration, "cpu_pause") {
                         true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_HINT, CPU_HINT_CPU_PAUSE),
-                        _ -> none_si()
+                        false -> none_si()
                     },
                 16u64 ->
                     match bytes_eq(declaration, "prefetch_read_t0") {
                         true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_HINT, CPU_HINT_PREFETCH_READ_T0),
-                        _ -> none_si()
+                        false -> none_si()
                     },
                 17u64 ->
                     match bytes_eq(declaration, "prefetch_read_nta") {
                         true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_HINT, CPU_HINT_PREFETCH_READ_NTA),
-                        _ -> none_si()
+                        false -> none_si()
                     },
                 18u64 -> {
                     transition {
@@ -638,7 +638,7 @@ public machine sealed_intrinsic_classify_bundled(
         |files|::BF_CORE_X86_64 ->
             match bytes_eq(declaration, "cpu_supports") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cf|::CPU_ARCH_X86_64),
-                _ -> none_si()
+                false -> none_si()
             },
         |files|::BF_CORE_ALPHA_PRIMITIVES -> {
             transition {
@@ -666,7 +666,7 @@ machine classify_core_resident(
         10u64 ->
             match bytes_eq(declaration, "initialize") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_INITIALIZE),
-                _ -> none_si()
+                false -> none_si()
             },
         11u64 -> {
             transition {
@@ -709,7 +709,7 @@ machine classify_core_resident(
         17u64 ->
             match bytes_eq(declaration, "borrow_pinned_mut") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_PINNED_MUT),
-                _ -> none_si()
+                false -> none_si()
             },
         18u64 -> {
             transition {
@@ -731,22 +731,22 @@ machine classify_core_resident(
         20u64 ->
             match bytes_eq(declaration, "borrow_pinned_mut_in") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_PINNED_MUT),
-                _ -> none_si()
+                false -> none_si()
             },
         22u64 ->
             match bytes_eq(declaration, "borrow_resident_mut_in") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_MUT),
-                _ -> none_si()
+                false -> none_si()
             },
         23u64 ->
             match bytes_eq(declaration, "initialize_in_place_raw") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_INITIALIZE_PINNED),
-                _ -> none_si()
+                false -> none_si()
             },
         26u64 ->
             match bytes_eq(declaration, "initialize_in_place_in_raw") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_INITIALIZE_PINNED),
-                _ -> none_si()
+                false -> none_si()
             },
         _ -> none_si()
     }
@@ -827,7 +827,7 @@ machine classify_core_each(
         16u64 ->
             match bytes_eq(declaration, "sparse_split_one") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_SPLIT_ONE),
-                _ -> none_si()
+                false -> none_si()
             },
         17u64 -> {
             transition {
@@ -843,7 +843,7 @@ machine classify_core_each(
         18u64 ->
             match bytes_eq(declaration, "sparse_from_one_at") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_FROM_ONE),
-                _ -> none_si()
+                false -> none_si()
             },
         19u64 -> {
             transition {
@@ -870,12 +870,12 @@ machine classify_core_each(
         22u64 ->
             match bytes_eq(declaration, "sparse_retire_empty_at") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_RETIRE_EMPTY),
-                _ -> none_si()
+                false -> none_si()
             },
         24u64 ->
             match bytes_eq(declaration, "sparse_borrow_one_mut_at") {
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_BORROW_ONE_MUT),
-                _ -> none_si()
+                false -> none_si()
             },
         _ -> none_si()
     }

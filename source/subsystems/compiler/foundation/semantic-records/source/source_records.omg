@@ -46,14 +46,14 @@ public machine declaration_authority_request(
                 requester: z,
                 owner: z
             },
-        _ ->
+        false ->
             match requester.kind == CUSTODY_UNOWNED_USER || owner.kind == CUSTODY_UNOWNED_USER {
                 true -> DeclarationAuthorityDecision {
                         status: AUTH_DECISION_ERR_UNOWNED_USER,
                         requester: z,
                         owner: z
                     },
-                _ ->
+                false ->
                     match (requester.kind == CUSTODY_TOOLCHAIN_CONTRACT && owner.kind == CUSTODY_PACKAGE) || (requester.kind == CUSTODY_PACKAGE
                             && owner.kind == CUSTODY_TOOLCHAIN_CONTRACT) {
                         true -> DeclarationAuthorityDecision {
@@ -61,7 +61,7 @@ public machine declaration_authority_request(
                                 requester: z,
                                 owner: z
                             },
-                        _ ->
+                        false ->
                             match requester.kind == CUSTODY_PACKAGE && owner.kind == CUSTODY_PACKAGE {
                                 true ->
                                     DeclarationAuthorityDecision {
@@ -69,7 +69,7 @@ public machine declaration_authority_request(
                                         requester: requester.package_key,
                                         owner: owner.package_key
                                     },
-                                _ -> DeclarationAuthorityDecision { status: AUTH_DECISION_OK_NONE, requester: z, owner: z }
+                                false -> DeclarationAuthorityDecision { status: AUTH_DECISION_OK_NONE, requester: z, owner: z }
                             }
                     }
             }
@@ -142,7 +142,7 @@ machine bool_to_byte(
 ) -> u8 {
     match v {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     }
 }
 
@@ -207,9 +207,9 @@ machine feed_checked_span(
         true ->
             match s.len <= pool.length - s.start {
                 true -> |dde|::dde_bytes(enc, @pool[s.start..s.start + s.len]),
-                _ -> {}
+                false -> {}
             },
-        _ -> {}
+        false -> {}
     }
 }
 

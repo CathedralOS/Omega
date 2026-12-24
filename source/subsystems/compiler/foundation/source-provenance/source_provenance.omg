@@ -69,9 +69,9 @@ public machine package_key_is_valid(
             true ->
                 match digest_bytes[byte_index] != 0u8 {
                     true -> true,
-                    _ -> any_nonzero(digest_bytes, byte_index + 1u64)
+                    false -> any_nonzero(digest_bytes, byte_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -93,9 +93,9 @@ public machine package_key_eq(
             true ->
                 match left[byte_index] == right[byte_index] {
                     true -> cmp_loop(left, right, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -118,13 +118,13 @@ public machine package_key_cmp(
             true ->
                 match left[byte_index] < right[byte_index] {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match left[byte_index] > right[byte_index] {
                             true -> 1i8,
-                            _ -> cmp_loop(left, right, byte_index + 1u64)
+                            false -> cmp_loop(left, right, byte_index + 1u64)
                         }
                 },
-            _ -> 0i8
+            false -> 0i8
         }
     }
 }
@@ -134,13 +134,13 @@ public machine canonical_component_valid(
 ) -> bool8 {
     match component.length == 0u64 {
         true -> false,
-        _ ->
+        false ->
             match component.length == 1u64 && component[0u64] == 46u8 {
                 true -> false,
-                _ ->
+                false ->
                     match component.length == 2u64 && component[0u64] == 46u8 && component[1u64] == 46u8 {
                         true -> false,
-                        _ -> no_separators(component, 0u64)
+                        false -> no_separators(component, 0u64)
                     }
             }
     }
@@ -156,10 +156,10 @@ public machine canonical_component_valid(
                 let byte_val: u8 = component_bytes[byte_index];
                 match byte_val == 47u8 || byte_val == 92u8 {
                     true -> false,
-                    _ -> no_separators(component_bytes, byte_index + 1u64)
+                    false -> no_separators(component_bytes, byte_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -175,41 +175,41 @@ public machine validate_consumed_unit(
         0u8 ->
             match has_package && !has_namespace {
                 true -> UNIT_OK,
-                _ -> UNIT_ERR_COORDINATE_MISMATCH
+                false -> UNIT_ERR_COORDINATE_MISMATCH
             },
         1u8 ->
             match has_package && !has_namespace {
                 true -> UNIT_OK,
-                _ -> UNIT_ERR_COORDINATE_MISMATCH
+                false -> UNIT_ERR_COORDINATE_MISMATCH
             },
         4u8 ->
             match has_package && !has_namespace {
                 true -> UNIT_OK,
-                _ -> UNIT_ERR_COORDINATE_MISMATCH
+                false -> UNIT_ERR_COORDINATE_MISMATCH
             },
         3u8 ->
             match !has_package && has_namespace && namespace_len > 0u64 {
                 true -> UNIT_OK,
-                _ -> UNIT_ERR_COORDINATE_MISMATCH
+                false -> UNIT_ERR_COORDINATE_MISMATCH
             },
         5u8 ->
             match !has_package && has_namespace && namespace_len > 0u64 {
                 true -> UNIT_OK,
-                _ -> UNIT_ERR_COORDINATE_MISMATCH
+                false -> UNIT_ERR_COORDINATE_MISMATCH
             },
         2u8 ->
             match !has_package && !has_namespace {
                 true -> UNIT_OK,
-                _ -> UNIT_ERR_COORDINATE_MISMATCH
+                false -> UNIT_ERR_COORDINATE_MISMATCH
             },
         _ -> UNIT_ERR_UNKNOWN_KIND
     };
     match coords_status != UNIT_OK {
         true -> coords_status,
-        _ ->
+        false ->
             match comp_lens.length == 0u64 {
                 true -> UNIT_ERR_NONCANONICAL_PATH,
-                _ -> check_nonempty(comp_lens, 0u64)
+                false -> check_nonempty(comp_lens, 0u64)
             }
     }
 
@@ -223,9 +223,9 @@ public machine validate_consumed_unit(
             true ->
                 match lens[component_index] == 0u64 {
                     true -> UNIT_ERR_NONCANONICAL_PATH,
-                    _ -> check_nonempty(lens, component_index + 1u64)
+                    false -> check_nonempty(lens, component_index + 1u64)
                 },
-            _ -> UNIT_OK
+            false -> UNIT_OK
         }
     }
 }
@@ -238,7 +238,7 @@ machine write_field(
     let r1: |cb|::WriteResult = |cb|::write_u64(out, pos, src.length);
     match r1.ok {
         true -> |cb|::write_bytes(out, r1.next_pos, src),
-        _ -> r1
+        false -> r1
     }
 }
 
@@ -261,38 +261,38 @@ public machine append_canonical_consumed_unit(
     let valid: u8 = validate_consumed_unit(kind, has_package, has_namespace, namespace.length, comp_lens);
     match valid != UNIT_OK {
         true -> ConsumedUnitEncodeResult { status: valid, written: 0u64 },
-        _ -> {
+        false -> {
             let r0: |cb|::WriteResult = |cb|::write_byte(out, start_pos, kind);
             match !r0.ok {
                 true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
-                _ -> {
+                false -> {
                     let r1: |cb|::WriteResult = write_opt_pkg(out, r0.next_pos, has_package, package);
                     match !r1.ok {
                         true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
-                        _ -> {
+                        false -> {
                             let r2: |cb|::WriteResult = write_opt_ns(out, r1.next_pos, has_namespace, namespace);
                             match !r2.ok {
                                 true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
-                                _ -> {
+                                false -> {
                                     let r3: |cb|::WriteResult = |cb|::write_u64(out, r2.next_pos, comp_lens.length);
                                     match !r3.ok {
                                         true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
-                                        _ -> {
+                                        false -> {
                                             let r4: |cb|::WriteResult = write_comps(out, r3.next_pos, path_pool, comp_starts, comp_lens, 0u64);
                                             match !r4.ok {
                                                 true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
-                                                _ -> {
+                                                false -> {
                                                     let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, byte_count);
                                                     match !r5.ok {
                                                         true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
-                                                        _ -> {
+                                                        false -> {
                                                             let r6: |cb|::WriteResult = write_field(out, r5.next_pos, @content_digest[..]);
                                                             match !r6.ok {
                                                                 true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
-                                                                _ -> {
+                                                                false -> {
                                                                     let written: u64 = match r6.next_pos >= start_pos {
                                                                         true -> r6.next_pos - start_pos,
-                                                                        _ -> 0u64
+                                                                        false -> 0u64
                                                                     };
                                                                     ConsumedUnitEncodeResult { status: UNIT_OK, written: written }
                                                                 }
@@ -323,10 +323,10 @@ public machine append_canonical_consumed_unit(
                 let r1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
                 match r1.ok {
                     true -> write_field(out, r1.next_pos, @pkg.digest[..]),
-                    _ -> r1
+                    false -> r1
                 }
             },
-            _ -> |cb|::write_byte(out, pos, 0u8)
+            false -> |cb|::write_byte(out, pos, 0u8)
         }
     }
 
@@ -341,10 +341,10 @@ public machine append_canonical_consumed_unit(
                 let r1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
                 match r1.ok {
                     true -> write_field(out, r1.next_pos, ns),
-                    _ -> r1
+                    false -> r1
                 }
             },
-            _ -> |cb|::write_byte(out, pos, 0u8)
+            false -> |cb|::write_byte(out, pos, 0u8)
         }
     }
 
@@ -368,13 +368,13 @@ public machine append_canonical_consumed_unit(
                         let wr: |cb|::WriteResult = write_field(out, pos, @pool[comp_start..comp_end]);
                         match wr.ok {
                             true -> write_comps(out, wr.next_pos, pool, starts, lens, component_index + 1u64),
-                            _ -> wr
+                            false -> wr
                         }
                     },
-                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                    false -> |cb|::WriteResult { ok: false, next_pos: pos }
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: pos }
         }
     }
 }
@@ -389,14 +389,14 @@ public machine canonical_consumed_unit_len(
 ) -> u64 {
     match comp_lens.length == 0u64 || (has_namespace && namespace_len > 1048576u64) {
         true -> 0u64,
-        _ -> {
+        false -> {
             let pkg_bytes: u64 = match has_package {
                 true -> 40u64,
-                _ -> 0u64
+                false -> 0u64
             };
             let ns_bytes: u64 = match has_namespace {
                 true -> 8u64 + namespace_len,
-                _ -> 0u64
+                false -> 0u64
             };
             // 1 (kind) + 1 (pkg tag) + 1 (ns tag) + 8 (comp count) + 8 (byte_count) + 8 (digest len) + 32 (digest) = 59
             let base_len: u64 = 59u64 + pkg_bytes + ns_bytes;
@@ -416,10 +416,10 @@ public machine canonical_consumed_unit_len(
                 let comp_len: u64 = lens[component_index];
                 match comp_len > 0u64 && comp_len <= 1048576u64 && acc + 8u64 + comp_len <= 4194304u64 {
                     true -> sum_comp_lens(lens, component_index + 1u64, acc + 8u64 + comp_len),
-                    _ -> 0u64
+                    false -> 0u64
                 }
             },
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -445,11 +445,11 @@ public machine hash_canonical_consumed_unit(
     let valid: u8 = validate_consumed_unit(kind, has_package, has_namespace, namespace.length, comp_lens);
     match valid != UNIT_OK {
         true -> valid,
-        _ -> {
+        false -> {
             let total_len: u64 = canonical_consumed_unit_len(has_package, has_namespace, namespace.length, comp_lens);
             match total_len == 0u64 || !comps_in_bounds(path_pool, comp_starts, comp_lens, 0u64) {
                 true -> UNIT_ERR_NONCANONICAL_PATH,
-                _ -> {
+                false -> {
                     |dde|::dde_u64(enc, total_len);
                     |dde|::dde_byte(enc, kind);
                     hash_opt_pkg(enc, has_package, package);
@@ -474,7 +474,7 @@ public machine hash_canonical_consumed_unit(
                 |dde|::dde_byte(enc, 1u8);
                 |dde|::dde_bytes(enc, @pkg.digest[..]);
             },
-            _ -> |dde|::dde_byte(enc, 0u8)
+            false -> |dde|::dde_byte(enc, 0u8)
         }
     }
 
@@ -488,7 +488,7 @@ public machine hash_canonical_consumed_unit(
                 |dde|::dde_byte(enc, 1u8);
                 |dde|::dde_bytes(enc, ns);
             },
-            _ -> |dde|::dde_byte(enc, 0u8)
+            false -> |dde|::dde_byte(enc, 0u8)
         }
     }
 
@@ -506,10 +506,10 @@ public machine hash_canonical_consumed_unit(
                 let comp_len: u64 = lens[component_index];
                 match comp_start <= 1048576u64 && comp_len <= 1048576u64 && comp_start + comp_len <= pool.length {
                     true -> comps_in_bounds(pool, starts, lens, component_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -532,10 +532,10 @@ public machine hash_canonical_consumed_unit(
                         |dde|::dde_bytes(enc, @pool[comp_start..comp_end]);
                         stream_comps(enc, pool, starts, lens, component_index + 1u64)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -565,7 +565,7 @@ public machine toolchain_owned_identity_digest(
     requires comp_starts.length == comp_lens.length {
     match !canonical_component_valid(namespace) || comp_lens.length == 0u64 {
         true -> DigestResult { ok: false, digest: zero_digest() },
-        _ -> {
+        false -> {
             let comps_bytes: u64 = validate_and_sum_comps(path_pool, comp_starts, comp_lens, 0u64, 0u64);
             match comps_bytes {
                 0u64 -> DigestResult { ok: false, digest: zero_digest() },
@@ -587,7 +587,7 @@ public machine toolchain_owned_identity_digest(
                             |dde|::dde_bytes(enc, @content_digest[..]);
                             DigestResult { ok: true, digest: |dde|::dde_finish(enc) }
                         },
-                        _ -> DigestResult { ok: false, digest: zero_digest() }
+                        false -> DigestResult { ok: false, digest: zero_digest() }
                     }
                 }
             }
@@ -613,13 +613,13 @@ public machine toolchain_owned_identity_digest(
                         let comp_end: u64 = comp_start + comp_len;
                         match canonical_component_valid(@pool[comp_start..comp_end]) {
                             true -> validate_and_sum_comps(pool, starts, lens, component_index + 1u64, acc + 8u64 + comp_len),
-                            _ -> 0u64
+                            false -> 0u64
                         }
                     },
-                    _ -> 0u64
+                    false -> 0u64
                 }
             },
-            _ -> acc
+            false -> acc
         }
     }
 
@@ -642,10 +642,10 @@ public machine toolchain_owned_identity_digest(
                         |dde|::dde_bytes(enc, @pool[comp_start..comp_end]);
                         hash_comps(enc, pool, starts, lens, component_index + 1u64)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

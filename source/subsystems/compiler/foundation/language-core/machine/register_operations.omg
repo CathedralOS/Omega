@@ -10,7 +10,7 @@ machine bytes_eq(
     reaches none {
     transition a.length != b.length {
         true -> false,
-        _ -> cmp(a, b, 0u64)
+        false -> cmp(a, b, 0u64)
     }
 
     machine cmp(
@@ -90,7 +90,7 @@ public machine sysreg_from_catalog_id(
     reaches none {
     transition id <= SYSREG_CR4 {
         true -> SysRegResult { found: true, catalog_id: id },
-        _ -> SysRegResult { found: false, catalog_id: 0u8 }
+        false -> SysRegResult { found: false, catalog_id: 0u8 }
     }
 }
 
@@ -107,7 +107,7 @@ public machine sysreg_target_applicability(
     reaches none {
     transition id >= SYSREG_RFLAGS && id <= SYSREG_CR4 {
         true -> |sr|::ASM_TARGET_X86_64,
-        _ -> |sr|::ASM_TARGET_AARCH64
+        false -> |sr|::ASM_TARGET_AARCH64
     }
 }
 
@@ -163,7 +163,7 @@ public machine sysreg_from_read_intrinsic_name(
         10u64 ->
             match bytes_eq(name, "asm#pushfq") {
                 true -> SysRegResult { found: true, catalog_id: SYSREG_RFLAGS },
-                _ -> miss
+                false -> miss
             },
         12u64 -> {
             transition {
@@ -211,7 +211,7 @@ public machine sysreg_from_write_intrinsic_name(
         9u64 ->
             match bytes_eq(name, "asm#popfq") {
                 true -> SysRegResult { found: true, catalog_id: SYSREG_RFLAGS },
-                _ -> miss
+                false -> miss
             },
         13u64 -> {
             transition {
@@ -224,7 +224,7 @@ public machine sysreg_from_write_intrinsic_name(
         17u64 ->
             match bytes_eq(name, "asm#write_tcr_el1") {
                 true -> SysRegResult { found: true, catalog_id: SYSREG_TCR_EL1 },
-                _ -> miss
+                false -> miss
             },
         18u64 -> {
             transition {
@@ -347,7 +347,7 @@ public machine regop_catalog_tag(
         2u8 ->
             match op.sub == INT_CTRL_DISABLE {
                 true -> 0x401u16,
-                _ -> 0x402u16
+                false -> 0x402u16
             },
         3u8 -> 0x500u16 | sub16,
         4u8 -> sub16,
@@ -374,7 +374,7 @@ public machine regop_catalog_tag(
         25u8 ->
             match op.sub != PREFETCH_TEMPORAL {
                 true -> 0x508u16,
-                _ -> 0x507u16
+                false -> 0x507u16
             },
         26u8 -> 0x800u16 | sub16,
         27u8 -> 0x900u16 | sub16,
@@ -392,12 +392,12 @@ public machine regop_from_catalog_tag(
         0u16 ->
             match low8 <= SYSREG_CR4 {
                 true -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SYSTEM_READ, low8) },
-                _ -> miss
+                false -> miss
             },
         1u16 ->
             match sysreg_is_writable(low8) {
                 true -> AsmRegisterOpResult { found: true, op: regop_with_sub(REGOP_SYSTEM_WRITE, low8) },
-                _ -> miss
+                false -> miss
             },
         2u16 ->
             match low8 {
@@ -549,7 +549,7 @@ public machine regop_from_intrinsic_name(
         11u64 ->
             match bytes_eq(name, "asm#port_in") {
                 true -> AsmRegisterOpResult { found: true, op: regop_simple(REGOP_PORT_READ) },
-                _ -> miss
+                false -> miss
             },
         12u64 -> {
             transition {
@@ -561,7 +561,7 @@ public machine regop_from_intrinsic_name(
                                 found: true,
                                 op: regop_with_sub(REGOP_SYSTEM_READ, rd.catalog_id)
                             },
-                        _ -> miss
+                        false -> miss
                     }
                 }
             }
@@ -577,7 +577,7 @@ public machine regop_from_intrinsic_name(
                                 found: true,
                                 op: regop_with_sub(REGOP_SYSTEM_WRITE, wr.catalog_id)
                             },
-                        _ -> miss
+                        false -> miss
                     }
                 }
             }
@@ -596,14 +596,14 @@ public machine regop_from_intrinsic_name(
                         found: true,
                         op: regop_with_sub(REGOP_SYSTEM_READ, rd.catalog_id)
                     },
-                _ -> {
+                false -> {
                     let wr: SysRegResult = sysreg_from_write_intrinsic_name(name);
                     transition wr.found {
                         true -> AsmRegisterOpResult {
                                 found: true,
                                 op: regop_with_sub(REGOP_SYSTEM_WRITE, wr.catalog_id)
                             },
-                        _ -> miss
+                        false -> miss
                     }
                 }
             }
@@ -615,17 +615,9 @@ public machine regop_requires_service_authority(
     op: AsmRegisterOperation
 ) -> bool8
     reaches none {
-    match op.kind {
-        3u8 -> false,
-        4u8 -> op.sub != SYSREG_RFLAGS,
-        15u8 -> false,
-        22u8 -> false,
-        24u8 -> false,
-        25u8 -> false,
-        26u8 -> false,
-        27u8 -> false,
-        _ -> true
-    }
+    let exempt: bool8 = op.kind == 3u8 || (op.kind == 4u8 && op.sub == SYSREG_RFLAGS) || op.kind == 15u8 || op.kind == 22u8 || op.kind == 24u8
+        || op.kind == 25u8 || op.kind == 26u8 || op.kind == 27u8;
+    !exempt
 }
 
 public data CarrierResult [copy] {
@@ -694,7 +686,7 @@ public machine regop_target_applicability(
         3u8 ->
             match op.sub >= FENCE_AARCH64_LOAD {
                 true -> |sr|::ASM_TARGET_AARCH64,
-                _ -> |sr|::ASM_TARGET_X86_64
+                false -> |sr|::ASM_TARGET_X86_64
             },
         4u8 -> sysreg_target_applicability(op.sub),
         5u8 -> sysreg_target_applicability(op.sub),
@@ -779,7 +771,7 @@ public machine is_valid_x86_iret_selectors(
     reaches none {
     transition cs > 0xffffu64 || ss > 0xffffu64 || (cs & 4u64) != 0u64 || (ss & 4u64) != 0u64 || (cs & 0xfff8u64) == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             let cs_rpl: u64 = cs & 3u64;
             let ss_rpl: u64 = ss & 3u64;
             (cs_rpl == 0u64 && ss_rpl == 0u64) || (cs_rpl == 3u64 && ss_rpl == 3u64 && (ss & 0xfff8u64) != 0u64)
