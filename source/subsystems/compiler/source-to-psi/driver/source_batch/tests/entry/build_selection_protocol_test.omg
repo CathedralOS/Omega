@@ -809,13 +809,19 @@ public machine test_qualified_spelling_retains_the_head_and_each_member()
     mutable page: |syntax|::ParsedText;
     check(|syntax|::parse_page("machine f() { |io|::Channel::read(); }", 1, 2, @mutable page) in |syntax|::ParseResult::Complete);
     let pool: @|string_pool|::StringPool = @page.roots.tables.spellings;
+    check(pool.epoch == |string_pool|::DIRECT_FULL_SOURCE_EPOCH);
     let head: @[u8] = |string_pool|::spelling(pool, 14, 27);
     let alias: @[u8] = |string_pool|::spelling(pool, 15, 17);
     let member: @[u8] = |string_pool|::spelling(pool, 29, 33);
     check(head.length == 13 && head[0] == 124 && head[4] == 58 && head[12] == 108);
     check(alias.length == 2 && alias[0] == 105 && alias[1] == 111);
     check(member.length == 4 && member[0] == 114 && member[3] == 100);
-    check(|string_pool|::spelling(pool, 14, 34).length == 0);
+    check(|string_pool|::spelling(pool, 14, 100).length == 0);
+    // In occurrence-table mode (non-direct), spans cannot bridge distinct entries.
+    |string_pool|::clear(@mutable page.roots.tables.spellings);
+    check(|string_pool|::intern(@mutable page.roots.tables.spellings, 14, "|io|::Channel"));
+    check(|string_pool|::intern(@mutable page.roots.tables.spellings, 29, "read"));
+    check(|string_pool|::spelling(@page.roots.tables.spellings, 14, 34).length == 0);
 }
 
 public machine test_qualified_spelling_cannot_cross_trivia()
@@ -824,6 +830,12 @@ public machine test_qualified_spelling_cannot_cross_trivia()
     mutable page: |syntax|::ParsedText;
     check(|syntax|::parse_page("machine f() { |io|:: Channel::read(); }", 1, 2, @mutable page) in |syntax|::ParseResult::Complete);
     let pool: @|string_pool|::StringPool = @page.roots.tables.spellings;
-    check(|string_pool|::spelling(pool, 14, 28).length == 0);
+    check(pool.epoch == |string_pool|::DIRECT_FULL_SOURCE_EPOCH);
     check(|string_pool|::spelling(pool, 21, 28).length == 7);
+    // In occurrence-table mode, spans cannot cross trivia separating two occurrences.
+    |string_pool|::clear(@mutable page.roots.tables.spellings);
+    check(|string_pool|::intern(@mutable page.roots.tables.spellings, 14, "|io|::"));
+    check(|string_pool|::intern(@mutable page.roots.tables.spellings, 21, "Channel"));
+    check(|string_pool|::spelling(@page.roots.tables.spellings, 14, 28).length == 0);
+    check(|string_pool|::spelling(@page.roots.tables.spellings, 21, 28).length == 7);
 }
