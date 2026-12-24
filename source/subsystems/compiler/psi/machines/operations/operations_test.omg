@@ -6,7 +6,7 @@ use instructions.omg;
 use operations.omg as moe;
 
 public data TestBufs {
-    machines: [|instructions|::MachineProcessSummary; 8];
+    machines: [|instructions|::MachineProcessSliceSummary; 8];
     providers: [|instructions|::ProviderCandidateRow; 4];
 }
 
@@ -132,33 +132,37 @@ public machine process_exit_reach_test(
     satisfies MachineOperationsTests::run
     crashes? Trap {
     // Machine 1 (isolated, cycles to Machine 2) -> cannot end process.
-    mutable machine_one: |instructions|::MachineProcessSummary;
+    let direct_pool: [u32; 2] = [2u32, 1u32];
+    let boundary_pool: [u32; 1] = [10u32];
+    let cleanup_pool: [u32; 1] = [5u32];
+
+    mutable machine_one: |instructions|::MachineProcessSliceSummary;
     machine_one.id = 1u32;
-    machine_one.direct_callees[0u64] = 2u32;
+    machine_one.direct_callees_start = 0u64;
     machine_one.direct_callees_len = 1u64;
 
-    mutable machine_two: |instructions|::MachineProcessSummary;
+    mutable machine_two: |instructions|::MachineProcessSliceSummary;
     machine_two.id = 2u32;
-    machine_two.direct_callees[0u64] = 1u32;
+    machine_two.direct_callees_start = 1u64;
     machine_two.direct_callees_len = 1u64;
 
     // Machine 3 calls boundary 10 -> provider Machine 4 -> cleanup Machine 5 -> ExternalCompletion.
-    mutable machine_three: |instructions|::MachineProcessSummary;
+    mutable machine_three: |instructions|::MachineProcessSliceSummary;
     machine_three.id = 3u32;
-    machine_three.boundary_calls[0u64] = 10u32;
+    machine_three.boundary_calls_start = 0u64;
     machine_three.boundary_calls_len = 1u64;
 
-    mutable machine_four: |instructions|::MachineProcessSummary;
+    mutable machine_four: |instructions|::MachineProcessSliceSummary;
     machine_four.id = 4u32;
-    machine_four.cleanup_callees[0u64] = 5u32;
+    machine_four.cleanup_callees_start = 0u64;
     machine_four.cleanup_callees_len = 1u64;
 
-    mutable machine_five: |instructions|::MachineProcessSummary;
+    mutable machine_five: |instructions|::MachineProcessSliceSummary;
     machine_five.id = 5u32;
     machine_five.has_external_completion = true;
 
     // Machine 6 has CallMachine -> falls back conservatively to module-wide can_end_the_process (true because of Machine 5).
-    mutable machine_six: |instructions|::MachineProcessSummary;
+    mutable machine_six: |instructions|::MachineProcessSliceSummary;
     machine_six.id = 6u32;
     machine_six.has_call_machine = true;
 
@@ -171,16 +175,83 @@ public machine process_exit_reach_test(
 
     buffers.providers[0u64] = |instructions|::ProviderCandidateRow { boundary: 10u32, candidate: 4u32 };
 
-    require_true(|instructions|::psi_can_end_the_process(@buffers.machines[..], 6u64));
-    require_true(!|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 1u32));
-    require_true(|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 3u32));
-    require_true(!|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 0u64, 3u32));
-    require_true(|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 6u32));
-    require_true(!|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 99u32));
+    mutable visited: [bool8; 6];
+    mutable pending: [u64; 6];
 
-    // Negative twin: callee count exceeding inline cap 4 must fail closed (true) instead of clamping.
+    require_true(|instructions|::psi_can_end_the_process_slice(@buffers.machines[..6u64]));
+    let r1: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+        @buffers.machines[..6u64],
+        @direct_pool[..],
+        @boundary_pool[..],
+        @cleanup_pool[..],
+        @buffers.providers[..1u64],
+        1u32,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(r1.ok && !r1.can_end);
+
+    let r3: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+        @buffers.machines[..6u64],
+        @direct_pool[..],
+        @boundary_pool[..],
+        @cleanup_pool[..],
+        @buffers.providers[..1u64],
+        3u32,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(r3.ok && r3.can_end);
+
+    let r3_no_prov: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+        @buffers.machines[..6u64],
+        @direct_pool[..],
+        @boundary_pool[..],
+        @cleanup_pool[..],
+        @buffers.providers[..0u64],
+        3u32,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(r3_no_prov.ok && !r3_no_prov.can_end);
+
+    let r6: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+        @buffers.machines[..6u64],
+        @direct_pool[..],
+        @boundary_pool[..],
+        @cleanup_pool[..],
+        @buffers.providers[..1u64],
+        6u32,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(r6.ok && r6.can_end);
+
+    let r99: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+        @buffers.machines[..6u64],
+        @direct_pool[..],
+        @boundary_pool[..],
+        @cleanup_pool[..],
+        @buffers.providers[..1u64],
+        99u32,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(r99.ok && !r99.can_end);
+
+    // Negative twin: out-of-bounds callee span must fail closed (ok=false, can_end=true).
     buffers.machines[0u64].direct_callees_len = 5u64;
-    require_true(|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 1u32));
+    let r_oob: |instructions|::ProcessExitReachResult = |instructions|::psi_can_end_the_process_from_csr_into(
+        @buffers.machines[..6u64],
+        @direct_pool[..],
+        @boundary_pool[..],
+        @cleanup_pool[..],
+        @buffers.providers[..1u64],
+        1u32,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(!r_oob.ok && r_oob.can_end);
 }
 
 public machine test_zero_exit_status_includes_truncated_values_and_sealed_providers(
@@ -198,11 +269,13 @@ public machine test_zero_exit_status_includes_truncated_values_and_sealed_provid
     require_true(!|instructions|::literal_excludes_zero_status(false, 1i64));
 
     // 2. Module proof: literal exit (code=1) + sealed identity provider forwarding public boundary 10 -> boundary 11.
-    mutable entry_m: |instructions|::MachineProcessSummary;
+    let direct_pool: [u32; 1] = [2u32];
+    let empty_pool: [u32; 0] = [];
+    mutable entry_m: |instructions|::MachineProcessSliceSummary;
     entry_m.id = 1u32;
-    entry_m.boundary_calls[0u64] = 10u32;
+    entry_m.boundary_calls_start = 0u64;
     entry_m.boundary_calls_len = 1u64;
-    mutable sealed_m: |instructions|::MachineProcessSummary;
+    mutable sealed_m: |instructions|::MachineProcessSliceSummary;
     sealed_m.id = 2u32;
     sealed_m.has_external_completion = true;
     buffers.machines[0u64] = entry_m;
@@ -236,27 +309,81 @@ public machine test_zero_exit_status_includes_truncated_values_and_sealed_provid
         single_empty_block: true
     };
     let sites_ok: [|instructions|::ExternalCompletionSiteSummary; 2] = [literal_site, sealed_site];
-    require_true(|instructions|::psi_excludes_zero_exit_status(@sites_ok[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, false));
+    require_true(|instructions|::psi_excludes_zero_exit_status_csr(
+        @sites_ok[..],
+        @buffers.machines[..2u64],
+        @direct_pool[..],
+        @empty_pool[..],
+        @buffers.providers[..1u64],
+        true,
+        1u32,
+        false
+    ));
 
     // Negative twin 1: sealed provider alone without any observed literal exit returns false.
     let sealed_only: [|instructions|::ExternalCompletionSiteSummary; 1] = [sealed_site];
-    require_true(!|instructions|::psi_excludes_zero_exit_status(@sealed_only[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, false));
+    require_true(!|instructions|::psi_excludes_zero_exit_status_csr(
+        @sealed_only[..],
+        @buffers.machines[..2u64],
+        @direct_pool[..],
+        @empty_pool[..],
+        @buffers.providers[..1u64],
+        true,
+        1u32,
+        false
+    ));
 
     // Negative twin 2: literal code 256 (low byte 0) fails closed.
     mutable trunc_zero_site: |instructions|::ExternalCompletionSiteSummary = literal_site;
     trunc_zero_site.literal_signed_value = 256i64;
     let sites_trunc: [|instructions|::ExternalCompletionSiteSummary; 1] = [trunc_zero_site];
-    require_true(!|instructions|::psi_excludes_zero_exit_status(@sites_trunc[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, false));
+    require_true(!|instructions|::psi_excludes_zero_exit_status_csr(
+        @sites_trunc[..],
+        @buffers.machines[..2u64],
+        @direct_pool[..],
+        @empty_pool[..],
+        @buffers.providers[..1u64],
+        true,
+        1u32,
+        false
+    ));
 
     // Negative twin 3: CallMachine op present, or direct call to sealed provider, or extra provider binding fails closed.
-    require_true(!|instructions|::psi_excludes_zero_exit_status(@sites_ok[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, true));
+    require_true(!|instructions|::psi_excludes_zero_exit_status_csr(
+        @sites_ok[..],
+        @buffers.machines[..2u64],
+        @direct_pool[..],
+        @empty_pool[..],
+        @buffers.providers[..1u64],
+        true,
+        1u32,
+        true
+    ));
 
     buffers.providers[1u64] = |instructions|::ProviderCandidateRow { boundary: 99u32, candidate: 2u32 };
-    require_true(!|instructions|::psi_excludes_zero_exit_status(@sites_ok[..], @buffers.machines[..], 2u64, @buffers.providers[..], 2u64, true, 1u32, false));
+    require_true(!|instructions|::psi_excludes_zero_exit_status_csr(
+        @sites_ok[..],
+        @buffers.machines[..2u64],
+        @direct_pool[..],
+        @empty_pool[..],
+        @buffers.providers[..2u64],
+        true,
+        1u32,
+        false
+    ));
 
-    buffers.machines[0u64].direct_callees[0u64] = 2u32;
+    buffers.machines[0u64].direct_callees_start = 0u64;
     buffers.machines[0u64].direct_callees_len = 1u64;
-    require_true(!|instructions|::psi_excludes_zero_exit_status(@sites_ok[..], @buffers.machines[..], 2u64, @buffers.providers[..], 1u64, true, 1u32, false));
+    require_true(!|instructions|::psi_excludes_zero_exit_status_csr(
+        @sites_ok[..],
+        @buffers.machines[..2u64],
+        @direct_pool[..],
+        @empty_pool[..],
+        @buffers.providers[..1u64],
+        true,
+        1u32,
+        false
+    ));
 }
 
 public machine test_wired_operations_entrypoints(
@@ -267,7 +394,7 @@ public machine test_wired_operations_entrypoints(
     require_true(|moe|::mo_store_disposition_required_access(0u8) <= 3u8);
     let res_z: |operation_result|::StructuralOperationResult = zero_value::<|operation_result|::StructuralOperationResult>();
     require_true(|moe|::mo_structural_result_is_unrestricted_plain(res_z) || !|moe|::mo_structural_result_is_affine_plain(res_z));
-    require_true(!|moe|::mo_psi_can_end_the_process(@buffers.machines[..], 0u64));
+    require_true(!|moe|::mo_psi_can_end_the_process_slice(@buffers.machines[..0u64]));
 }
 
 public machine test_instructions_unbounded_slices(
@@ -275,26 +402,31 @@ public machine test_instructions_unbounded_slices(
 )
     satisfies MachineOperationsTests::run
     crashes? Trap {
-    // 1. psi_can_end_the_process_from_into on a 34-machine graph (> MAX_MACHINES = 16):
+    // 1. psi_can_end_the_process_from_csr_into on a 34-machine graph (> legacy 16-machine cap):
     //    Chain 0 -> 1 -> ... -> 31 (machine 31 has_external_completion), plus isolated cycle 100 <-> 101.
-    mutable m34: [|instructions|::MachineProcessSummary; 34] = zero_value::<[|instructions|::MachineProcessSummary; 34]>();
-    fill_chain32(@mutable m34[..], 0u64);
+    mutable m34: [|instructions|::MachineProcessSliceSummary; 34] = zero_value::<[|instructions|::MachineProcessSliceSummary; 34]>();
+    mutable chain_direct: [u32; 33] = zero_value::<[u32; 33]>();
+    fill_chain32(@mutable m34[..], @mutable chain_direct[..], 0u64);
     m34[31u64].id = 31u32;
     m34[31u64].has_external_completion = true;
     m34[32u64].id = 100u32;
-    m34[32u64].direct_callees[0u64] = 101u32;
+    m34[32u64].direct_callees_start = 31u64;
     m34[32u64].direct_callees_len = 1u64;
+    chain_direct[31u64] = 101u32;
     m34[33u64].id = 101u32;
-    m34[33u64].direct_callees[0u64] = 100u32;
+    m34[33u64].direct_callees_start = 32u64;
     m34[33u64].direct_callees_len = 1u64;
+    chain_direct[32u64] = 100u32;
 
+    let empty_u32: [u32; 0] = [];
     mutable vis40: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable pend40: [u64; 40] = zero_value::<[u64; 40]>();
-    let r_hit: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_into(
+    let r_hit: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_csr_into(
         @m34[..],
-        34u64,
-        @buffers.providers[..],
-        0u64,
+        @chain_direct[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @buffers.providers[..0u64],
         0u32,
         @mutable vis40[..],
         @mutable pend40[..]
@@ -302,11 +434,12 @@ public machine test_instructions_unbounded_slices(
     require_true(r_hit.ok && r_hit.can_end);
 
     // Dirty vis40 reuse on isolated cycle 100 <-> 101 returns ok=true, can_end=false.
-    let r_iso: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_into(
+    let r_iso: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_csr_into(
         @m34[..],
-        34u64,
-        @buffers.providers[..],
-        0u64,
+        @chain_direct[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @buffers.providers[..0u64],
         100u32,
         @mutable vis40[..],
         @mutable pend40[..]
@@ -315,11 +448,12 @@ public machine test_instructions_unbounded_slices(
 
     // Undersized visited (33 < 34) fails closed (ok=false, can_end=true).
     mutable vis33: [bool8; 33] = zero_value::<[bool8; 33]>();
-    let r_oom: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_into(
+    let r_oom: |instructions|::ProcessExitReachResult = |moe|::mo_psi_can_end_the_process_from_csr_into(
         @m34[..],
-        34u64,
-        @buffers.providers[..],
-        0u64,
+        @chain_direct[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @buffers.providers[..0u64],
         100u32,
         @mutable vis33[..],
         @mutable pend40[..]
@@ -446,18 +580,20 @@ public machine test_instructions_unbounded_slices(
     require_true(!|moe|::mo_psi_excludes_zero_exit_status_csr(@sites_csr[..], @csr_bad[..], @direct_pool[..], @cleanup_pool[..], @provs[..], true, 0u32, false));
 
     machine fill_chain32(
-        m: @mutable [|instructions|::MachineProcessSummary],
+        m: @mutable [|instructions|::MachineProcessSliceSummary],
+        direct_pool: @mutable [u32],
         i: u64
     )
-        requires m.length >= 32u64 && i <= 31u64
+        requires m.length >= 32u64 && direct_pool.length >= 31u64 && i <= 31u64
         terminates by 31u64 - i {
         transition i < 31u64 {
             false -> {},
             true -> {
                 m[i].id = i as u32;
-                m[i].direct_callees[0u64] = (i + 1u64) as u32;
+                m[i].direct_callees_start = i;
                 m[i].direct_callees_len = 1u64;
-                fill_chain32(m, i + 1u64)
+                direct_pool[i] = (i + 1u64) as u32;
+                fill_chain32(m, direct_pool, i + 1u64)
             }
         }
     }
