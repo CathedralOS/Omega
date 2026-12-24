@@ -10511,11 +10511,11 @@ public machine test_conditional_requires_ensures_soundness(
     );
     require_ok(
         match linked {
-            |si|::Inspection::Program { summary } -> summary.count == 3 && summary.machines[1].body.result_bound.range.hi == 100,
+            |si|::Inspection::Program { summary } ->
+                summary.count == 3 && summary.machines[1].body.result_bound.range.hi == 100 && summary.blocks.intervals.rows[1].valid && summary.blocks.intervals.rows[1].hi == 100,
             _ -> false
         }
     );
-    require_ok(bufs.operations[1].result_interval.valid && bufs.operations[1].result_interval.hi == 100);
 
     // Negative twin 1a: unproved `ensures result <= 99` even with `requires a <= 50 && b <= 50` must be refused.
     bufs.input.contract_ensures[0].right_literal = 99i128;

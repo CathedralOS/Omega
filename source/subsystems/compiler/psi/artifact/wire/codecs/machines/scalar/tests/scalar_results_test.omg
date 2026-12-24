@@ -260,7 +260,6 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
             id: 1,
             kind: |body|::INTEGER_CONSTANT,
             constant: 10,
-            result_interval: literal,
             result: |body|::ScalarValue { id: 3, scalar_type: word },
             ..
         },
@@ -275,6 +274,7 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
     ];
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
+    table.intervals.rows[0] = literal;
     table.count = 4;
     // Use an offset within a linked module, with block IDs local to this body.
     table.rows[1] = |body|::ScalarBlock {
@@ -335,7 +335,6 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         kind: |body|::INTEGER_CONSTANT,
         constant: 40,
         result: |body|::ScalarValue { id: 3, scalar_type: word },
-        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 40, hi: 40, .. },
         ..
     };
     ops[1] = |body|::ScalarOperation {
@@ -343,11 +342,12 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
         kind: |body|::INTEGER_CONSTANT,
         constant: 63,
         result: |body|::ScalarValue { id: 4, scalar_type: word },
-        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 63, hi: 63, .. },
         ..
     };
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
+    table.intervals.rows[0] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 40, hi: 40, .. };
+    table.intervals.rows[1] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 63, hi: 63, .. };
     table.count = 3;
     table.param_count = 3;
     table.params[1] = |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() };
@@ -393,12 +393,12 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
     row.result_bound.range.lo = 41;
     |fixtures|::require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
     row.result_bound.range.lo = 40;
-    ops[1].result_interval.valid = false;
+    table.intervals.rows[1].valid = false;
     |fixtures|::require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
 
     // Forward the second parameter twice. Both outgoing edges share
     // the same source, whose two incoming values still matter.
-    ops[1].result_interval.valid = true;
+    table.intervals.rows[1].valid = true;
     table.count = 4;
     table.param_count = 4;
     table.params[3] = |body|::ScalarValue { id: 7, scalar_type: word };
@@ -572,10 +572,10 @@ public machine test_result_alternatives_reject_holes_and_wider_callees()
         ..
     };
     mutable ops: [|body|::ScalarOperation; 1];
+    table.intervals.rows[0] = range;
     ops[0] = |body|::ScalarOperation {
         kind: |body|::SCALAR_CALL,
         result: |body|::ScalarValue { id: 2, scalar_type: word },
-        result_interval: range,
         ..
     };
     mutable input: [u8; 0];
@@ -589,15 +589,15 @@ public machine test_result_alternatives_reject_holes_and_wider_callees()
     ops[0].choices.count = 4;
     |fixtures|::require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
     ops[0].choices = |choices|::Span { .. };
-    ops[0].result_interval = low;
+    table.intervals.rows[0] = low;
     |fixtures|::require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
-    ops[0].result_interval = high;
+    table.intervals.rows[0] = high;
     |fixtures|::require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
-    ops[0].result_interval = |body|::literal_range(5, word);
+    table.intervals.rows[0] = |body|::literal_range(5, word);
     |fixtures|::require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
-    ops[0].result_interval = |body|::literal_range(6, word);
+    table.intervals.rows[0] = |body|::literal_range(6, word);
     |fixtures|::require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
-    ops[0].result_interval = |body|::literal_range(7, word);
+    table.intervals.rows[0] = |body|::literal_range(7, word);
     |fixtures|::require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
 }
 
@@ -709,12 +709,12 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
     let linked: |conditions|::Term = |body|::substitute(source, @params[..], @args[..], @table, @row, @args[..], |inputs|::Span { .. }, @ops[..0]);
     |fixtures|::require_true(|conditions|::same(expected, linked));
     |fixtures|::require_true(|body|::substitute(source, @params[..], @args[..1], @table, @row, @args[..], |inputs|::Span { .. }, @ops[..0]) in |conditions|::Term::Invalid);
+    table.intervals.rows[0] = full;
     ops[0] = |body|::ScalarOperation {
         kind: |structural|::OP_EXACT_INTEGER_SUBTRACT,
         left: 1,
         right: 2,
         result: |body|::ScalarValue { id: 4, scalar_type: word },
-        result_interval: full,
         ..
     };
     mutable input: [u8; 0];
@@ -736,7 +736,6 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
         left: 1,
         right: 2,
         result: |body|::ScalarValue { id: 5, scalar_type: |body|::boolean_type() },
-        result_interval: |ranges|::full_range(|body|::boolean_type()),
         ..
     };
     let original: |body|::ScalarBlock = table.rows[0];
@@ -769,9 +768,9 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
     ops[0].kind = |body|::WRAPPING_INTEGER_SUBTRACT;
     |fixtures|::require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
     ops[0].kind = |body|::SCALAR_CALL;
-    ops[0].result_expression = source;
+    |fixtures|::require_true(|conditions|::set_expression(@mutable table.expressions, @mutable ops[0].expression_slot, source));
     |fixtures|::require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
-    ops[0].result_expression = linked;
+    |fixtures|::require_true(|conditions|::set_expression(@mutable table.expressions, @mutable ops[0].expression_slot, linked));
     |fixtures|::require_true(|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
 }
 
@@ -966,11 +965,11 @@ public machine test_affine_result_needs_the_exact_scale_offset_and_conversion()
         result: |body|::ScalarValue { id: 6, scalar_type: source },
         ..
     };
+    table.intervals.rows[4] = full;
     ops[4] = |body|::ScalarOperation {
         kind: |structural|::OP_INTEGER_EXACT_CAST,
         left: 6,
         result: |body|::ScalarValue { id: 7, scalar_type: target },
-        result_interval: full,
         ..
     };
     |fixtures|::require_true(|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
@@ -1000,7 +999,7 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
     let args: [u64; 1] = [5];
     mutable prior: [|body|::ScalarOperation; 1];
     prior[0].result = |body|::ScalarValue { id: 5, scalar_type: word };
-    prior[0].result_interval = |ranges|::ScalarInterval { valid: true, ty: word, lo: 1, hi: 4095, .. };
+    table.intervals.rows[0] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 1, hi: 4095, .. };
     let formula: |conditions|::Term = |conditions|::Term::Affine { id: 1, width: 64, scale: 4, offset: 6 };
     let linked: |conditions|::Term = |body|::substitute(formula, @params[..], @args[..], @table, @caller, @args[..], |inputs|::Span { .. }, @prior[..]);
     |fixtures|::require_true(|conditions|::same(linked, |conditions|::Term::Affine { id: 5, width: 64, scale: 4, offset: 6 }));
@@ -1008,6 +1007,6 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
     |fixtures|::require_true(half.valid && half.lo == 10 && half.hi == 16386 && |ranges|::factor(half) == 2);
     let byte: |ranges|::ScalarInterval = |body|::term_range(linked, |body|::unsigned_type(8), @table, @caller, @args[..], @params[..0], @prior[..]);
     |fixtures|::require_true(byte.valid && byte.lo == 0 && byte.hi == 255 && |ranges|::factor(byte) == 1);
-    prior[0].result_interval.ty = |body|::signed_type(64);
+    table.intervals.rows[0].ty = |body|::signed_type(64);
     |fixtures|::require_true(!|body|::term_range(linked, |body|::unsigned_type(16), @table, @caller, @args[..], @params[..0], @prior[..]).valid);
 }

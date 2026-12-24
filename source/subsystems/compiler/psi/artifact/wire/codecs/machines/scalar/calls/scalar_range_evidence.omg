@@ -175,20 +175,20 @@ public machine result_interval(
 public machine local_ranges(
     bytes: @[u8],
     body: @|scalar|::ScalarBodyResult,
-    table: @|scalar|::ScalarBlocks,
+    table: @mutable |scalar|::ScalarBlocks,
     arguments: @[u64],
     params: @[|scalar|::ScalarValue],
-    ops: @mutable [|scalar|::ScalarOperation],
+    ops: @[|scalar|::ScalarOperation],
     index: u64
 )
     requires index <= ops.length
     terminates by ops.length - index {
-    transition index < ops.length {
+    transition index < ops.length && index < table.intervals.rows.length {
         false -> {},
         true -> {
             let op: |scalar|::ScalarOperation = ops[index];
             let value: |ranges|::ScalarInterval = result_interval(bytes, body, table, arguments, params, @ops[..index], op);
-            ops[index].result_interval = value;
+            table.intervals.rows[index] = value;
             local_ranges(bytes, body, table, arguments, params, ops, index + 1)
         }
     }
@@ -221,6 +221,7 @@ public machine literal_range(
 
 public machine direct_range(
     caller: @|conditions|::Conditions,
+    intervals: @[|ranges|::ScalarInterval],
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     id: u64
@@ -231,7 +232,7 @@ public machine direct_range(
     };
     transition {
         id == 0 -> |ranges|::ScalarInterval { .. },
-        source < prior.length -> prior[source].result_interval,
+        source < prior.length && source < intervals.length -> intervals[source],
         _ -> {
             let ty: |scalar|::ScalarType = |value_checks|::parameter_type(params, params.length, id);
             let known: |ranges|::ScalarInterval = narrow(caller, |conditions|::Term::Value { id: id }, |ranges|::full_range(ty), caller.count);

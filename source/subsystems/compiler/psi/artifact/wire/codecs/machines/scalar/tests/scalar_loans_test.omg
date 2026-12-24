@@ -1,3 +1,4 @@
+use codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/layout/record_write_frames.omg as frames;
@@ -224,10 +225,10 @@ public machine test_write_only_entry_is_proved_before_lending_and_consumed_by_th
         right: |conditions|::Term::Field { place: 1, slot: 0 }
     };
     mutable ops: [|body|::ScalarOperation; 3];
+    table.intervals.rows[0] = |body|::literal_range(0, word);
     ops[0] = |body|::ScalarOperation {
         kind: |body|::INTEGER_CONSTANT,
         result: |body|::ScalarValue { id: 1, scalar_type: word },
-        result_interval: |body|::literal_range(0, word),
         ..
     };
     ops[1] = |body|::ScalarOperation {
@@ -249,13 +250,14 @@ public machine test_write_only_entry_is_proved_before_lending_and_consumed_by_th
     |fixtures|::require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 2, false));
     |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 0, 0) in |conditions|::Term::Invalid);
     ops[0].constant = 73;
-    ops[0].result_interval = |body|::literal_range(73, word);
+    table.intervals.rows[0] = |body|::literal_range(73, word);
     |fixtures|::require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 2, false));
 }
 
 public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     satisfies ScalarLoansTests::run
     crashes? Trap {
+    mutable routes: |crash_routes|::RoutePool;
     // Places:
     //   1: owned [u8; 4] backing array (storage 10)
     //   2: open shared byte_view @[u8] borrowing place 1 (origin = 1)
@@ -373,6 +375,7 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     |fixtures|::require_true(!|body|::read_operands(
         @call_wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable bad_alias_op,
         site,
         @mutable records,
@@ -405,6 +408,7 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     |fixtures|::require_true(!|body|::read_operands(
         @call_wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable bad_ref_op,
         ref_site,
         @mutable records,
@@ -423,6 +427,7 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     |fixtures|::require_true(|body|::read_operands(
         @call_wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable ok_call_op,
         site,
         @mutable records,
@@ -474,6 +479,7 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
 public machine test_concurrent_open_element_views_and_aliasing()
     satisfies ScalarLoansTests::run
     crashes? Trap {
+    mutable routes: |crash_routes|::RoutePool;
     // Place 1: src [u8; 4], Place 2: dst [u8; 4],
     // Place 3: shared @[u8] from place 1, Place 4: mutable @mutable [u8] from place 2,
     // Place 5: mutable subslice of place 4, Place 6: conflicting mutable view of place 1,
@@ -587,6 +593,7 @@ public machine test_concurrent_open_element_views_and_aliasing()
     |fixtures|::require_true(|body|::read_operands(
         @w1[..],
         @mutable pos,
+        @mutable routes,
         @mutable op1,
         empty_site,
         @mutable records,
@@ -623,6 +630,7 @@ public machine test_concurrent_open_element_views_and_aliasing()
     |fixtures|::require_true(!|body|::read_operands(
         @bad_mut_w[..],
         @mutable pos,
+        @mutable routes,
         @mutable bad_mut_op,
         empty_site,
         @mutable records,
@@ -655,6 +663,7 @@ public machine test_concurrent_open_element_views_and_aliasing()
     |fixtures|::require_true(|body|::read_operands(
         @w7[..],
         @mutable pos,
+        @mutable routes,
         @mutable op7,
         empty_site,
         @mutable records,
@@ -691,6 +700,7 @@ public machine test_concurrent_open_element_views_and_aliasing()
     |fixtures|::require_true(|body|::read_operands(
         @w2[..],
         @mutable pos,
+        @mutable routes,
         @mutable op2,
         empty_site,
         @mutable records,
@@ -724,6 +734,7 @@ public machine test_concurrent_open_element_views_and_aliasing()
     |fixtures|::require_true(|body|::read_operands(
         @sub_w[..],
         @mutable pos,
+        @mutable routes,
         @mutable sub_op,
         empty_site,
         @mutable records,
@@ -761,6 +772,7 @@ public machine test_concurrent_open_element_views_and_aliasing()
     |fixtures|::require_true(!|body|::read_operands(
         @call_w[..],
         @mutable pos,
+        @mutable routes,
         @mutable bad_parent_call,
         call_site,
         @mutable records,
@@ -778,6 +790,7 @@ public machine test_concurrent_open_element_views_and_aliasing()
     |fixtures|::require_true(|body|::read_operands(
         @call_w[..],
         @mutable pos,
+        @mutable routes,
         @mutable ok_call,
         call_site,
         @mutable records,

@@ -162,9 +162,10 @@ machine call_route(
     first: u64,
     block: u64
 ) -> bool8 {
+    let caller_routes: |crash_routes|::RoutePredicates = caller.routes;
     let permission: |crash_routes|::RoutePredicate = match cause == 1 {
-        true -> caller.routes.trap,
-        false -> caller.routes.abort
+        true -> caller_routes.trap,
+        false -> caller_routes.abort
     };
     let covered: bool8 = |crash_guards|::declared_crash(callee.crash_mask, cause) && block < table.rows.length && |crash_guards|::route_permits(
         table,
@@ -257,7 +258,7 @@ public machine call_at(
             false,
         recursive && !forwards_result(table.rows[block], ops, ops[op_index], op_index) -> false,
         !call_result(ops[op_index], @callee) -> false,
-        ops[op_index].has_binding && !|callbacks|::matches(@ops[op_index].selection, @callee) -> false,
+        ops[op_index].has_binding && !|callbacks|::matches(@|callbacks|::get_selection(@table.selections, ops[op_index].selection_slot), @callee) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
         !projected_loans(bytes, @caller, @callee, @table.records, ops[op_index].record_arguments, recursive, ops[op_index].record_arguments.count as u64) ->
@@ -269,9 +270,9 @@ public machine call_at(
             false,
         ops[op_index].requirements.count != callee.requirements.count -> false,
         (ops[op_index].has_binding || ops[op_index].invoke_no_normal) && !|crash_routes|::unconditional(callee.routes) -> false,
-        !call_route(callee.routes.trap, ops[op_index].routes.trap, 1, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
+        !call_route(callee.routes.trap, |crash_routes|::get_route(@table.routes, ops[op_index].route_slot).trap, 1, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
             false,
-        !call_route(callee.routes.abort, ops[op_index].routes.abort, 2, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
+        !call_route(callee.routes.abort, |crash_routes|::get_route(@table.routes, ops[op_index].route_slot).abort, 2, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
             false,
         _ ->
             argument_types(

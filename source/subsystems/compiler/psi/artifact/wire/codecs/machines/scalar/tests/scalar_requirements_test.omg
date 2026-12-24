@@ -136,29 +136,30 @@ machine check_payload_store(
         constant: 1,
         ..
     };
-    |fixtures|::require_true(!|obligations|::retain(@locals, @mutable store));
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    |fixtures|::require_true(!|obligations|::retain(@locals, @mutable table.domains, @mutable store));
     locals.slots[0].selected_case = 2;
     store.constant = 0;
-    |fixtures|::require_true(!|obligations|::retain(@locals, @mutable store));
+    |fixtures|::require_true(!|obligations|::retain(@locals, @mutable table.domains, @mutable store));
     store.constant = 1;
-    |fixtures|::require_true(|obligations|::retain(@locals, @mutable store));
-    |fixtures|::require_true(store.data_domain.first == 4 && store.data_domain.count == 1 && store.data_domain.selected == 2);
+    |fixtures|::require_true(|obligations|::retain(@locals, @mutable table.domains, @mutable store));
+    let store_domain: |obligations|::Obligation = |obligations|::get_domain(@table.domains, store.domain_slot);
+    |fixtures|::require_true(store_domain.first == 4 && store_domain.count == 1 && store_domain.selected == 2);
     mutable caller: |body|::ScalarBodyResult;
     caller.layout.fields[4] = word;
     caller.layout.field_keys[4] = |homes|::direct_field(1);
-    mutable table: |body|::ScalarBlocks;
-    |body|::reset_blocks(@mutable table);
     mutable prior: [|body|::ScalarOperation; 1];
+    table.intervals.rows[0] = |body|::literal_range(50, word);
     prior[0] = |body|::ScalarOperation {
         kind: |body|::SCALAR_CALL,
         result: |body|::ScalarValue { id: 7, scalar_type: word },
-        result_interval: |body|::literal_range(50, word),
         ..
     };
     mutable args: [u64; 1];
     mutable params: [|body|::ScalarValue; 1];
     |fixtures|::require_true(|obligations|::proves(clauses, @caller, @table, @args[..0], @params[..0], @prior[..], store));
-    prior[0].result_interval = |body|::literal_range(51, word);
+    table.intervals.rows[0] = |body|::literal_range(51, word);
     |fixtures|::require_true(!|obligations|::proves(clauses, @caller, @table, @args[..0], @params[..0], @prior[..], store));
 }
 
@@ -311,12 +312,13 @@ public machine test_record_updates_check_the_linked_argument_interval()
         argument_count: 1,
         ..
     };
-    |fixtures|::require_true(|obligations|::retain(@locals, @mutable op));
-    |fixtures|::require_true(op.data_domain.count == 1 && op.data_domain.first == 3);
-    let args: [u64; 1] = [7];
-    mutable params: [|body|::ScalarValue; 1];
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
+    |fixtures|::require_true(|obligations|::retain(@locals, @mutable table.domains, @mutable op));
+    let op_domain: |obligations|::Obligation = |obligations|::get_domain(@table.domains, op.domain_slot);
+    |fixtures|::require_true(op_domain.count == 1 && op_domain.first == 3);
+    let args: [u64; 1] = [7];
+    mutable params: [|body|::ScalarValue; 1];
     mutable prior: [|body|::ScalarOperation; 1];
     prior[0] = |body|::ScalarOperation {
         kind: |body|::SCALAR_CALL,
@@ -324,12 +326,12 @@ public machine test_record_updates_check_the_linked_argument_interval()
         ..
     };
     |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
-    prior[0].result_interval = |ranges|::full_range(word);
-    prior[0].result_interval.hi = 60;
+    table.intervals.rows[0] = |ranges|::full_range(word);
+    table.intervals.rows[0].hi = 60;
     |fixtures|::require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
-    prior[0].result_interval.hi = 61;
+    table.intervals.rows[0].hi = 61;
     |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
-    prior[0].result_interval.hi = 60;
+    table.intervals.rows[0].hi = 60;
     caller.layout.field_keys[3] = |homes|::direct_field(1);
     |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
 
@@ -345,15 +347,15 @@ public machine test_record_updates_check_the_linked_argument_interval()
         constant: 0,
         ..
     };
-    |fixtures|::require_true(|obligations|::retain(@locals, @mutable op));
-    prior[0].result_interval.hi = 61;
+    |fixtures|::require_true(|obligations|::retain(@locals, @mutable table.domains, @mutable op));
+    table.intervals.rows[0].hi = 61;
     |fixtures|::require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], op));
     op.constant = 1;
     |fixtures|::require_true(!|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], op));
-    prior[0].result_interval.hi = 60;
+    table.intervals.rows[0].hi = 60;
     |fixtures|::require_true(|obligations|::proves(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..], op));
     op.constant = 2;
-    |fixtures|::require_true(!|obligations|::retain(@locals, @mutable op));
+    |fixtures|::require_true(!|obligations|::retain(@locals, @mutable table.domains, @mutable op));
 }
 
 // Rust integer_multiple_remainder/parameter, semantic bytes 86323..86403.
@@ -391,13 +393,13 @@ public machine test_rust_remainder_requirement()
     callee.requirements.count = 1;
     callee.requirements.rows[0] = goal;
     mutable ops: [|body|::ScalarOperation; 2];
-    let parameter: |ranges|::ScalarInterval = |body|::direct_range(@callee.requirements, @params[..], @ops[..0], 1);
+    let parameter: |ranges|::ScalarInterval = |body|::direct_range(@callee.requirements, @table.intervals.rows[..], @params[..], @ops[..0], 1);
     |fixtures|::require_true(parameter.valid && |ranges|::factor(parameter) == 2 && parameter.hi > 0);
+    table.intervals.rows[0] = |body|::literal_range(14, word);
     ops[0] = |body|::ScalarOperation {
         kind: |body|::INTEGER_CONSTANT,
         constant: 14,
         result: |body|::ScalarValue { id: 7, scalar_type: word },
-        result_interval: |body|::literal_range(14, word),
         ..
     };
     ops[1] = |body|::ScalarOperation {
@@ -410,7 +412,7 @@ public machine test_rust_remainder_requirement()
     let args: [u64; 1] = [7];
     |fixtures|::require_true(|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
     ops[0].constant = 15;
-    ops[0].result_interval = |body|::literal_range(15, word);
+    table.intervals.rows[0] = |body|::literal_range(15, word);
     |fixtures|::require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
     wire[52] = 3;
     callee.requirements.rows[0] = read(@wire[..], @locals);
@@ -500,7 +502,6 @@ public machine test_match_argument_needs_a_proved_boolean_to_exclude_an_arm()
         kind: |body|::INTEGER_CONSTANT,
         constant: 17,
         result: |body|::ScalarValue { id: 2, scalar_type: word },
-        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 17, hi: 17, .. },
         ..
     };
     ops[1] = |body|::ScalarOperation {
@@ -508,18 +509,19 @@ public machine test_match_argument_needs_a_proved_boolean_to_exclude_an_arm()
         kind: |body|::INTEGER_CONSTANT,
         constant: 5,
         result: |body|::ScalarValue { id: 3, scalar_type: word },
-        result_interval: |ranges|::ScalarInterval { valid: true, ty: word, lo: 5, hi: 5, .. },
         ..
     };
     ops[2] = |body|::ScalarOperation {
         id: 3,
         kind: |body|::SCALAR_CALL,
         result: |body|::ScalarValue { id: 4, scalar_type: flag },
-        result_interval: |ranges|::full_range(flag),
         ..
     };
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
+    table.intervals.rows[0] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 17, hi: 17, .. };
+    table.intervals.rows[1] = |ranges|::ScalarInterval { valid: true, ty: word, lo: 5, hi: 5, .. };
+    table.intervals.rows[2] = |ranges|::full_range(flag);
     table.count = 4;
     table.param_count = 1;
     table.params[0] = |body|::ScalarValue { id: 5, scalar_type: word };
@@ -559,19 +561,19 @@ public machine test_match_argument_needs_a_proved_boolean_to_exclude_an_arm()
         block_count: 4,
         operation_count: 3,
         result: |body|::ScalarValue { id: 1, scalar_type: word },
-        result_bound: |body|::ResultBound { present: true, count: 1, range: ops[0].result_interval, .. },
+        result_bound: |body|::ResultBound { present: true, count: 1, range: table.intervals.rows[0], .. },
         ..
     };
     |fixtures|::require_true(!proves(@row, @table, @ops[..]));
-    ops[2].result_interval.lo = 1;
+    table.intervals.rows[2].lo = 1;
     |fixtures|::require_true(proves(@row, @table, @ops[..]));
-    ops[2].result_interval.ty = |body|::unsigned_type(1);
+    table.intervals.rows[2].ty = |body|::unsigned_type(1);
     |fixtures|::require_true(!proves(@row, @table, @ops[..]));
-    ops[2].result_interval.ty = flag;
-    ops[2].result_interval.lo = 0;
-    ops[2].result_interval.hi = 0;
+    table.intervals.rows[2].ty = flag;
+    table.intervals.rows[2].lo = 0;
+    table.intervals.rows[2].hi = 0;
     |fixtures|::require_true(!proves(@row, @table, @ops[..]));
-    row.result_bound.range = ops[1].result_interval;
+    row.result_bound.range = table.intervals.rows[1];
     |fixtures|::require_true(proves(@row, @table, @ops[..]));
 
     // Both conditional edges can also name the join directly.
@@ -579,7 +581,7 @@ public machine test_match_argument_needs_a_proved_boolean_to_exclude_an_arm()
     table.rows[1] = table.rows[3];
     row.block_count = 2;
     |fixtures|::require_true(proves(@row, @table, @ops[..]));
-    ops[2].result_interval.hi = 1;
+    table.intervals.rows[2].hi = 1;
     |fixtures|::require_true(!proves(@row, @table, @ops[..]));
 
     machine proves(
@@ -659,13 +661,14 @@ public machine test_exact_additive_predicates_bind_both_formals_and_reject_overf
         right: |conditions|::Term::Value { id: 2 },
         ty: byte
     };
+    mutable no_intervals: [|ranges|::ScalarInterval; 0];
     mutable ops: [|body|::ScalarOperation; 3];
-    let value: |ranges|::ScalarInterval = |body|::direct_range(@facts, @params[..], @ops[..0], 1);
+    let value: |ranges|::ScalarInterval = |body|::direct_range(@facts, @no_intervals[..], @params[..], @ops[..0], 1);
     |fixtures|::require_true(value.valid && value.lo == 0 && value.hi == 59);
     // Dropping the strict bound must restore 60. The same operands
     // under subtraction give different bounds and cannot commute.
     facts.count = 1;
-    |fixtures|::require_true(|body|::direct_range(@facts, @params[..], @ops[..0], 1).hi == 60);
+    |fixtures|::require_true(|body|::direct_range(@facts, @no_intervals[..], @params[..], @ops[..0], 1).hi == 60);
     wire[60] = 26;
     facts.rows[0] = read(@wire[..]);
     |fixtures|::require_true(facts.rows[0].relation == 4 && !|conditions|::same(
@@ -676,8 +679,8 @@ public machine test_exact_additive_predicates_bind_both_formals_and_reject_overf
             subtract: true
         }
     ));
-    |fixtures|::require_true(|body|::direct_range(@facts, @params[..], @ops[..0], 1).lo == 60);
-    |fixtures|::require_true(|body|::direct_range(@facts, @params[..], @ops[..0], 2).hi == 195);
+    |fixtures|::require_true(|body|::direct_range(@facts, @no_intervals[..], @params[..], @ops[..0], 1).lo == 60);
+    |fixtures|::require_true(|body|::direct_range(@facts, @no_intervals[..], @params[..], @ops[..0], 2).hi == 195);
     wire[58] = 16;
     |fixtures|::require_true(read(@wire[..]).relation == 0);
     wire[58] = 8;
@@ -701,18 +704,18 @@ public machine test_exact_additive_predicates_bind_both_formals_and_reject_overf
     callee.result.scalar_type = |body|::unit_result_type();
     callee.requirements.count = 1;
     callee.requirements.rows[0] = read(@wire[..]);
+    table.intervals.rows[0] = |body|::literal_range(59, byte);
+    table.intervals.rows[1] = |body|::literal_range(1, byte);
     ops[0] = |body|::ScalarOperation {
         kind: |body|::INTEGER_CONSTANT,
         constant: 59,
         result: first,
-        result_interval: |body|::literal_range(59, byte),
         ..
     };
     ops[1] = |body|::ScalarOperation {
         kind: |body|::INTEGER_CONSTANT,
         constant: 1,
         result: second,
-        result_interval: |body|::literal_range(1, byte),
         ..
     };
     ops[2] = |body|::ScalarOperation {
@@ -725,13 +728,15 @@ public machine test_exact_additive_predicates_bind_both_formals_and_reject_overf
     let args: [u64; 2] = [1, 2];
     |fixtures|::require_true(|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 2, false));
     ops[1].constant = 2;
-    ops[1].result_interval = |body|::literal_range(2, byte);
+    table.intervals.rows[1] = |body|::literal_range(2, byte);
+    table.intervals.rows[1] = |body|::literal_range(2, byte);
     |fixtures|::require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 2, false));
     // Even the tautological 0 <= sum needs a defined exact sum.
     callee.requirements.rows[0].relation = 6;
     callee.requirements.rows[0].left = |conditions|::Term::Constant { bits: 0 };
     ops[1].constant = 255;
-    ops[1].result_interval = |body|::literal_range(255, byte);
+    table.intervals.rows[1] = |body|::literal_range(255, byte);
+    table.intervals.rows[1] = |body|::literal_range(255, byte);
     |fixtures|::require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 2, false));
 
     machine read(
@@ -836,12 +841,12 @@ public machine test_shared_field_sum_requires_the_declared_sources()
     ops[3] = ops[1];
     ops[3].left = 4;
     ops[3].result.id = 5;
+    table.intervals.rows[4] = full;
     ops[4] = |body|::ScalarOperation {
         kind: |structural|::OP_EXACT_INTEGER_ADD,
         left: 3,
         right: 5,
         result: |body|::ScalarValue { id: 6, scalar_type: wide },
-        result_interval: full,
         ..
     };
     mutable input: [u8; 0];

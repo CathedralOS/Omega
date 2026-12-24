@@ -15,6 +15,10 @@ public data ScalarInterval [copy] {
     divisor: u64;
 }
 
+public data IntervalPool {
+    rows: [ScalarInterval; 49152u64];
+}
+
 public machine factor(
     value: ScalarInterval
 ) -> u64 {

@@ -1,3 +1,4 @@
+use codecs/machines/records/closed_callbacks.omg as callbacks;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
@@ -359,6 +360,7 @@ public machine signature(
     types: @mutable [u32],
     values: @mutable [|scalar|::ScalarValue],
     table: @|inputs|::Table,
+    selections: @mutable |callbacks|::SelectionPool,
     locals: @|local_records|::Locals,
     records: @[|record_types|::StructuralRow],
     body: @mutable |scalar|::ScalarBodyResult
@@ -397,15 +399,26 @@ public machine signature(
                                 locals,
                                 body.record_result.reference,
                                 @mutable body.origins
-                            ) && |contracts|::contract_tail(table, @decl.declaration, operations, contract, bytes, pos, values, locals, body)
+                            ) && |contracts|::contract_tail(table, selections, @decl.declaration, operations, contract, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() };
-                            |contracts|::contract_tail(table, @decl.declaration, operations, contract, bytes, pos, values, locals, body)
+                            |contracts|::contract_tail(table, selections, @decl.declaration, operations, contract, bytes, pos, values, locals, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
                             body.result = |row_fields|::value_decl(false, qualifications, bytes, pos);
-                            body.result.id != 0 && |contracts|::contract_tail(table, @decl.declaration, operations, contract, bytes, pos, values, locals, body)
+                            body.result.id != 0 && |contracts|::contract_tail(
+                                table,
+                                selections,
+                                @decl.declaration,
+                                operations,
+                                contract,
+                                bytes,
+                                pos,
+                                values,
+                                locals,
+                                body
+                            )
                         },
                         _ -> false
                     }

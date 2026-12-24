@@ -1,3 +1,4 @@
+use codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/sections/structure/structural_catalog.omg as catalog;
 use codecs/layout/place_set.omg as sets;
@@ -809,6 +810,7 @@ public machine test_record_view_declarations_read_write_subslice_and_borrow()
 public machine test_record_view_whole_element_copy()
     satisfies ScalarElementViewsTests::run
     crashes? Trap {
+    mutable routes: |crash_routes|::RoutePool;
     // Place 1: @[Mix] view where Mix { a: u8 (0, 1B), b: u32 (4, 4B), c: u8 (8, 1B) }, stride=12, element_storage=10.
     // Place 2: copyable local Mix { a: u8, b: u32, c: u8 }, storage=10, producer=20.
     let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
@@ -897,6 +899,7 @@ public machine test_record_view_whole_element_copy()
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
@@ -916,6 +919,7 @@ public machine test_record_view_whole_element_copy()
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
@@ -935,6 +939,7 @@ public machine test_record_view_whole_element_copy()
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
@@ -963,6 +968,7 @@ public machine test_record_view_whole_element_copy()
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
@@ -982,6 +988,7 @@ public machine test_record_view_whole_element_copy()
     |fixtures|::require_true(|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
@@ -1032,27 +1039,7 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
     // Encode payload for "omega" -> place wire ID 1, 0 qualifications.
     // Payload (after opcode tag): dest_id(8B LE) + len(4B LE) + bytes(5B) + quals_count(4B LE) = 21 bytes.
     let wire_omega: [u8; 21] = [
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        5u8,
-        0u8,
-        0u8,
-        0u8,
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 5u8, 0u8, 0u8, 0u8, 111u8, 109u8, 101u8, 103u8, 97u8, 0u8, 0u8, 0u8, 0u8
     ];
 
     // Positive 1: valid byte-sequence literal establishes place 1, copies bytes, and does not open a reference.
@@ -1096,35 +1083,7 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
 
     // Negative twin 2: non-empty qualifications fails closed.
     let wire_qualified: [u8; 29] = [
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        104u8,
-        105u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        7u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 104u8, 105u8, 1u8, 0u8, 0u8, 0u8, 7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     pos.offset = 0u64;
     |fixtures|::require_true(!|body|::read_byte_sequence_literal(
@@ -1144,26 +1103,7 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
 
     // Negative twin 4: literal pool overflow fails closed (pool has 3 bytes remaining, literal needs 4).
     let wire_overflow: [u8; 20] = [
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        4u8,
-        0u8,
-        0u8,
-        0u8,
-        65u8,
-        66u8,
-        67u8,
-        68u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 65u8, 66u8, 67u8, 68u8, 0u8, 0u8, 0u8, 0u8
     ];
     pos.offset = 0u64;
     |fixtures|::require_true(!|body|::read_byte_sequence_literal(
@@ -1178,23 +1118,7 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
 
     // Negative twin 5: non-literal byte_view place (wire ID 4) fails closed.
     let wire_non_lit: [u8; 17] = [
-        4u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        120u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        4u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 120u8, 0u8, 0u8, 0u8, 0u8
     ];
     pos.offset = 0u64;
     |fixtures|::require_true(!|body|::read_byte_sequence_literal(
@@ -1274,22 +1198,7 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
     |fixtures|::require_true(|homes|::is_open_view(@locals, 3u64));
 
     let wire_empty: [u8; 16] = [
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     pos.offset = 0u64;
     op = |body|::ScalarOperation {

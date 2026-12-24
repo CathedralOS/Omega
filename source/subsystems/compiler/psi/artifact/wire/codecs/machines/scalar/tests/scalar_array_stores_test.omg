@@ -1,3 +1,4 @@
+use codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
@@ -519,6 +520,7 @@ public machine test_replace_record_array_element_and_affine_copy_member()
 public machine test_runtime_indexed_record_element_replace()
     satisfies ScalarArrayStoresTests::run
     crashes? Trap {
+    mutable routes: |crash_routes|::RoutePool;
     // Place 1: @mutable [Mix] view where Mix { a: u8 (0,1B), b: u32 (4,4B), c: u8 (8,1B) }, stride=12, element_storage=10.
     // Place 2: copyable local Mix value (storage=10, fields 0..3).
     // Place 3: copyable local [Mix; 2] fixed array (record_element=10, extent=2, fields_per_element=3, fields 3..9).
@@ -627,6 +629,7 @@ public machine test_runtime_indexed_record_element_replace()
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
@@ -649,6 +652,7 @@ public machine test_runtime_indexed_record_element_replace()
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
@@ -671,6 +675,7 @@ public machine test_runtime_indexed_record_element_replace()
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
@@ -692,6 +697,7 @@ public machine test_runtime_indexed_record_element_replace()
     |fixtures|::require_true(|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
@@ -716,6 +722,7 @@ public machine test_runtime_indexed_record_element_replace()
     |fixtures|::require_true(|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
@@ -740,6 +747,7 @@ public machine test_runtime_indexed_record_element_replace()
     |fixtures|::require_true(!|body|::read_operands(
         @wire[..],
         @mutable pos,
+        @mutable routes,
         @mutable op,
         site,
         @mutable records,
