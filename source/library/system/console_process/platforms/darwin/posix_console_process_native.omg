@@ -299,17 +299,38 @@ machine copy_nul_path(
     }
 }
 
+machine measure_cstr_list(
+    items: @[@[u8]],
+    index: u64,
+    total: u64,
+    remaining: u64
+) -> u64
+    requires index <= items.length
+    reaches none
+    terminates by remaining {
+    transition index < items.length && remaining > 0 {
+        true -> {
+            let item_len: u64 = items[index].length;
+            transition item_len < 65536 && total <= 65536 {
+                true -> measure_cstr_list(items, index + 1, total + item_len + 1, remaining - 1),
+                false -> 65537
+            }
+        },
+        false -> total
+    }
+}
+
 machine append_slab_cstr(
-    slab: @mutable [u8; 32768],
+    slab: @mutable [u8],
     pos: u64,
     src: @[u8]
 ) -> PackState
-    requires pos <= SLAB_CAP
+    requires slab.length <= SLAB_CAP && pos <= slab.length
     reaches none {
-    let rem_cap: u64 = SLAB_CAP - pos;
+    let rem_cap: u64 = slab.length - pos;
     transition src.length < rem_cap {
         true -> {
-            copy_in(slab, pos, src, src.length);
+            copy_in(slab, pos, src, 0, src.length);
             slab[pos + src.length] = 0;
             PackState { ok: true, pos: pos + src.length + 1 }
         },
@@ -317,18 +338,23 @@ machine append_slab_cstr(
     }
 
     machine copy_in(
-        slab: @mutable [u8; 32768],
+        slab: @mutable [u8],
         dst_off: u64,
         src: @[u8],
-        remaining: u64
+        entry_index: u64,
+        count: u64
     )
-        requires dst_off <= SLAB_CAP && src.length < SLAB_CAP - dst_off && remaining <= src.length
-        terminates by remaining {
-        transition remaining > 0 {
+        requires slab.length <= SLAB_CAP
+            && dst_off <= slab.length
+            && count <= src.length
+            && count <= SLAB_CAP
+            && dst_off + count < slab.length
+            && entry_index <= count
+        terminates by count - entry_index {
+        transition entry_index < count {
             true -> {
-                let idx: u64 = remaining - 1;
-                slab[dst_off + idx] = src[idx];
-                copy_in(slab, dst_off, src, idx)
+                slab[dst_off + entry_index] = src[entry_index];
+                copy_in(slab, dst_off, src, entry_index + 1, count)
             },
             false -> {}
         }
@@ -336,24 +362,24 @@ machine append_slab_cstr(
 }
 
 machine pack_argv_ptrs(
-    slab: @mutable [u8; 32768],
+    slab: @mutable [u8],
     slab_base: u64,
     start_pos: u64,
     executable: @[u8],
     arguments: @[@[u8]],
     ptrs: @mutable [u64; 129]
 ) -> PackState
-    requires start_pos <= SLAB_CAP && slab_base <= MAX_SLAB_BASE
+    requires slab.length <= SLAB_CAP && start_pos <= slab.length && slab_base <= MAX_SLAB_BASE
     reaches none {
     ptrs[0] = slab_base + start_pos;
     let first: PackState = append_slab_cstr(slab, start_pos, executable);
-    transition first.ok && first.pos <= SLAB_CAP {
+    transition first.ok && first.pos <= slab.length {
         true -> walk(slab, slab_base, first.pos, arguments, ptrs, 0, arguments.length),
         false -> PackState { ok: false, pos: start_pos }
     }
 
     machine walk(
-        slab: @mutable [u8; 32768],
+        slab: @mutable [u8],
         slab_base: u64,
         pos: u64,
         arguments: @[@[u8]],
@@ -361,13 +387,13 @@ machine pack_argv_ptrs(
         i: u64,
         remaining: u64
     ) -> PackState
-        requires pos <= SLAB_CAP && slab_base <= MAX_SLAB_BASE
+        requires slab.length <= SLAB_CAP && pos <= slab.length && slab_base <= MAX_SLAB_BASE
         terminates by remaining {
         transition remaining > 0 && i < arguments.length && i < 127 {
             true -> {
                 ptrs[i + 1] = slab_base + pos;
                 let step: PackState = append_slab_cstr(slab, pos, arguments[i]);
-                match step.ok && step.pos <= SLAB_CAP {
+                match step.ok && step.pos <= slab.length {
                     true -> walk(slab, slab_base, step.pos, arguments, ptrs, i + 1, remaining - 1),
                     false -> PackState { ok: false, pos: pos }
                 }
@@ -385,18 +411,18 @@ machine pack_argv_ptrs(
 }
 
 machine pack_envp_ptrs(
-    slab: @mutable [u8; 32768],
+    slab: @mutable [u8],
     slab_base: u64,
     start_pos: u64,
     environment: @[@[u8]],
     ptrs: @mutable [u64; 65]
 ) -> PackState
-    requires start_pos <= SLAB_CAP && slab_base <= MAX_SLAB_BASE
+    requires slab.length <= SLAB_CAP && start_pos <= slab.length && slab_base <= MAX_SLAB_BASE
     reaches none {
     walk(slab, slab_base, start_pos, environment, ptrs, 0, environment.length)
 
     machine walk(
-        slab: @mutable [u8; 32768],
+        slab: @mutable [u8],
         slab_base: u64,
         pos: u64,
         environment: @[@[u8]],
@@ -404,13 +430,13 @@ machine pack_envp_ptrs(
         i: u64,
         remaining: u64
     ) -> PackState
-        requires pos <= SLAB_CAP && slab_base <= MAX_SLAB_BASE
+        requires slab.length <= SLAB_CAP && pos <= slab.length && slab_base <= MAX_SLAB_BASE
         terminates by remaining {
         transition remaining > 0 && i < environment.length && i < 64 {
             true -> {
                 ptrs[i] = slab_base + pos;
                 let step: PackState = append_slab_cstr(slab, pos, environment[i]);
-                match step.ok && step.pos <= SLAB_CAP {
+                match step.ok && step.pos <= slab.length {
                     true -> walk(slab, slab_base, step.pos, environment, ptrs, i + 1, remaining - 1),
                     false -> PackState { ok: false, pos: pos }
                 }
@@ -620,16 +646,65 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
         true -> copy_nul_path(working_directory, @mutable cwd_buf),
         false -> true
     };
-    mutable slab: [u8; 32768];
-    let dummy: [u8; 1] = [0];
-    let slab_base: u64 = Io::slab_addr(@mutable slab, @dummy, 0);
-    transition exe_ok && cwd_ok && slab_base > 0 && slab_base <= MAX_SLAB_BASE {
+    let arg_bytes: u64 = measure_cstr_list(arguments, 0, 0, arguments.length);
+    let env_bytes: u64 = measure_cstr_list(environment, 0, 0, environment.length);
+    let need_small: bool8 = executable.length < 4096 && arg_bytes <= 4096 && env_bytes <= 4096 && (executable.length + 1 + arg_bytes + env_bytes) <= 4096;
+    transition exe_ok && cwd_ok {
         true ->
-            pack_and_fork(
-                @exe_buf,
-                @cwd_buf,
+            match need_small {
+                true ->
+                    darwin_pack_and_fork_small::<Io>(
+                        @exe_buf,
+                        @cwd_buf,
+                        has_cwd,
+                        executable,
+                        arguments,
+                        environment,
+                        stdin_mode,
+                        stdout_mode,
+                        stderr_mode,
+                        cpu_seconds
+                    ),
+                false ->
+                    darwin_pack_and_fork_large::<Io>(
+                        @exe_buf,
+                        @cwd_buf,
+                        has_cwd,
+                        executable,
+                        arguments,
+                        environment,
+                        stdin_mode,
+                        stdout_mode,
+                        stderr_mode,
+                        cpu_seconds
+                    )
+            },
+        false -> fail_spawn(-22)
+    }
+}
+
+machine darwin_pack_and_fork_small<const Io: DarwinPosixConsoleProcessIo>(
+    exe_buf: @[u8; 4096],
+    cwd_buf: @[u8; 4096],
+    has_cwd: bool8,
+    executable: @[u8],
+    arguments: @[@[u8]],
+    environment: @[@[u8]],
+    stdin_mode: i32,
+    stdout_mode: i32,
+    stderr_mode: i32,
+    cpu_seconds: u32
+) -> |raw_cp|::PosixSpawnRaw
+    reaches |authority|::ProgramLaunch {
+    mutable slab: [u8; 4096];
+    let slab_base: u64 = address_of(@slab[0]) as u64;
+    transition slab_base > 0 && slab_base <= MAX_SLAB_BASE {
+        true ->
+            darwin_pack_and_fork::<Io>(
+                exe_buf,
+                cwd_buf,
                 has_cwd,
-                @mutable slab,
+                @mutable slab[..],
                 slab_base,
                 executable,
                 arguments,
@@ -641,39 +716,74 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
             ),
         false -> fail_spawn(-22)
     }
+}
 
-    machine pack_and_fork(
-        exe_buf: @[u8; 4096],
-        cwd_buf: @[u8; 4096],
-        has_cwd: bool8,
-        slab: @mutable [u8; 32768],
-        slab_base: u64,
-        executable: @[u8],
-        arguments: @[@[u8]],
-        environment: @[@[u8]],
-        stdin_mode: i32,
-        stdout_mode: i32,
-        stderr_mode: i32,
-        cpu_seconds: u32
-    ) -> |raw_cp|::PosixSpawnRaw
-        requires slab_base <= MAX_SLAB_BASE
-        reaches |authority|::ProgramLaunch {
-        mutable argv_ptrs: [u64; 129];
-        mutable envp_ptrs: [u64; 65];
-        let inherit_env: bool8 = environment.length == 0;
-        let a_st: PackState = pack_argv_ptrs(slab, slab_base, 0, executable, arguments, @mutable argv_ptrs);
-        let e_st: PackState = match a_st.ok && a_st.pos <= SLAB_CAP {
-            true ->
-                match inherit_env {
-                    true -> PackState { ok: true, pos: a_st.pos },
-                    false -> pack_envp_ptrs(slab, slab_base, a_st.pos, environment, @mutable envp_ptrs)
-                },
-            false -> PackState { ok: false, pos: 0 }
-        };
-        transition e_st.ok {
-            true -> open_pipes_and_fork(exe_buf, cwd_buf, has_cwd, @argv_ptrs, @envp_ptrs, inherit_env, stdin_mode, stdout_mode, stderr_mode, cpu_seconds),
-            false -> fail_spawn(-22)
-        }
+machine darwin_pack_and_fork_large<const Io: DarwinPosixConsoleProcessIo>(
+    exe_buf: @[u8; 4096],
+    cwd_buf: @[u8; 4096],
+    has_cwd: bool8,
+    executable: @[u8],
+    arguments: @[@[u8]],
+    environment: @[@[u8]],
+    stdin_mode: i32,
+    stdout_mode: i32,
+    stderr_mode: i32,
+    cpu_seconds: u32
+) -> |raw_cp|::PosixSpawnRaw
+    reaches |authority|::ProgramLaunch {
+    mutable slab: [u8; 32768];
+    let slab_base: u64 = address_of(@slab[0]) as u64;
+    transition slab_base > 0 && slab_base <= MAX_SLAB_BASE {
+        true ->
+            darwin_pack_and_fork::<Io>(
+                exe_buf,
+                cwd_buf,
+                has_cwd,
+                @mutable slab[..],
+                slab_base,
+                executable,
+                arguments,
+                environment,
+                stdin_mode,
+                stdout_mode,
+                stderr_mode,
+                cpu_seconds
+            ),
+        false -> fail_spawn(-22)
+    }
+}
+
+machine darwin_pack_and_fork<const Io: DarwinPosixConsoleProcessIo>(
+    exe_buf: @[u8; 4096],
+    cwd_buf: @[u8; 4096],
+    has_cwd: bool8,
+    slab: @mutable [u8],
+    slab_base: u64,
+    executable: @[u8],
+    arguments: @[@[u8]],
+    environment: @[@[u8]],
+    stdin_mode: i32,
+    stdout_mode: i32,
+    stderr_mode: i32,
+    cpu_seconds: u32
+) -> |raw_cp|::PosixSpawnRaw
+    requires slab.length <= SLAB_CAP && slab_base <= MAX_SLAB_BASE
+    reaches |authority|::ProgramLaunch {
+    mutable argv_ptrs: [u64; 129];
+    mutable envp_ptrs: [u64; 65];
+    let inherit_env: bool8 = environment.length == 0;
+    let a_st: PackState = pack_argv_ptrs(slab, slab_base, 0, executable, arguments, @mutable argv_ptrs);
+    let e_st: PackState = match a_st.ok && a_st.pos <= slab.length {
+        true ->
+            match inherit_env {
+                true -> PackState { ok: true, pos: a_st.pos },
+                false -> pack_envp_ptrs(slab, slab_base, a_st.pos, environment, @mutable envp_ptrs)
+            },
+        false -> PackState { ok: false, pos: 0 }
+    };
+    transition e_st.ok {
+        true -> open_pipes_and_fork(exe_buf, cwd_buf, has_cwd, @argv_ptrs, @envp_ptrs, inherit_env, stdin_mode, stdout_mode, stderr_mode, cpu_seconds),
+        false -> fail_spawn(-22)
     }
 
     machine open_pipes_and_fork(

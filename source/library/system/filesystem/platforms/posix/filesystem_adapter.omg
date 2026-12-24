@@ -2696,39 +2696,42 @@ machine posix_filesystem_remove_dir_all(
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     // Never follow a final symlink, including a child replaced between its
     // directory record and openat. A rejected root must not drain its target.
-    // The open-directory stack belongs to this call, like Windows' handle
-    // frames: both families allow 4096 nested levels and no step budget, so a
-    // wide tree is never cut off part-way.
-    mutable stack: [i32; 4096];
+    // Start with a 256-entry stack (1 KiB) and escalate to 4096 entries (16 KiB)
+    // only for trees deeper than 256 levels, keeping full 4096-level depth
+    // without allocating 16 KiB on every remove_dir_all call.
+    mutable stack: [i32; 256];
     filesystem.read_flags = |raw|::PosixFilesystemTarget::directory_descent_flags();
     let dfd: i32 = |raw|::PosixFilesystemHost::open(path, filesystem.read_flags);
     transition dfd >= 0 {
-        true -> rda_run(filesystem, @mutable stack, dfd, path),
-        _ -> rda_err(filesystem, @mutable stack, path, dfd)
+        true -> rda_run(filesystem, @mutable stack[..], dfd, path),
+        _ -> rda_err(filesystem, @mutable stack[..], path, dfd)
     }
 
     machine rda_run(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         dfd: i32,
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
+        requires stack.length == 256
         terminates? {
         filesystem.rda_depth = 1;
         stack[0] = dfd;
         let drained: i32 = posix_filesystem_rda_drain(filesystem, stack);
         filesystem.rda_rc = drained;
-        transition drained == 0 {
-            true -> rda_rmdir(filesystem, stack, path),
+        transition {
+            drained == 0 -> rda_rmdir(filesystem, stack, path),
+            drained == 2 -> posix_filesystem_rda_run_deep(filesystem, stack, path),
             _ -> rda_err(filesystem, stack, path, drained)
         }
     }
 
     machine rda_rmdir(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         path: @[u8] in |paths|::Path
-    ) -> |filesystem|::UnitResult {
+    ) -> |filesystem|::UnitResult
+        requires stack.length <= 4096 {
         let rc: i32 = |raw|::PosixFilesystemHost::remove_dir(path);
         transition rc == 0 {
             true -> rda_ok(),
@@ -2743,13 +2746,84 @@ machine posix_filesystem_remove_dir_all(
 
     machine rda_err(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         path: @[u8] in |paths|::Path,
         result: i32
-    ) -> |filesystem|::UnitResult {
+    ) -> |filesystem|::UnitResult
+        requires stack.length <= 4096 {
         // A failed walk owns every directory still on the stack. Stop on the
         // first failure and close them, rather than retrying and leaking opens.
-        posix_filesystem_release_directory_stack(filesystem, stack, 4096);
+        posix_filesystem_release_directory_stack(filesystem, stack, stack.length);
+        let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
+        |filesystem|::UnitResult::Error { kind: kind }
+    }
+}
+
+machine posix_filesystem_rda_run_deep(
+    filesystem: @mutable PosixFilesystem,
+    small_stack: @[i32],
+    path: @[u8] in |paths|::Path
+) -> |filesystem|::UnitResult
+    requires small_stack.length == 256
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+    mutable large_stack: [i32; 4096];
+    copy_fd_stack(small_stack, @mutable large_stack[..], 0);
+    let depth: u64 = filesystem.rda_depth;
+    transition depth == 256 {
+        true -> {
+            large_stack[256] = filesystem.rda_sub;
+            filesystem.rda_depth = 257;
+            let drained: i32 = posix_filesystem_rda_drain(filesystem, @mutable large_stack[..]);
+            filesystem.rda_rc = drained;
+            transition drained == 0 {
+                true -> finish_rmdir(filesystem, @mutable large_stack[..], path),
+                _ -> fail_deep(filesystem, @mutable large_stack[..], drained)
+            }
+        },
+        _ -> {
+            let closed: i32 = |raw|::PosixFilesystemHost::close(filesystem.rda_sub);
+            fail_deep(filesystem, @mutable large_stack[..], -5)
+        }
+    }
+
+    machine copy_fd_stack(
+        source: @[i32],
+        destination: @mutable [i32],
+        entry_index: u64
+    )
+        requires source.length == 256 && destination.length == 4096 && entry_index <= 256
+        reaches none
+        terminates by 256 - entry_index {
+        transition entry_index < 256 {
+            true -> {
+                destination[entry_index] = source[entry_index];
+                copy_fd_stack(source, destination, entry_index + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine finish_rmdir(
+        filesystem: @mutable PosixFilesystem,
+        stack: @mutable [i32],
+        path: @[u8] in |paths|::Path
+    ) -> |filesystem|::UnitResult
+        requires stack.length <= 4096 {
+        let rc: i32 = |raw|::PosixFilesystemHost::remove_dir(path);
+        transition rc == 0 {
+            true -> |filesystem|::UnitResult::Ok,
+            _ -> fail_deep(filesystem, stack, rc)
+        }
+    }
+
+    machine fail_deep(
+        filesystem: @mutable PosixFilesystem,
+        stack: @mutable [i32],
+        result: i32
+    ) -> |filesystem|::UnitResult
+        requires stack.length <= 4096 {
+        posix_filesystem_release_directory_stack(filesystem, stack, stack.length);
         let kind: |filesystem|::ErrorKind = posix_filesystem_error_i32(result);
         |filesystem|::UnitResult::Error { kind: kind }
     }
@@ -2760,8 +2834,9 @@ machine posix_filesystem_remove_dir_all(
 // since another process may keep adding entries.
 machine posix_filesystem_rda_drain(
     filesystem: @mutable PosixFilesystem,
-    stack: @mutable [i32; 4096]
+    stack: @mutable [i32]
 ) -> i32
+    requires stack.length <= 4096
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     posix_filesystem_rda_step(filesystem, stack, 0);
@@ -2793,9 +2868,10 @@ machine posix_filesystem_rda_drain(
 
 machine posix_filesystem_rda_step(
     filesystem: @mutable PosixFilesystem,
-    stack: @mutable [i32; 4096],
+    stack: @mutable [i32],
     step: u64
 )
+    requires stack.length <= 4096
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     filesystem.rda_rc = 0 - 5;
@@ -2812,10 +2888,11 @@ machine posix_filesystem_rda_step(
 
     machine rds_read(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
+        stack: @mutable [i32]
     )
+        requires stack.length <= 4096
         terminates? {
-        transition filesystem.rda_depth >= 1 && filesystem.rda_depth - 1 >= 0 && filesystem.rda_depth - 1 < 4096 {
+        transition filesystem.rda_depth >= 1 && filesystem.rda_depth - 1 < stack.length {
             true -> rds_read_go(filesystem, stack),
             _ -> rds_fail(filesystem)
         }
@@ -2823,11 +2900,11 @@ machine posix_filesystem_rda_step(
 
     machine rds_read_go(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
+        stack: @mutable [i32]
     )
+        requires stack.length <= 4096
         requires filesystem.rda_depth >= 1
-        requires filesystem.rda_depth - 1 >= 0
-        requires filesystem.rda_depth - 1 < 4096
+        requires filesystem.rda_depth - 1 < stack.length
         terminates? {
         filesystem.rda_fd = stack[filesystem.rda_depth - 1];
 
@@ -2842,8 +2919,9 @@ machine posix_filesystem_rda_step(
 
     machine rds_pop(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
+        stack: @mutable [i32]
     )
+        requires stack.length <= 4096
         terminates? {
         filesystem.rda_close_rc = |raw|::PosixFilesystemHost::close(filesystem.rda_fd);
         transition filesystem.rda_depth >= 1 {
@@ -2854,9 +2932,9 @@ machine posix_filesystem_rda_step(
 
     machine rds_pop_go(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
+        stack: @mutable [i32]
     )
-        requires filesystem.rda_depth >= 1
+        requires stack.length <= 4096 && filesystem.rda_depth >= 1
         terminates? {
         filesystem.rda_depth = filesystem.rda_depth - 1;
         transition filesystem.rda_close_rc == 0 {
@@ -2867,7 +2945,7 @@ machine posix_filesystem_rda_step(
 
     machine rds_close_failed(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
+        stack: @mutable [i32]
     ) {
         // The descriptor has already been released from our stack. Do not
         // retry close: the OS may have reused it even when close reports error.
@@ -2879,8 +2957,9 @@ machine posix_filesystem_rda_step(
 
     machine rds_popped(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
+        stack: @mutable [i32]
     )
+        requires stack.length <= 4096
         terminates? {
         transition filesystem.rda_depth == 0 {
             true -> rds_continue(filesystem),
@@ -2890,10 +2969,11 @@ machine posix_filesystem_rda_step(
 
     machine rds_parent(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
+        stack: @mutable [i32]
     )
+        requires stack.length <= 4096
         terminates? {
-        transition filesystem.rda_depth >= 1 && filesystem.rda_depth - 1 >= 0 && filesystem.rda_depth - 1 < 4096 {
+        transition filesystem.rda_depth >= 1 && filesystem.rda_depth - 1 < stack.length {
             true -> rds_parent_go(filesystem, stack),
             _ -> rds_fail(filesystem)
         }
@@ -2901,11 +2981,11 @@ machine posix_filesystem_rda_step(
 
     machine rds_parent_go(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
+        stack: @mutable [i32]
     )
+        requires stack.length <= 4096
         requires filesystem.rda_depth >= 1
-        requires filesystem.rda_depth - 1 >= 0
-        requires filesystem.rda_depth - 1 < 4096
+        requires filesystem.rda_depth - 1 < stack.length
         terminates? {
         filesystem.rda_fd = stack[filesystem.rda_depth - 1];
 
@@ -2920,7 +3000,7 @@ machine posix_filesystem_rda_step(
 
     machine rds_rm_child(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         entry: |filesystem|::DirEntry
     ) {
         transition entry.name_len < 256 {
@@ -2931,7 +3011,7 @@ machine posix_filesystem_rda_step(
 
     machine rds_rm_child_go(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         entry: |filesystem|::DirEntry,
         name_len: u64
     )
@@ -2949,9 +3029,10 @@ machine posix_filesystem_rda_step(
 
     machine rds_entry(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         entry: |filesystem|::DirEntry
-    ) {
+    )
+        requires stack.length <= 4096 {
         transition entry.name_len < 256 {
             true -> rds_kind(filesystem, stack, entry, entry.name_len),
             _ -> rds_fail(filesystem)
@@ -2960,11 +3041,11 @@ machine posix_filesystem_rda_step(
 
     machine rds_kind(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         entry: |filesystem|::DirEntry,
         name_len: u64
     )
-        requires name_len <= 255 {
+        requires stack.length <= 4096 && name_len <= 255 {
         transition entry.is_dir {
             true -> rds_descend(filesystem, stack, entry, name_len),
             false -> rds_unlink(filesystem, stack, entry, name_len)
@@ -2973,7 +3054,7 @@ machine posix_filesystem_rda_step(
 
     machine rds_unlink(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         entry: |filesystem|::DirEntry,
         name_len: u64
     )
@@ -2987,11 +3068,11 @@ machine posix_filesystem_rda_step(
 
     machine rds_descend(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         entry: |filesystem|::DirEntry,
         name_len: u64
     )
-        requires name_len <= 255 {
+        requires stack.length <= 4096 && name_len <= 255 {
         filesystem.rda_sub = |raw|::PosixFilesystemHost::open_at(filesystem.rda_fd, @entry.name[0..name_len], filesystem.read_flags);
         filesystem.rda_rc = filesystem.rda_sub;
         transition filesystem.rda_sub >= 0 {
@@ -3002,17 +3083,25 @@ machine posix_filesystem_rda_step(
 
     machine rds_push(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
-    ) {
-        transition filesystem.rda_depth < 4096 {
-            true -> rds_push_go(filesystem, stack),
+        stack: @mutable [i32]
+    )
+        requires stack.length <= 4096 {
+        transition {
+            filesystem.rda_depth < stack.length -> rds_push_go(filesystem, stack),
+            stack.length < 4096 -> rds_need_grow(filesystem),
             _ -> rds_full(filesystem, stack)
         }
     }
 
+    machine rds_need_grow(
+        filesystem: @mutable PosixFilesystem
+    ) {
+        filesystem.rda_verdict = 2;
+    }
+
     machine rds_full(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
+        stack: @mutable [i32]
     ) {
         let closed: i32 = |raw|::PosixFilesystemHost::close(filesystem.rda_sub);
         filesystem.rda_rc = -24;
@@ -3023,9 +3112,9 @@ machine posix_filesystem_rda_step(
 
     machine rds_push_go(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096]
+        stack: @mutable [i32]
     )
-        requires filesystem.rda_depth < 4096 {
+        requires stack.length <= 4096 && filesystem.rda_depth < stack.length {
         stack[filesystem.rda_depth] = filesystem.rda_sub;
         filesystem.rda_depth = filesystem.rda_depth + 1;
         transition {
@@ -3048,10 +3137,10 @@ machine posix_filesystem_rda_step(
 
 machine posix_filesystem_release_directory_stack(
     filesystem: @mutable PosixFilesystem,
-    stack: @mutable [i32; 4096],
+    stack: @mutable [i32],
     remaining: u64
 )
-    requires remaining <= 4096
+    requires stack.length <= 4096 && remaining <= stack.length
     terminates by remaining {
     transition remaining > 0 {
         true -> entry(filesystem, stack, remaining),
@@ -3060,10 +3149,10 @@ machine posix_filesystem_release_directory_stack(
 
     machine entry(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         remaining: u64
     )
-        requires remaining >= 1 && remaining <= 4096
+        requires stack.length <= 4096 && remaining >= 1 && remaining <= stack.length
         terminates by remaining {
         let index: u64 = remaining - 1;
         transition {
@@ -3073,10 +3162,10 @@ machine posix_filesystem_release_directory_stack(
 
     machine present(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         index: u64
     )
-        requires index <= 4095
+        requires stack.length <= 4096 && index < stack.length
         terminates by index {
         transition index < filesystem.rda_depth {
             true -> close(filesystem, stack, index),
@@ -3086,10 +3175,10 @@ machine posix_filesystem_release_directory_stack(
 
     machine close(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         index: u64
     )
-        requires index <= 4095
+        requires stack.length <= 4096 && index < stack.length
         terminates by index {
         let descriptor: i32 = stack[index];
         let closed: i32 = |raw|::PosixFilesystemHost::close(descriptor);
@@ -3100,10 +3189,10 @@ machine posix_filesystem_release_directory_stack(
 
     machine next(
         filesystem: @mutable PosixFilesystem,
-        stack: @mutable [i32; 4096],
+        stack: @mutable [i32],
         remaining: u64
     )
-        requires remaining <= 4095
+        requires stack.length <= 4096 && remaining < stack.length
         terminates by remaining {
         transition {
             _ -> posix_filesystem_release_directory_stack(filesystem, stack, remaining)
@@ -3478,18 +3567,16 @@ machine posix_canonicalize(
     mutable resolved: [u8; 4096];
     let fits: bool8 = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     transition fits {
-        true -> resolve(terminated, resolved, output),
+        true -> resolve(@terminated, @mutable resolved, output),
         false -> failed()
     }
 
     machine resolve(
-        terminated: [u8; 4096],
-        resolved: [u8; 4096],
+        source: @[u8; 4096],
+        destination: @mutable [u8; 4096],
         output: @mutable [u8]
     ) -> i64 {
-        mutable source: [u8; 4096] = terminated;
-        mutable destination: [u8; 4096] = resolved;
-        let result: u64 = PosixCanonicalLibc::resolve(@source, @mutable destination);
+        let result: u64 = PosixCanonicalLibc::resolve(source, destination);
         transition result != 0 {
             true -> count(destination, output, 0, 4096),
             false -> os_error()
@@ -3497,7 +3584,7 @@ machine posix_canonicalize(
     }
 
     machine count(
-        resolved: [u8; 4096],
+        resolved: @[u8; 4096],
         output: @mutable [u8],
         index: u64,
         rem: u64
@@ -3511,7 +3598,7 @@ machine posix_canonicalize(
     }
 
     machine inspect(
-        resolved: [u8; 4096],
+        resolved: @[u8; 4096],
         output: @mutable [u8],
         index: u64,
         rem: u64
@@ -3525,7 +3612,7 @@ machine posix_canonicalize(
     }
 
     machine capacity(
-        resolved: [u8; 4096],
+        resolved: @[u8; 4096],
         output: @mutable [u8],
         length: u64
     ) -> i64 {
@@ -3536,7 +3623,7 @@ machine posix_canonicalize(
     }
 
     machine copy(
-        resolved: [u8; 4096],
+        resolved: @[u8; 4096],
         output: @mutable [u8],
         length: u64,
         index: u64,
@@ -3551,7 +3638,7 @@ machine posix_canonicalize(
     }
 
     machine store(
-        resolved: [u8; 4096],
+        resolved: @[u8; 4096],
         output: @mutable [u8],
         length: u64,
         index: u64,

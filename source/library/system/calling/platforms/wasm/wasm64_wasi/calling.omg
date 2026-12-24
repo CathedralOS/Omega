@@ -34,43 +34,185 @@ public machine wasm64_core_plan(
     }
 }
 
+// Classified Wasm64 core ABI value: kind 0 = invalid, 1 = integer/aggregate, 2 = float.
+data Wasm64Classified [copy] {
+    kind: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+machine wasm64_is_power_of_two(
+    alignment: u64
+) -> bool8 {
+    alignment == 1 || alignment == 2 || alignment == 4 || alignment == 8 || alignment == 16 || alignment == 32 || alignment == 64 || alignment == 128
+        || alignment == 256 || alignment == 512 || alignment == 1024
+}
+
+machine wasm64_validate_shape_tree(
+    signature: @|abi|::BoundarySignature,
+    root: u64,
+    allow_reference: bool8
+) -> bool8 {
+    mutable stack: [u64; 64];
+    stack[0] = root;
+    walk(signature, @mutable stack, 1, allow_reference, 256)
+
+    machine walk(
+        signature: @|abi|::BoundarySignature,
+        stack: @mutable [u64; 64],
+        top: u64,
+        allow_reference: bool8,
+        steps_remaining: u64
+    ) -> bool8
+        requires top <= 64
+        terminates by steps_remaining {
+        transition top == 0 {
+            true -> true,
+            false -> {
+                transition steps_remaining == 0 {
+                    true -> false,
+                    false -> {
+                        let node: u64 = stack[top - 1];
+                        let next_top: u64 = top - 1;
+                        transition node < signature.shape_count && node < 256 {
+                            false -> false,
+                            true -> {
+                                let shape: @|abi|::ValueShape = @signature.shapes[node];
+                                transition shape.class {
+                                    |abi|::ValueClass::Integer -> {
+                                        transition (shape.byte_size == 1 || shape.byte_size == 2 || shape.byte_size == 4 || shape.byte_size == 8)
+                                                && shape.alignment == shape.byte_size {
+                                            true -> walk(signature, stack, next_top, allow_reference, steps_remaining - 1),
+                                            false -> false
+                                        }
+                                    },
+                                    |abi|::ValueClass::Float -> {
+                                        transition (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size {
+                                            true -> walk(signature, stack, next_top, allow_reference, steps_remaining - 1),
+                                            false -> false
+                                        }
+                                    },
+                                    |abi|::ValueClass::Reference -> {
+                                        transition allow_reference && shape.byte_size == 8 && shape.alignment == 8 {
+                                            true -> walk(signature, stack, next_top, allow_reference, steps_remaining - 1),
+                                            false -> false
+                                        }
+                                    },
+                                    |abi|::ValueClass::FixedArray { element, length } -> {
+                                        transition shape.byte_size >= 1 && shape.byte_size <= 65536 && wasm64_is_power_of_two(shape.alignment)
+                                                && length > 0 && next_top < 64 {
+                                            true -> {
+                                                stack[next_top] = element;
+                                                walk(signature, stack, next_top + 1, allow_reference, steps_remaining - 1)
+                                            },
+                                            false -> false
+                                        }
+                                    },
+                                    |abi|::ValueClass::Record { first_field, field_count } -> {
+                                        transition shape.byte_size >= 1 && shape.byte_size <= 65536 && wasm64_is_power_of_two(shape.alignment)
+                                                && field_count > 0 && first_field <= 256 && field_count <= 64 && first_field + field_count <= signature.field_count
+                                                && first_field + field_count <= 256 && next_top + field_count <= 64 {
+                                            true -> {
+                                                push_fields(signature, stack, first_field, next_top, field_count);
+                                                walk(signature, stack, next_top + field_count, allow_reference, steps_remaining - 1)
+                                            },
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_fields(
+        signature: @|abi|::BoundarySignature,
+        stack: @mutable [u64; 64],
+        field_index: u64,
+        stack_index: u64,
+        remaining: u64
+    )
+        requires field_index <= 256, remaining <= 64, field_index + remaining <= 256, field_index + remaining <= signature.field_count, stack_index <= 64, stack_index + remaining <= 64
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                stack[stack_index] = signature.fields[field_index].shape;
+                push_fields(signature, stack, field_index + 1, stack_index + 1, remaining - 1)
+            }
+        }
+    }
+}
+
+machine wasm64_classify_root(
+    signature: @|abi|::BoundarySignature,
+    root: u64,
+    is_result: bool8
+) -> Wasm64Classified {
+    transition root < signature.shape_count && root < 256 && wasm64_validate_shape_tree(signature, root, !is_result) {
+        true -> {
+            let shape: @|abi|::ValueShape = @signature.shapes[root];
+            let kind: u64 = match shape.class {
+                |abi|::ValueClass::Integer -> 1,
+                |abi|::ValueClass::Float -> 2,
+                |abi|::ValueClass::Reference -> 1,
+                |abi|::ValueClass::FixedArray { .. } -> 1,
+                |abi|::ValueClass::Record { .. } -> 1
+            };
+            Wasm64Classified {
+                kind: kind,
+                byte_size: shape.byte_size,
+                alignment: shape.alignment
+            }
+        },
+        false -> Wasm64Classified { kind: 0, byte_size: 0, alignment: 0 }
+    }
+}
+
 machine place_wasm64_parameters(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan
 ) -> bool8 {
-    transition signature.parameter_count <= 32 && !signature.has_result {
-        true -> step(signature, plan, 0, 0),
-        _ -> place_with_result(signature, plan)
+    transition signature.parameter_count == signature.native_parameter_count && signature.parameter_count <= 32 && signature.callback_binder_count == 0
+            && signature.callback_demand_count == 0 {
+        true -> dispatch_result(signature, plan),
+        false -> reject()
+    }
+
+    machine dispatch_result(
+        signature: @|abi|::BoundarySignature,
+        plan: @mutable |abi|::BoundaryEntryPlan
+    ) -> bool8
+        requires signature.parameter_count <= 32 {
+        transition signature.has_result {
+            false -> step(signature, plan, 0, 0),
+            true -> place_with_result(signature, plan)
+        }
     }
 
     machine place_with_result(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool8 {
-        transition signature.parameter_count <= 32 && signature.result < signature.shape_count && signature.result < 256 {
-            true -> result_shape(signature, plan, @signature.shapes[signature.result]),
-            _ -> reject()
-        }
-    }
-
-    machine result_shape(
-        signature: @|abi|::BoundarySignature,
-        plan: @mutable |abi|::BoundaryEntryPlan,
-        shape: @|abi|::ValueShape
-    ) -> bool8 {
-        transition shape.byte_size >= 1 && shape.byte_size <= 65536 && shape.alignment >= 1 && shape.alignment <= 1024 {
-            true -> set_result(signature, plan, shape),
-            _ -> reject()
+    ) -> bool8
+        requires signature.parameter_count <= 32 {
+        let classified: Wasm64Classified = wasm64_classify_root(signature, signature.result, true);
+        transition classified.kind != 0 {
+            true -> set_result(signature, plan, classified),
+            false -> reject()
         }
     }
 
     machine set_result(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
-        shape: @|abi|::ValueShape
-    ) -> bool8 {
+        classified: Wasm64Classified
+    ) -> bool8
+        requires signature.parameter_count <= 32 {
         plan.call.has_result = true;
-        plan.call.result = stack_placement(shape, 0);
+        plan.call.result = stack_placement(classified, 0);
         step(signature, plan, 0, 0)
     }
 
@@ -83,7 +225,7 @@ machine place_wasm64_parameters(
         let rem: u64 = value % align;
         transition rem == 0 {
             true -> value,
-            _ -> (value + (align - rem))
+            false -> (value + (align - rem))
         }
     }
 
@@ -97,41 +239,39 @@ machine place_wasm64_parameters(
         terminates by signature.parameter_count - index {
         transition index < signature.parameter_count {
             true -> {
-                transition index < 32 && signature.parameters[index] < signature.shape_count && signature.parameters[index] < 256 {
+                let classified: Wasm64Classified = wasm64_classify_root(signature, signature.parameters[index], false);
+                let size: u64 = classified.byte_size;
+                let align: u64 = classified.alignment;
+                transition classified.kind != 0 && offset <= 1000000 && size >= 1 && size <= 65536 && align >= 1 && align <= 1024 {
                     true -> {
-                        let shape: @|abi|::ValueShape = @signature.shapes[signature.parameters[index]];
-                        let size: u64 = shape.byte_size;
-                        let align: u64 = shape.alignment;
-                        transition offset <= 1000000 && size >= 1 && size <= 65536 && align >= 1 && align <= 1024 {
-                            true -> {
-                                let aligned: u64 = align_up(offset, align);
-                                plan.call.parameters[index] = stack_placement(shape, aligned);
-                                step(signature, plan, index + 1, aligned + size)
-                            },
-                            _ -> false
-                        }
+                        let aligned: u64 = align_up(offset, align);
+                        plan.call.parameters[index] = stack_placement(classified, aligned);
+                        step(signature, plan, index + 1, aligned + size)
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> finish(plan, index)
+            false -> finish(plan, index)
         }
     }
 
     machine stack_placement(
-        shape: @|abi|::ValueShape,
+        classified: Wasm64Classified,
         offset: u64
     ) -> |abi|::ValuePlacement {
         mutable placed: |abi|::ValuePlacement;
-        placed.shape.class = |abi|::AbiValueClass::Integer;
-        placed.shape.byte_size = shape.byte_size;
-        placed.shape.alignment = shape.alignment;
+        placed.shape.class = match classified.kind == 2 {
+            true -> |abi|::AbiValueClass::Float,
+            false -> |abi|::AbiValueClass::Integer
+        };
+        placed.shape.byte_size = classified.byte_size;
+        placed.shape.alignment = classified.alignment;
         placed.location_count = 1;
         placed.locations[0] = |abi|::ValueLocation::Stack {
             stack_byte_offset: offset,
             value_byte_offset: 0,
-            byte_size: shape.byte_size,
-            alignment: shape.alignment
+            byte_size: classified.byte_size,
+            alignment: classified.alignment
         };
         placed
     }

@@ -2,11 +2,6 @@
 // live in `system/build.omg`.
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
-// NUL-terminated UTF-16 path buffer for Win32 `W` APIs (up to 32,767 code
-// units plus the required trailing NUL at index 32,767).
-// https://learn.microsoft.com/windows/win32/fileio/maximum-file-path-limitation
-domain[u16; 32768]::WindowsNativePath requires self [32767] == 0;
-
 data WindowsFilesystemIoStatus {
     status: i64;
     information: u64;
@@ -16,8 +11,8 @@ data WindowsFilesystemIoStatus {
 // 4-byte `FileModeInformation` query (class 16) rather than arbitrary
 // `NtQueryInformationFile` classes.
 boundary trait WindowsFilesystemIo {
-    machine c_create_file(
-        path: @[u16; 32768] in WindowsNativePath,
+    machine c_create_file<const PathUnits: u64>(
+        path: @[u16; PathUnits],
         desired_access: u32,
         share_mode: u32,
         security_attributes: u64,
@@ -25,7 +20,7 @@ boundary trait WindowsFilesystemIo {
         flags_and_attributes: u32,
         template: u64
     ) -> i64
-        requires security_attributes == 0 && template == 0
+        requires PathUnits > 0 && path[PathUnits - 1] == 0 && security_attributes == 0 && template == 0
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
         blocks?;
 
@@ -69,68 +64,72 @@ boundary trait WindowsFilesystemIo {
     ) -> i32
         reaches none;
 
-    machine c_set_file_attributes(
-        path: @[u16; 32768] in WindowsNativePath,
+    machine c_set_file_attributes<const PathUnits: u64>(
+        path: @[u16; PathUnits],
         attributes: u32
     ) -> i32
+        requires PathUnits > 0 && path[PathUnits - 1] == 0
         reaches |authority|::FilesystemMetadataMutation
         blocks?;
 
-    machine c_move_file(
-        from: @[u16; 32768] in WindowsNativePath,
-        to: @[u16; 32768] in WindowsNativePath,
+    machine c_move_file<const FirstUnits: u64, const SecondUnits: u64>(
+        from: @[u16; FirstUnits],
+        to: @[u16; SecondUnits],
         flags: u32
     ) -> i32
+        requires FirstUnits > 0 && from[FirstUnits - 1] == 0 && SecondUnits > 0 && to[SecondUnits - 1] == 0
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
         blocks?;
 
     // MOVEFILE_REPLACE_EXISTING alone excludes cross-volume copying and
     // delayed-until-reboot mutation. The constraint is part of this contract.
-    machine c_rename_file(
-        from: @[u16; 32768] in WindowsNativePath,
-        to: @[u16; 32768] in WindowsNativePath,
+    machine c_rename_file<const FirstUnits: u64, const SecondUnits: u64>(
+        from: @[u16; FirstUnits],
+        to: @[u16; SecondUnits],
         flags: u32
     ) -> i32
-        requires flags == 1
+        requires FirstUnits > 0 && from[FirstUnits - 1] == 0 && SecondUnits > 0 && to[SecondUnits - 1] == 0 && flags == 1
         reaches |authority|::FilesystemNamespaceMutation
         blocks?;
 
     // Win32 BOOLEAN is a single byte, unlike the four-byte BOOL.
-    machine c_symbolic_link(
-        link: @[u16; 32768] in WindowsNativePath,
-        target: @[u16; 32768] in WindowsNativePath,
+    machine c_symbolic_link<const FirstUnits: u64, const SecondUnits: u64>(
+        link: @[u16; FirstUnits],
+        target: @[u16; SecondUnits],
         flags: u32
     ) -> u8
-        requires flags <= 3
+        requires FirstUnits > 0 && link[FirstUnits - 1] == 0 && SecondUnits > 0 && target [SecondUnits - 1] == 0 && flags <= 3
         reaches |authority|::FilesystemNamespaceMutation
         blocks?;
 
-    machine c_hard_link(
-        link: @[u16; 32768] in WindowsNativePath,
-        original: @[u16; 32768] in WindowsNativePath,
+    machine c_hard_link<const FirstUnits: u64, const SecondUnits: u64>(
+        link: @[u16; FirstUnits],
+        original: @[u16; SecondUnits],
         security_attributes: u64
     ) -> i32
-        requires security_attributes == 0
+        requires FirstUnits > 0 && link[FirstUnits - 1] == 0 && SecondUnits > 0 && original[SecondUnits - 1] == 0 && security_attributes == 0
         reaches |authority|::FilesystemNamespaceMutation
         blocks?;
 
-    machine c_create_directory(
-        path: @[u16; 32768] in WindowsNativePath,
+    machine c_create_directory<const PathUnits: u64>(
+        path: @[u16; PathUnits],
         security_attributes: u64
     ) -> i32
-        requires security_attributes == 0
+        requires PathUnits > 0 && path[PathUnits - 1] == 0 && security_attributes == 0
         reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
         blocks?;
 
-    machine c_remove_directory(
-        path: @[u16; 32768] in WindowsNativePath
+    machine c_remove_directory<const PathUnits: u64>(
+        path: @[u16; PathUnits]
     ) -> i32
+        requires PathUnits > 0 && path[PathUnits - 1] == 0
         reaches |authority|::FilesystemNamespaceMutation
         blocks?;
 
-    machine c_delete_file(
-        path: @[u16; 32768] in WindowsNativePath
+    machine c_delete_file<const PathUnits: u64>(
+        path: @[u16; PathUnits]
     ) -> i32
+        requires PathUnits > 0 && path[PathUnits - 1] == 0
         reaches |authority|::FilesystemNamespaceMutation
         blocks?;
 

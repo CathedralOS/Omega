@@ -1,7 +1,6 @@
 use filesystem/platforms/windows/filesystem_host.omg as win_fs;
 use filesystem/platforms/windows/raw/directory_entry.omg as directory;
 use filesystem/platforms/windows/raw/metadata.omg as classifier;
-use filesystem/platforms/windows/raw/native.omg as win_io;
 use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/memory/layout.omg;
@@ -72,8 +71,8 @@ boundary trait WindowsFilesystemMetadataIo {
         reaches |authority|::FilesystemMetadataQuery
         blocks?;
 
-    machine open_attributes(
-        path: @[u16; 32768] in |win_io|::WindowsNativePath,
+    machine open_attributes<const PathUnits: u64>(
+        path: @[u16; PathUnits],
         desired_access: u32,
         sharing: u32,
         security: u64,
@@ -81,7 +80,14 @@ boundary trait WindowsFilesystemMetadataIo {
         flags: u32,
         template: u64
     ) -> i64
-        requires desired_access == 128 && sharing == 7 && security == 0 && disposition == 3 && (flags == 34603008 || flags == 36700160) && template == 0
+        requires PathUnits > 0
+            && path[PathUnits - 1] == 0
+            && desired_access == 128
+            && sharing == 7
+            && security == 0
+            && disposition == 3
+            && (flags == 34603008 || flags == 36700160)
+            && template == 0
         reaches |authority|::FilesystemMetadataQuery
         blocks?;
 

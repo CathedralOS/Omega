@@ -6,11 +6,11 @@ boundary trait ProcessIo {
     ) -> i32
         reaches |listing|::ProcessListHost;
 
-    machine proc_listallpids(
-        ids: @mutable [i32; 16384],
+    machine proc_listallpids<const Count: u64>(
+        ids: @mutable [i32; Count],
         byte_count: i32
     ) -> i32
-        requires byte_count == 65536
+        requires byte_count > 0 && (byte_count as u64) == Count * 4
         reaches |listing|::ProcessListHost;
 
     machine proc_name(
@@ -38,15 +38,44 @@ public DarwinProcessList satisfies |listing|::ProcessListHost {
         names: @mutable [u8]
     ) -> |listing|::ProcessListResult
         reaches |listing|::ProcessListHost {
-        // libproc takes bytes but returns a count of IDs. It has no cursor.
-        // Saturating our scratch space is not a caller storage shortage.
-        mutable ids: [i32; 16384];
-        let count: i32 = ProcessIo::proc_listallpids(@mutable ids, 65536);
+        // libproc takes bytes and returns a count of PIDs with no cursor.
+        // Start with a 4 KiB (1024-PID) scratch array so normal Darwin/iOS
+        // hosts never reserve 64 KiB on the stack, escalating only when saturated.
+        mutable ids: [i32; 1024];
+        let count: i32 = ProcessIo::proc_listallpids::<1024>(@mutable ids, 4096);
         transition {
             count <= 0 -> |listing|::ProcessListResult::Error { code: 5 },
-            count >= 16384 -> |listing|::ProcessListResult::Error { code: 84 },
+            count >= 1024 -> read_medium(entries, names),
             _ -> collect(@ids[..(count as u64)], entries, names, 0, 0, 0)
         }
+    }
+}
+
+machine read_medium(
+    entries: @mutable [|listing|::ProcessEntry],
+    names: @mutable [u8]
+) -> |listing|::ProcessListResult
+    reaches |listing|::ProcessListHost {
+    mutable ids: [i32; 4096];
+    let count: i32 = ProcessIo::proc_listallpids::<4096>(@mutable ids, 16384);
+    transition {
+        count <= 0 -> |listing|::ProcessListResult::Error { code: 5 },
+        count >= 4096 -> read_large(entries, names),
+        _ -> collect(@ids[..(count as u64)], entries, names, 0, 0, 0)
+    }
+}
+
+machine read_large(
+    entries: @mutable [|listing|::ProcessEntry],
+    names: @mutable [u8]
+) -> |listing|::ProcessListResult
+    reaches |listing|::ProcessListHost {
+    mutable ids: [i32; 16384];
+    let count: i32 = ProcessIo::proc_listallpids::<16384>(@mutable ids, 65536);
+    transition {
+        count <= 0 -> |listing|::ProcessListResult::Error { code: 5 },
+        count >= 16384 -> |listing|::ProcessListResult::Error { code: 84 },
+        _ -> collect(@ids[..(count as u64)], entries, names, 0, 0, 0)
     }
 }
 
