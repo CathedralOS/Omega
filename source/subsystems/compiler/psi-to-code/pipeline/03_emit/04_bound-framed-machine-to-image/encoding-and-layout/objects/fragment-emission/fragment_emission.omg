@@ -1,3 +1,5 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 // Self-host Omega port of encoding-and-layout/src/fragment_emission/{fragment_emission.rs, validate.rs}:
 // projects resolved instructions and fixups into framed function coordinates and independently
 // replays/validates emitted fragments in the row coordinate system.
@@ -514,12 +516,20 @@ machine copy_bytes_loop(
 ) -> bool8
     requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
     terminates by len - idx {
-    transition idx < len {
+    transition len >= 8u64 && idx <= len - 8u64 && src.length >= 8u64 && src_start <= src.length - 8u64 && idx <= src.length - src_start - 8u64
+            && dst.length >= 8u64 && dst_start <= dst.length - 8u64 && idx <= dst.length - dst_start - 8u64 {
         true -> {
-            dst[dst_start + idx] = src[src_start + idx];
-            copy_bytes_loop(src, src_start, dst, dst_start, len, idx + 1u64)
+            |byte_obs|::store_u64_le(dst, dst_start + idx, |byte_obs|::load_u64_le(src, src_start + idx));
+            copy_bytes_loop(src, src_start, dst, dst_start, len, idx + 8u64)
         },
-        false -> true
+        false ->
+            match idx < len {
+                true -> {
+                    dst[dst_start + idx] = src[src_start + idx];
+                    copy_bytes_loop(src, src_start, dst, dst_start, len, idx + 1u64)
+                },
+                false -> true
+            }
     }
 }
 

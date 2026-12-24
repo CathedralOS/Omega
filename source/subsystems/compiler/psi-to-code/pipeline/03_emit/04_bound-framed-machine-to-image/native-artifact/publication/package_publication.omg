@@ -10,6 +10,7 @@
 use {wire}/hashes/digest_encoder.omg as de;
 use publication/package_wasm_and_dynamic_elf.omg as pwd;
 use publication/publication_and_identities.omg as pi;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // ---------------------------------------------------------------------------
 // Status codes
@@ -106,12 +107,19 @@ machine copy_bytes_loop(
 )
     requires dst_off <= dst.length && src.length <= dst.length - dst_off && idx <= src.length
     terminates by src.length - idx {
-    transition idx < src.length {
-        false -> {},
+    transition src.length >= 8u64 && idx <= src.length - 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && idx <= dst.length - dst_off - 8u64 {
         true -> {
-            dst[dst_off + idx] = src[idx];
-            copy_bytes_loop(src, dst, dst_off, idx + 1u64)
-        }
+            |byte_obs|::store_u64_le(dst, dst_off + idx, |byte_obs|::load_u64_le(src, idx));
+            copy_bytes_loop(src, dst, dst_off, idx + 8u64)
+        },
+        false ->
+            match idx < src.length {
+                false -> {},
+                true -> {
+                    dst[dst_off + idx] = src[idx];
+                    copy_bytes_loop(src, dst, dst_off, idx + 1u64)
+                }
+            }
     }
 }
 

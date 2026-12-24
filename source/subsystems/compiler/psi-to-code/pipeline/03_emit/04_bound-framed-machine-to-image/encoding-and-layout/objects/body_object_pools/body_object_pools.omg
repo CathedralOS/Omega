@@ -1,3 +1,5 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 // Body object pools entry point (`body_object_pools`).
 //
 // Directory map:
@@ -104,12 +106,20 @@ machine copy_bytes_loop(
 )
     requires src_off <= src.length && len <= src.length - src_off && dst_off <= dst.length && len <= dst.length - dst_off && index <= len
     terminates by len - index {
-    match index >= len {
-        true -> {},
-        false -> {
-            dst[dst_off + index] = src[src_off + index];
-            copy_bytes_loop(src, src_off, dst, dst_off, len, index + 1u64)
-        }
+    match len >= 8u64 && index <= len - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 && index <= src.length - src_off - 8u64 && dst.length >= 8u64
+            && dst_off <= dst.length - 8u64 && index <= dst.length - dst_off - 8u64 {
+        true -> {
+            |byte_obs|::store_u64_le(dst, dst_off + index, |byte_obs|::load_u64_le(src, src_off + index));
+            copy_bytes_loop(src, src_off, dst, dst_off, len, index + 8u64)
+        },
+        false ->
+            match index >= len {
+                true -> {},
+                false -> {
+                    dst[dst_off + index] = src[src_off + index];
+                    copy_bytes_loop(src, src_off, dst, dst_off, len, index + 1u64)
+                }
+            }
     }
 }
 
@@ -120,12 +130,19 @@ machine zero_bytes_loop(
 )
     requires start <= end && end <= dst.length
     terminates by end - start {
-    match start >= end {
-        true -> {},
-        false -> {
-            dst[start] = 0u8;
-            zero_bytes_loop(dst, start + 1u64, end)
-        }
+    match end >= 8u64 && start <= end - 8u64 {
+        true -> {
+            |byte_obs|::store_u64_le(dst, start, 0u64);
+            zero_bytes_loop(dst, start + 8u64, end)
+        },
+        false ->
+            match start >= end {
+                true -> {},
+                false -> {
+                    dst[start] = 0u8;
+                    zero_bytes_loop(dst, start + 1u64, end)
+                }
+            }
     }
 }
 

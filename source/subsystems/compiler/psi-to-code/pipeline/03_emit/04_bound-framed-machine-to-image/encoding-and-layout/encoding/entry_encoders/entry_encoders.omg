@@ -1,6 +1,7 @@
 use {machine_code_core}/encoding/encoding_records.omg as mc;
 use {backend_target}/target_profile.omg as tp;
 use {physical_recipes}/hosted_entry.omg as recipe;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Adapter instruction, hosted entry, and physical stack-switch byte encoders.
 // 1:1 port of encoding-and-layout/src/encoding/entries/{adapters,hosted_entry,physical_stack_switch}.rs.
 
@@ -587,12 +588,19 @@ machine copy_bytes_loop(
 )
     requires pos <= out.length && src.length <= out.length - pos && idx <= src.length
     terminates by src.length - idx {
-    transition idx < src.length {
-        false -> {},
+    transition src.length >= 8u64 && idx <= src.length - 8u64 && out.length >= 8u64 && pos <= out.length - 8u64 && idx <= out.length - pos - 8u64 {
         true -> {
-            out[pos + idx] = src[idx];
-            copy_bytes_loop(src, out, pos, idx + 1u64)
-        }
+            |byte_obs|::store_u64_le(out, pos + idx, |byte_obs|::load_u64_le(src, idx));
+            copy_bytes_loop(src, out, pos, idx + 8u64)
+        },
+        false ->
+            match idx < src.length {
+                false -> {},
+                true -> {
+                    out[pos + idx] = src[idx];
+                    copy_bytes_loop(src, out, pos, idx + 1u64)
+                }
+            }
     }
 }
 
