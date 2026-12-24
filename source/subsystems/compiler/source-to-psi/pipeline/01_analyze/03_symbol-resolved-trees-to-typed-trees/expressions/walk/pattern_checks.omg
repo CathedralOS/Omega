@@ -82,7 +82,7 @@ machine check_pattern(
                                         subject,
                                         actual
                                     ),
-                                !terminal && slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT) -> {
+                                slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT) -> {
                                     typed.expr_types[slot] = subject;
                                 },
                                 _ -> {}

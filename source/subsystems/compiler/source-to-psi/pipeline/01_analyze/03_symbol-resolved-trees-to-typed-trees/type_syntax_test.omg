@@ -8451,3 +8451,98 @@ public machine test_policy_integer_literal_pattern_arms_twins()
     |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], t_typed, @mutable typed);
     require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
+
+public machine test_bool8_builtin_preserves_closed_8bit_carrier()
+    satisfies PolicyIntegerBindingTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let bool_name: u32 = |rside|::intern_name(@mutable resolved.names, "bool");
+    let bool8_name: u32 = |rside|::intern_name(@mutable resolved.names, "bool8");
+    let bool_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_TYPE,
+        |rside|::ROOT_SYMBOL,
+        bool_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let bool8_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_TYPE,
+        |rside|::ROOT_SYMBOL,
+        bool8_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let bool_ty: u32 = |type_declarations|::get_sym_type(@typed, bool_sym);
+    let bool8_ty: u32 = |type_declarations|::get_sym_type(@typed, bool8_sym);
+    require_ok(|tside|::is_ok(@typed));
+    require_ok(bool_ty == |tside|::TYPE_BOOL && |tside|::boolean_width(@typed.pool, bool_ty) == 0u64);
+    require_ok(bool8_ty != |tside|::TYPE_BOOL && bool8_ty == |tside|::find_boolean(@typed.pool, 8u64));
+    require_ok(|tside|::boolean_width(@typed.pool, bool8_ty) == 8u64);
+}
+
+public machine test_transition_unsuffixed_literal_pattern_lands_at_subject()
+    satisfies PolicyIntegerBindingTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(
+            @mutable tables.expressions,
+            |numbers|::IntegerLiteral { magnitude: 4u64, has_landing: false, .. },
+            |rel|::SyntaxSpan { .. },
+            0
+        )
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.count = 3u64;
+    tables.statements.dispatches.patterns[0] = |flow|::DispatchPattern {
+        pattern: |exprs|::MatchPattern::Value { value: make_handle(1u64) },
+        ..
+    };
+    tables.statements.dispatches.patterns[1] = |flow|::DispatchPattern {
+        pattern: |exprs|::MatchPattern::Value { value: make_handle(2u64) },
+        ..
+    };
+    tables.statements.dispatches.used.patterns = 2u32;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable parameters: |machines|::ParameterPage;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+
+    // Positive twin: `transition` on `u64` with unsuffixed `4` lands pattern at `TYPE_U64`.
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
+    let t_int: |work|::ExprWorkItem = |work|::ExprWorkItem {
+        kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
+        handle: make_handle(0u64),
+        index: 0u32,
+        ..
+    };
+    |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], t_int, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[1] == |tside|::TYPE_U64);
+
+    // Negative twin: `transition` on `u64` with `true` (`TYPE_BOOL`) refuses TYPE_MISMATCH.
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+    let t_bad: |work|::ExprWorkItem = |work|::ExprWorkItem {
+        kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
+        handle: make_handle(0u64),
+        index: 1u32,
+        ..
+    };
+    |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], t_bad, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
