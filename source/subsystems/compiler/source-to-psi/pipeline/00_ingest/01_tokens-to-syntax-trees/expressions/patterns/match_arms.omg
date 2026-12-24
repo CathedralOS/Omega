@@ -61,10 +61,7 @@ public machine bind_subject(
 machine token_span(
     span: |rel|::SyntaxSpan
 ) -> |tokens|::TokenSpan {
-    transition span.start <= 4294967295 && span.end <= 4294967295 {
-        true -> |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 },
-        false -> |tokens|::TokenSpan { .. }
-    }
+    |tokens|::TokenSpan { start: span.start, end: span.end }
 }
 
 // The resolver examines the innermost binding first. Store active names
@@ -99,8 +96,7 @@ public machine shadow_local(
 ) -> bool8 {
     transition {
         pending.bound == 0 || span.start >= span.end -> true,
-        span.start <= 4294967295 && span.end <= 4294967295 -> introduce(pending, token_span(span), |rel|::PageHandle { .. }, 0),
-        _ -> false
+        _ -> introduce(pending, token_span(span), |rel|::PageHandle { .. }, 0)
     }
 }
 

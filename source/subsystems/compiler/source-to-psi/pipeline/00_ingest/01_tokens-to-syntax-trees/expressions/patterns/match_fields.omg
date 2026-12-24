@@ -248,7 +248,7 @@ machine bind_field(
     action: |values|::MatchFieldAction
 ) -> bool8 {
     transition action {
-    |values|::MatchFieldAction::Bind { binding } -> {
+        |values|::MatchFieldAction::Bind { binding } -> {
             let span: |rel|::SyntaxSpan = binding.source_span.span;
             let field_end: u64 = bindings.bound;
             span.end <= 4294967295 && span.start <= span.end && bind_name(
@@ -261,9 +261,9 @@ machine bind_field(
                 |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 }
             )
         },
-    |values|::MatchFieldAction::Waive -> true,
-    |values|::MatchFieldAction::Equal -> true
-}
+        |values|::MatchFieldAction::Waive -> true,
+        |values|::MatchFieldAction::Equal -> true
+    }
 }
 
 machine bind_row_fields(
@@ -319,9 +319,9 @@ public machine bind_row(
                         false -> false
                     }
                 },
-    |values|::MatchPattern::Wildcard -> true,
-    |values|::MatchPattern::Value -> true
-};
+                |values|::MatchPattern::Wildcard -> true,
+                |values|::MatchPattern::Value -> true
+            };
             transition bound {
                 false -> false,
                 true -> bind_row(source, table, pending, frame, offset + 1)
@@ -389,26 +389,21 @@ public machine bind_name(
         _ -> {
             let start: u64 = pending.bindings.length - field_end;
             let end: u64 = pending.bindings.length - base;
-            transition start <= end && end <= pending.bindings.length {
-                false -> false,
+            let prior: |tokens|::TokenSpan = first_binding(source, name, @pending.bindings[start..end]);
+            // patterns/rows.rs::into_pattern reports conflicts in field
+            // order, even if the selectors name those fields in reverse.
+            let conflict: |tokens|::TokenSpan = match evidence {
+                true -> prior,
+                false -> name
+            };
+            match prior.end != 0 && (frame.duplicate.end == 0 || conflict.start < frame.duplicate.start) {
                 true -> {
-                    let prior: |tokens|::TokenSpan = first_binding(source, name, @pending.bindings[start..end]);
-                    // patterns/rows.rs::into_pattern reports conflicts in field
-                    // order, even if the selectors name those fields in reverse.
-                    let conflict: |tokens|::TokenSpan = match evidence {
-                        true -> prior,
-                        false -> name
-                    };
-                    match prior.end != 0 && (frame.duplicate.end == 0 || conflict.start < frame.duplicate.start) {
-                        true -> {
-                            frame.duplicate = conflict;
-                        },
-                        false -> {}
-                    };
-                    // Evidence names hide outer captures but have no projection.
-                    (evidence && base == 0) || |arms|::introduce(pending, name, saved, member_id)
-                }
-            }
+                    frame.duplicate = conflict;
+                },
+                false -> {}
+            };
+            // Evidence names hide outer captures but have no projection.
+            (evidence && base == 0) || |arms|::introduce(pending, name, saved, member_id)
         }
     }
 }

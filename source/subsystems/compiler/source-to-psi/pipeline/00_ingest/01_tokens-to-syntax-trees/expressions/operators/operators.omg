@@ -7,13 +7,9 @@ use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 
-const LOGICAL_OR: u8 = 1u8;
-const LOGICAL_AND: u8 = 2u8;
 const EQUALITY: u8 = 3u8;
 const ORDERING: u8 = 4u8;
 const BITWISE_OR: u8 = 5u8;
-const BITWISE_XOR: u8 = 6u8;
-const BITWISE_AND: u8 = 7u8;
 const SHIFT: u8 = 8u8;
 const ADDITIVE: u8 = 9u8;
 const MULTIPLICATIVE: u8 = 10u8;

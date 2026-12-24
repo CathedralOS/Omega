@@ -1082,16 +1082,7 @@ machine finish_fast_expression_statement(
             set_refused(
                 stack,
                 Issue::Expression {
-                    error: |expr_state|::ExpressionError::RetiredRootBinding {
-                        start: match retired.start <= 4294967295u64 {
-                            true -> retired.start as u32,
-                            false -> 0u32
-                        },
-                        end: match retired.end <= 4294967295u64 {
-                            true -> retired.end as u32,
-                            false -> 0u32
-                        }
-                    }
+                    error: |expr_state|::ExpressionError::RetiredRootBinding { start: retired.start, end: retired.end }
                 },
                 cursor
             ),
@@ -1652,16 +1643,7 @@ machine expression_statement(
             set_refused(
                 stack,
                 Issue::Expression {
-                    error: |expr_state|::ExpressionError::RetiredRootBinding {
-                        start: match retired.start <= 4294967295u64 {
-                            true -> retired.start as u32,
-                            false -> 0u32
-                        },
-                        end: match retired.end <= 4294967295u64 {
-                            true -> retired.end as u32,
-                            false -> 0u32
-                        }
-                    }
+                    error: |expr_state|::ExpressionError::RetiredRootBinding { start: retired.start, end: retired.end }
                 },
                 cursor
             ),
