@@ -212,8 +212,9 @@ public machine resolve(
                 _ -> {
                     let head: |symbols|::ImplementationHead = product.implementation_heads[slot];
                     transition {
-                        head.source_id != page || head.qualifier != 0 || head.name == 0 -> Resolution::InvalidProvider,
-                        |symbols|::lookup_lexical(product, provider, head.name, |symbols|::NS_TYPE) != subject -> Resolution::Mismatch,
+                        head.source_id != page || head.name == 0 -> Resolution::InvalidProvider,
+                        head.selected_trait != subject && (head.qualifier != 0 || |symbols|::lookup_lexical(product, provider, head.name, |symbols|::NS_TYPE) != subject) ->
+                            Resolution::Mismatch,
                         _ -> Resolution::Selected { subject: subject, provider: provider }
                     }
                 }

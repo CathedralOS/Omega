@@ -493,7 +493,18 @@ public machine check_product<'stage, 'library>(
     crashes? Trap
     crashes? Abort {
     mutable empty_children: |child_selections|::Retained;
-    let loaded: |plan_core|::SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, @empty_children, inputs, slabs, workspace);
+    let loaded: |plan_core|::SourceCheck = blocks? lower_product(
+        origin,
+        source,
+        logical_path,
+        prefix,
+        inventory,
+        @empty_children,
+        |plan_core|::RootProviders::None,
+        inputs,
+        slabs,
+        workspace
+    );
     transition loaded in |plan_core|::SourceCheck::PageCapacity {
         false -> check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace),
         true ->
@@ -530,7 +541,18 @@ machine check_product_with_prior<'stage, 'library>(
     crashes? Trap
     crashes? Abort {
     mutable empty_children: |child_selections|::Retained;
-    let loaded: |plan_core|::SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, @empty_children, inputs, slabs, workspace);
+    let loaded: |plan_core|::SourceCheck = blocks? lower_product(
+        origin,
+        source,
+        logical_path,
+        prefix,
+        inventory,
+        @empty_children,
+        |plan_core|::RootProviders::None,
+        inputs,
+        slabs,
+        workspace
+    );
     transition loaded in |plan_core|::SourceCheck::PageCapacity {
         false ->
             blocks? check_lowered_product_with_prior(
@@ -606,6 +628,7 @@ machine retry_check_product_with_prior<'stage, 'library>(
                         prefix,
                         inventory,
                         @empty_children,
+                        |plan_core|::RootProviders::None,
                         inputs,
                         @mutable scaled,
                         workspace
@@ -690,6 +713,7 @@ machine retry_check_product<'stage, 'library>(
                         prefix,
                         inventory,
                         @empty_children,
+                        |plan_core|::RootProviders::None,
                         inputs,
                         @mutable scaled,
                         workspace
@@ -722,13 +746,14 @@ machine retry_check_product<'stage, 'library>(
 
 // Each newly selected implementation can introduce more boundary calls.
 // Resolve one source set at a time. Only the closed set enters typing.
-machine resolve_product<'stage, 'library>(
+machine resolve_product<'stage, 'library, 'build>(
     origin: |build_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     retained_children: @|child_selections|::Retained,
+    root_providers: |plan_core|::RootProviders<'build>,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
     parsed: @|syntax|::ParsedText,
@@ -752,7 +777,7 @@ machine resolve_product<'stage, 'library>(
         origin,
         extras
     );
-    transition |plan_core|::resolve_retained_product(captured, @parsed.roots, retained_children, inputs, slabs, resolved, extras) {
+    transition |plan_core|::resolve_retained_product(captured, @parsed.roots, retained_children, root_providers, inputs, slabs, resolved, extras) {
         |plan_core|::ProductPass::Finished { result } -> result,
         |plan_core|::ProductPass::RetainMore -> {
             transition remaining == 0 {
@@ -765,6 +790,7 @@ machine resolve_product<'stage, 'library>(
                         prefix,
                         inventory,
                         retained_children,
+                        root_providers,
                         inputs,
                         slabs,
                         parsed,
@@ -777,13 +803,14 @@ machine resolve_product<'stage, 'library>(
     }
 }
 
-machine lower_product<'stage, 'library>(
+machine lower_product<'stage, 'library, 'build>(
     origin: |build_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     retained_children: @|child_selections|::Retained,
+    root_providers: |plan_core|::RootProviders<'build>,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
     workspace: @mutable |frontend|::Stage06Workspace
@@ -805,6 +832,7 @@ machine lower_product<'stage, 'library>(
                 prefix,
                 inventory,
                 retained_children,
+                root_providers,
                 inputs,
                 slabs,
                 @workspace.parsed,
@@ -4801,6 +4829,8 @@ machine prepare_bound_member<'stage, 'library>(
 }
 
 machine lower_bound_member<'stage, 'library>(
+    build_inputs: @|build_sources|::Workspace,
+    build_roots: @|parser|::ParsedRootItems,
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     retained_children: @|child_selections|::Retained,
@@ -4829,7 +4859,22 @@ machine lower_bound_member<'stage, 'library>(
                 @product.pool[..used],
                 product.primary
             );
-            blocks? lower_product(bound_origin, source, logical_path, prefix, inventory, retained_children, pages, page_slabs, @mutable product.checked)
+            blocks? lower_product(
+                bound_origin,
+                source,
+                logical_path,
+                prefix,
+                inventory,
+                retained_children,
+                |plan_core|::RootProviders::Active {
+                    build: build_inputs,
+                    roots: build_roots,
+                    planning: @product.planning
+                },
+                pages,
+                page_slabs,
+                @mutable product.checked
+            )
         }
     }
 }
@@ -4917,6 +4962,8 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
     crashes? Trap
     crashes? Abort {
     let loaded: |plan_core|::SourceCheck = blocks? lower_bound_member(
+        inputs,
+        roots,
         inventory,
         prefix,
         retained_children,
@@ -4991,6 +5038,8 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                         }
                     };
                     let loaded: |plan_core|::SourceCheck = blocks? lower_bound_member(
+                        inputs,
+                        roots,
                         inventory,
                         prefix,
                         retained_children,
@@ -5480,6 +5529,7 @@ machine prepare_registered_test_product<'library>(
                                 prefix,
                                 inventory,
                                 @empty_children,
+                                |plan_core|::RootProviders::None,
                                 pages,
                                 page_slabs,
                                 @mutable product.checked
