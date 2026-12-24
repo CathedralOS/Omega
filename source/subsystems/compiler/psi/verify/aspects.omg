@@ -41,18 +41,44 @@ public machine verify_identity_and_execution_surface(
     services: @[|service_contracts|::ServiceDeclaration],
     required_service_id: u64
 ) -> |refusals|::AspectVerifyOutcome {
-    mutable table: |identity_table|::IdentityTable = match use_invocation_table {
-        true -> |identity_table|::table_new_for_invocation(invocation_scope_id),
-        false -> |identity_table|::table_new_portable()
+    mutable header: |identity_table|::IdentityTableHeader;
+    mutable text_bytes: [u8; 256];
+    mutable entry_starts: [u64; 4];
+    mutable entry_lens: [u64; 4];
+    mutable invocation_local: [u32; 4];
+    let init_status: u8 = match use_invocation_table {
+        true -> |identity_table|::table_init_for_invocation_slice(@mutable header, @mutable entry_starts[..], @mutable entry_lens[..], invocation_scope_id),
+        false -> |identity_table|::table_init_portable_slice(@mutable header, @mutable entry_starts[..], @mutable entry_lens[..])
     };
-    let portable_intern: |identity_table|::InternResult = |identity_table|::table_intern(@mutable table, portable_identity, portable_identity.length);
+    let portable_intern: |identity_table|::InternResult = match init_status == |identity_table|::INTERN_OK {
+        false -> |identity_table|::InternResult { status: init_status, index: 0u32 },
+        true ->
+            |identity_table|::table_intern_slice(
+                @mutable header,
+                @mutable text_bytes[..],
+                @mutable entry_starts[..],
+                @mutable entry_lens[..],
+                4u64,
+                portable_identity,
+                portable_identity.length
+            )
+    };
     transition portable_intern.status != |identity_table|::INTERN_OK {
         true -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::IdentityTableViolation { status: portable_intern.status }
             },
         false -> {
             let local_intern_status: u8 = match invocation_local_identity.length > 0u64 {
-                true -> |identity_table|::table_intern_invocation_local(@mutable table, invocation_local_identity, invocation_local_identity.length).status,
+                true ->
+                    |identity_table|::table_intern_invocation_local_slice(
+                        @mutable header,
+                        @mutable text_bytes[..],
+                        @mutable entry_starts[..],
+                        @mutable entry_lens[..],
+                        @mutable invocation_local[..],
+                        invocation_local_identity,
+                        invocation_local_identity.length
+                    ).status,
                 false -> |identity_table|::INTERN_OK
             };
             transition local_intern_status != |identity_table|::INTERN_OK {

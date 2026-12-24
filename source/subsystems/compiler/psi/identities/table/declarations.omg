@@ -63,29 +63,6 @@ public machine nominal_same_identity_as_slice(
     }
 }
 
-public machine nominal_same_identity_as(
-    a_id: u32,
-    a_tbl: @|tbl|::IdentityTable,
-    b_id: u32,
-    b_tbl: @|tbl|::IdentityTable
-) -> bool8
-    reaches none {
-    nominal_same_identity_as_slice(
-        a_id,
-        |tbl|::table_header_of(a_tbl),
-        @a_tbl.text_bytes[..],
-        @a_tbl.entry_starts[..],
-        @a_tbl.entry_lens[..],
-        @a_tbl.invocation_local[..],
-        b_id,
-        |tbl|::table_header_of(b_tbl),
-        @b_tbl.text_bytes[..],
-        @b_tbl.entry_starts[..],
-        @b_tbl.entry_lens[..],
-        @b_tbl.invocation_local[..]
-    )
-}
-
 public machine checked_declaration_matches_selection(
     decl: CheckedMachineDeclaration,
     identity: u32,
@@ -322,35 +299,5 @@ public machine checked_declaration_same_identity_as_slice(
                 }
             }
         }
-    }
-}
-
-public machine checked_declaration_same_identity_as(
-    a: CheckedMachineDeclaration,
-    a_tbl: @|tbl|::IdentityTable,
-    b: CheckedMachineDeclaration,
-    b_tbl: @|tbl|::IdentityTable
-) -> bool8
-    reaches none {
-    let plen: u64 = a.parameter_types_len;
-    transition plen != b.parameter_types_len || plen > 4u64 {
-        true -> false,
-        false ->
-            checked_declaration_same_identity_as_slice(
-                a,
-                @a.parameter_types[0u64..plen],
-                |tbl|::table_header_of(a_tbl),
-                @a_tbl.text_bytes[..],
-                @a_tbl.entry_starts[..],
-                @a_tbl.entry_lens[..],
-                @a_tbl.invocation_local[..],
-                b,
-                @b.parameter_types[0u64..plen],
-                |tbl|::table_header_of(b_tbl),
-                @b_tbl.text_bytes[..],
-                @b_tbl.entry_starts[..],
-                @b_tbl.entry_lens[..],
-                @b_tbl.invocation_local[..]
-            )
     }
 }

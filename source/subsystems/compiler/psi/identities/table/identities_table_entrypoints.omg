@@ -4,15 +4,6 @@
 use declarations.omg as dec;
 use table.omg as tbl;
 
-public machine identities_table_nominal_same_identity_as(
-    a_id: u32,
-    a_tbl: @|tbl|::IdentityTable,
-    b_id: u32,
-    b_tbl: @|tbl|::IdentityTable
-) -> bool8 {
-    |dec|::nominal_same_identity_as(a_id, a_tbl, b_id, b_tbl)
-}
-
 public machine identities_table_nominal_same_identity_as_slice(
     a_id: u32,
     a_hdr: |tbl|::IdentityTableHeader,
@@ -64,11 +55,6 @@ public machine identities_table_checked_declaration_same_identity_as_slice(
         b_lens,
         b_locals
     )
-}
-
-public machine identities_table_new_portable(
-) -> |tbl|::IdentityTable {
-    |tbl|::table_new_portable()
 }
 
 public machine identities_table_index_is_absent(
