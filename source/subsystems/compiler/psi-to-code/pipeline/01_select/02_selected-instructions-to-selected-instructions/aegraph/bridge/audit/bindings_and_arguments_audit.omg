@@ -18,8 +18,6 @@
 use analysis/algebra_values.omg as av;
 use {operation_evidence}/foreign_return.omg as evidence;
 
-public const BIND_MAX_ITEMS: u64 = 64u64;
-public const BIND_MAX_DEPTH: u64 = 64u64;
 public const BIND_ALL_ONES_U64: u64 = 0xFFFFFFFFFFFFFFFFu64;
 
 // Placement & scalar-input status codes.
@@ -181,18 +179,6 @@ public data CarrierFrame [copy] {
     site_kind: u8;
     shift_amount: u8;
     unsigned_width: u8;
-}
-
-public data BindingsWorkspace {
-    written_destinations: [u32; 64];
-    written_count: u64;
-    expected_ops: [u64; 64];
-    expected_op_count: u64;
-    actual_ops: [u64; 64];
-    actual_op_count: u64;
-    scratch: [ScratchAllocation; 64];
-    scratch_count: u64;
-    carrier_frames: [CarrierFrame; 64];
 }
 
 // ============================================================================
@@ -789,12 +775,6 @@ machine check_placement_rows_loop(
     }
 }
 
-public machine reset_bindings_scratch(
-    ws: @mutable BindingsWorkspace
-) {
-    ws.scratch_count = 0u64;
-}
-
 // Unbounded slice-backed port of `bindings.rs::check_placement`.
 // Appends new scratch allocations into `scratch` starting at `$scratch_count`
 // and returns `BIND_STATUS_CAPACITY` fail-closed when any caller buffer is too small.
@@ -828,34 +808,6 @@ public machine check_placement_slice(
         scratch,
         scratch_count
     )
-}
-
-public machine check_placement(
-    region: @[BindingSite],
-    region_ops: @[u64],
-    retained: @[RetainedPlacementRow],
-    retained_ops: @[u64],
-    register_count: u32,
-    largest_input_id: u32,
-    ws: @mutable BindingsWorkspace
-) -> u8 {
-    ws.written_count = 0u64;
-    mutable sc: u64 = ws.scratch_count;
-    let status: u8 = check_placement_slice(
-        region,
-        region_ops,
-        retained,
-        retained_ops,
-        register_count,
-        largest_input_id,
-        @mutable ws.written_destinations[..],
-        @mutable ws.expected_ops[..],
-        @mutable ws.actual_ops[..],
-        @mutable ws.scratch[..],
-        @mutable sc
-    );
-    ws.scratch_count = sc;
-    status
 }
 
 // ============================================================================
@@ -1419,17 +1371,6 @@ public machine carrier_bounds_slice(
         false -> carrier_frames.length
     };
     carrier_bounds_descend_loop(source_reg, clamped_depth, use_parameters, registers, rows, 0u64, carrier_frames)
-}
-
-public machine carrier_bounds(
-    source_reg: u32,
-    depth: u64,
-    use_parameters: bool8,
-    registers: @[BindingRegister],
-    rows: @[BindingSite],
-    ws: @mutable BindingsWorkspace
-) -> CarrierBoundsResult {
-    carrier_bounds_slice(source_reg, depth, use_parameters, registers, rows, @mutable ws.carrier_frames[..])
 }
 
 // ============================================================================

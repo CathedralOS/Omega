@@ -4,9 +4,6 @@
 // pre-pass operand census and verifies ARM64 direct-call register placements
 // (`Aarch64X(0..=7 | 9..=15)`, `Aarch64V(0..=7)`, private `X8` indirect result
 // pointer, optional `X19` suspension owner, and scalar origin classification).
-
-public const VISIT_MAX_ITEMS: u64 = 64u64;
-
 // Status codes.
 public const VISIT_STATUS_OK: u8 = 0u8;
 public const VISIT_STATUS_WRONG_CALL_COUNT: u8 = 1u8;
@@ -176,19 +173,6 @@ public data ArmSlotEntry [copy] {
     has_scalar_source: bool8;
     source_value: u64;
     source_scalar_tag: u32;
-}
-
-public data VisitsWorkspace {
-    integers: [ArmSlotEntry; 64];
-    integer_count: u64;
-    vectors: [ArmSlotEntry; 64];
-    vector_count: u64;
-    scalars: [VisitScalarInput; 64];
-    scalar_count: u64;
-    roster_ids: [u32; 64];
-    roster_count: u64;
-    seen_blocks: [u32; 64];
-    seen_block_count: u64;
 }
 
 // ============================================================================
@@ -721,42 +705,6 @@ public machine check_arm64_direct_inputs_slice(
             }
         }
     }
-}
-
-public machine check_arm64_direct_inputs(
-    final_snapshot: bool8,
-    call_inputs: @[VisitInputView],
-    inputs_start: u64,
-    inputs_len: u64,
-    locs: @[ArmArgumentLocation],
-    locs_start: u64,
-    locs_len: u64,
-    registers: @[VisitRegisterMeta],
-    call_position: u32,
-    ws: @mutable VisitsWorkspace
-) -> ArmInputsSummary {
-    ws.integer_count = 0u64;
-    ws.vector_count = 0u64;
-    mutable sc: u64 = ws.scalar_count;
-    let res: ArmInputsSummary = check_arm64_direct_inputs_slice(
-        final_snapshot,
-        call_inputs,
-        inputs_start,
-        inputs_len,
-        locs,
-        locs_start,
-        locs_len,
-        registers,
-        call_position,
-        @mutable ws.integers[..],
-        @mutable ws.vectors[..],
-        @mutable ws.scalars[..],
-        @mutable sc
-    );
-    ws.integer_count = res.checked_integers;
-    ws.vector_count = res.checked_vectors;
-    ws.scalar_count = sc;
-    res
 }
 
 // ============================================================================
@@ -1447,43 +1395,4 @@ public machine bind_visit_slice(
             scalar_registers: arm_scalars
         }
     }
-}
-
-public machine bind_visit(
-    is_aarch64: bool8,
-    final_snapshot: bool8,
-    is_bypass: bool8,
-    sites: @[VisitSiteRow],
-    calls: @[VisitCall],
-    contracts: @[VisitContract],
-    call_inputs: @[VisitInputView],
-    arm_locs: @[ArmArgumentLocation],
-    operand_rows: @[VisitOperandRow],
-    registers: @[VisitRegisterMeta],
-    ws: @mutable VisitsWorkspace
-) -> VisitBindResult {
-    ws.scalar_count = 0u64;
-    ws.roster_count = 0u64;
-    ws.seen_block_count = 0u64;
-    mutable sc: u64 = 0u64;
-    let res: VisitBindResult = bind_visit_slice(
-        is_aarch64,
-        final_snapshot,
-        is_bypass,
-        sites,
-        calls,
-        contracts,
-        call_inputs,
-        arm_locs,
-        operand_rows,
-        registers,
-        @mutable ws.integers[..],
-        @mutable ws.vectors[..],
-        @mutable ws.scalars[..],
-        @mutable sc,
-        @mutable ws.roster_ids[..],
-        @mutable ws.seen_blocks[..]
-    );
-    ws.scalar_count = sc;
-    res
 }
