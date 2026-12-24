@@ -3,6 +3,8 @@
 // pre-placement extraction.
 // Mirrors `aegraph/noltis.rs` and `aegraph/noltis/cover.rs` 1:1.
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use bytes/byte_oracle.omg as bo;
 
 public const NOLTIS_MAX_CLASSES: u64 = 32u64;
@@ -61,8 +63,6 @@ public data NoltisCoverWorkspace {
     plan_choice: [u64; 32];
     fixed: [bool8; 32];
     cover_count: [u64; 32];
-    covers: [u64; 1024];
-    pending: [u64; 256];
     // Cover reduction & Edmonds-Karp min-cut state
     required: [bool8; 32];
     available: [bool8; 32];
@@ -71,8 +71,6 @@ public data NoltisCoverWorkspace {
     edges: [CoverEdge; 64];
     side: [u8; 32];
     left_side: [bool8; 32];
-    capacity: [i64; 1156];
-    residual: [i64; 1156];
     bfs_parent: [u64; 34];
     bfs_queue: [u64; 34];
     dual_loads: [i64; 32];
@@ -83,7 +81,6 @@ public data NoltisCoverWorkspace {
     forest_costs: [u64; 32];
     forest_best: [u64; 32];
     // Unit-weight Koenig matching state (`cover.rs::Cover::matching`)
-    match_adj: [bool8; 1024];
     match_mate: [u64; 32];
     match_reached: [bool8; 32];
     match_via: [u64; 32];
@@ -93,8 +90,208 @@ public data NoltisCoverWorkspace {
     oracle_plan_choice: [u32; 32];
     oracle_active: [bool8; 32];
     oracle_complete: [bool8; 32];
-    oracle_verify_stack: [|bo|::OracleVerifyFrameU32; 128];
 }
+data NoltisTileBufs [linear] {
+    covers: |dyn|::DynamicBuffer<u64>;
+    pending: |dyn|::DynamicBuffer<u64>;
+}
+
+data NoltisTileAlloc {
+    case Failed;
+    case Ok(bufs: NoltisTileBufs);
+}
+
+machine release_noltistilebufs(bufs: NoltisTileBufs) reaches |vm|::OsPageMemory {
+    |dyn|::release::<u64>(move bufs.pending);
+    |dyn|::release::<u64>(move bufs.covers);
+}
+
+machine alloc_noltistilebufs() -> NoltisTileAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            NoltisTileAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_covers } ->
+            match |dyn|::resize_zeroed::<u64>(move raw_covers, 1024u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_covers } -> {
+                    |dyn|::release::<u64>(move kept_covers);
+                    NoltisTileAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_covers } ->
+                    alloc_noltistilebufs_1(move ok_covers)
+            }
+    }
+}
+
+machine alloc_noltistilebufs_1(covers: |dyn|::DynamicBuffer<u64>) -> NoltisTileAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move covers);
+            NoltisTileAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_pending } ->
+            match |dyn|::resize_zeroed::<u64>(move raw_pending, 256u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_pending } -> {
+                    |dyn|::release::<u64>(move kept_pending);
+                    |dyn|::release::<u64>(move covers);
+                    NoltisTileAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_pending } ->
+                    NoltisTileAlloc::Ok { bufs: NoltisTileBufs { covers: move covers, pending: move ok_pending } }
+            }
+    }
+}
+
+data NoltisBipBufs [linear] {
+    capacity: |dyn|::DynamicBuffer<i64>;
+    residual: |dyn|::DynamicBuffer<i64>;
+    pending: |dyn|::DynamicBuffer<u64>;
+    oracle_verify_stack: |dyn|::DynamicBuffer<|bo|::OracleVerifyFrameU32>;
+}
+
+data NoltisBipAlloc {
+    case Failed;
+    case Ok(bufs: NoltisBipBufs);
+}
+
+machine release_noltisbipbufs(bufs: NoltisBipBufs) reaches |vm|::OsPageMemory {
+    |dyn|::release::<|bo|::OracleVerifyFrameU32>(move bufs.oracle_verify_stack);
+    |dyn|::release::<u64>(move bufs.pending);
+    |dyn|::release::<i64>(move bufs.residual);
+    |dyn|::release::<i64>(move bufs.capacity);
+}
+
+machine alloc_noltisbipbufs() -> NoltisBipAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<i64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            NoltisBipAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_capacity } ->
+            match |dyn|::resize_zeroed::<i64>(move raw_capacity, 1156u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_capacity } -> {
+                    |dyn|::release::<i64>(move kept_capacity);
+                    NoltisBipAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_capacity } ->
+                    alloc_noltisbipbufs_1(move ok_capacity)
+            }
+    }
+}
+
+machine alloc_noltisbipbufs_1(capacity: |dyn|::DynamicBuffer<i64>) -> NoltisBipAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<i64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<i64>(move capacity);
+            NoltisBipAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_residual } ->
+            match |dyn|::resize_zeroed::<i64>(move raw_residual, 1156u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_residual } -> {
+                    |dyn|::release::<i64>(move kept_residual);
+                    |dyn|::release::<i64>(move capacity);
+                    NoltisBipAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_residual } ->
+                    alloc_noltisbipbufs_2(move capacity, move ok_residual)
+            }
+    }
+}
+
+machine alloc_noltisbipbufs_2(capacity: |dyn|::DynamicBuffer<i64>, residual: |dyn|::DynamicBuffer<i64>) -> NoltisBipAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<i64>(move residual);
+            |dyn|::release::<i64>(move capacity);
+            NoltisBipAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_pending } ->
+            match |dyn|::resize_zeroed::<u64>(move raw_pending, 256u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_pending } -> {
+                    |dyn|::release::<u64>(move kept_pending);
+                    |dyn|::release::<i64>(move residual);
+                    |dyn|::release::<i64>(move capacity);
+                    NoltisBipAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_pending } ->
+                    alloc_noltisbipbufs_3(move capacity, move residual, move ok_pending)
+            }
+    }
+}
+
+machine alloc_noltisbipbufs_3(capacity: |dyn|::DynamicBuffer<i64>, residual: |dyn|::DynamicBuffer<i64>, pending: |dyn|::DynamicBuffer<u64>) -> NoltisBipAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<|bo|::OracleVerifyFrameU32>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move pending);
+            |dyn|::release::<i64>(move residual);
+            |dyn|::release::<i64>(move capacity);
+            NoltisBipAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_oracle_verify_stack } ->
+            match |dyn|::resize_zeroed::<|bo|::OracleVerifyFrameU32>(move raw_oracle_verify_stack, 128u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_oracle_verify_stack } -> {
+                    |dyn|::release::<|bo|::OracleVerifyFrameU32>(move kept_oracle_verify_stack);
+                    |dyn|::release::<u64>(move pending);
+                    |dyn|::release::<i64>(move residual);
+                    |dyn|::release::<i64>(move capacity);
+                    NoltisBipAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_oracle_verify_stack } ->
+                    NoltisBipAlloc::Ok { bufs: NoltisBipBufs { capacity: move capacity, residual: move residual, pending: move pending, oracle_verify_stack: move ok_oracle_verify_stack } }
+            }
+    }
+}
+
+data NoltisForestBufs [linear] {
+    pending: |dyn|::DynamicBuffer<u64>;
+    oracle_verify_stack: |dyn|::DynamicBuffer<|bo|::OracleVerifyFrameU32>;
+}
+
+data NoltisForestAlloc {
+    case Failed;
+    case Ok(bufs: NoltisForestBufs);
+}
+
+machine release_noltisforestbufs(bufs: NoltisForestBufs) reaches |vm|::OsPageMemory {
+    |dyn|::release::<|bo|::OracleVerifyFrameU32>(move bufs.oracle_verify_stack);
+    |dyn|::release::<u64>(move bufs.pending);
+}
+
+machine alloc_noltisforestbufs() -> NoltisForestAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            NoltisForestAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_pending } ->
+            match |dyn|::resize_zeroed::<u64>(move raw_pending, 256u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_pending } -> {
+                    |dyn|::release::<u64>(move kept_pending);
+                    NoltisForestAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_pending } ->
+                    alloc_noltisforestbufs_1(move ok_pending)
+            }
+    }
+}
+
+machine alloc_noltisforestbufs_1(pending: |dyn|::DynamicBuffer<u64>) -> NoltisForestAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<|bo|::OracleVerifyFrameU32>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move pending);
+            NoltisForestAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_oracle_verify_stack } ->
+            match |dyn|::resize_zeroed::<|bo|::OracleVerifyFrameU32>(move raw_oracle_verify_stack, 128u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_oracle_verify_stack } -> {
+                    |dyn|::release::<|bo|::OracleVerifyFrameU32>(move kept_oracle_verify_stack);
+                    |dyn|::release::<u64>(move pending);
+                    NoltisForestAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_oracle_verify_stack } ->
+                    NoltisForestAlloc::Ok { bufs: NoltisForestBufs { pending: move pending, oracle_verify_stack: move ok_oracle_verify_stack } }
+            }
+    }
+}
+
 
 machine pack_noltis_plan_u32_loop(
     plan_has: @[bool8],
@@ -404,22 +601,24 @@ machine reconstruct_noltis_covers_loop(
     child_edges: @[u32],
     interior: @[u32],
     ws: @mutable NoltisCoverWorkspace,
+    ws_covers: @mutable [u64],
+    ws_pending: @mutable [u64],
     pending_len: @mutable u64,
     steps_left: u64
 )
-    requires class_count <= 32u64 && class_count <= classes.length
+    requires class_count <= 32u64 && class_count <= classes.length && ws_covers.length == 1024u64 && ws_pending.length == 256u64
     terminates by steps_left {
     transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= 256u64 {
         true -> {
             let pop_pos: u64 = $pending_len - 1u64;
             $pending_len = pop_pos;
-            let root: u64 = ws.pending[pop_pos];
+            let root: u64 = ws_pending[pop_pos];
             match root < class_count && root < 32u64 && !ws.plan_has[root] {
                 true -> {
                     let chosen: u64 = ws.best_choice[root];
                     ws.plan_has[root] = true;
                     ws.plan_choice[root] = chosen;
-                    record_cover(root, root, @mutable ws.cover_count[..], @mutable ws.covers[..]);
+                    record_cover(root, root, @mutable ws.cover_count[..], ws_covers);
                     let span: |bo|::OracleClassSpan = classes[root];
                     let cstart: u64 = span.choices_start as u64;
                     let clen: u64 = span.choices_len as u64;
@@ -431,7 +630,7 @@ machine reconstruct_noltis_covers_loop(
                                     let swallowed: u32 = interior[global_idx];
                                     match swallowed != NOLTIS_NONE_U32 {
                                         true -> {
-                                            record_cover(swallowed as u64, root, @mutable ws.cover_count[..], @mutable ws.covers[..]);
+                                            record_cover(swallowed as u64, root, @mutable ws.cover_count[..], ws_covers);
                                         },
                                         false -> {}
                                     };
@@ -439,14 +638,14 @@ machine reconstruct_noltis_covers_loop(
                                 false -> {}
                             };
                             let ch: |bo|::OracleChoice = choices[global_idx];
-                            push_choice_children_u64(child_edges, ch.children_start as u64, ch.children_len as u64, @mutable ws.pending[..], pending_len, 0u64);
+                            push_choice_children_u64(child_edges, ch.children_start as u64, ch.children_len as u64, ws_pending, pending_len, 0u64);
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            reconstruct_noltis_covers_loop(class_count, classes, choices, child_edges, interior, ws, pending_len, steps_left - 1u64)
+            reconstruct_noltis_covers_loop(class_count, classes, choices, child_edges, interior, ws, ws_covers, ws_pending, pending_len, steps_left - 1u64)
         },
         false -> {}
     }
@@ -463,7 +662,38 @@ public machine noltis_tile(
     fixed: @[bool8],
     reverse_ties: bool8,
     ws: @mutable NoltisCoverWorkspace
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_noltistilebufs() {
+        NoltisTileAlloc::Failed -> false,
+        NoltisTileAlloc::Ok { bufs as tb_raw } -> {
+            mutable tb: NoltisTileBufs = move tb_raw;
+            let s_covers: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable tb.covers);
+            let s_pending: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable tb.pending);
+            let ok: bool8 = match s_covers.length != 1024u64 || s_pending.length != 256u64 {
+                true -> false,
+                false -> noltis_tile_with_bufs(class_count, classes, choices, child_edges, interior, roots, fixed, reverse_ties, ws, s_covers, s_pending)
+            };
+            release_noltistilebufs(move tb);
+            ok
+        }
+    }
+}
+
+machine noltis_tile_with_bufs(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    roots: @[u32],
+    fixed: @[bool8],
+    reverse_ties: bool8,
+    ws: @mutable NoltisCoverWorkspace,
+    ws_covers: @mutable [u64],
+    ws_pending: @mutable [u64]
+) -> bool8
+    requires ws_covers.length == 1024u64 && ws_pending.length == 256u64 {
     match class_count > 32u64 || class_count > classes.length || fixed.length < 32u64 {
         true -> false,
         false -> {
@@ -484,11 +714,11 @@ public machine noltis_tile(
                 false -> {
                     clear_noltis_plan_loop(ws, 0u64);
                     mutable pending_len: u64 = 0u64;
-                    let pushed: bool8 = push_u32_roots_u64(roots, @mutable ws.pending[..], @mutable pending_len, 0u64);
+                    let pushed: bool8 = push_u32_roots_u64(roots, ws_pending, @mutable pending_len, 0u64);
                     match !pushed {
                         true -> false,
                         false -> {
-                            reconstruct_noltis_covers_loop(class_count, classes, choices, child_edges, interior, ws, @mutable pending_len, 512u64);
+                            reconstruct_noltis_covers_loop(class_count, classes, choices, child_edges, interior, ws, ws_covers, ws_pending, @mutable pending_len, 512u64);
                             true
                         }
                     }
@@ -574,15 +804,16 @@ machine eval_node_overlap_covers_loop(
     choices: @[|bo|::OracleChoice],
     child_edges: @[u32],
     ws: @NoltisCoverWorkspace,
+    ws_covers: @[u64],
     overlap: @mutable i64,
     separate: @mutable i64,
     cover_pos: u64
 ) -> bool8
-    requires node_idx < 32u64 && cover_total <= 32u64 && class_count <= 32u64 && class_count <= classes.length && cover_pos <= cover_total
+    requires node_idx < 32u64 && cover_total <= 32u64 && class_count <= 32u64 && class_count <= classes.length && cover_pos <= cover_total && ws_covers.length == 1024u64
     terminates by cover_total - cover_pos {
     transition cover_pos < cover_total {
         true -> {
-            let root: u64 = ws.covers[node_idx * 32u64 + cover_pos];
+            let root: u64 = ws_covers[node_idx * 32u64 + cover_pos];
             match root < class_count && root < 32u64 && root < classes.length && ws.plan_has[root] {
                 true -> {
                     let span: |bo|::OracleClassSpan = classes[root];
@@ -603,7 +834,7 @@ machine eval_node_overlap_covers_loop(
                                         classes,
                                         choices,
                                         child_edges,
-                                        ws,
+                                        ws, ws_covers,
                                         overlap,
                                         separate,
                                         cover_pos + 1u64
@@ -640,7 +871,7 @@ machine eval_node_overlap_covers_loop(
                                                 classes,
                                                 choices,
                                                 child_edges,
-                                                ws,
+                                                ws, ws_covers,
                                                 overlap,
                                                 separate,
                                                 cover_pos + 1u64
@@ -666,16 +897,18 @@ machine decide_fixed_nodes_loop(
     choices: @[|bo|::OracleChoice],
     child_edges: @[u32],
     ws: @NoltisCoverWorkspace,
+    ws_covers: @[u64],
     out_fixed: @mutable [bool8],
     node_idx: u64
 ) -> bool8
+    requires ws_covers.length == 1024u64
     requires class_count <= 32u64 && class_count <= classes.length && out_fixed.length == 32u64 && node_idx <= class_count
     terminates by class_count - node_idx {
     transition node_idx < class_count {
         true -> {
             let cnt: u64 = ws.cover_count[node_idx];
             match cnt < 2u64 || cnt > 32u64 {
-                true -> decide_fixed_nodes_loop(class_count, classes, choices, child_edges, ws, out_fixed, node_idx + 1u64),
+                true -> decide_fixed_nodes_loop(class_count, classes, choices, child_edges, ws, ws_covers, out_fixed, node_idx + 1u64),
                 false -> {
                     mutable overlap: i64 = 0i64;
                     mutable separate: i64 = ws.costs[node_idx];
@@ -686,7 +919,7 @@ machine decide_fixed_nodes_loop(
                         classes,
                         choices,
                         child_edges,
-                        ws,
+                        ws, ws_covers,
                         @mutable overlap,
                         @mutable separate,
                         0u64
@@ -695,7 +928,7 @@ machine decide_fixed_nodes_loop(
                         true -> false,
                         false -> {
                             out_fixed[node_idx] = separate < overlap;
-                            decide_fixed_nodes_loop(class_count, classes, choices, child_edges, ws, out_fixed, node_idx + 1u64)
+                            decide_fixed_nodes_loop(class_count, classes, choices, child_edges, ws, ws_covers, out_fixed, node_idx + 1u64)
                         }
                     }
                 }
@@ -747,24 +980,54 @@ public machine noltis_solve(
     roots: @[u32],
     reverse_ties: bool8,
     ws: @mutable NoltisCoverWorkspace
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_noltistilebufs() {
+        NoltisTileAlloc::Failed -> false,
+        NoltisTileAlloc::Ok { bufs as tb_raw } -> {
+            mutable tb: NoltisTileBufs = move tb_raw;
+            let s_covers: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable tb.covers);
+            let s_pending: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable tb.pending);
+            let ok: bool8 = match s_covers.length != 1024u64 || s_pending.length != 256u64 {
+                true -> false,
+                false -> noltis_solve_with_bufs(class_count, classes, choices, child_edges, interior, roots, reverse_ties, ws, s_covers, s_pending)
+            };
+            release_noltistilebufs(move tb);
+            ok
+        }
+    }
+}
+
+machine noltis_solve_with_bufs(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    roots: @[u32],
+    reverse_ties: bool8,
+    ws: @mutable NoltisCoverWorkspace,
+    ws_covers: @mutable [u64],
+    ws_pending: @mutable [u64]
+) -> bool8
+    requires ws_covers.length == 1024u64 && ws_pending.length == 256u64 {
     match class_count > 32u64 || class_count > classes.length {
         true -> false,
         false -> {
             mutable empty_fixed: [bool8; 32];
             zero_bool32_loop(@mutable empty_fixed[..], 0u64);
-            let first_ok: bool8 = noltis_tile(class_count, classes, choices, child_edges, interior, roots, @empty_fixed[..], reverse_ties, ws);
+            let first_ok: bool8 = noltis_tile_with_bufs(class_count, classes, choices, child_edges, interior, roots, @empty_fixed[..], reverse_ties, ws, ws_covers, ws_pending);
             match !first_ok {
                 true -> false,
                 false -> {
                     mutable next_fixed: [bool8; 32];
                     zero_bool32_loop(@mutable next_fixed[..], 0u64);
-                    let decided: bool8 = decide_fixed_nodes_loop(class_count, classes, choices, child_edges, ws, @mutable next_fixed[..], 0u64);
+                    let decided: bool8 = decide_fixed_nodes_loop(class_count, classes, choices, child_edges, ws, ws_covers, @mutable next_fixed[..], 0u64);
                     match !decided {
                         true -> false,
                         false -> {
                             copy_bool32_loop(@next_fixed[..], @mutable ws.fixed[..], 0u64);
-                            noltis_tile(class_count, classes, choices, child_edges, interior, roots, @next_fixed[..], reverse_ties, ws)
+                            noltis_tile_with_bufs(class_count, classes, choices, child_edges, interior, roots, @next_fixed[..], reverse_ties, ws, ws_covers, ws_pending)
                         }
                     }
                 }
@@ -1768,9 +2031,10 @@ machine edmonds_karp_loop(
     size: u64,
     infinite: i64,
     ws: @mutable NoltisCoverWorkspace,
+    ws_residual: @mutable [i64],
     steps_left: u64
 ) -> bool8
-    requires source < size && sink < size && size <= 34u64
+    requires source < size && sink < size && size <= 34u64 && ws_residual.length == 1156u64
     terminates by steps_left {
     transition steps_left > 0u64 {
         true -> {
@@ -1778,16 +2042,16 @@ machine edmonds_karp_loop(
             ws.bfs_parent[source] = source;
             ws.bfs_queue[0u64] = source;
             mutable q_tail: u64 = 1u64;
-            bfs_run_loop(size, @ws.residual[..], @mutable ws.bfs_parent[..], @mutable ws.bfs_queue[..], 0u64, @mutable q_tail, 34u64);
+            bfs_run_loop(size, ws_residual, @mutable ws.bfs_parent[..], @mutable ws.bfs_queue[..], 0u64, @mutable q_tail, 34u64);
             match ws.bfs_parent[sink] == NOLTIS_NONE_U64 {
                 true -> true,
                 false -> {
-                    let amount: i64 = bottleneck_along_path_loop(sink, source, size, @ws.bfs_parent[..], @ws.residual[..], infinite, 34u64);
+                    let amount: i64 = bottleneck_along_path_loop(sink, source, size, @ws.bfs_parent[..], ws_residual, infinite, 34u64);
                     match amount <= 0i64 {
                         true -> false,
                         false -> {
-                            augment_along_path_loop(sink, source, size, @ws.bfs_parent[..], @mutable ws.residual[..], amount, 34u64);
-                            edmonds_karp_loop(source, sink, size, infinite, ws, steps_left - 1u64)
+                            augment_along_path_loop(sink, source, size, @ws.bfs_parent[..], ws_residual, amount, 34u64);
+                            edmonds_karp_loop(source, sink, size, infinite, ws, ws_residual, steps_left - 1u64)
                         }
                     }
                 }
@@ -1982,21 +2246,22 @@ machine reconstruct_cover_plan_loop(
     choices: @[|bo|::OracleChoice],
     child_edges: @[u32],
     ws: @mutable NoltisCoverWorkspace,
+    ws_pending: @mutable [u64],
     pending_len: @mutable u64,
     steps_left: u64
 ) -> bool8
-    requires class_count <= 32u64 && class_count <= classes.length
+    requires class_count <= 32u64 && class_count <= classes.length && ws_pending.length == 256u64
     terminates by steps_left {
     transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= 256u64 {
         true -> {
             let pop_pos: u64 = $pending_len - 1u64;
             $pending_len = pop_pos;
-            let root: u64 = ws.pending[pop_pos];
+            let root: u64 = ws_pending[pop_pos];
             match root >= class_count || root >= 32u64 {
                 true -> false,
                 false ->
                     match ws.plan_has[root] {
-                        true -> reconstruct_cover_plan_loop(class_count, classes, choices, child_edges, ws, pending_len, steps_left - 1u64),
+                        true -> reconstruct_cover_plan_loop(class_count, classes, choices, child_edges, ws, ws_pending, pending_len, steps_left - 1u64),
                         false -> {
                             let span: |bo|::OracleClassSpan = classes[root];
                             let pick: PricePick = cover_price_class(
@@ -2023,11 +2288,11 @@ machine reconstruct_cover_plan_loop(
                                                         child_edges,
                                                         ch.children_start as u64,
                                                         ch.children_len as u64,
-                                                        @mutable ws.pending[..],
+                                                        ws_pending,
                                                         pending_len,
                                                         0u64
                                                     );
-                                                    reconstruct_cover_plan_loop(class_count, classes, choices, child_edges, ws, pending_len, steps_left - 1u64)
+                                                    reconstruct_cover_plan_loop(class_count, classes, choices, child_edges, ws, ws_pending, pending_len, steps_left - 1u64)
                                                 },
                                                 false -> false
                                             }
@@ -2067,7 +2332,39 @@ public machine cover_certify_bipartite(
     child_edges: @[u32],
     roots: @[u32],
     ws: @mutable NoltisCoverWorkspace
-) -> CoverOutcome {
+) -> CoverOutcome
+    reaches |vm|::OsPageMemory {
+    match alloc_noltisbipbufs() {
+        NoltisBipAlloc::Failed -> CoverOutcome { valid: false, kind: 0u8, exact_bytes: 0u64, dual_packed: 0i64, dual_paid: 0i64, edge_count: 0u64 },
+        NoltisBipAlloc::Ok { bufs as bb_raw } -> {
+            mutable bb: NoltisBipBufs = move bb_raw;
+            let s_capacity: @mutable [i64] = |dyn|::as_mut_slice::<i64>(@mutable bb.capacity);
+            let s_residual: @mutable [i64] = |dyn|::as_mut_slice::<i64>(@mutable bb.residual);
+            let s_pending: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bb.pending);
+            let s_ovs: @mutable [|bo|::OracleVerifyFrameU32] = |dyn|::as_mut_slice::<|bo|::OracleVerifyFrameU32>(@mutable bb.oracle_verify_stack);
+            let res: CoverOutcome = match s_capacity.length != 1156u64 || s_residual.length != 1156u64 || s_pending.length != 256u64 || s_ovs.length != 128u64 {
+                true -> CoverOutcome { valid: false, kind: 0u8, exact_bytes: 0u64, dual_packed: 0i64, dual_paid: 0i64, edge_count: 0u64 },
+                false -> cover_certify_bipartite_with_bufs(class_count, classes, choices, child_edges, roots, ws, s_capacity, s_residual, s_pending, s_ovs)
+            };
+            release_noltisbipbufs(move bb);
+            res
+        }
+    }
+}
+
+machine cover_certify_bipartite_with_bufs(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    roots: @[u32],
+    ws: @mutable NoltisCoverWorkspace,
+    ws_capacity: @mutable [i64],
+    ws_residual: @mutable [i64],
+    ws_pending: @mutable [u64],
+    ws_oracle_verify_stack: @mutable [|bo|::OracleVerifyFrameU32]
+) -> CoverOutcome
+    requires ws_capacity.length == 1156u64 && ws_residual.length == 1156u64 && ws_pending.length == 256u64 && ws_oracle_verify_stack.length == 128u64 {
     let invalid: CoverOutcome = CoverOutcome {
         valid: false,
         kind: COVER_KIND_FIXED,
@@ -2086,7 +2383,7 @@ public machine cover_certify_bipartite(
                 true -> invalid,
                 false -> {
                     mutable pending_len: u64 = 0u64;
-                    let pushed_roots: bool8 = push_u32_roots_u64(roots, @mutable ws.pending[..], @mutable pending_len, 0u64);
+                    let pushed_roots: bool8 = push_u32_roots_u64(roots, ws_pending, @mutable pending_len, 0u64);
                     match !pushed_roots {
                         true -> invalid,
                         false -> {
@@ -2096,7 +2393,7 @@ public machine cover_certify_bipartite(
                                 choices,
                                 child_edges,
                                 @mutable ws.required[..],
-                                @mutable ws.pending[..],
+                                ws_pending,
                                 @mutable pending_len,
                                 512u64
                             );
@@ -2128,7 +2425,7 @@ public machine cover_certify_bipartite(
                                         @ws.edges[..],
                                         edge_count,
                                         @mutable ws.side[..],
-                                        @mutable ws.pending[..],
+                                        ws_pending,
                                         0u64
                                     );
                                     match !oriented {
@@ -2145,7 +2442,7 @@ public machine cover_certify_bipartite(
                                                     let sink: u64 = class_count + 1u64;
                                                     let size: u64 = class_count + 2u64;
                                                     let matrix_cells: u64 = size * size;
-                                                    zero_i64_slice_loop(@mutable ws.capacity[..], matrix_cells, 0u64);
+                                                    zero_i64_slice_loop(ws_capacity, matrix_cells, 0u64);
                                                     let infinite: i64 = sat_add_i64(1i64, sum_positive_weights_loop(@ws.weight[..], class_count, 0u64, 0i64));
                                                     setup_flow_terminals_loop(
                                                         class_count,
@@ -2154,12 +2451,12 @@ public machine cover_certify_bipartite(
                                                         size,
                                                         @ws.weight[..],
                                                         @ws.left_side[..],
-                                                        @mutable ws.capacity[..],
+                                                        ws_capacity,
                                                         0u64
                                                     );
-                                                    setup_flow_edges_loop(@ws.edges[..], edge_count, size, infinite, @mutable ws.capacity[..], 0u64);
-                                                    copy_i64_slice_loop(@ws.capacity[..], @mutable ws.residual[..], matrix_cells, 0u64);
-                                                    let flow_ok: bool8 = edmonds_karp_loop(source, sink, size, infinite, ws, 1024u64);
+                                                    setup_flow_edges_loop(@ws.edges[..], edge_count, size, infinite, ws_capacity, 0u64);
+                                                    copy_i64_slice_loop(ws_capacity, ws_residual, matrix_cells, 0u64);
+                                                    let flow_ok: bool8 = edmonds_karp_loop(source, sink, size, infinite, ws, ws_residual, 1024u64);
                                                     match !flow_ok {
                                                         true -> {
                                                             dual_ok = false;
@@ -2177,8 +2474,8 @@ public machine cover_certify_bipartite(
                                                                 class_count,
                                                                 size,
                                                                 infinite,
-                                                                @ws.capacity[..],
-                                                                @ws.residual[..],
+                                                                ws_capacity,
+                                                                ws_residual,
                                                                 @mutable ws.dual_loads[..],
                                                                 @mutable packed,
                                                                 0u64
@@ -2204,13 +2501,13 @@ public machine cover_certify_bipartite(
                                                     apply_selected_to_available_and_bound(class_count, ws, @mutable bound, 0u64);
                                                     clear_noltis_plan_loop(ws, 0u64);
                                                     pending_len = 0u64;
-                                                    let pushed2: bool8 = push_u32_roots_u64(roots, @mutable ws.pending[..], @mutable pending_len, 0u64);
+                                                    let pushed2: bool8 = push_u32_roots_u64(roots, ws_pending, @mutable pending_len, 0u64);
                                                     match !pushed2 || !reconstruct_cover_plan_loop(
                                                             class_count,
                                                             classes,
                                                             choices,
                                                             child_edges,
-                                                            ws,
+                                                            ws, ws_pending,
                                                             @mutable pending_len,
                                                             512u64
                                                         ) {
@@ -2234,7 +2531,7 @@ public machine cover_certify_bipartite(
                                                                         @ws.oracle_plan_choice[0u64..class_count],
                                                                         @mutable ws.oracle_active[..],
                                                                         @mutable ws.oracle_complete[..],
-                                                                        @mutable ws.oracle_verify_stack[..]
+                                                                        ws_oracle_verify_stack
                                                                     );
                                                                     match ver.status == |bo|::ORACLE_OK && bound >= 0i64 && (bound as u64) == ver.bytes {
                                                                         true ->
@@ -2738,19 +3035,20 @@ machine forest_reconstruct_plan_loop(
     choices: @[|bo|::OracleChoice],
     child_edges: @[u32],
     ws: @mutable NoltisCoverWorkspace,
+    ws_pending: @mutable [u64],
     pending_len: @mutable u64,
     steps_left: u64
 ) -> bool8
-    requires class_count <= 32u64 && class_count <= classes.length
+    requires class_count <= 32u64 && class_count <= classes.length && ws_pending.length == 256u64
     terminates by steps_left {
     transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= 256u64 {
         true -> {
             $pending_len = $pending_len - 1u64;
-            let cls: u64 = ws.pending[$pending_len];
+            let cls: u64 = ws_pending[$pending_len];
             match cls < class_count && cls < 32u64 {
                 true ->
                     match ws.plan_has[cls] {
-                        true -> forest_reconstruct_plan_loop(class_count, classes, choices, child_edges, ws, pending_len, steps_left - 1u64),
+                        true -> forest_reconstruct_plan_loop(class_count, classes, choices, child_edges, ws, ws_pending, pending_len, steps_left - 1u64),
                         false -> {
                             let best_idx: u64 = ws.forest_best[cls];
                             ws.plan_has[cls] = true;
@@ -2764,11 +3062,11 @@ machine forest_reconstruct_plan_loop(
                                         child_edges,
                                         ch.children_start as u64,
                                         ch.children_len as u64,
-                                        @mutable ws.pending[..],
+                                        ws_pending,
                                         pending_len,
                                         0u64
                                     );
-                                    forest_reconstruct_plan_loop(class_count, classes, choices, child_edges, ws, pending_len, steps_left - 1u64)
+                                    forest_reconstruct_plan_loop(class_count, classes, choices, child_edges, ws, ws_pending, pending_len, steps_left - 1u64)
                                 },
                                 false -> false
                             }
@@ -2791,7 +3089,35 @@ public machine cover_certify_forest(
     child_edges: @[u32],
     roots: @[u32],
     ws: @mutable NoltisCoverWorkspace
-) -> CoverOutcome {
+) -> CoverOutcome
+    reaches |vm|::OsPageMemory {
+    match alloc_noltisforestbufs() {
+        NoltisForestAlloc::Failed -> CoverOutcome { valid: false, kind: 0u8, exact_bytes: 0u64, dual_packed: 0i64, dual_paid: 0i64, edge_count: 0u64 },
+        NoltisForestAlloc::Ok { bufs as fb_raw } -> {
+            mutable fb: NoltisForestBufs = move fb_raw;
+            let s_pending: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable fb.pending);
+            let s_ovs: @mutable [|bo|::OracleVerifyFrameU32] = |dyn|::as_mut_slice::<|bo|::OracleVerifyFrameU32>(@mutable fb.oracle_verify_stack);
+            let res: CoverOutcome = match s_pending.length != 256u64 || s_ovs.length != 128u64 {
+                true -> CoverOutcome { valid: false, kind: 0u8, exact_bytes: 0u64, dual_packed: 0i64, dual_paid: 0i64, edge_count: 0u64 },
+                false -> cover_certify_forest_with_bufs(class_count, classes, choices, child_edges, roots, ws, s_pending, s_ovs)
+            };
+            release_noltisforestbufs(move fb);
+            res
+        }
+    }
+}
+
+machine cover_certify_forest_with_bufs(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    roots: @[u32],
+    ws: @mutable NoltisCoverWorkspace,
+    ws_pending: @mutable [u64],
+    ws_oracle_verify_stack: @mutable [|bo|::OracleVerifyFrameU32]
+) -> CoverOutcome
+    requires ws_pending.length == 256u64 && ws_oracle_verify_stack.length == 128u64 {
     let invalid: CoverOutcome = CoverOutcome {
         valid: false,
         kind: COVER_KIND_FOREST,
@@ -2806,7 +3132,7 @@ public machine cover_certify_forest(
             zero_bool32_loop(@mutable ws.required[..], 0u64);
             init_forest_arrays_loop(ws, 0u64);
             mutable pending_len: u64 = 0u64;
-            match !push_u32_roots_u64(roots, @mutable ws.pending[..], @mutable pending_len, 0u64) {
+            match !push_u32_roots_u64(roots, ws_pending, @mutable pending_len, 0u64) {
                 true -> invalid,
                 false -> {
                     propagate_mandatory_loop(
@@ -2815,7 +3141,7 @@ public machine cover_certify_forest(
                         choices,
                         child_edges,
                         @mutable ws.required[..],
-                        @mutable ws.pending[..],
+                        ws_pending,
                         @mutable pending_len,
                         512u64
                     );
@@ -2834,7 +3160,7 @@ public machine cover_certify_forest(
                                         false -> {
                                             clear_noltis_plan_loop(ws, 0u64);
                                             pending_len = 0u64;
-                                            match !push_u32_roots_u64(roots, @mutable ws.pending[..], @mutable pending_len, 0u64) {
+                                            match !push_u32_roots_u64(roots, ws_pending, @mutable pending_len, 0u64) {
                                                 true -> invalid,
                                                 false ->
                                                     match !forest_reconstruct_plan_loop(
@@ -2842,7 +3168,7 @@ public machine cover_certify_forest(
                                                             classes,
                                                             choices,
                                                             child_edges,
-                                                            ws,
+                                                            ws, ws_pending,
                                                             @mutable pending_len,
                                                             512u64
                                                         ) {
@@ -2866,7 +3192,7 @@ public machine cover_certify_forest(
                                                                         @ws.oracle_plan_choice[0u64..class_count],
                                                                         @mutable ws.oracle_active[..],
                                                                         @mutable ws.oracle_complete[..],
-                                                                        @mutable ws.oracle_verify_stack[..]
+                                                                        ws_oracle_verify_stack
                                                                     );
                                                                     match ver.status == |bo|::ORACLE_OK && ver.bytes == minimum_total {
                                                                         true ->
@@ -3288,7 +3614,38 @@ public machine cover_matching_unit(
     edge_count: u64,
     unit_weight: i64,
     ws: @mutable NoltisCoverWorkspace
-) -> MatchingResult {
+) -> MatchingResult
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<bool8>(1u64) {
+        |dyn|::CreateOutcome::Failed -> MatchingResult { valid: false, has_core: false, cover_size: 0u64, matching_edges: 0u64 },
+        |dyn|::CreateOutcome::Ok { buffer as ma_raw } ->
+            match |dyn|::resize_zeroed::<bool8>(move ma_raw, 1024u64) {
+                |dyn|::GrowOutcome::Failed { buffer as ma_kept } -> {
+                    |dyn|::release::<bool8>(move ma_kept);
+                    MatchingResult { valid: false, has_core: false, cover_size: 0u64, matching_edges: 0u64 }
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ma_ok } -> {
+                    mutable ma_buf: |dyn|::DynamicBuffer<bool8> = move ma_ok;
+                    let s_ma: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable ma_buf);
+                    let res: MatchingResult = match s_ma.length != 1024u64 {
+                        true -> MatchingResult { valid: false, has_core: false, cover_size: 0u64, matching_edges: 0u64 },
+                        false -> cover_matching_unit_with_bufs(vertex_count, edge_count, unit_weight, ws, s_ma)
+                    };
+                    |dyn|::release::<bool8>(move ma_buf);
+                    res
+                }
+            }
+    }
+}
+
+machine cover_matching_unit_with_bufs(
+    vertex_count: u64,
+    edge_count: u64,
+    unit_weight: i64,
+    ws: @mutable NoltisCoverWorkspace,
+    ws_match_adj: @mutable [bool8]
+) -> MatchingResult
+    requires ws_match_adj.length == 1024u64 {
     let invalid: MatchingResult = MatchingResult {
         valid: false,
         has_core: false,
@@ -3298,17 +3655,17 @@ public machine cover_matching_unit(
     match vertex_count > 32u64 || edge_count > 64u64 || unit_weight <= 0i64 {
         true -> invalid,
         false -> {
-            zero_match_adj_loop(@mutable ws.match_adj[..], 0u64);
+            zero_match_adj_loop(ws_match_adj, 0u64);
             reset_match_u64_loop(@mutable ws.match_mate[..], NOLTIS_NONE_U64, 0u64);
-            match !populate_match_adj_loop(@ws.edges[..], edge_count, vertex_count, unit_weight, @ws.weight[..], @mutable ws.match_adj[..], 0u64) {
+            match !populate_match_adj_loop(@ws.edges[..], edge_count, vertex_count, unit_weight, @ws.weight[..], ws_match_adj, 0u64) {
                 true -> invalid,
                 false -> {
-                    peel_matching_leaves_loop(vertex_count, @ws.match_adj[..], @mutable ws.match_mate[..], 32u64);
+                    peel_matching_leaves_loop(vertex_count, ws_match_adj, @mutable ws.match_mate[..], 32u64);
                     let has_core: bool8 = any_unmatched_edge_loop(@ws.edges[..], edge_count, @ws.match_mate[..], 0u64);
                     match !koenig_augment_loop(
                             vertex_count,
                             @ws.left_side[..],
-                            @ws.match_adj[..],
+                            ws_match_adj,
                             @mutable ws.match_mate[..],
                             @mutable ws.match_reached[..],
                             @mutable ws.match_via[..],
@@ -3322,7 +3679,7 @@ public machine cover_matching_unit(
                             let ok: bool8 = extract_and_verify_koenig_loop(
                                 vertex_count,
                                 @ws.left_side[..],
-                                @ws.match_adj[..],
+                                ws_match_adj,
                                 @ws.match_mate[..],
                                 @ws.match_reached[..],
                                 @mutable ws.selected[..],
@@ -3392,7 +3749,8 @@ public machine cover_certificate(
     child_edges: @[u32],
     roots: @[u32],
     ws: @mutable NoltisCoverWorkspace
-) -> CoverOutcome {
+) -> CoverOutcome
+    reaches |vm|::OsPageMemory {
     let bip: CoverOutcome = cover_certify_bipartite(class_count, classes, choices, child_edges, roots, ws);
     match bip.valid {
         true -> {

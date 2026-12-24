@@ -23,7 +23,9 @@ public data TestBufs {
     emitted: [bool8; 8];
     stack: [|dp|::StackFrame; 16];
     sched: [u32; 8];
-    bytes_ws: |bd|::BytesSolveWorkspace;
+    selected_has: [bool8; 128];
+    selected_node: [u32; 128];
+    winner: [|dp|::ClassCost; 128];
     oracle_minimum: [u32; 32];
     oracle_reached: [bool8; 32];
     oracle_incoming: [u32; 32];
@@ -805,13 +807,14 @@ public machine test_bounded_budget_and_shared_literal_extraction(
         @reachable[..],
         @can_emit[..],
         @prices[..],
-        @mutable bufs.bytes_ws.bounded_ws
+        @mutable bufs.selected_has[..],
+        @mutable bufs.selected_node[..]
     );
     require_true(out.status == |bd|::BOUNDED_OK && out.bytes == 8u64 && out.width <= 1u8);
-    require_true(bufs.bytes_ws.bounded_ws.selected_has[0u64] && bufs.bytes_ws.bounded_ws.selected_node[0u64] == 0u32);
-    require_true(bufs.bytes_ws.bounded_ws.selected_has[1u64] && bufs.bytes_ws.bounded_ws.selected_node[1u64] == 1u32);
-    require_true(bufs.bytes_ws.bounded_ws.selected_has[2u64] && bufs.bytes_ws.bounded_ws.selected_node[2u64] == 3u32);
-    require_true(bufs.bytes_ws.bounded_ws.selected_has[3u64] && bufs.bytes_ws.bounded_ws.selected_node[3u64] == 5u32);
+    require_true(bufs.selected_has[0u64] && bufs.selected_node[0u64] == 0u32);
+    require_true(bufs.selected_has[1u64] && bufs.selected_node[1u64] == 1u32);
+    require_true(bufs.selected_has[2u64] && bufs.selected_node[2u64] == 3u32);
+    require_true(bufs.selected_has[3u64] && bufs.selected_node[3u64] == 5u32);
 
     // 3. When materializing c0 costs 10 bytes (> 2 * 4 byte savings), bounded_extract
     //    leaves c0 absent and picks the two folded AddImm tiles (5 + 5 + 1 = 11 bytes).
@@ -827,12 +830,13 @@ public machine test_bounded_budget_and_shared_literal_extraction(
         @reachable[..],
         @can_emit[..],
         @expensive_prices[..],
-        @mutable bufs.bytes_ws.bounded_ws
+        @mutable bufs.selected_has[..],
+        @mutable bufs.selected_node[..]
     );
     require_true(out_folded.status == |bd|::BOUNDED_OK && out_folded.bytes == 11u64);
-    require_true(!bufs.bytes_ws.bounded_ws.selected_has[0u64]);
-    require_true(bufs.bytes_ws.bounded_ws.selected_has[1u64] && bufs.bytes_ws.bounded_ws.selected_node[1u64] == 2u32);
-    require_true(bufs.bytes_ws.bounded_ws.selected_has[2u64] && bufs.bytes_ws.bounded_ws.selected_node[2u64] == 4u32);
+    require_true(!bufs.selected_has[0u64]);
+    require_true(bufs.selected_has[1u64] && bufs.selected_node[1u64] == 2u32);
+    require_true(bufs.selected_has[2u64] && bufs.selected_node[2u64] == 4u32);
 }
 
 public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
@@ -933,7 +937,7 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
         @shared_prices[..],
         @has_const[..],
         zen4,
-        @mutable bufs.bytes_ws
+        @mutable bufs.winner[..]
     );
     require_true(empty_res.ok && empty_res.route_kind == |bd|::ROUTE_HEURISTIC);
     let exact_only: [u8; 1] = [|catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION];
@@ -949,7 +953,7 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
         @shared_prices[..],
         @has_const[..],
         zen4,
-        @mutable bufs.bytes_ws
+        @mutable bufs.winner[..]
     );
     let placement_only: [u8; 1] = [|catalog|::OPT_SELECTED_PLACEMENT_REVISITING];
     let heuristic: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
@@ -964,7 +968,7 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
         @shared_prices[..],
         @has_const[..],
         zen4,
-        @mutable bufs.bytes_ws
+        @mutable bufs.winner[..]
     );
     require_true(heuristic.ok && heuristic.route_kind == |bd|::ROUTE_HEURISTIC);
     let extended: [u8; 2] = [
@@ -983,11 +987,11 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
         @shared_prices[..],
         @has_const[..],
         zen4,
-        @mutable bufs.bytes_ws
+        @mutable bufs.winner[..]
     );
     require_true(larger.ok && larger.route_kind == |bd|::ROUTE_EXACT && larger.winner_bytes == 8u64);
     require_true(res_shared.ok && res_shared.route_kind == |bd|::ROUTE_EXACT && res_shared.winner_bytes == 8u64);
-    require_true(bufs.bytes_ws.winner[1u64].best_node == 1u32 && bufs.bytes_ws.winner[2u64].best_node == 3u32);
+    require_true(bufs.winner[1u64].best_node == 1u32 && bufs.winner[2u64].best_node == 3u32);
 
     // Expensive literal (10 bytes): folded AddImm tiles (5 + 5 + 1 = 11 bytes) beat shared (10 + 1 + 1 + 1 = 13 bytes).
     let folded_prices: [u32; 6] = [10u32, 1u32, 5u32, 1u32, 5u32, 1u32];
@@ -1003,10 +1007,10 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
         @folded_prices[..],
         @has_const[..],
         zen4,
-        @mutable bufs.bytes_ws
+        @mutable bufs.winner[..]
     );
     require_true(res_folded.ok && res_folded.route_kind == |bd|::ROUTE_EXACT && res_folded.winner_bytes == 11u64);
-    require_true(bufs.bytes_ws.winner[1u64].best_node == 2u32 && bufs.bytes_ws.winner[2u64].best_node == 4u32);
+    require_true(bufs.winner[1u64].best_node == 2u32 && bufs.winner[2u64].best_node == 4u32);
 
     // 3. Unknown price on any emittable node disables byte objective and reports ROUTE_UNKNOWN_PRICE.
     let partial_priced: [bool8; 6] = [true, true, false, true, true, true];
@@ -1022,7 +1026,7 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
         @shared_prices[..],
         @has_const[..],
         zen4,
-        @mutable bufs.bytes_ws
+        @mutable bufs.winner[..]
     );
     require_true(res_unknown.ok && res_unknown.route_kind == |bd|::ROUTE_UNKNOWN_PRICE && res_unknown.winner_bytes == 0u64);
 

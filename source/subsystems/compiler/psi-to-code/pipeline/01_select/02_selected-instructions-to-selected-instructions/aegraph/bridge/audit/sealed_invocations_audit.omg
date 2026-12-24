@@ -161,7 +161,6 @@ public data SealedAuditWorkspace {
     header: SealedExecutionHeader;
     decoded: bool8;
     payload_len: u64;
-    payload_bytes: [u8; 256];
     scope_depth: u64;
     scopes: [SealedScopeSummary; 8];
     roots_pool_len: u64;
@@ -362,6 +361,7 @@ machine decode_hex_chunk_loop(
 public machine record_sealed_chunk(
     chunk_index: u64,
     chunk_hex: @[u8],
+    payload_bytes: @mutable [u8],
     workspace: @mutable SealedAuditWorkspace
 ) -> u8 {
     match !workspace.header.has_header {
@@ -384,7 +384,7 @@ public machine record_sealed_chunk(
                                         chunk_hex,
                                         0u64,
                                         chunk_hex.length,
-                                        @mutable workspace.payload_bytes[..],
+                                        payload_bytes,
                                         current_offset
                                     );
                                     match decode_status != SEALED_STATUS_OK {
@@ -526,6 +526,7 @@ public machine read_le_u64(
 }
 
 public machine verify_sealed_envelope_prefix(
+    payload_bytes: @[u8],
     workspace: @SealedAuditWorkspace,
     out_entry_machine_id: @mutable u64
 ) -> u8 {
@@ -535,18 +536,18 @@ public machine verify_sealed_envelope_prefix(
             match workspace.payload_len == workspace.header.expected_byte_length {
                 false -> SEALED_STATUS_INCOMPLETE_BYTES,
                 true -> {
-                    let actual_digest: u64 = compute_payload_digest(@workspace.payload_bytes[..], workspace.payload_len);
+                    let actual_digest: u64 = compute_payload_digest(payload_bytes, workspace.payload_len);
                     match actual_digest == workspace.header.expected_digest_hash {
                         false -> SEALED_STATUS_WRONG_DIGEST,
                         true ->
-                            match workspace.payload_len >= SEALED_DOMAIN_LEN + SEALED_METADATA_SKIP_BYTES + 8u64 {
+                            match workspace.payload_len >= SEALED_DOMAIN_LEN + SEALED_METADATA_SKIP_BYTES + 8u64 && SEALED_DOMAIN_LEN <= payload_bytes.length {
                                 false -> SEALED_STATUS_WRONG_DOMAIN,
                                 true ->
-                                    match verify_domain_prefix_loop(@workspace.payload_bytes[..], 0u64) {
+                                    match verify_domain_prefix_loop(payload_bytes, 0u64) {
                                         false -> SEALED_STATUS_WRONG_DOMAIN,
                                         true -> {
                                             let entry_offset: u64 = SEALED_DOMAIN_LEN + SEALED_METADATA_SKIP_BYTES;
-                                            $out_entry_machine_id = read_le_u64(@workspace.payload_bytes[..], entry_offset);
+                                            $out_entry_machine_id = read_le_u64(payload_bytes, entry_offset);
                                             SEALED_STATUS_OK
                                         }
                                     }

@@ -13,6 +13,9 @@
 //     `not`), canonical `Select` condition/transform folding, and binary
 //     bitwise simplification including disjoint-support `or`/`xor` -> `sum`.
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
 public const ALG_MAX_SYMBOLS: u64 = 64u64;
 public const ALG_MAX_VALUES: u64 = 128u64;
 public const ALG_MAX_TERMS: u64 = 256u64;
@@ -128,22 +131,183 @@ public data AlgebraConstResult [copy] {
     bits: u64;
 }
 
-public data AlgebraWorkspace {
+public data AlgebraWorkspace [linear] {
     symbols: [AlgebraSymbol; 64];
     symbol_count: u64;
     ranges: [AlgebraRangeEntry; 64];
     range_count: u64;
-    values: [AlgebraValueSpan; 128];
+    values: |dyn|::DynamicBuffer<AlgebraValueSpan>;
     value_count: u64;
-    terms: [AlgebraTerm; 256];
+    terms: |dyn|::DynamicBuffer<AlgebraTerm>;
     term_count: u64;
-    term_syms: [u32; 512];
+    term_syms: |dyn|::DynamicBuffer<u32>;
     term_sym_count: u64;
-    scratch_terms: [AlgebraTerm; 128];
+    scratch_terms: |dyn|::DynamicBuffer<AlgebraTerm>;
     scratch_term_count: u64;
-    scratch_syms: [u32; 512];
+    scratch_syms: |dyn|::DynamicBuffer<u32>;
     scratch_sym_count: u64;
 }
+
+public data AlgebraWorkspaceOutcome {
+    case Failed;
+    case Ok(ws: AlgebraWorkspace);
+}
+
+public machine release_algebra_workspace(ws: AlgebraWorkspace) reaches |vm|::OsPageMemory {
+    |dyn|::release::<u32>(move ws.scratch_syms);
+    |dyn|::release::<AlgebraTerm>(move ws.scratch_terms);
+    |dyn|::release::<u32>(move ws.term_syms);
+    |dyn|::release::<AlgebraTerm>(move ws.terms);
+    |dyn|::release::<AlgebraValueSpan>(move ws.values);
+}
+
+public machine alloc_algebra_workspace() -> AlgebraWorkspaceOutcome reaches |vm|::OsPageMemory {
+    match alloc_algdynbufs() {
+        AlgDynAlloc::Failed -> AlgebraWorkspaceOutcome::Failed,
+        AlgDynAlloc::Ok { bufs as b_raw } -> {
+            mutable b: AlgDynBufs = move b_raw;
+            mutable syms_zero: [AlgebraSymbol; 64];
+            mutable ranges_zero: [AlgebraRangeEntry; 64];
+            AlgebraWorkspaceOutcome::Ok {
+                ws: AlgebraWorkspace {
+                    symbols: syms_zero,
+                    symbol_count: 0u64,
+                    ranges: ranges_zero,
+                    range_count: 0u64,
+                    values: move b.values,
+                    value_count: 0u64,
+                    terms: move b.terms,
+                    term_count: 0u64,
+                    term_syms: move b.term_syms,
+                    term_sym_count: 0u64,
+                    scratch_terms: move b.scratch_terms,
+                    scratch_term_count: 0u64,
+                    scratch_syms: move b.scratch_syms,
+                    scratch_sym_count: 0u64
+                }
+            }
+        }
+    }
+}
+
+data AlgDynBufs [linear] {
+    values: |dyn|::DynamicBuffer<AlgebraValueSpan>;
+    terms: |dyn|::DynamicBuffer<AlgebraTerm>;
+    term_syms: |dyn|::DynamicBuffer<u32>;
+    scratch_terms: |dyn|::DynamicBuffer<AlgebraTerm>;
+    scratch_syms: |dyn|::DynamicBuffer<u32>;
+}
+
+data AlgDynAlloc {
+    case Failed;
+    case Ok(bufs: AlgDynBufs);
+}
+
+machine alloc_algdynbufs() -> AlgDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<AlgebraValueSpan>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            AlgDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_values } ->
+            match |dyn|::resize_zeroed::<AlgebraValueSpan>(move raw_values, ALG_MAX_VALUES) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_values } -> {
+                    |dyn|::release::<AlgebraValueSpan>(move kept_values);
+                    AlgDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_values } ->
+                    alloc_algdynbufs_1(move ok_values)
+            }
+    }
+}
+
+machine alloc_algdynbufs_1(values: |dyn|::DynamicBuffer<AlgebraValueSpan>) -> AlgDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<AlgebraTerm>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<AlgebraValueSpan>(move values);
+            AlgDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_terms } ->
+            match |dyn|::resize_zeroed::<AlgebraTerm>(move raw_terms, ALG_MAX_TERMS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_terms } -> {
+                    |dyn|::release::<AlgebraTerm>(move kept_terms);
+                    |dyn|::release::<AlgebraValueSpan>(move values);
+                    AlgDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_terms } ->
+                    alloc_algdynbufs_2(move values, move ok_terms)
+            }
+    }
+}
+
+machine alloc_algdynbufs_2(values: |dyn|::DynamicBuffer<AlgebraValueSpan>, terms: |dyn|::DynamicBuffer<AlgebraTerm>) -> AlgDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u32>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<AlgebraTerm>(move terms);
+            |dyn|::release::<AlgebraValueSpan>(move values);
+            AlgDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_term_syms } ->
+            match |dyn|::resize_zeroed::<u32>(move raw_term_syms, ALG_MAX_TERM_SYMS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_term_syms } -> {
+                    |dyn|::release::<u32>(move kept_term_syms);
+                    |dyn|::release::<AlgebraTerm>(move terms);
+                    |dyn|::release::<AlgebraValueSpan>(move values);
+                    AlgDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_term_syms } ->
+                    alloc_algdynbufs_3(move values, move terms, move ok_term_syms)
+            }
+    }
+}
+
+machine alloc_algdynbufs_3(values: |dyn|::DynamicBuffer<AlgebraValueSpan>, terms: |dyn|::DynamicBuffer<AlgebraTerm>, term_syms: |dyn|::DynamicBuffer<u32>) -> AlgDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<AlgebraTerm>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move term_syms);
+            |dyn|::release::<AlgebraTerm>(move terms);
+            |dyn|::release::<AlgebraValueSpan>(move values);
+            AlgDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_scratch_terms } ->
+            match |dyn|::resize_zeroed::<AlgebraTerm>(move raw_scratch_terms, ALG_MAX_SCRATCH_TERMS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_scratch_terms } -> {
+                    |dyn|::release::<AlgebraTerm>(move kept_scratch_terms);
+                    |dyn|::release::<u32>(move term_syms);
+                    |dyn|::release::<AlgebraTerm>(move terms);
+                    |dyn|::release::<AlgebraValueSpan>(move values);
+                    AlgDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_scratch_terms } ->
+                    alloc_algdynbufs_4(move values, move terms, move term_syms, move ok_scratch_terms)
+            }
+    }
+}
+
+machine alloc_algdynbufs_4(values: |dyn|::DynamicBuffer<AlgebraValueSpan>, terms: |dyn|::DynamicBuffer<AlgebraTerm>, term_syms: |dyn|::DynamicBuffer<u32>, scratch_terms: |dyn|::DynamicBuffer<AlgebraTerm>) -> AlgDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u32>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<AlgebraTerm>(move scratch_terms);
+            |dyn|::release::<u32>(move term_syms);
+            |dyn|::release::<AlgebraTerm>(move terms);
+            |dyn|::release::<AlgebraValueSpan>(move values);
+            AlgDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_scratch_syms } ->
+            match |dyn|::resize_zeroed::<u32>(move raw_scratch_syms, ALG_MAX_SCRATCH_SYMS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_scratch_syms } -> {
+                    |dyn|::release::<u32>(move kept_scratch_syms);
+                    |dyn|::release::<AlgebraTerm>(move scratch_terms);
+                    |dyn|::release::<u32>(move term_syms);
+                    |dyn|::release::<AlgebraTerm>(move terms);
+                    |dyn|::release::<AlgebraValueSpan>(move values);
+                    AlgDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_scratch_syms } ->
+                    AlgDynAlloc::Ok { bufs: AlgDynBufs { values: move values, terms: move terms, term_syms: move term_syms, scratch_terms: move scratch_terms, scratch_syms: move ok_scratch_syms } }
+            }
+    }
+}
+
 
 // =========================================================================
 // Signed 128-bit arithmetic (exact 1:1 with Rust `i128`)
@@ -565,7 +729,7 @@ public machine algebra_value_constant(
     match value_index >= ws.value_count || value_index >= ALG_MAX_VALUES {
         true -> AlgebraConstResult { is_const: false, bits: 0u64 },
         false -> {
-            let span: AlgebraValueSpan = ws.values[value_index];
+            let span: AlgebraValueSpan = alg_get_value(ws, value_index);
             match span.terms_len == 0u32 {
                 true -> AlgebraConstResult { is_const: true, bits: 0u64 },
                 false ->
@@ -574,7 +738,7 @@ public machine algebra_value_constant(
                             let term_index: u64 = span.terms_start as u64;
                             match term_index < ALG_MAX_TERMS {
                                 true -> {
-                                    let term: AlgebraTerm = ws.terms[term_index];
+                                    let term: AlgebraTerm = alg_get_term(ws, term_index);
                                     match term.symbol_len == 0u32 {
                                         true -> AlgebraConstResult { is_const: true, bits: term.coefficient },
                                         false -> AlgebraConstResult { is_const: false, bits: 0u64 }
@@ -705,7 +869,7 @@ machine algebra_value_cmp_loop(
                     }
             },
         false -> {
-            let ord: i8 = algebra_term_cmp_in_slices(@ws.term_syms[..], ws.terms[start_left + offset], @ws.term_syms[..], ws.terms[start_right + offset]);
+            let ord: i8 = algebra_term_cmp_in_slices(|dyn|::as_slice::<u32>(@ws.term_syms), alg_get_term(ws, start_left + offset), |dyn|::as_slice::<u32>(@ws.term_syms), alg_get_term(ws, start_right + offset));
             transition ord != 0i8 {
                 true -> ord,
                 false -> algebra_value_cmp_loop(ws, start_left, len_left, start_right, len_right, offset + 1u64, steps_left - 1u64)
@@ -724,8 +888,8 @@ public machine algebra_value_cmp(
     match left_index >= ws.value_count || right_index >= ws.value_count || left_index >= ALG_MAX_VALUES || right_index >= ALG_MAX_VALUES {
         true -> ALG_CMP_INVALID,
         false -> {
-            let left_span: AlgebraValueSpan = ws.values[left_index];
-            let right_span: AlgebraValueSpan = ws.values[right_index];
+            let left_span: AlgebraValueSpan = alg_get_value(ws, left_index);
+            let right_span: AlgebraValueSpan = alg_get_value(ws, right_index);
             let ls: u64 = left_span.terms_start as u64;
             let ll: u64 = left_span.terms_len as u64;
             let rs: u64 = right_span.terms_start as u64;
@@ -766,7 +930,7 @@ public machine algebra_literal(
             let value_index: u64 = ws.value_count;
             match bits == 0u64 {
                 true -> {
-                    ws.values[value_index] = AlgebraValueSpan { terms_start: 0u32, terms_len: 0u32 };
+                    alg_set_value(ws, value_index, AlgebraValueSpan { terms_start: 0u32, terms_len: 0u32 });
                     ws.value_count = value_index + 1u64;
                     AlgebraValueResult { status: ALG_STATUS_OK, value_id: value_index as u32 }
                 },
@@ -775,9 +939,9 @@ public machine algebra_literal(
                         true -> AlgebraValueResult { status: ALG_STATUS_CAPACITY_EXCEEDED, value_id: 0u32 },
                         false -> {
                             let term_index: u64 = ws.term_count;
-                            ws.terms[term_index] = AlgebraTerm { symbol_start: 0u32, symbol_len: 0u32, coefficient: bits };
+                            alg_set_term(ws, term_index, AlgebraTerm { symbol_start: 0u32, symbol_len: 0u32, coefficient: bits });
                             ws.term_count = term_index + 1u64;
-                            ws.values[value_index] = AlgebraValueSpan { terms_start: term_index as u32, terms_len: 1u32 };
+                            alg_set_value(ws, value_index, AlgebraValueSpan { terms_start: term_index as u32, terms_len: 1u32 });
                             ws.value_count = value_index + 1u64;
                             AlgebraValueResult { status: ALG_STATUS_OK, value_id: value_index as u32 }
                         }
@@ -1009,7 +1173,7 @@ machine commit_reduced_scratch_loop(
                     $ok_flag = false;
                 },
                 false -> {
-                    let cur: AlgebraTerm = ws.scratch_terms[src_idx];
+                    let cur: AlgebraTerm = alg_get_scratch_term(ws, src_idx);
                     let merged: bool8 = match $out_len > 0u64 {
                         true -> {
                             let prev_off: u64 = $out_len - 1u64;
@@ -1018,12 +1182,12 @@ machine commit_reduced_scratch_loop(
                                     let last_idx: u64 = out_start + prev_off;
                                     match last_idx < ALG_MAX_TERMS {
                                         true -> {
-                                            let prev: AlgebraTerm = ws.terms[last_idx];
+                                            let prev: AlgebraTerm = alg_get_term(ws, last_idx);
                                             let sym_cmp: i8 = algebra_sym_slice_cmp(
-                                                @ws.term_syms[..],
+                                                |dyn|::as_slice::<u32>(@ws.term_syms),
                                                 prev.symbol_start as u64,
                                                 prev.symbol_len as u64,
-                                                @ws.scratch_syms[..],
+                                                |dyn|::as_slice::<u32>(@ws.scratch_syms),
                                                 cur.symbol_start as u64,
                                                 cur.symbol_len as u64
                                             );
@@ -1035,7 +1199,7 @@ machine commit_reduced_scratch_loop(
                                                 false ->
                                                     match sym_cmp == 0i8 {
                                                         true -> {
-                                                            ws.terms[last_idx].coefficient = prev.coefficient +% cur.coefficient;
+                                                            alg_set_term(ws, last_idx, AlgebraTerm { symbol_start: prev.symbol_start, symbol_len: prev.symbol_len, coefficient: prev.coefficient +% cur.coefficient });
                                                             true
                                                         },
                                                         false -> false
@@ -1067,13 +1231,13 @@ machine commit_reduced_scratch_loop(
                                 },
                                 false -> {
                                     let sym_dst: u64 = ws.term_sym_count;
-                                    copy_u32_range(@ws.scratch_syms[..], cur.symbol_start as u64, @mutable ws.term_syms[..], sym_dst, syms_needed, 0u64);
+                                    copy_u32_range(|dyn|::as_slice::<u32>(@ws.scratch_syms), cur.symbol_start as u64, |dyn|::as_mut_slice::<u32>(@mutable ws.term_syms), sym_dst, syms_needed, 0u64);
                                     ws.term_sym_count = sym_dst + syms_needed;
-                                    ws.terms[write_term_idx] = AlgebraTerm {
+                                    alg_set_term(ws, write_term_idx, AlgebraTerm {
                                         symbol_start: sym_dst as u32,
                                         symbol_len: cur.symbol_len,
                                         coefficient: cur.coefficient
-                                    };
+                                    });
                                     $out_len = $out_len +% 1u64;
                                 }
                             };
@@ -1102,10 +1266,10 @@ machine compact_nonzero_terms_loop(
             let w_idx: u64 = start +% $write_off;
             match r_idx < ALG_MAX_TERMS && w_idx < ALG_MAX_TERMS {
                 true -> {
-                    let term: AlgebraTerm = ws.terms[r_idx];
+                    let term: AlgebraTerm = alg_get_term(ws, r_idx);
                     match term.coefficient != 0u64 {
                         true -> {
-                            ws.terms[w_idx] = term;
+                            alg_set_term(ws, w_idx, term);
                             $write_off = $write_off +% 1u64;
                         },
                         false -> {}
@@ -1123,9 +1287,11 @@ machine reduce_scratch_to_value(
     ws: @mutable AlgebraWorkspace
 ) -> AlgebraValueResult {
     let count: u64 = ws.scratch_term_count;
-    match count > 1u64 && count <= ALG_MAX_SCRATCH_TERMS {
+    let st_slice: @mutable [AlgebraTerm] = |dyn|::as_mut_slice::<AlgebraTerm>(@mutable ws.scratch_terms);
+    let ss_slice: @[u32] = |dyn|::as_slice::<u32>(@ws.scratch_syms);
+    match count > 1u64 && count <= ALG_MAX_SCRATCH_TERMS && count <= st_slice.length {
         true -> {
-            sort_scratch_terms(@mutable ws.scratch_terms[..], @ws.scratch_syms[..], count);
+            sort_scratch_terms(st_slice, ss_slice, count);
         },
         false -> {}
     };
@@ -1146,7 +1312,7 @@ machine reduce_scratch_to_value(
                         false -> {
                             ws.term_count = out_start + kept;
                             let value_index: u64 = ws.value_count;
-                            ws.values[value_index] = AlgebraValueSpan { terms_start: out_start as u32, terms_len: kept as u32 };
+                            alg_set_value(ws, value_index, AlgebraValueSpan { terms_start: out_start as u32, terms_len: kept as u32 });
                             ws.value_count = value_index + 1u64;
                             AlgebraValueResult { status: ALG_STATUS_OK, value_id: value_index as u32 }
                         }
@@ -1173,7 +1339,7 @@ machine append_value_to_scratch_loop(
                     $ok_flag = false;
                 },
                 false -> {
-                    let term: AlgebraTerm = ws.terms[t_idx];
+                    let term: AlgebraTerm = alg_get_term(ws, t_idx);
                     let syms_len: u64 = term.symbol_len as u64;
                     match ws.scratch_sym_count > ALG_MAX_SCRATCH_SYMS || syms_len > ALG_MAX_SCRATCH_SYMS - ws.scratch_sym_count {
                         true -> {
@@ -1181,14 +1347,14 @@ machine append_value_to_scratch_loop(
                         },
                         false -> {
                             let s_dst: u64 = ws.scratch_sym_count;
-                            copy_u32_range(@ws.term_syms[..], term.symbol_start as u64, @mutable ws.scratch_syms[..], s_dst, syms_len, 0u64);
+                            copy_u32_range(|dyn|::as_slice::<u32>(@ws.term_syms), term.symbol_start as u64, |dyn|::as_mut_slice::<u32>(@mutable ws.scratch_syms), s_dst, syms_len, 0u64);
                             ws.scratch_sym_count = s_dst + syms_len;
                             let write_idx: u64 = ws.scratch_term_count;
-                            ws.scratch_terms[write_idx] = AlgebraTerm {
+                            alg_set_scratch_term(ws, write_idx, AlgebraTerm {
                                 symbol_start: s_dst as u32,
                                 symbol_len: term.symbol_len,
                                 coefficient: term.coefficient
-                            };
+                            });
                             ws.scratch_term_count = write_idx + 1u64;
                         }
                     };
@@ -1210,8 +1376,8 @@ public machine algebra_sum(
     match left_index >= ws.value_count || right_index >= ws.value_count || left_index >= ALG_MAX_VALUES || right_index >= ALG_MAX_VALUES {
         true -> AlgebraValueResult { status: ALG_STATUS_UNSUPPORTED, value_id: 0u32 },
         false -> {
-            let left_span: AlgebraValueSpan = ws.values[left_index];
-            let right_span: AlgebraValueSpan = ws.values[right_index];
+            let left_span: AlgebraValueSpan = alg_get_value(ws, left_index);
+            let right_span: AlgebraValueSpan = alg_get_value(ws, right_index);
             ws.scratch_term_count = 0u64;
             ws.scratch_sym_count = 0u64;
             mutable ok_flag: bool8 = true;
@@ -1243,7 +1409,7 @@ machine product_inner_loop(
                     $status_out = ALG_STATUS_CAPACITY_EXCEEDED;
                 },
                 false -> {
-                    let right_term: AlgebraTerm = ws.terms[r_idx];
+                    let right_term: AlgebraTerm = alg_get_term(ws, r_idx);
                     let combined_len: u64 = (left_term.symbol_len as u64) +% (right_term.symbol_len as u64);
                     match combined_len > ALG_BUDGET_MAX_MONOMIAL_FACTORS {
                         true -> {
@@ -1264,17 +1430,17 @@ machine product_inner_loop(
                                         },
                                         false -> {
                                             copy_u32_range(
-                                                @ws.term_syms[..],
+                                                |dyn|::as_slice::<u32>(@ws.term_syms),
                                                 left_term.symbol_start as u64,
-                                                @mutable ws.scratch_syms[..],
+                                                |dyn|::as_mut_slice::<u32>(@mutable ws.scratch_syms),
                                                 dst_start,
                                                 left_len,
                                                 0u64
                                             );
                                             copy_u32_range(
-                                                @ws.term_syms[..],
+                                                |dyn|::as_slice::<u32>(@ws.term_syms),
                                                 right_term.symbol_start as u64,
-                                                @mutable ws.scratch_syms[..],
+                                                |dyn|::as_mut_slice::<u32>(@mutable ws.scratch_syms),
                                                 dst_start + left_len,
                                                 right_sym_len,
                                                 0u64
@@ -1282,16 +1448,16 @@ machine product_inner_loop(
                                             ws.scratch_sym_count = dst_start + combined_len;
                                             match combined_len > 1u64 {
                                                 true -> {
-                                                    sort_u32_outer(@mutable ws.scratch_syms[..], dst_start, dst_start + combined_len, dst_start + 1u64);
+                                                    sort_u32_outer(|dyn|::as_mut_slice::<u32>(@mutable ws.scratch_syms), dst_start, dst_start + combined_len, dst_start + 1u64);
                                                 },
                                                 false -> {}
                                             };
                                             let t_write: u64 = ws.scratch_term_count;
-                                            ws.scratch_terms[t_write] = AlgebraTerm {
+                                            alg_set_scratch_term(ws, t_write, AlgebraTerm {
                                                 symbol_start: dst_start as u32,
                                                 symbol_len: combined_len as u32,
                                                 coefficient: left_term.coefficient *% right_term.coefficient
-                                            };
+                                            });
                                             ws.scratch_term_count = t_write + 1u64;
                                         }
                                     };
@@ -1325,7 +1491,7 @@ machine product_outer_loop(
                     $status_out = ALG_STATUS_CAPACITY_EXCEEDED;
                 },
                 false -> {
-                    let left_term: AlgebraTerm = ws.terms[l_idx];
+                    let left_term: AlgebraTerm = alg_get_term(ws, l_idx);
                     product_inner_loop(ws, left_term, right_start, right_len, 0u64, status_out);
                 }
             };
@@ -1345,8 +1511,8 @@ public machine algebra_product(
     match left_index >= ws.value_count || right_index >= ws.value_count || left_index >= ALG_MAX_VALUES || right_index >= ALG_MAX_VALUES {
         true -> AlgebraValueResult { status: ALG_STATUS_UNSUPPORTED, value_id: 0u32 },
         false -> {
-            let left_span: AlgebraValueSpan = ws.values[left_index];
-            let right_span: AlgebraValueSpan = ws.values[right_index];
+            let left_span: AlgebraValueSpan = alg_get_value(ws, left_index);
+            let right_span: AlgebraValueSpan = alg_get_value(ws, right_index);
             let left_len: u64 = left_span.terms_len as u64;
             let right_len: u64 = right_span.terms_len as u64;
             match left_len *% right_len > ALG_BUDGET_MAX_PRODUCT_PAIRS {
@@ -1435,19 +1601,24 @@ machine algebra_intern_symbol(
         true -> AlgebraValueResult { status: ALG_STATUS_CAPACITY_EXCEEDED, value_id: 0u32 },
         false -> {
             let sym_slot: u64 = ws.term_sym_count;
-            ws.term_syms[sym_slot] = sym_index as u32;
+            alg_set_term_sym(ws, sym_slot, sym_index as u32);
             ws.term_sym_count = sym_slot + 1u64;
             let term_slot: u64 = ws.term_count;
-            ws.terms[term_slot] = AlgebraTerm {
+            alg_set_term(ws, term_slot, AlgebraTerm {
                 symbol_start: sym_slot as u32,
                 symbol_len: 1u32,
                 coefficient: 1u64
-            };
+            });
             ws.term_count = term_slot + 1u64;
             let value_slot: u64 = ws.value_count;
-            ws.values[value_slot] = AlgebraValueSpan { terms_start: term_slot as u32, terms_len: 1u32 };
-            ws.value_count = value_slot + 1u64;
-            AlgebraValueResult { status: ALG_STATUS_OK, value_id: value_slot as u32 }
+            match value_slot < ALG_MAX_VALUES {
+                false -> AlgebraValueResult { status: ALG_STATUS_CAPACITY_EXCEEDED, value_id: 0u32 },
+                true -> {
+                    alg_set_value(ws, value_slot, AlgebraValueSpan { terms_start: term_slot as u32, terms_len: 1u32 });
+                    ws.value_count = value_slot + 1u64;
+                    AlgebraValueResult { status: ALG_STATUS_OK, value_id: value_slot as u32 }
+                }
+            }
         }
     }
 }
@@ -1504,7 +1675,7 @@ machine extract_unit_symbol(
     match value_index >= ws.value_count || value_index >= ALG_MAX_VALUES {
         true -> SingleSymbolMatch { found: false, symbol_index: 0u64 },
         false -> {
-            let span: AlgebraValueSpan = ws.values[value_index];
+            let span: AlgebraValueSpan = alg_get_value(ws, value_index);
             match span.terms_len != 1u32 {
                 true -> SingleSymbolMatch { found: false, symbol_index: 0u64 },
                 false -> {
@@ -1512,7 +1683,7 @@ machine extract_unit_symbol(
                     match term_idx >= ALG_MAX_TERMS {
                         true -> SingleSymbolMatch { found: false, symbol_index: 0u64 },
                         false -> {
-                            let term: AlgebraTerm = ws.terms[term_idx];
+                            let term: AlgebraTerm = alg_get_term(ws, term_idx);
                             match term.coefficient != 1u64 || term.symbol_len != 1u32 {
                                 true -> SingleSymbolMatch { found: false, symbol_index: 0u64 },
                                 false -> {
@@ -1520,7 +1691,7 @@ machine extract_unit_symbol(
                                     match sym_pos >= ALG_MAX_TERM_SYMS {
                                         true -> SingleSymbolMatch { found: false, symbol_index: 0u64 },
                                         false -> {
-                                            let sym_id: u64 = ws.term_syms[sym_pos] as u64;
+                                            let sym_id: u64 = alg_get_term_sym(ws, sym_pos) as u64;
                                             match sym_id < ws.symbol_count && sym_id < ALG_MAX_SYMBOLS {
                                                 true -> SingleSymbolMatch { found: true, symbol_index: sym_id },
                                                 false -> SingleSymbolMatch { found: false, symbol_index: 0u64 }
@@ -1785,15 +1956,20 @@ machine polynomial_bounds(
     transition {
         index >= ws.value_count || index >= ALG_MAX_VALUES -> interval128_none(),
         _ -> {
-            let span: AlgebraValueSpan = ws.values[index];
+            let span: AlgebraValueSpan = alg_get_value(ws, index);
             let start: u64 = span.terms_start as u64;
             let end: u64 = start + (span.terms_len as u64);
             let used: u64 = ws.term_sym_count;
             transition {
                 end > ws.term_count || end > ALG_MAX_TERMS || (span.terms_len as u64) > ALG_BUDGET_MAX_TERMS || used > ALG_MAX_TERM_SYMS -> interval128_none(),
                 _ -> {
-                    let terms: @[AlgebraTerm] = @ws.terms[start..end];
-                    let syms: @[u32] = @ws.term_syms[..used];
+                    let terms_all: @[AlgebraTerm] = |dyn|::as_slice::<AlgebraTerm>(@ws.terms);
+                    let syms_all: @[u32] = |dyn|::as_slice::<u32>(@ws.term_syms);
+                    match end > terms_all.length || used > syms_all.length {
+                        true -> interval128_none(),
+                        false -> {
+                    let terms: @[AlgebraTerm] = @terms_all[start..end];
+                    let syms: @[u32] = @syms_all[..used];
                     mutable factors: [u32; ALG_BUDGET_MAX_MONOMIAL_FACTORS];
                     let shared: FactorCount = common_factors(terms, syms, @mutable factors[..], 0);
                     let n: u64 = shared.count;
@@ -1802,6 +1978,8 @@ machine polynomial_bounds(
                         true -> {
                             let body: Interval128 = sum_bounds(ws, ranges, allow_inputs, terms, syms, @factors[..n], 0, s128_zero(), s128_zero());
                             restore_factors(ws, ranges, allow_inputs, @factors[..n], n, body)
+                        }
+                    }
                         }
                     }
                 }
@@ -1858,16 +2036,22 @@ public machine algebra_bounds(
     transition {
         index >= ws.value_count || index >= ALG_MAX_VALUES -> interval128_none(),
         _ -> {
-            let span: AlgebraValueSpan = ws.values[index];
+            let span: AlgebraValueSpan = alg_get_value(ws, index);
             let start: u64 = span.terms_start as u64;
             let end: u64 = start + (span.terms_len as u64);
             transition {
                 end > ws.term_count || end > ALG_MAX_TERMS || (span.terms_len as u64) > ALG_BUDGET_MAX_TERMS -> interval128_none(),
                 _ -> {
-                    mutable ranges: [Interval128; ALG_MAX_SYMBOLS];
-                    match resolve_terms(ws, @ws.terms[start..end], @mutable ranges[..], 0) {
-                        true -> polynomial_bounds(ws, @ranges[..], true, value_id),
-                        false -> interval128_none()
+                    let terms_all: @[AlgebraTerm] = |dyn|::as_slice::<AlgebraTerm>(@ws.terms);
+                    match end > terms_all.length {
+                        true -> interval128_none(),
+                        false -> {
+                            mutable ranges: [Interval128; ALG_MAX_SYMBOLS];
+                            match resolve_terms(ws, @terms_all[start..end], @mutable ranges[..], 0) {
+                                true -> polynomial_bounds(ws, @ranges[..], true, value_id),
+                                false -> interval128_none()
+                            }
+                        }
                     }
                 }
             }
@@ -1888,9 +2072,10 @@ public machine algebra_bounds(
                 let term: AlgebraTerm = terms[i];
                 let start: u64 = term.symbol_start as u64;
                 let end: u64 = start + (term.symbol_len as u64);
+                let term_syms_all: @[u32] = |dyn|::as_slice::<u32>(@ws.term_syms);
                 transition {
                     end > ws.term_sym_count || end > ALG_MAX_TERM_SYMS || (term.symbol_len as u64) > ALG_BUDGET_MAX_MONOMIAL_FACTORS -> false,
-                    !resolve_symbols(ws, @ws.term_syms[start..end], ranges, 0) -> false,
+                    end > term_syms_all.length || !resolve_symbols(ws, @term_syms_all[start..end], ranges, 0) -> false,
                     _ -> resolve_terms(ws, terms, ranges, i + 1)
                 }
             }
@@ -2142,7 +2327,7 @@ machine possible_bits_single_term(
                     match sym_pos >= ALG_MAX_TERM_SYMS {
                         true -> 0xFFFFFFFFFFFFFFFFu64,
                         false -> {
-                            let sym_id: u64 = ws.term_syms[sym_pos] as u64;
+                            let sym_id: u64 = alg_get_term_sym(ws, sym_pos) as u64;
                             let coeff: u64 = term.coefficient;
                             let is_pow2: bool8 = coeff != 0u64 && (coeff & (coeff - 1u64)) == 0u64;
                             let unit: u64 = possible_bits_unit_symbol(ws, sym_id);
@@ -2173,7 +2358,7 @@ machine possible_bits_terms_loop(
             match t_idx >= ALG_MAX_TERMS {
                 true -> 0xFFFFFFFFFFFFFFFFu64,
                 false -> {
-                    let term: AlgebraTerm = ws.terms[t_idx];
+                    let term: AlgebraTerm = alg_get_term(ws, t_idx);
                     let term_bits: u64 = possible_bits_single_term(ws, term);
                     possible_bits_terms_loop(ws, terms_start, terms_len, offset + 1u64, sum_support(acc, term_bits))
                 }
@@ -2194,7 +2379,7 @@ public machine algebra_possible_bits(
             match value_index >= ws.value_count || value_index >= ALG_MAX_VALUES {
                 true -> 0xFFFFFFFFFFFFFFFFu64,
                 false -> {
-                    let span: AlgebraValueSpan = ws.values[value_index];
+                    let span: AlgebraValueSpan = alg_get_value(ws, value_index);
                     possible_bits_terms_loop(ws, span.terms_start as u64, span.terms_len as u64, 0u64, 0u64)
                 }
             }
@@ -2793,3 +2978,77 @@ public machine algebra_apply_shifted_alu(
         }
     }
 }
+
+public machine alg_get_value(ws: @AlgebraWorkspace, idx: u64) -> AlgebraValueSpan {
+    let s: @[AlgebraValueSpan] = |dyn|::as_slice::<AlgebraValueSpan>(@ws.values);
+    match idx < s.length {
+        true -> s[idx],
+        false -> AlgebraValueSpan { terms_start: 0u32, terms_len: 0u32 }
+    }
+}
+
+machine write_value_slot(s: @mutable [AlgebraValueSpan], idx: u64, val: AlgebraValueSpan) {
+    match idx < s.length {
+        true -> { s[idx] = val; },
+        false -> {}
+    }
+}
+
+public machine alg_set_value(ws: @mutable AlgebraWorkspace, idx: u64, val: AlgebraValueSpan) {
+    let s: @mutable [AlgebraValueSpan] = |dyn|::as_mut_slice::<AlgebraValueSpan>(@mutable ws.values);
+    write_value_slot(s, idx, val);
+}
+
+machine alg_get_term(ws: @AlgebraWorkspace, idx: u64) -> AlgebraTerm {
+    let s: @[AlgebraTerm] = |dyn|::as_slice::<AlgebraTerm>(@ws.terms);
+    match idx < s.length {
+        true -> s[idx],
+        false -> AlgebraTerm { symbol_start: 0u32, symbol_len: 0u32, coefficient: 0u64 }
+    }
+}
+
+machine write_term_slot(s: @mutable [AlgebraTerm], idx: u64, val: AlgebraTerm) {
+    match idx < s.length {
+        true -> { s[idx] = val; },
+        false -> {}
+    }
+}
+
+machine alg_set_term(ws: @mutable AlgebraWorkspace, idx: u64, val: AlgebraTerm) {
+    let s: @mutable [AlgebraTerm] = |dyn|::as_mut_slice::<AlgebraTerm>(@mutable ws.terms);
+    write_term_slot(s, idx, val);
+}
+
+machine alg_get_term_sym(ws: @AlgebraWorkspace, idx: u64) -> u32 {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@ws.term_syms);
+    match idx < s.length {
+        true -> s[idx],
+        false -> 0u32
+    }
+}
+
+machine write_u32_slot(s: @mutable [u32], idx: u64, val: u32) {
+    match idx < s.length {
+        true -> { s[idx] = val; },
+        false -> {}
+    }
+}
+
+machine alg_set_term_sym(ws: @mutable AlgebraWorkspace, idx: u64, val: u32) {
+    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable ws.term_syms);
+    write_u32_slot(s, idx, val);
+}
+
+machine alg_get_scratch_term(ws: @AlgebraWorkspace, idx: u64) -> AlgebraTerm {
+    let s: @[AlgebraTerm] = |dyn|::as_slice::<AlgebraTerm>(@ws.scratch_terms);
+    match idx < s.length {
+        true -> s[idx],
+        false -> AlgebraTerm { symbol_start: 0u32, symbol_len: 0u32, coefficient: 0u64 }
+    }
+}
+
+machine alg_set_scratch_term(ws: @mutable AlgebraWorkspace, idx: u64, val: AlgebraTerm) {
+    let s: @mutable [AlgebraTerm] = |dyn|::as_mut_slice::<AlgebraTerm>(@mutable ws.scratch_terms);
+    write_term_slot(s, idx, val);
+}
+

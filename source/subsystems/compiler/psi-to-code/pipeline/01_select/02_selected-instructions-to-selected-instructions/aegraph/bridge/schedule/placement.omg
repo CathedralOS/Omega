@@ -2,6 +2,8 @@
 // Later destinations of the same class can copy that live result at the end.
 // Mirrors `aegraph/placement.rs` 1:1.
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 
@@ -147,22 +149,260 @@ public data PlacementResult [copy] {
     remaining_budget: u64;
 }
 
-public data PlacementWorkspace {
-    slots: [u32; 128];
-    has_slot: [bool8; 128];
-    work_order: [u32; 128];
-    actions: [PlacementAction; 128];
-    result_order: [u32; 128];
-    input_has_home: [bool8; 128];
-    input_homes: [u32; 128];
-    deferred: [bool8; 128];
-    replacements: [PlacementReplacement; 128];
-    producer_visited: [bool8; 128];
-    producer_stack: [u32; 128];
-    producer_phase: [u8; 128];
-    producer_list: [u32; 128];
-    search_frames: [SearchFrame; 129];
+data PlacementDynBufs [linear] {
+    slots: |dyn|::DynamicBuffer<u32>;
+    has_slot: |dyn|::DynamicBuffer<bool8>;
+    work_order: |dyn|::DynamicBuffer<u32>;
+    actions: |dyn|::DynamicBuffer<PlacementAction>;
+    producer_visited: |dyn|::DynamicBuffer<bool8>;
+    producer_stack: |dyn|::DynamicBuffer<u32>;
+    producer_phase: |dyn|::DynamicBuffer<u8>;
+    producer_list: |dyn|::DynamicBuffer<u32>;
+    search_frames: |dyn|::DynamicBuffer<SearchFrame>;
 }
+
+data PlacementDynAlloc {
+    case Failed;
+    case Ok(bufs: PlacementDynBufs);
+}
+
+machine release_placementdynbufs(bufs: PlacementDynBufs) reaches |vm|::OsPageMemory {
+    |dyn|::release::<SearchFrame>(move bufs.search_frames);
+    |dyn|::release::<u32>(move bufs.producer_list);
+    |dyn|::release::<u8>(move bufs.producer_phase);
+    |dyn|::release::<u32>(move bufs.producer_stack);
+    |dyn|::release::<bool8>(move bufs.producer_visited);
+    |dyn|::release::<PlacementAction>(move bufs.actions);
+    |dyn|::release::<u32>(move bufs.work_order);
+    |dyn|::release::<bool8>(move bufs.has_slot);
+    |dyn|::release::<u32>(move bufs.slots);
+}
+
+machine alloc_placementdynbufs() -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u32>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            PlacementDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_slots } ->
+            match |dyn|::resize_zeroed::<u32>(move raw_slots, 128u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_slots } -> {
+                    |dyn|::release::<u32>(move kept_slots);
+                    PlacementDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_slots } ->
+                    alloc_placementdynbufs_1(move ok_slots)
+            }
+    }
+}
+
+machine alloc_placementdynbufs_1(slots: |dyn|::DynamicBuffer<u32>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<bool8>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move slots);
+            PlacementDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_has_slot } ->
+            match |dyn|::resize_zeroed::<bool8>(move raw_has_slot, 128u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_has_slot } -> {
+                    |dyn|::release::<bool8>(move kept_has_slot);
+                    |dyn|::release::<u32>(move slots);
+                    PlacementDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_has_slot } ->
+                    alloc_placementdynbufs_2(move slots, move ok_has_slot)
+            }
+    }
+}
+
+machine alloc_placementdynbufs_2(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u32>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<bool8>(move has_slot);
+            |dyn|::release::<u32>(move slots);
+            PlacementDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_work_order } ->
+            match |dyn|::resize_zeroed::<u32>(move raw_work_order, 128u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_work_order } -> {
+                    |dyn|::release::<u32>(move kept_work_order);
+                    |dyn|::release::<bool8>(move has_slot);
+                    |dyn|::release::<u32>(move slots);
+                    PlacementDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_work_order } ->
+                    alloc_placementdynbufs_3(move slots, move has_slot, move ok_work_order)
+            }
+    }
+}
+
+machine alloc_placementdynbufs_3(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<PlacementAction>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move work_order);
+            |dyn|::release::<bool8>(move has_slot);
+            |dyn|::release::<u32>(move slots);
+            PlacementDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_actions } ->
+            match |dyn|::resize_zeroed::<PlacementAction>(move raw_actions, 128u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_actions } -> {
+                    |dyn|::release::<PlacementAction>(move kept_actions);
+                    |dyn|::release::<u32>(move work_order);
+                    |dyn|::release::<bool8>(move has_slot);
+                    |dyn|::release::<u32>(move slots);
+                    PlacementDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_actions } ->
+                    alloc_placementdynbufs_4(move slots, move has_slot, move work_order, move ok_actions)
+            }
+    }
+}
+
+machine alloc_placementdynbufs_4(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>, actions: |dyn|::DynamicBuffer<PlacementAction>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<bool8>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<PlacementAction>(move actions);
+            |dyn|::release::<u32>(move work_order);
+            |dyn|::release::<bool8>(move has_slot);
+            |dyn|::release::<u32>(move slots);
+            PlacementDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_producer_visited } ->
+            match |dyn|::resize_zeroed::<bool8>(move raw_producer_visited, 128u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_producer_visited } -> {
+                    |dyn|::release::<bool8>(move kept_producer_visited);
+                    |dyn|::release::<PlacementAction>(move actions);
+                    |dyn|::release::<u32>(move work_order);
+                    |dyn|::release::<bool8>(move has_slot);
+                    |dyn|::release::<u32>(move slots);
+                    PlacementDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_producer_visited } ->
+                    alloc_placementdynbufs_5(move slots, move has_slot, move work_order, move actions, move ok_producer_visited)
+            }
+    }
+}
+
+machine alloc_placementdynbufs_5(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>, actions: |dyn|::DynamicBuffer<PlacementAction>, producer_visited: |dyn|::DynamicBuffer<bool8>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u32>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<bool8>(move producer_visited);
+            |dyn|::release::<PlacementAction>(move actions);
+            |dyn|::release::<u32>(move work_order);
+            |dyn|::release::<bool8>(move has_slot);
+            |dyn|::release::<u32>(move slots);
+            PlacementDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_producer_stack } ->
+            match |dyn|::resize_zeroed::<u32>(move raw_producer_stack, 128u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_producer_stack } -> {
+                    |dyn|::release::<u32>(move kept_producer_stack);
+                    |dyn|::release::<bool8>(move producer_visited);
+                    |dyn|::release::<PlacementAction>(move actions);
+                    |dyn|::release::<u32>(move work_order);
+                    |dyn|::release::<bool8>(move has_slot);
+                    |dyn|::release::<u32>(move slots);
+                    PlacementDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_producer_stack } ->
+                    alloc_placementdynbufs_6(move slots, move has_slot, move work_order, move actions, move producer_visited, move ok_producer_stack)
+            }
+    }
+}
+
+machine alloc_placementdynbufs_6(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>, actions: |dyn|::DynamicBuffer<PlacementAction>, producer_visited: |dyn|::DynamicBuffer<bool8>, producer_stack: |dyn|::DynamicBuffer<u32>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u8>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move producer_stack);
+            |dyn|::release::<bool8>(move producer_visited);
+            |dyn|::release::<PlacementAction>(move actions);
+            |dyn|::release::<u32>(move work_order);
+            |dyn|::release::<bool8>(move has_slot);
+            |dyn|::release::<u32>(move slots);
+            PlacementDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_producer_phase } ->
+            match |dyn|::resize_zeroed::<u8>(move raw_producer_phase, 128u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_producer_phase } -> {
+                    |dyn|::release::<u8>(move kept_producer_phase);
+                    |dyn|::release::<u32>(move producer_stack);
+                    |dyn|::release::<bool8>(move producer_visited);
+                    |dyn|::release::<PlacementAction>(move actions);
+                    |dyn|::release::<u32>(move work_order);
+                    |dyn|::release::<bool8>(move has_slot);
+                    |dyn|::release::<u32>(move slots);
+                    PlacementDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_producer_phase } ->
+                    alloc_placementdynbufs_7(move slots, move has_slot, move work_order, move actions, move producer_visited, move producer_stack, move ok_producer_phase)
+            }
+    }
+}
+
+machine alloc_placementdynbufs_7(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>, actions: |dyn|::DynamicBuffer<PlacementAction>, producer_visited: |dyn|::DynamicBuffer<bool8>, producer_stack: |dyn|::DynamicBuffer<u32>, producer_phase: |dyn|::DynamicBuffer<u8>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u32>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move producer_phase);
+            |dyn|::release::<u32>(move producer_stack);
+            |dyn|::release::<bool8>(move producer_visited);
+            |dyn|::release::<PlacementAction>(move actions);
+            |dyn|::release::<u32>(move work_order);
+            |dyn|::release::<bool8>(move has_slot);
+            |dyn|::release::<u32>(move slots);
+            PlacementDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_producer_list } ->
+            match |dyn|::resize_zeroed::<u32>(move raw_producer_list, 128u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_producer_list } -> {
+                    |dyn|::release::<u32>(move kept_producer_list);
+                    |dyn|::release::<u8>(move producer_phase);
+                    |dyn|::release::<u32>(move producer_stack);
+                    |dyn|::release::<bool8>(move producer_visited);
+                    |dyn|::release::<PlacementAction>(move actions);
+                    |dyn|::release::<u32>(move work_order);
+                    |dyn|::release::<bool8>(move has_slot);
+                    |dyn|::release::<u32>(move slots);
+                    PlacementDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_producer_list } ->
+                    alloc_placementdynbufs_8(move slots, move has_slot, move work_order, move actions, move producer_visited, move producer_stack, move producer_phase, move ok_producer_list)
+            }
+    }
+}
+
+machine alloc_placementdynbufs_8(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>, actions: |dyn|::DynamicBuffer<PlacementAction>, producer_visited: |dyn|::DynamicBuffer<bool8>, producer_stack: |dyn|::DynamicBuffer<u32>, producer_phase: |dyn|::DynamicBuffer<u8>, producer_list: |dyn|::DynamicBuffer<u32>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<SearchFrame>(1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move producer_list);
+            |dyn|::release::<u8>(move producer_phase);
+            |dyn|::release::<u32>(move producer_stack);
+            |dyn|::release::<bool8>(move producer_visited);
+            |dyn|::release::<PlacementAction>(move actions);
+            |dyn|::release::<u32>(move work_order);
+            |dyn|::release::<bool8>(move has_slot);
+            |dyn|::release::<u32>(move slots);
+            PlacementDynAlloc::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_search_frames } ->
+            match |dyn|::resize_zeroed::<SearchFrame>(move raw_search_frames, 129u64) {
+                |dyn|::GrowOutcome::Failed { buffer as kept_search_frames } -> {
+                    |dyn|::release::<SearchFrame>(move kept_search_frames);
+                    |dyn|::release::<u32>(move producer_list);
+                    |dyn|::release::<u8>(move producer_phase);
+                    |dyn|::release::<u32>(move producer_stack);
+                    |dyn|::release::<bool8>(move producer_visited);
+                    |dyn|::release::<PlacementAction>(move actions);
+                    |dyn|::release::<u32>(move work_order);
+                    |dyn|::release::<bool8>(move has_slot);
+                    |dyn|::release::<u32>(move slots);
+                    PlacementDynAlloc::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ok_search_frames } ->
+                    PlacementDynAlloc::Ok { bufs: PlacementDynBufs { slots: move slots, has_slot: move has_slot, work_order: move work_order, actions: move actions, producer_visited: move producer_visited, producer_stack: move producer_stack, producer_phase: move producer_phase, producer_list: move producer_list, search_frames: move ok_search_frames } }
+            }
+    }
+}
+
 
 public machine slot_mask_zero(
 ) -> SlotMask128 {
@@ -1170,24 +1410,42 @@ machine compute_action_operands(
 }
 
 machine init_workspace_loop(
-    ws: @mutable PlacementWorkspace,
+    ws_slots: @mutable [u32],
+    ws_has_slot: @mutable [bool8],
+    ws_work_order: @mutable [u32],
+    ws_actions: @mutable [PlacementAction],
+    ws_result_order: @mutable [u32],
+    ws_input_has_home: @mutable [bool8],
+    ws_input_homes: @mutable [u32],
+    ws_deferred: @mutable [bool8],
+    ws_replacements: @mutable [PlacementReplacement],
+    ws_producer_visited: @mutable [bool8],
+    ws_producer_stack: @mutable [u32],
+    ws_producer_phase: @mutable [u8],
+    ws_producer_list: @mutable [u32],
+    ws_search_frames: @mutable [SearchFrame],
     slot_index: u64
 )
     requires slot_index <= 128u64
+    requires ws_slots.length == 128u64 && ws_has_slot.length == 128u64 && ws_work_order.length == 128u64
+    requires ws_actions.length == 128u64 && ws_result_order.length == 128u64 && ws_input_has_home.length == 128u64
+    requires ws_input_homes.length == 128u64 && ws_deferred.length == 128u64 && ws_replacements.length == 128u64
+    requires ws_producer_visited.length == 128u64 && ws_producer_stack.length == 128u64 && ws_producer_phase.length == 128u64
+    requires ws_producer_list.length == 128u64 && ws_search_frames.length == 129u64
     terminates by 128u64 - slot_index {
     transition slot_index < 128u64 {
         true -> {
-            ws.slots[slot_index] = PLACEMENT_NONE_U32;
-            ws.has_slot[slot_index] = false;
-            ws.work_order[slot_index] = 0u32;
-            ws.actions[slot_index] = default_placement_action();
-            ws.result_order[slot_index] = 0u32;
-            ws.input_has_home[slot_index] = false;
-            ws.input_homes[slot_index] = 0u32;
-            ws.deferred[slot_index] = false;
-            ws.replacements[slot_index] = default_placement_replacement();
-            ws.producer_visited[slot_index] = false;
-            init_workspace_loop(ws, slot_index + 1u64)
+            ws_slots[slot_index] = PLACEMENT_NONE_U32;
+            ws_has_slot[slot_index] = false;
+            ws_work_order[slot_index] = 0u32;
+            ws_actions[slot_index] = default_placement_action();
+            ws_result_order[slot_index] = 0u32;
+            ws_input_has_home[slot_index] = false;
+            ws_input_homes[slot_index] = 0u32;
+            ws_deferred[slot_index] = false;
+            ws_replacements[slot_index] = default_placement_replacement();
+            ws_producer_visited[slot_index] = false;
+            init_workspace_loop(ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, slot_index + 1u64)
         },
         false -> {}
     }
@@ -1199,23 +1457,41 @@ machine populate_initial_slots_loop(
     classes: @[PlacementClassSpan],
     nodes: @[PlacementNode],
     input_records: @[PlacementInputRecord],
-    ws: @mutable PlacementWorkspace,
+    ws_slots: @mutable [u32],
+    ws_has_slot: @mutable [bool8],
+    ws_work_order: @mutable [u32],
+    ws_actions: @mutable [PlacementAction],
+    ws_result_order: @mutable [u32],
+    ws_input_has_home: @mutable [bool8],
+    ws_input_homes: @mutable [u32],
+    ws_deferred: @mutable [bool8],
+    ws_replacements: @mutable [PlacementReplacement],
+    ws_producer_visited: @mutable [bool8],
+    ws_producer_stack: @mutable [u32],
+    ws_producer_phase: @mutable [u8],
+    ws_producer_list: @mutable [u32],
+    ws_search_frames: @mutable [SearchFrame],
     vectors: @mutable SlotMask128,
     slot_index: u64
 ) -> bool8
     requires order.length <= 128u64 && class_count <= 128u64 && class_count <= classes.length
     requires slot_index <= order.length
+    requires ws_slots.length == 128u64 && ws_has_slot.length == 128u64 && ws_work_order.length == 128u64
+    requires ws_actions.length == 128u64 && ws_result_order.length == 128u64 && ws_input_has_home.length == 128u64
+    requires ws_input_homes.length == 128u64 && ws_deferred.length == 128u64 && ws_replacements.length == 128u64
+    requires ws_producer_visited.length == 128u64 && ws_producer_stack.length == 128u64 && ws_producer_phase.length == 128u64
+    requires ws_producer_list.length == 128u64 && ws_search_frames.length == 129u64
     terminates by order.length - slot_index {
     transition slot_index < order.length {
         true -> {
             let class_id: u32 = order[slot_index];
             let class_idx: u64 = class_id as u64;
-            match class_idx >= class_count || class_idx >= 128u64 || class_idx >= classes.length || ws.has_slot[class_idx] {
+            match class_idx >= class_count || class_idx >= 128u64 || class_idx >= classes.length || ws_has_slot[class_idx] {
                 true -> false,
                 false -> {
-                    ws.has_slot[class_idx] = true;
-                    ws.slots[class_idx] = slot_index as u32;
-                    ws.work_order[slot_index] = class_id;
+                    ws_has_slot[class_idx] = true;
+                    ws_slots[class_idx] = slot_index as u32;
+                    ws_work_order[slot_index] = class_id;
                     let span: PlacementClassSpan = classes[class_idx];
                     let best_idx: u64 = span.best_node as u64;
                     match !span.has_best_node || best_idx >= nodes.length {
@@ -1238,8 +1514,8 @@ machine populate_initial_slots_loop(
                                             mutable last_use: u64 = lookup.last_use;
                                             match !node.is_vector {
                                                 true -> {
-                                                    ws.actions[slot_index].has_literal = lookup.has_literal;
-                                                    ws.actions[slot_index].literal = lookup.literal;
+                                                    ws_actions[slot_index].has_literal = lookup.has_literal;
+                                                    ws_actions[slot_index].literal = lookup.literal;
                                                     match lookup.has_literal {
                                                         true -> {
                                                             let upgraded: HomeUpgrade = upgrade_scalar_home_loop(
@@ -1261,15 +1537,15 @@ machine populate_initial_slots_loop(
                                                 },
                                                 false -> {}
                                             };
-                                            ws.actions[slot_index].has_input_last_use = true;
-                                            ws.actions[slot_index].input_last_use = last_use;
-                                            ws.input_has_home[class_idx] = true;
-                                            ws.input_homes[class_idx] = home_vreg;
-                                            populate_initial_slots_loop(order, class_count, classes, nodes, input_records, ws, vectors, slot_index + 1u64)
+                                            ws_actions[slot_index].has_input_last_use = true;
+                                            ws_actions[slot_index].input_last_use = last_use;
+                                            ws_input_has_home[class_idx] = true;
+                                            ws_input_homes[class_idx] = home_vreg;
+                                            populate_initial_slots_loop(order, class_count, classes, nodes, input_records, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, vectors, slot_index + 1u64)
                                         }
                                     }
                                 },
-                                _ -> populate_initial_slots_loop(order, class_count, classes, nodes, input_records, ws, vectors, slot_index + 1u64)
+                                _ -> populate_initial_slots_loop(order, class_count, classes, nodes, input_records, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, vectors, slot_index + 1u64)
                             }
                         }
                     }
@@ -1283,27 +1559,45 @@ machine populate_initial_slots_loop(
 machine mark_root_destinations_loop(
     roots: @[u32],
     outputs: @[PlacementOutput],
-    ws: @mutable PlacementWorkspace,
+    ws_slots: @mutable [u32],
+    ws_has_slot: @mutable [bool8],
+    ws_work_order: @mutable [u32],
+    ws_actions: @mutable [PlacementAction],
+    ws_result_order: @mutable [u32],
+    ws_input_has_home: @mutable [bool8],
+    ws_input_homes: @mutable [u32],
+    ws_deferred: @mutable [bool8],
+    ws_replacements: @mutable [PlacementReplacement],
+    ws_producer_visited: @mutable [bool8],
+    ws_producer_stack: @mutable [u32],
+    ws_producer_phase: @mutable [u8],
+    ws_producer_list: @mutable [u32],
+    ws_search_frames: @mutable [SearchFrame],
     root_index: u64
 ) -> bool8
     requires roots.length == outputs.length && root_index <= roots.length
+    requires ws_slots.length == 128u64 && ws_has_slot.length == 128u64 && ws_work_order.length == 128u64
+    requires ws_actions.length == 128u64 && ws_result_order.length == 128u64 && ws_input_has_home.length == 128u64
+    requires ws_input_homes.length == 128u64 && ws_deferred.length == 128u64 && ws_replacements.length == 128u64
+    requires ws_producer_visited.length == 128u64 && ws_producer_stack.length == 128u64 && ws_producer_phase.length == 128u64
+    requires ws_producer_list.length == 128u64 && ws_search_frames.length == 129u64
     terminates by roots.length - root_index {
     transition root_index < roots.length {
         true -> {
             let root_class: u64 = roots[root_index] as u64;
-            match root_class < 128u64 && ws.has_slot[root_class] {
+            match root_class < 128u64 && ws_has_slot[root_class] {
                 true -> {
-                    let slot_index: u64 = ws.slots[root_class] as u64;
+                    let slot_index: u64 = ws_slots[root_class] as u64;
                     match slot_index < 128u64 {
                         true -> {
-                            match !ws.actions[slot_index].has_destination {
+                            match !ws_actions[slot_index].has_destination {
                                 true -> {
-                                    ws.actions[slot_index].has_destination = true;
-                                    ws.actions[slot_index].destination = outputs[root_index].position;
+                                    ws_actions[slot_index].has_destination = true;
+                                    ws_actions[slot_index].destination = outputs[root_index].position;
                                 },
                                 false -> {}
                             };
-                            mark_root_destinations_loop(roots, outputs, ws, root_index + 1u64)
+                            mark_root_destinations_loop(roots, outputs, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, root_index + 1u64)
                         },
                         _ -> false
                     }
@@ -1342,7 +1636,20 @@ machine populate_dependencies_loop(
     class_count: u64,
     classes: @[PlacementClassSpan],
     nodes: @[PlacementNode],
-    ws: @mutable PlacementWorkspace,
+    ws_slots: @mutable [u32],
+    ws_has_slot: @mutable [bool8],
+    ws_work_order: @mutable [u32],
+    ws_actions: @mutable [PlacementAction],
+    ws_result_order: @mutable [u32],
+    ws_input_has_home: @mutable [bool8],
+    ws_input_homes: @mutable [u32],
+    ws_deferred: @mutable [bool8],
+    ws_replacements: @mutable [PlacementReplacement],
+    ws_producer_visited: @mutable [bool8],
+    ws_producer_stack: @mutable [u32],
+    ws_producer_phase: @mutable [u8],
+    ws_producer_list: @mutable [u32],
+    ws_search_frames: @mutable [SearchFrame],
     result_len: @mutable u64,
     pending: @mutable SlotMask128,
     rematerializable: @mutable SlotMask128,
@@ -1350,22 +1657,27 @@ machine populate_dependencies_loop(
 ) -> bool8
     requires order_len <= 128u64 && class_count <= 128u64 && class_count <= classes.length
     requires slot_index <= order_len
+    requires ws_slots.length == 128u64 && ws_has_slot.length == 128u64 && ws_work_order.length == 128u64
+    requires ws_actions.length == 128u64 && ws_result_order.length == 128u64 && ws_input_has_home.length == 128u64
+    requires ws_input_homes.length == 128u64 && ws_deferred.length == 128u64 && ws_replacements.length == 128u64
+    requires ws_producer_visited.length == 128u64 && ws_producer_stack.length == 128u64 && ws_producer_phase.length == 128u64
+    requires ws_producer_list.length == 128u64 && ws_search_frames.length == 129u64
     terminates by order_len - slot_index {
     transition slot_index < order_len {
         true -> {
-            let class_id: u32 = ws.work_order[slot_index];
+            let class_id: u32 = ws_work_order[slot_index];
             let class_idx: u64 = class_id as u64;
-            let action: PlacementAction = ws.actions[slot_index];
+            let action: PlacementAction = ws_actions[slot_index];
             match action.has_input_last_use && !action.has_destination {
                 true -> {
                     match $result_len < 128u64 {
                         true -> {
-                            ws.result_order[$result_len] = class_id;
+                            ws_result_order[$result_len] = class_id;
                             $result_len = $result_len + 1u64;
                         },
                         false -> {}
                     };
-                    populate_dependencies_loop(order_len, class_count, classes, nodes, ws, result_len, pending, rematerializable, slot_index + 1u64)
+                    populate_dependencies_loop(order_len, class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, result_len, pending, rematerializable, slot_index + 1u64)
                 },
                 false -> {
                     $pending = slot_mask_or($pending, slot_mask_bit(slot_index));
@@ -1384,23 +1696,24 @@ machine populate_dependencies_loop(
                                     let outcome: OperandsOutcome = compute_action_operands(
                                         action,
                                         nodes[best_idx],
-                                        @ws.actions[..],
-                                        @ws.slots[..],
-                                        @ws.has_slot[..]
+                                        @ws_actions[..],
+                                        @ws_slots[..],
+                                        @ws_has_slot[..]
                                     );
                                     match !outcome.ok {
                                         true -> false,
                                         false -> {
-                                            ws.actions[slot_index] = outcome.action;
+                                            ws_actions[slot_index] = outcome.action;
                                             match action.has_destination {
                                                 true -> {
-                                                    ws.actions[slot_index].threatened = compute_threatened_loop(
+                                                    let new_threatened: SlotMask128 = compute_threatened_loop(
                                                         action.destination,
-                                                        @ws.actions[..],
+                                                        @ws_actions[..],
                                                         order_len,
                                                         0u64,
                                                         slot_mask_zero()
                                                     );
+                                                    ws_actions[slot_index].threatened = new_threatened;
                                                 },
                                                 false -> {}
                                             };
@@ -1409,7 +1722,7 @@ machine populate_dependencies_loop(
                                                 class_count,
                                                 classes,
                                                 nodes,
-                                                ws,
+                                                ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
                                                 result_len,
                                                 pending,
                                                 rematerializable,
@@ -1462,35 +1775,53 @@ machine collect_producers_dfs(
     class_count: u64,
     classes: @[PlacementClassSpan],
     nodes: @[PlacementNode],
-    ws: @mutable PlacementWorkspace,
+    ws_slots: @mutable [u32],
+    ws_has_slot: @mutable [bool8],
+    ws_work_order: @mutable [u32],
+    ws_actions: @mutable [PlacementAction],
+    ws_result_order: @mutable [u32],
+    ws_input_has_home: @mutable [bool8],
+    ws_input_homes: @mutable [u32],
+    ws_deferred: @mutable [bool8],
+    ws_replacements: @mutable [PlacementReplacement],
+    ws_producer_visited: @mutable [bool8],
+    ws_producer_stack: @mutable [u32],
+    ws_producer_phase: @mutable [u8],
+    ws_producer_list: @mutable [u32],
+    ws_search_frames: @mutable [SearchFrame],
     stack_len: @mutable u64,
     out_len: @mutable u64,
     steps_remaining: u64
 )
     requires class_count <= 128u64 && class_count <= classes.length
+    requires ws_slots.length == 128u64 && ws_has_slot.length == 128u64 && ws_work_order.length == 128u64
+    requires ws_actions.length == 128u64 && ws_result_order.length == 128u64 && ws_input_has_home.length == 128u64
+    requires ws_input_homes.length == 128u64 && ws_deferred.length == 128u64 && ws_replacements.length == 128u64
+    requires ws_producer_visited.length == 128u64 && ws_producer_stack.length == 128u64 && ws_producer_phase.length == 128u64
+    requires ws_producer_list.length == 128u64 && ws_search_frames.length == 129u64
     terminates by steps_remaining {
     transition steps_remaining > 0u64 && $stack_len > 0u64 && $stack_len <= 128u64 {
         true -> {
             let top: u64 = $stack_len - 1u64;
-            let class_id: u32 = ws.producer_stack[top];
+            let class_id: u32 = ws_producer_stack[top];
             let class_idx: u64 = class_id as u64;
-            let phase: u8 = ws.producer_phase[top];
+            let phase: u8 = ws_producer_phase[top];
             match class_idx >= class_count {
                 true -> {
                     $stack_len = top;
-                    collect_producers_dfs(class_count, classes, nodes, ws, stack_len, out_len, steps_remaining - 1u64)
+                    collect_producers_dfs(class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, stack_len, out_len, steps_remaining - 1u64)
                 },
                 false ->
                     match phase == 0u8 {
                         true -> {
-                            match ws.producer_visited[class_idx] {
+                            match ws_producer_visited[class_idx] {
                                 true -> {
                                     $stack_len = top;
-                                    collect_producers_dfs(class_count, classes, nodes, ws, stack_len, out_len, steps_remaining - 1u64)
+                                    collect_producers_dfs(class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, stack_len, out_len, steps_remaining - 1u64)
                                 },
                                 false -> {
-                                    ws.producer_visited[class_idx] = true;
-                                    ws.producer_phase[top] = 1u8;
+                                    ws_producer_visited[class_idx] = true;
+                                    ws_producer_phase[top] = 1u8;
                                     let span: PlacementClassSpan = classes[class_idx];
                                     let best_idx: u64 = span.best_node as u64;
                                     match span.has_best_node && best_idx < nodes.length {
@@ -1501,10 +1832,10 @@ machine collect_producers_dfs(
                                             match ccount >= 3u8 && $stack_len < 128u64 {
                                                 true -> {
                                                     let c2: u64 = best_node.child2 as u64;
-                                                    match c2 < class_count && !ws.producer_visited[c2] {
+                                                    match c2 < class_count && !ws_producer_visited[c2] {
                                                         true -> {
-                                                            ws.producer_stack[$stack_len] = best_node.child2;
-                                                            ws.producer_phase[$stack_len] = 0u8;
+                                                            ws_producer_stack[$stack_len] = best_node.child2;
+                                                            ws_producer_phase[$stack_len] = 0u8;
                                                             $stack_len = $stack_len + 1u64;
                                                         },
                                                         false -> {}
@@ -1515,10 +1846,10 @@ machine collect_producers_dfs(
                                             match ccount >= 2u8 && $stack_len < 128u64 {
                                                 true -> {
                                                     let c1: u64 = best_node.child1 as u64;
-                                                    match c1 < class_count && !ws.producer_visited[c1] {
+                                                    match c1 < class_count && !ws_producer_visited[c1] {
                                                         true -> {
-                                                            ws.producer_stack[$stack_len] = best_node.child1;
-                                                            ws.producer_phase[$stack_len] = 0u8;
+                                                            ws_producer_stack[$stack_len] = best_node.child1;
+                                                            ws_producer_phase[$stack_len] = 0u8;
                                                             $stack_len = $stack_len + 1u64;
                                                         },
                                                         false -> {}
@@ -1529,10 +1860,10 @@ machine collect_producers_dfs(
                                             match ccount >= 1u8 && $stack_len < 128u64 {
                                                 true -> {
                                                     let c0: u64 = best_node.child0 as u64;
-                                                    match c0 < class_count && !ws.producer_visited[c0] {
+                                                    match c0 < class_count && !ws_producer_visited[c0] {
                                                         true -> {
-                                                            ws.producer_stack[$stack_len] = best_node.child0;
-                                                            ws.producer_phase[$stack_len] = 0u8;
+                                                            ws_producer_stack[$stack_len] = best_node.child0;
+                                                            ws_producer_phase[$stack_len] = 0u8;
                                                             $stack_len = $stack_len + 1u64;
                                                         },
                                                         false -> {}
@@ -1543,7 +1874,7 @@ machine collect_producers_dfs(
                                         },
                                         false -> {}
                                     };
-                                    collect_producers_dfs(class_count, classes, nodes, ws, stack_len, out_len, steps_remaining - 1u64)
+                                    collect_producers_dfs(class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, stack_len, out_len, steps_remaining - 1u64)
                                 }
                             }
                         },
@@ -1551,12 +1882,12 @@ machine collect_producers_dfs(
                             $stack_len = top;
                             match $out_len < 128u64 {
                                 true -> {
-                                    ws.producer_list[$out_len] = class_id;
+                                    ws_producer_list[$out_len] = class_id;
                                     $out_len = $out_len + 1u64;
                                 },
                                 false -> {}
                             };
-                            collect_producers_dfs(class_count, classes, nodes, ws, stack_len, out_len, steps_remaining - 1u64)
+                            collect_producers_dfs(class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, stack_len, out_len, steps_remaining - 1u64)
                         }
                     }
             }
@@ -1570,22 +1901,40 @@ machine append_producers_loop(
     class_count: u64,
     classes: @[PlacementClassSpan],
     nodes: @[PlacementNode],
-    ws: @mutable PlacementWorkspace,
+    ws_slots: @mutable [u32],
+    ws_has_slot: @mutable [bool8],
+    ws_work_order: @mutable [u32],
+    ws_actions: @mutable [PlacementAction],
+    ws_result_order: @mutable [u32],
+    ws_input_has_home: @mutable [bool8],
+    ws_input_homes: @mutable [u32],
+    ws_deferred: @mutable [bool8],
+    ws_replacements: @mutable [PlacementReplacement],
+    ws_producer_visited: @mutable [bool8],
+    ws_producer_stack: @mutable [u32],
+    ws_producer_phase: @mutable [u8],
+    ws_producer_list: @mutable [u32],
+    ws_search_frames: @mutable [SearchFrame],
     work_len: @mutable u64,
     producer_index: u64
 )
     requires class_count <= 128u64 && class_count <= classes.length
     requires producer_count <= 128u64 && producer_index <= producer_count
+    requires ws_slots.length == 128u64 && ws_has_slot.length == 128u64 && ws_work_order.length == 128u64
+    requires ws_actions.length == 128u64 && ws_result_order.length == 128u64 && ws_input_has_home.length == 128u64
+    requires ws_input_homes.length == 128u64 && ws_deferred.length == 128u64 && ws_replacements.length == 128u64
+    requires ws_producer_visited.length == 128u64 && ws_producer_stack.length == 128u64 && ws_producer_phase.length == 128u64
+    requires ws_producer_list.length == 128u64 && ws_search_frames.length == 129u64
     terminates by producer_count - producer_index {
     transition producer_index < producer_count {
         true -> {
-            let producer_id: u32 = ws.producer_list[producer_index];
+            let producer_id: u32 = ws_producer_list[producer_index];
             let producer_idx: u64 = producer_id as u64;
-            match producer_idx >= class_count {
+            match producer_idx >= class_count || producer_idx >= ws_has_slot.length || producer_idx >= ws_slots.length {
                 true -> {},
                 _ ->
-                    match ws.has_slot[producer_idx] {
-                        true -> append_producers_loop(producer_count, class_count, classes, nodes, ws, work_len, producer_index + 1u64),
+                    match ws_has_slot[producer_idx] {
+                        true -> append_producers_loop(producer_count, class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, work_len, producer_index + 1u64),
                         _ -> {
                             let span: PlacementClassSpan = classes[producer_idx];
                             let best_idx: u64 = span.best_node as u64;
@@ -1599,20 +1948,25 @@ machine append_producers_loop(
                                             let outcome: OperandsOutcome = compute_action_operands(
                                                 default_placement_action(),
                                                 selected,
-                                                @ws.actions[..],
-                                                @ws.slots[..],
-                                                @ws.has_slot[..]
+                                                @ws_actions[..],
+                                                @ws_slots[..],
+                                                @ws_has_slot[..]
                                             );
                                             match !outcome.ok {
                                                 true -> {},
                                                 _ -> {
                                                     let new_slot: u64 = $work_len;
-                                                    ws.has_slot[producer_idx] = true;
-                                                    ws.slots[producer_idx] = new_slot as u32;
-                                                    ws.work_order[new_slot] = producer_id;
-                                                    ws.actions[new_slot] = outcome.action;
+                                                    ws_has_slot[producer_idx] = true;
+                                                    ws_slots[producer_idx] = new_slot as u32;
+                                                    match new_slot < ws_work_order.length && new_slot < ws_actions.length {
+                                                        true -> {
+                                                            ws_work_order[new_slot] = producer_id;
+                                                            ws_actions[new_slot] = outcome.action;
+                                                        },
+                                                        false -> {}
+                                                    };
                                                     $work_len = new_slot + 1u64;
-                                                    append_producers_loop(producer_count, class_count, classes, nodes, ws, work_len, producer_index + 1u64)
+                                                    append_producers_loop(producer_count, class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, work_len, producer_index + 1u64)
                                                 }
                                             }
                                         }
@@ -1628,27 +1982,45 @@ machine append_producers_loop(
 }
 
 machine discard_added_producers_loop(
-    ws: @mutable PlacementWorkspace,
+    ws_slots: @mutable [u32],
+    ws_has_slot: @mutable [bool8],
+    ws_work_order: @mutable [u32],
+    ws_actions: @mutable [PlacementAction],
+    ws_result_order: @mutable [u32],
+    ws_input_has_home: @mutable [bool8],
+    ws_input_homes: @mutable [u32],
+    ws_deferred: @mutable [bool8],
+    ws_replacements: @mutable [PlacementReplacement],
+    ws_producer_visited: @mutable [bool8],
+    ws_producer_stack: @mutable [u32],
+    ws_producer_phase: @mutable [u8],
+    ws_producer_list: @mutable [u32],
+    ws_search_frames: @mutable [SearchFrame],
     initial_len: u64,
     work_len: @mutable u64,
     steps_remaining: u64
 )
     requires initial_len <= 128u64
+    requires ws_slots.length == 128u64 && ws_has_slot.length == 128u64 && ws_work_order.length == 128u64
+    requires ws_actions.length == 128u64 && ws_result_order.length == 128u64 && ws_input_has_home.length == 128u64
+    requires ws_input_homes.length == 128u64 && ws_deferred.length == 128u64 && ws_replacements.length == 128u64
+    requires ws_producer_visited.length == 128u64 && ws_producer_stack.length == 128u64 && ws_producer_phase.length == 128u64
+    requires ws_producer_list.length == 128u64 && ws_search_frames.length == 129u64
     terminates by steps_remaining {
     transition steps_remaining > 0u64 && $work_len > initial_len && $work_len <= 128u64 {
         true -> {
             let pop_slot: u64 = $work_len - 1u64;
-            let producer_idx: u64 = ws.work_order[pop_slot] as u64;
+            let producer_idx: u64 = ws_work_order[pop_slot] as u64;
             match producer_idx < 128u64 {
                 true -> {
-                    ws.has_slot[producer_idx] = false;
-                    ws.slots[producer_idx] = PLACEMENT_NONE_U32;
+                    ws_has_slot[producer_idx] = false;
+                    ws_slots[producer_idx] = PLACEMENT_NONE_U32;
                 },
                 false -> {}
             };
-            ws.actions[pop_slot] = default_placement_action();
+            ws_actions[pop_slot] = default_placement_action();
             $work_len = pop_slot;
-            discard_added_producers_loop(ws, initial_len, work_len, steps_remaining - 1u64)
+            discard_added_producers_loop(ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, initial_len, work_len, steps_remaining - 1u64)
         },
         false -> {}
     }
@@ -1733,7 +2105,20 @@ machine try_alternatives_for_slot(
     architecture: u8,
     rematerializable: SlotMask128,
     vectors: SlotMask128,
-    ws: @mutable PlacementWorkspace,
+    ws_slots: @mutable [u32],
+    ws_has_slot: @mutable [bool8],
+    ws_work_order: @mutable [u32],
+    ws_actions: @mutable [PlacementAction],
+    ws_result_order: @mutable [u32],
+    ws_input_has_home: @mutable [bool8],
+    ws_input_homes: @mutable [u32],
+    ws_deferred: @mutable [bool8],
+    ws_replacements: @mutable [PlacementReplacement],
+    ws_producer_visited: @mutable [bool8],
+    ws_producer_stack: @mutable [u32],
+    ws_producer_phase: @mutable [u8],
+    ws_producer_list: @mutable [u32],
+    ws_search_frames: @mutable [SearchFrame],
     work_len: @mutable u64,
     pending: @mutable SlotMask128,
     remaining: @mutable u64,
@@ -1743,6 +2128,11 @@ machine try_alternatives_for_slot(
 )
     requires slot_index < 128u64 && class_idx < 128u64 && class_count <= 128u64 && class_count <= classes.length
     requires alt_offset <= span_len
+    requires ws_slots.length == 128u64 && ws_has_slot.length == 128u64 && ws_work_order.length == 128u64
+    requires ws_actions.length == 128u64 && ws_result_order.length == 128u64 && ws_input_has_home.length == 128u64
+    requires ws_input_homes.length == 128u64 && ws_deferred.length == 128u64 && ws_replacements.length == 128u64
+    requires ws_producer_visited.length == 128u64 && ws_producer_stack.length == 128u64 && ws_producer_phase.length == 128u64
+    requires ws_producer_list.length == 128u64 && ws_search_frames.length == 129u64
     terminates by span_len - alt_offset {
     transition alt_offset < span_len {
         true -> {
@@ -1755,59 +2145,59 @@ machine try_alternatives_for_slot(
                     match !skip {
                         true -> {
                             let initial_len: u64 = $work_len;
-                            match any_child_missing_slot(alt_node, @ws.has_slot[..]) {
+                            match any_child_missing_slot(alt_node, @ws_has_slot[..]) {
                                 true -> {
-                                    clear_producer_visited(@mutable ws.producer_visited[..], 0u64);
+                                    clear_producer_visited(@mutable ws_producer_visited[..], 0u64);
                                     mutable p_stack_len: u64 = 0u64;
                                     mutable p_out_len: u64 = 0u64;
                                     let ccount: u8 = alt_node.child_count;
                                     match ccount >= 3u8 {
                                         true -> {
-                                            ws.producer_stack[p_stack_len] = alt_node.child2;
-                                            ws.producer_phase[p_stack_len] = 0u8;
+                                            ws_producer_stack[p_stack_len] = alt_node.child2;
+                                            ws_producer_phase[p_stack_len] = 0u8;
                                             p_stack_len = p_stack_len + 1u64;
                                         },
                                         false -> {}
                                     };
                                     match ccount >= 2u8 && p_stack_len < 128u64 {
                                         true -> {
-                                            ws.producer_stack[p_stack_len] = alt_node.child1;
-                                            ws.producer_phase[p_stack_len] = 0u8;
+                                            ws_producer_stack[p_stack_len] = alt_node.child1;
+                                            ws_producer_phase[p_stack_len] = 0u8;
                                             p_stack_len = p_stack_len + 1u64;
                                         },
                                         false -> {}
                                     };
                                     match ccount >= 1u8 && p_stack_len < 128u64 {
                                         true -> {
-                                            ws.producer_stack[p_stack_len] = alt_node.child0;
-                                            ws.producer_phase[p_stack_len] = 0u8;
+                                            ws_producer_stack[p_stack_len] = alt_node.child0;
+                                            ws_producer_phase[p_stack_len] = 0u8;
                                             p_stack_len = p_stack_len + 1u64;
                                         },
                                         false -> {}
                                     };
-                                    collect_producers_dfs(class_count, classes, nodes, ws, @mutable p_stack_len, @mutable p_out_len, 512u64);
+                                    collect_producers_dfs(class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, @mutable p_stack_len, @mutable p_out_len, 512u64);
                                     match p_out_len <= 128u64 {
                                         true -> {
-                                            append_producers_loop(p_out_len, class_count, classes, nodes, ws, work_len, 0u64);
+                                            append_producers_loop(p_out_len, class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, work_len, 0u64);
                                         },
                                         false -> {}
                                     };
                                 },
                                 false -> {}
                             };
-                            let saved_action: PlacementAction = ws.actions[slot_index];
+                            let saved_action: PlacementAction = ws_actions[slot_index];
                             let cand_outcome: OperandsOutcome = compute_action_operands(
                                 saved_action,
                                 alt_node,
-                                @ws.actions[..],
-                                @ws.slots[..],
-                                @ws.has_slot[..]
+                                @ws_actions[..],
+                                @ws_slots[..],
+                                @ws_has_slot[..]
                             );
                             mutable accepted: bool8 = false;
                             match cand_outcome.ok && $work_len <= 128u64 {
                                 true -> {
-                                    ws.actions[slot_index] = cand_outcome.action;
-                                    let required: SlotMask128 = live_actions_mask(@ws.actions[..], $work_len);
+                                    ws_actions[slot_index] = cand_outcome.action;
+                                    let required: SlotMask128 = live_actions_mask(@ws_actions[..], $work_len);
                                     let removed: SlotMask128 = slot_mask_or(slot_mask_and_not($pending, required), slot_mask_bit(slot_index));
                                     let old_cost_base: u32 = plan_cost($best, architecture, vectors).bytes;
                                     let old_charge: ChargeOutcome = charge_slots_loop(
@@ -1815,8 +2205,8 @@ machine try_alternatives_for_slot(
                                         class_count,
                                         classes,
                                         nodes,
-                                        @ws.work_order[..],
-                                        @ws.replacements[..],
+                                        @ws_work_order[..],
+                                        @ws_replacements[..],
                                         128u64,
                                         old_cost_base
                                     );
@@ -1826,8 +2216,8 @@ machine try_alternatives_for_slot(
                                         class_count,
                                         classes,
                                         nodes,
-                                        @ws.work_order[..],
-                                        @ws.replacements[..],
+                                        @ws_work_order[..],
+                                        @ws_replacements[..],
                                         128u64,
                                         alt_node.byte_price
                                     );
@@ -1837,10 +2227,10 @@ machine try_alternatives_for_slot(
                                             let found_next: bool8 = run_placement_search(
                                                 required,
                                                 architecture,
-                                                @ws.actions[..],
+                                                @ws_actions[..],
                                                 rematerializable,
                                                 vectors,
-                                                @mutable ws.search_frames[..],
+                                                @mutable ws_search_frames[..],
                                                 remaining,
                                                 @mutable next_plan
                                             );
@@ -1851,7 +2241,7 @@ machine try_alternatives_for_slot(
                                                     $changed = true;
                                                     $best = next_plan;
                                                     $pending = required;
-                                                    ws.replacements[class_idx] = PlacementReplacement {
+                                                    ws_replacements[class_idx] = PlacementReplacement {
                                                         kind: REPLACEMENT_EQUIVALENT,
                                                         constant_value: 0u64,
                                                         equivalent_node: alt_node_idx as u32
@@ -1867,10 +2257,10 @@ machine try_alternatives_for_slot(
                             };
                             match !accepted {
                                 true -> {
-                                    ws.actions[slot_index] = saved_action;
+                                    ws_actions[slot_index] = saved_action;
                                     match initial_len <= 128u64 && $work_len <= 128u64 {
                                         true -> {
-                                            discard_added_producers_loop(ws, initial_len, work_len, 128u64);
+                                            discard_added_producers_loop(ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, initial_len, work_len, 128u64);
                                         },
                                         false -> {}
                                     };
@@ -1893,7 +2283,7 @@ machine try_alternatives_for_slot(
                         architecture,
                         rematerializable,
                         vectors,
-                        ws,
+                        ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
                         work_len,
                         pending,
                         remaining,
@@ -1918,7 +2308,20 @@ machine repair_pass_loop(
     architecture: u8,
     rematerializable: SlotMask128,
     vectors: SlotMask128,
-    ws: @mutable PlacementWorkspace,
+    ws_slots: @mutable [u32],
+    ws_has_slot: @mutable [bool8],
+    ws_work_order: @mutable [u32],
+    ws_actions: @mutable [PlacementAction],
+    ws_result_order: @mutable [u32],
+    ws_input_has_home: @mutable [bool8],
+    ws_input_homes: @mutable [u32],
+    ws_deferred: @mutable [bool8],
+    ws_replacements: @mutable [PlacementReplacement],
+    ws_producer_visited: @mutable [bool8],
+    ws_producer_stack: @mutable [u32],
+    ws_producer_phase: @mutable [u8],
+    ws_producer_list: @mutable [u32],
+    ws_search_frames: @mutable [SearchFrame],
     work_len: @mutable u64,
     pending: @mutable SlotMask128,
     remaining: @mutable u64,
@@ -1927,6 +2330,11 @@ machine repair_pass_loop(
     steps_remaining: u64
 )
     requires class_count <= 128u64 && class_count <= classes.length
+    requires ws_slots.length == 128u64 && ws_has_slot.length == 128u64 && ws_work_order.length == 128u64
+    requires ws_actions.length == 128u64 && ws_result_order.length == 128u64 && ws_input_has_home.length == 128u64
+    requires ws_input_homes.length == 128u64 && ws_deferred.length == 128u64 && ws_replacements.length == 128u64
+    requires ws_producer_visited.length == 128u64 && ws_producer_stack.length == 128u64 && ws_producer_phase.length == 128u64
+    requires ws_producer_list.length == 128u64 && ws_search_frames.length == 129u64
     terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(scan) {
         true -> {
@@ -1938,14 +2346,14 @@ machine repair_pass_loop(
                     match slot_index < 128u64 {
                         true -> {
                             let next_scan: SlotMask128 = slot_mask_clear_bit(scan, slot_index);
-                            let eligible: bool8 = slot_mask_contains($pending, slot_index) && !ws.actions[slot_index].has_input_last_use;
+                            let eligible: bool8 = slot_mask_contains($pending, slot_index) && !ws_actions[slot_index].has_input_last_use;
                             match eligible {
                                 true -> {
-                                    let class_idx: u64 = ws.work_order[slot_index] as u64;
+                                    let class_idx: u64 = ws_work_order[slot_index] as u64;
                                     match class_idx < class_count {
                                         true -> {
                                             let span: PlacementClassSpan = classes[class_idx];
-                                            let rep: PlacementReplacement = ws.replacements[class_idx];
+                                            let rep: PlacementReplacement = ws_replacements[class_idx];
                                             let has_orig: bool8 = rep.kind == REPLACEMENT_EQUIVALENT || span.has_best_node;
                                             let orig_node_id: u32 = match rep.kind == REPLACEMENT_EQUIVALENT {
                                                 true -> rep.equivalent_node,
@@ -1967,7 +2375,7 @@ machine repair_pass_loop(
                                                         architecture,
                                                         rematerializable,
                                                         vectors,
-                                                        ws,
+                                                        ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
                                                         work_len,
                                                         pending,
                                                         remaining,
@@ -1993,7 +2401,7 @@ machine repair_pass_loop(
                                 architecture,
                                 rematerializable,
                                 vectors,
-                                ws,
+                                ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
                                 work_len,
                                 pending,
                                 remaining,
@@ -2112,19 +2520,84 @@ public machine schedule_placement(
     roots: @[u32],
     architecture: u8,
     input_records: @[PlacementInputRecord],
-    ws: @mutable PlacementWorkspace
-) -> PlacementResult {
+    out_result_order: @mutable [u32],
+    out_input_has_home: @mutable [bool8],
+    out_input_homes: @mutable [u32],
+    out_deferred: @mutable [bool8],
+    out_replacements: @mutable [PlacementReplacement]
+) -> PlacementResult
+    reaches |vm|::OsPageMemory
+    requires out_result_order.length == 128u64 && out_input_has_home.length == 128u64 && out_input_homes.length == 128u64
+    requires out_deferred.length == 128u64 && out_replacements.length == 128u64 {
+    match alloc_placementdynbufs() {
+        PlacementDynAlloc::Failed -> PlacementResult { ok: false, order_len: 0u64, remaining_budget: 0u64 },
+        PlacementDynAlloc::Ok { bufs as pb_raw } -> {
+            mutable pb: PlacementDynBufs = move pb_raw;
+            let s_slots: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pb.slots);
+            let s_has_slot: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable pb.has_slot);
+            let s_work_order: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pb.work_order);
+            let s_actions: @mutable [PlacementAction] = |dyn|::as_mut_slice::<PlacementAction>(@mutable pb.actions);
+            let s_pv: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable pb.producer_visited);
+            let s_ps: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pb.producer_stack);
+            let s_pp: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable pb.producer_phase);
+            let s_pl: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pb.producer_list);
+            let s_sf: @mutable [SearchFrame] = |dyn|::as_mut_slice::<SearchFrame>(@mutable pb.search_frames);
+            let res: PlacementResult = match s_slots.length != 128u64 || s_has_slot.length != 128u64 || s_work_order.length != 128u64 || s_actions.length != 128u64 || s_pv.length != 128u64 || s_ps.length != 128u64 || s_pp.length != 128u64 || s_pl.length != 128u64 || s_sf.length != 129u64 {
+                true -> PlacementResult { ok: false, order_len: 0u64, remaining_budget: 0u64 },
+                false -> schedule_placement_with_bufs(
+                    selected, class_count, classes, nodes, order, outputs, roots, architecture, input_records,
+                    s_slots, s_has_slot, s_work_order, s_actions,
+                    out_result_order, out_input_has_home, out_input_homes, out_deferred, out_replacements,
+                    s_pv, s_ps, s_pp, s_pl, s_sf
+                )
+            };
+            release_placementdynbufs(move pb);
+            res
+        }
+    }
+}
+
+machine schedule_placement_with_bufs(
+    selected: |selections|::OptimizationSelections,
+    class_count: u64,
+    classes: @[PlacementClassSpan],
+    nodes: @[PlacementNode],
+    order: @[u32],
+    outputs: @[PlacementOutput],
+    roots: @[u32],
+    architecture: u8,
+    input_records: @[PlacementInputRecord],
+    ws_slots: @mutable [u32],
+    ws_has_slot: @mutable [bool8],
+    ws_work_order: @mutable [u32],
+    ws_actions: @mutable [PlacementAction],
+    ws_result_order: @mutable [u32],
+    ws_input_has_home: @mutable [bool8],
+    ws_input_homes: @mutable [u32],
+    ws_deferred: @mutable [bool8],
+    ws_replacements: @mutable [PlacementReplacement],
+    ws_producer_visited: @mutable [bool8],
+    ws_producer_stack: @mutable [u32],
+    ws_producer_phase: @mutable [u8],
+    ws_producer_list: @mutable [u32],
+    ws_search_frames: @mutable [SearchFrame]
+) -> PlacementResult
+    requires ws_slots.length == 128u64 && ws_has_slot.length == 128u64 && ws_work_order.length == 128u64
+    requires ws_actions.length == 128u64 && ws_result_order.length == 128u64 && ws_input_has_home.length == 128u64
+    requires ws_input_homes.length == 128u64 && ws_deferred.length == 128u64 && ws_replacements.length == 128u64
+    requires ws_producer_visited.length == 128u64 && ws_producer_stack.length == 128u64 && ws_producer_phase.length == 128u64
+    requires ws_producer_list.length == 128u64 && ws_search_frames.length == 129u64 {
     let fail: PlacementResult = PlacementResult { ok: false, order_len: 0u64, remaining_budget: 0u64 };
     match order.length > 128u64 || outputs.length != roots.length || class_count > 128u64 || class_count > classes.length {
         true -> fail,
         false -> {
-            init_workspace_loop(ws, 0u64);
+            init_workspace_loop(ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, 0u64);
             mutable vectors: SlotMask128 = slot_mask_zero();
-            let slots_ok: bool8 = populate_initial_slots_loop(order, class_count, classes, nodes, input_records, ws, @mutable vectors, 0u64);
+            let slots_ok: bool8 = populate_initial_slots_loop(order, class_count, classes, nodes, input_records, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, @mutable vectors, 0u64);
             match !slots_ok {
                 true -> fail,
                 false -> {
-                    let roots_ok: bool8 = mark_root_destinations_loop(roots, outputs, ws, 0u64);
+                    let roots_ok: bool8 = mark_root_destinations_loop(roots, outputs, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, 0u64);
                     match !roots_ok {
                         true -> fail,
                         false -> {
@@ -2136,7 +2609,7 @@ public machine schedule_placement(
                                 class_count,
                                 classes,
                                 nodes,
-                                ws,
+                                ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
                                 @mutable result_len,
                                 @mutable pending,
                                 @mutable rematerializable,
@@ -2156,10 +2629,10 @@ public machine schedule_placement(
                                     let init_found: bool8 = run_placement_search(
                                         pending,
                                         architecture,
-                                        @ws.actions[..],
+                                        @ws_actions[..],
                                         rematerializable,
                                         vectors,
-                                        @mutable ws.search_frames[..],
+                                        @mutable ws_search_frames[..],
                                         @mutable remaining,
                                         @mutable best
                                     );
@@ -2178,7 +2651,7 @@ public machine schedule_placement(
                                                 architecture,
                                                 rematerializable,
                                                 vectors,
-                                                ws,
+                                                ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
                                                 @mutable work_len,
                                                 @mutable pending,
                                                 @mutable remaining,
@@ -2199,7 +2672,7 @@ public machine schedule_placement(
                                                         architecture,
                                                         rematerializable,
                                                         vectors,
-                                                        ws,
+                                                        ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
                                                         @mutable work_len,
                                                         @mutable pending,
                                                         @mutable remaining,
@@ -2210,12 +2683,12 @@ public machine schedule_placement(
                                                 },
                                                 false -> {}
                                             };
-                                            mark_deferred_classes_loop(best.deferred, @ws.work_order[..], @mutable ws.deferred[..], 128u64);
+                                            mark_deferred_classes_loop(best.deferred, @ws_work_order[..], @mutable ws_deferred[..], 128u64);
                                             let lit_ok: bool8 = mark_literal_replacements_loop(
                                                 best.literals,
-                                                @ws.work_order[..],
-                                                @ws.actions[..],
-                                                @mutable ws.replacements[..],
+                                                @ws_work_order[..],
+                                                @ws_actions[..],
+                                                @mutable ws_replacements[..],
                                                 128u64
                                             );
                                             match !lit_ok {
@@ -2224,8 +2697,8 @@ public machine schedule_placement(
                                                     let start_pos: u64 = 128u64 - slot_mask_popcount(pending);
                                                     append_best_order_loop(
                                                         @best.order[..],
-                                                        @ws.work_order[..],
-                                                        @mutable ws.result_order[..],
+                                                        @ws_work_order[..],
+                                                        @mutable ws_result_order[..],
                                                         @mutable result_len,
                                                         start_pos
                                                     );
