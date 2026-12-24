@@ -259,14 +259,16 @@ fn has_c_scalar_storage(
     scalar: ScalarType,
 ) -> bool {
     use semantic_vocabulary::AuthoredFieldStorage;
+    let Some(storage) = storage else {
+        return true;
+    };
     match storage {
-        None => true,
-        Some(AuthoredFieldStorage::Scalar {
+        AuthoredFieldStorage::Scalar {
             byte_offset,
             stored_scalar,
-        }) => *byte_offset == offset && stored_scalar.is_none_or(|stored| stored == scalar),
-        Some(AuthoredFieldStorage::Direct { byte_offset }) => *byte_offset == offset,
-        Some(AuthoredFieldStorage::Repeated { .. } | AuthoredFieldStorage::Fragmented(_)) => false,
+        } => *byte_offset == offset && stored_scalar.is_none_or(|stored| stored == scalar),
+        AuthoredFieldStorage::Direct { byte_offset } => *byte_offset == offset,
+        AuthoredFieldStorage::Repeated { .. } | AuthoredFieldStorage::Fragmented(_) => false,
     }
 }
 

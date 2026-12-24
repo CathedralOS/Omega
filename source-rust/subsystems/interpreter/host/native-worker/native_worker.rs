@@ -408,14 +408,16 @@ impl Worker {
             self.capture_guest_error(error_slot);
         }
         let returned = output.as_ref().map_or_else(Vec::new, NativeValue::bytes);
-        match result_geometry.and_then(|geometry| geometry.referent) {
-            Some(BorrowGeometry::Fixed { extent, alignment }) => {
+        let Some(referent) = result_geometry.and_then(|geometry| geometry.referent) else {
+            return Ok(returned);
+        };
+        match referent {
+            BorrowGeometry::Fixed { extent, alignment } => {
                 self.capture_provider_reference(ordinal as u64, &returned, extent, alignment)
             }
-            Some(BorrowGeometry::ByteView) => Err(invalid(
+            BorrowGeometry::ByteView => Err(invalid(
                 "provider byte-view result has no admitted read protocol",
             )),
-            None => Ok(returned),
         }
     }
 
