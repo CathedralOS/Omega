@@ -3,12 +3,6 @@
 # per non-test file. Counts may only fall: match every valid variant exhaustively
 # and fail closed when unsure (AGENTS.md Law of completion).
 # Written by `./target/release/xtask check-rules --update-fail-open-patterns`.
-1 source-rust/subsystems/compiler/build/evaluation/authority/filesystem/staging.rs
-1 source-rust/subsystems/compiler/build/evaluation/host/bindings/bindings.rs
-1 source-rust/subsystems/compiler/build/inputs/source/source_imports/files/files.rs
-1 source-rust/subsystems/compiler/build/inputs/trees/materialization.rs
-1 source-rust/subsystems/compiler/build/planning/package_review/policy.rs
-1 source-rust/subsystems/compiler/build/planning/source/source.rs
 1 source-rust/subsystems/compiler/compiler.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/abstract_lowering/operations/loop_fusion.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/target_supply/plan_realization.rs

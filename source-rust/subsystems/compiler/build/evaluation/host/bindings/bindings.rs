@@ -539,15 +539,15 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
         let TerminalEffect::BoundaryCall { .. } = effect else {
             return Err(TerminalEffectRejection::new("not a Build binding effect"));
         };
-        match self
+        let Some(query) = self
             .host
             .queries
             .iter()
             .find(|query| crate::build_execution::host::is_call_at(effect, query.site))
-        {
-            Some(query) => self.host.poll_query(query, effect),
-            None => Ok(true),
-        }
+        else {
+            return Ok(true);
+        };
+        self.host.poll_query(query, effect)
     }
 
     fn poll_effect_readiness(

@@ -427,10 +427,10 @@ impl FilesystemSponsor {
     }
 
     pub fn dispose_private_staging(&self) -> io::Result<()> {
-        match &self.private_staging {
-            Some(owner) => owner.dispose(),
-            None => Ok(()),
+        if let Some(owner) = &self.private_staging {
+            owner.dispose()?;
         }
+        Ok(())
     }
 
     pub fn limits(&self) -> Result<FilesystemSponsorLimits, FilesystemSponsorError> {

@@ -251,17 +251,19 @@ fn open_empty_destination(
             destination.display()
         ))
     })?;
-    match children.next() {
-        None => Ok(destination_dir),
-        Some(Ok(_)) => Err(materialization_error(format!(
-            "staged-output destination `{}` must be empty",
-            destination.display()
-        ))),
-        Some(Err(error)) => Err(materialization_error(format!(
-            "cannot enumerate staged-output destination `{}`: {error}",
-            destination.display()
-        ))),
+    if let Some(entry) = children.next() {
+        return match entry {
+            Ok(_) => Err(materialization_error(format!(
+                "staged-output destination `{}` must be empty",
+                destination.display()
+            ))),
+            Err(error) => Err(materialization_error(format!(
+                "cannot enumerate staged-output destination `{}`: {error}",
+                destination.display()
+            ))),
+        };
     }
+    Ok(destination_dir)
 }
 
 fn validate_canonical_relative_bytes(
