@@ -289,9 +289,9 @@ fn has_sum_at_most_carrier_max(
             return false;
         };
         if limit != &max_literal
-            && max_carrier
+            && !max_carrier
                 .as_ref()
-                .is_none_or(|carrier_max| limit != carrier_max)
+                .is_some_and(|carrier_max| limit == carrier_max)
         {
             return false;
         }

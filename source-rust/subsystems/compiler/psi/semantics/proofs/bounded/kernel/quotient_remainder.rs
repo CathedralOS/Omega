@@ -89,13 +89,13 @@ fn visit_dividend_bounds(
         Proposition::IntegerMathLessOrEqual(l, r) => {
             if l == subject
                 && let Some(v) = eval_closed(r)?
-                && upper.as_ref().is_none_or(|cur| v < *cur)
+                && !upper.as_ref().is_some_and(|cur| v >= *cur)
             {
                 *upper = Some(v);
             }
             if r == subject
                 && let Some(v) = eval_closed(l)?
-                && lower.as_ref().is_none_or(|cur| v > *cur)
+                && !lower.as_ref().is_some_and(|cur| v <= *cur)
             {
                 *lower = Some(v);
             }
@@ -105,7 +105,7 @@ fn visit_dividend_bounds(
                 && let Some(v) = eval_closed(r)?
             {
                 let hi = v.sub(one);
-                if upper.as_ref().is_none_or(|cur| hi < *cur) {
+                if !upper.as_ref().is_some_and(|cur| hi >= *cur) {
                     *upper = Some(hi);
                 }
             }
@@ -113,7 +113,7 @@ fn visit_dividend_bounds(
                 && let Some(v) = eval_closed(l)?
             {
                 let lo = v.add(one);
-                if lower.as_ref().is_none_or(|cur| lo > *cur) {
+                if !lower.as_ref().is_some_and(|cur| lo <= *cur) {
                     *lower = Some(lo);
                 }
             }
@@ -127,10 +127,10 @@ fn visit_dividend_bounds(
                 None
             };
             if let Some(v) = bound {
-                if lower.as_ref().is_none_or(|cur| v > *cur) {
+                if !lower.as_ref().is_some_and(|cur| v <= *cur) {
                     *lower = Some(v.clone());
                 }
-                if upper.as_ref().is_none_or(|cur| v < *cur) {
+                if !upper.as_ref().is_some_and(|cur| v >= *cur) {
                     *upper = Some(v);
                 }
             }

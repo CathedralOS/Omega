@@ -1079,10 +1079,10 @@ impl Denotation {
                         return self.int_rem_terms(lt, rt);
                     }
                     IntegerMathTerm::ShiftLeft { value, count }
-                        if self
+                        if !self
                             .tables
                             .integer
-                            .is_none_or(|_| self.tables.integer_theory.core().is_some())
+                            .is_some_and(|_| self.tables.integer_theory.core().is_none())
                             && operand_evaluates_safely(value)
                             && operand_evaluates_safely(count) =>
                     {

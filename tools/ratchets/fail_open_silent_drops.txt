@@ -2,16 +2,6 @@
 # `_ -> {}` and `_ -> *OK`/`PROVED`/`Admitted` in Omega compiler) per non-test file.
 # Counts may only fall: match every valid variant exhaustively and fail closed (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fail-open-silent-drops`.
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bounds/order_cast.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bounds/shift_mul_quot.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation/carriers.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/equality/transport.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/float_meaning.rs
-2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/affine/bound_mapping/bound_mapping.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/affine/witness_checking/definitions.rs
-6 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/kernel/quotient_remainder.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/kernel/saturating_cancellation.rs
-2 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/signature.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/access_lifecycles.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/result_contract.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/analysis/call_origins.rs

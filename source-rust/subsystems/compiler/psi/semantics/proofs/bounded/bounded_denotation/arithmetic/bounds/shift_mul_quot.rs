@@ -224,7 +224,7 @@ impl Denotation {
                     if ty != count_type || v.is_negative() {
                         return Ok(None);
                     }
-                    if count_lo.as_ref().is_none_or(|(prior, _, _)| *prior < v) {
+                    if !count_lo.as_ref().is_some_and(|(prior, _, _)| *prior >= v) {
                         let lt = self.fixed_scalar_term(l)?;
                         count_lo = Some((v, lt, ev));
                     }
