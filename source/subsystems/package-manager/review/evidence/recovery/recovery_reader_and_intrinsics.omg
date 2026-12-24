@@ -514,98 +514,132 @@ machine is_valid_utf8(
     reaches none {
     scan(bytes, 0u64)
 
-    machine scan(
-        s: @[u8],
-        i: u64
+    machine valid_utf8_2byte(
+        bytes: @[u8],
+        offset: u64
     ) -> bool8
-        requires i <= s.length
-        terminates by s.length - i {
-        match i == s.length {
-            true -> true,
-            false -> {
-                let b0: u8 = s[i];
-                match b0 < 0x80u8 {
-                    true -> scan(s, i + 1u64),
-                    false ->
-                        match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
-                            true -> {
-                                let i1: u64 = i + 1u64;
-                                match i1 < s.length && (s[i1] & 0xc0u8) == 0x80u8 {
-                                    true -> scan(s, i1 + 1u64),
-                                    false -> false
-                                }
-                            },
+        requires offset < bytes.length {
+        let second_index: u64 = offset + 1u64;
+        transition second_index < bytes.length {
+            false -> false,
+            true -> (bytes[second_index] & 0xc0u8) == 0x80u8
+        }
+    }
+
+    machine valid_utf8_3byte(
+        bytes: @[u8],
+        offset: u64,
+        lead_byte: u8
+    ) -> bool8
+        requires offset < bytes.length {
+        let second_index: u64 = offset + 1u64;
+        transition second_index < bytes.length {
+            false -> false,
+            true -> {
+                let third_index: u64 = second_index + 1u64;
+                transition third_index < bytes.length {
+                    false -> false,
+                    true -> {
+                        let second_byte: u8 = bytes[second_index];
+                        let third_byte: u8 = bytes[third_index];
+                        let second_ok: bool8 = match lead_byte == 0xe0u8 {
+                            true -> second_byte >= 0xa0u8 && second_byte <= 0xbfu8,
                             false ->
-                                match b0 >= 0xe0u8 && b0 <= 0xefu8 {
-                                    true -> {
-                                        let i1: u64 = i + 1u64;
-                                        match i1 < s.length {
-                                            false -> false,
-                                            true -> {
-                                                let i2: u64 = i1 + 1u64;
-                                                match i2 < s.length {
-                                                    false -> false,
-                                                    true -> {
-                                                        let b1: u8 = s[i1];
-                                                        let b2: u8 = s[i2];
-                                                        let b1_ok: bool8 = match b0 == 0xe0u8 {
-                                                            true -> b1 >= 0xa0u8 && b1 <= 0xbfu8,
-                                                            false ->
-                                                                match b0 == 0xedu8 {
-                                                                    true -> b1 >= 0x80u8 && b1 <= 0x9fu8,
-                                                                    false -> (b1 & 0xc0u8) == 0x80u8
-                                                                }
-                                                        };
-                                                        match b1_ok && (b2 & 0xc0u8) == 0x80u8 {
-                                                            true -> scan(s, i2 + 1u64),
-                                                            false -> false
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
+                                match lead_byte == 0xedu8 {
+                                    true -> second_byte >= 0x80u8 && second_byte <= 0x9fu8,
+                                    false -> (second_byte & 0xc0u8) == 0x80u8
+                                }
+                        };
+                        second_ok && (third_byte & 0xc0u8) == 0x80u8
+                    }
+                }
+            }
+        }
+    }
+
+    machine valid_utf8_4byte(
+        bytes: @[u8],
+        offset: u64,
+        lead_byte: u8
+    ) -> bool8
+        requires offset < bytes.length {
+        let second_index: u64 = offset + 1u64;
+        transition second_index < bytes.length {
+            false -> false,
+            true -> {
+                let third_index: u64 = second_index + 1u64;
+                transition third_index < bytes.length {
+                    false -> false,
+                    true -> {
+                        let fourth_index: u64 = third_index + 1u64;
+                        transition fourth_index < bytes.length {
+                            false -> false,
+                            true -> {
+                                let second_byte: u8 = bytes[second_index];
+                                let third_byte: u8 = bytes[third_index];
+                                let fourth_byte: u8 = bytes[fourth_index];
+                                let second_ok: bool8 = match lead_byte == 0xf0u8 {
+                                    true -> second_byte >= 0x90u8 && second_byte <= 0xbfu8,
                                     false ->
-                                        match b0 >= 0xf0u8 && b0 <= 0xf4u8 {
-                                            true -> {
-                                                let i1: u64 = i + 1u64;
-                                                match i1 < s.length {
-                                                    false -> false,
-                                                    true -> {
-                                                        let i2: u64 = i1 + 1u64;
-                                                        match i2 < s.length {
-                                                            false -> false,
-                                                            true -> {
-                                                                let i3: u64 = i2 + 1u64;
-                                                                match i3 < s.length {
-                                                                    false -> false,
-                                                                    true -> {
-                                                                        let b1: u8 = s[i1];
-                                                                        let b2: u8 = s[i2];
-                                                                        let b3: u8 = s[i3];
-                                                                        let b1_ok: bool8 = match b0 == 0xf0u8 {
-                                                                            true -> b1 >= 0x90u8 && b1 <= 0xbfu8,
-                                                                            false ->
-                                                                                match b0 == 0xf4u8 {
-                                                                                    true -> b1 >= 0x80u8 && b1 <= 0x8fu8,
-                                                                                    false -> (b1 & 0xc0u8) == 0x80u8
-                                                                                }
-                                                                        };
-                                                                        match b1_ok && (b2 & 0xc0u8) == 0x80u8 && (b3 & 0xc0u8) == 0x80u8 {
-                                                                            true -> scan(s, i3 + 1u64),
-                                                                            false -> false
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            false -> false
+                                        match lead_byte == 0xf4u8 {
+                                            true -> second_byte >= 0x80u8 && second_byte <= 0x8fu8,
+                                            false -> (second_byte & 0xc0u8) == 0x80u8
                                         }
+                                };
+                                second_ok && (third_byte & 0xc0u8) == 0x80u8 && (fourth_byte & 0xc0u8) == 0x80u8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine utf8_sequence_length(
+        bytes: @[u8],
+        offset: u64
+    ) -> u64
+        requires offset < bytes.length {
+        let lead_byte: u8 = bytes[offset];
+        transition lead_byte < 0x80u8 {
+            true -> 1u64,
+            false ->
+                match lead_byte >= 0xc2u8 && lead_byte <= 0xdfu8 {
+                    true ->
+                        match valid_utf8_2byte(bytes, offset) {
+                            true -> 2u64,
+                            false -> 0u64
+                        },
+                    false ->
+                        match lead_byte >= 0xe0u8 && lead_byte <= 0xefu8 {
+                            true ->
+                                match valid_utf8_3byte(bytes, offset, lead_byte) {
+                                    true -> 3u64,
+                                    false -> 0u64
+                                },
+                            false ->
+                                match lead_byte >= 0xf0u8 && lead_byte <= 0xf4u8 && valid_utf8_4byte(bytes, offset, lead_byte) {
+                                    true -> 4u64,
+                                    false -> 0u64
                                 }
                         }
+                }
+        }
+    }
+
+    machine scan(
+        bytes: @[u8],
+        offset: u64
+    ) -> bool8
+        requires offset <= bytes.length
+        terminates by bytes.length - offset {
+        transition offset == bytes.length {
+            true -> true,
+            false -> {
+                let width: u64 = utf8_sequence_length(bytes, offset);
+                match width >= 1u64 && width <= bytes.length - offset {
+                    true -> scan(bytes, offset + width),
+                    false -> false
                 }
             }
         }
@@ -875,30 +909,250 @@ machine empty_intrinsic(
     }
 }
 
+machine decode_bounded_opcode_intrinsic(
+    reader: @mutable PolicyRecoveryReader,
+    input: @[u8],
+    tag: u8,
+    max_opcode: u8
+) -> ReadIntrinsicResult
+    reaches none {
+    mutable execution: IntrinsicExecution = empty_intrinsic();
+    execution.tag = tag;
+    let opcode_res: ReadU8Result = reader_u8(reader, input);
+    transition opcode_res.status != REC_OK {
+        true -> ReadIntrinsicResult { status: opcode_res.status, execution: execution },
+        false ->
+            match opcode_res.value <= max_opcode {
+                false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
+                true -> {
+                    execution.op_code = opcode_res.value;
+                    ReadIntrinsicResult { status: REC_OK, execution: execution }
+                }
+            }
+    }
+}
+
+machine decode_float_conversion_intrinsic(
+    reader: @mutable PolicyRecoveryReader,
+    input: @[u8],
+    tag: u8
+) -> ReadIntrinsicResult
+    reaches none {
+    mutable execution: IntrinsicExecution = empty_intrinsic();
+    execution.tag = tag;
+    let source_res: ReadNumericTypeResult = decode_numeric_type(reader, input);
+    transition source_res.status != REC_OK {
+        true -> ReadIntrinsicResult { status: source_res.status, execution: execution },
+        false -> {
+            let target_res: ReadNumericTypeResult = decode_numeric_type(reader, input);
+            transition target_res.status != REC_OK {
+                true -> ReadIntrinsicResult { status: target_res.status, execution: execution },
+                false -> {
+                    let domain_res: ReadU8Result = reader_u8(reader, input);
+                    transition domain_res.status != REC_OK {
+                        true -> ReadIntrinsicResult { status: domain_res.status, execution: execution },
+                        false ->
+                            match domain_res.value <= ARITH_TRAPPING {
+                                false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
+                                true -> {
+                                    execution.source_numeric = source_res.numeric;
+                                    execution.target_numeric = target_res.numeric;
+                                    execution.arith_domain = domain_res.value;
+                                    ReadIntrinsicResult { status: REC_OK, execution: execution }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_float_binary_intrinsic(
+    reader: @mutable PolicyRecoveryReader,
+    input: @[u8],
+    tag: u8
+) -> ReadIntrinsicResult
+    reaches none {
+    mutable execution: IntrinsicExecution = empty_intrinsic();
+    execution.tag = tag;
+    let opcode_res: ReadU8Result = reader_u8(reader, input);
+    transition opcode_res.status != REC_OK {
+        true -> ReadIntrinsicResult { status: opcode_res.status, execution: execution },
+        false ->
+            match opcode_res.value <= 9u8 {
+                false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
+                true -> {
+                    let format_res: ReadU8Result = reader_u8(reader, input);
+                    transition format_res.status != REC_OK {
+                        true -> ReadIntrinsicResult { status: format_res.status, execution: execution },
+                        false ->
+                            match format_res.value <= FLOAT_FMT_F64 {
+                                false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
+                                true -> {
+                                    execution.op_code = opcode_res.value;
+                                    execution.float_format = format_res.value;
+                                    ReadIntrinsicResult { status: REC_OK, execution: execution }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine decode_integer_comparison_intrinsic(
+    reader: @mutable PolicyRecoveryReader,
+    input: @[u8],
+    tag: u8
+) -> ReadIntrinsicResult
+    reaches none {
+    mutable execution: IntrinsicExecution = empty_intrinsic();
+    execution.tag = tag;
+    let opcode_res: ReadU8Result = reader_u8(reader, input);
+    transition opcode_res.status != REC_OK {
+        true -> ReadIntrinsicResult { status: opcode_res.status, execution: execution },
+        false ->
+            match opcode_res.value <= 5u8 {
+                false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
+                true -> {
+                    let numeric_res: ReadNumericTypeResult = decode_numeric_type(reader, input);
+                    transition numeric_res.status != REC_OK {
+                        true -> ReadIntrinsicResult { status: numeric_res.status, execution: execution },
+                        false ->
+                            match numeric_res.numeric.kind != NUMERIC_INTEGER {
+                                true -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
+                                false -> {
+                                    execution.op_code = opcode_res.value;
+                                    execution.source_numeric = numeric_res.numeric;
+                                    ReadIntrinsicResult { status: REC_OK, execution: execution }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine decode_accessor_scalar_access_intrinsic(
+    reader: @mutable PolicyRecoveryReader,
+    input: @[u8],
+    tag: u8
+) -> ReadIntrinsicResult
+    reaches none {
+    mutable execution: IntrinsicExecution = empty_intrinsic();
+    execution.tag = tag;
+    let contract_res: ReadDigestResult = reader_digest(reader, input);
+    transition contract_res.status != REC_OK {
+        true -> ReadIntrinsicResult { status: contract_res.status, execution: execution },
+        false -> {
+            let placement_res: ReadDigestResult = reader_digest(reader, input);
+            transition placement_res.status != REC_OK {
+                true -> ReadIntrinsicResult { status: placement_res.status, execution: execution },
+                false -> {
+                    let slot_res: ReadU32Result = reader_u32(reader, input);
+                    transition slot_res.status != REC_OK {
+                        true -> ReadIntrinsicResult { status: slot_res.status, execution: execution },
+                        false -> {
+                            let opcode_res: ReadU8Result = reader_u8(reader, input);
+                            transition opcode_res.status != REC_OK {
+                                true -> ReadIntrinsicResult { status: opcode_res.status, execution: execution },
+                                false ->
+                                    match opcode_res.value <= 3u8 {
+                                        false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
+                                        true -> {
+                                            execution.contract = contract_res.digest;
+                                            execution.placement_commitment = placement_res.digest;
+                                            execution.access_slot = slot_res.value;
+                                            execution.op_code = opcode_res.value;
+                                            ReadIntrinsicResult { status: REC_OK, execution: execution }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bounded_intrinsic_max_opcode(
+    tag: u8
+) -> u8
+    reaches none {
+    match tag == INTRINSIC_ACCESS_LIFECYCLE {
+        true -> 3u8,
+        false ->
+            match tag == INTRINSIC_SEGMENT_RELOAD {
+                true -> 1u8,
+                false ->
+                    match tag == INTRINSIC_SEGMENT_READ {
+                        true -> 5u8,
+                        false ->
+                            match tag == INTRINSIC_STATIC_INTERRUPT {
+                                true -> 4u8,
+                                false -> 255u8
+                            }
+                    }
+            }
+    }
+}
+
+machine decode_runtime_and_system_intrinsic(
+    reader: @mutable PolicyRecoveryReader,
+    input: @[u8],
+    tag: u8
+) -> ReadIntrinsicResult
+    reaches none {
+    mutable execution: IntrinsicExecution = empty_intrinsic();
+    execution.tag = tag;
+    let is_payloadless_runtime: bool8 = tag == INTRINSIC_HOSTED_EXIT_PROCESS_I32 || tag == INTRINSIC_HOSTED_WRITE_BYTE_I32 || tag == INTRINSIC_PROGRAM_IMAGE_RETAINED_SUFFIX_START
+        || tag == INTRINSIC_PROGRAM_STORAGE_ENTRY || tag == INTRINSIC_TASK_REGISTER_ACTIVATE || tag == INTRINSIC_TASK_REGISTER_READ || tag == INTRINSIC_EMPTY_RUN_RELEASE;
+    transition is_payloadless_runtime {
+        true -> ReadIntrinsicResult { status: REC_OK, execution: execution },
+        false ->
+            match tag == INTRINSIC_PRIMITIVE_INTEGER_COMPARISON {
+                true -> decode_integer_comparison_intrinsic(reader, input, tag),
+                false ->
+                    match tag == INTRINSIC_ACCESSOR_SCALAR_ACCESS {
+                        true -> decode_accessor_scalar_access_intrinsic(reader, input, tag),
+                        false -> {
+                            let max_opcode: u8 = bounded_intrinsic_max_opcode(tag);
+                            match max_opcode != 255u8 {
+                                true -> decode_bounded_opcode_intrinsic(reader, input, tag, max_opcode),
+                                false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 public machine decode_intrinsic_execution(
-    r: @mutable PolicyRecoveryReader,
+    reader: @mutable PolicyRecoveryReader,
     input: @[u8],
     builtin_count: u16
 ) -> ReadIntrinsicResult
     reaches none {
-    mutable out: IntrinsicExecution = empty_intrinsic();
-    let tag_res: ReadU8Result = reader_u8(r, input);
-    match tag_res.status != REC_OK {
-        true -> ReadIntrinsicResult { status: tag_res.status, execution: out },
+    mutable execution: IntrinsicExecution = empty_intrinsic();
+    let tag_res: ReadU8Result = reader_u8(reader, input);
+    transition tag_res.status != REC_OK {
+        true -> ReadIntrinsicResult { status: tag_res.status, execution: execution },
         false -> {
             let tag: u8 = tag_res.value;
-            out.tag = tag;
-            match tag == INTRINSIC_BUILTIN_FUNCTION {
+            execution.tag = tag;
+            transition tag == INTRINSIC_BUILTIN_FUNCTION {
                 true -> {
-                    let ord: ReadU16Result = reader_u16(r, input);
-                    match ord.status != REC_OK {
-                        true -> ReadIntrinsicResult { status: ord.status, execution: out },
+                    let ordinal_res: ReadU16Result = reader_u16(reader, input);
+                    transition ordinal_res.status != REC_OK {
+                        true -> ReadIntrinsicResult { status: ordinal_res.status, execution: execution },
                         false ->
-                            match ord.value < builtin_count {
-                                false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: out },
+                            match ordinal_res.value < builtin_count {
+                                false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                                 true -> {
-                                    out.builtin_ordinal = ord.value;
-                                    ReadIntrinsicResult { status: REC_OK, execution: out }
+                                    execution.builtin_ordinal = ordinal_res.value;
+                                    ReadIntrinsicResult { status: REC_OK, execution: execution }
                                 }
                             }
                     }
@@ -906,254 +1160,26 @@ public machine decode_intrinsic_execution(
                 false ->
                     match tag == INTRINSIC_NAMED_FLOAT_NEGATION {
                         true -> {
-                            let ff: ReadU8Result = reader_u8(r, input);
-                            match ff.status != REC_OK {
-                                true -> ReadIntrinsicResult { status: ff.status, execution: out },
+                            let format_res: ReadU8Result = reader_u8(reader, input);
+                            transition format_res.status != REC_OK {
+                                true -> ReadIntrinsicResult { status: format_res.status, execution: execution },
                                 false ->
-                                    match ff.value <= FLOAT_FMT_F64 {
-                                        false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: out },
+                                    match format_res.value <= FLOAT_FMT_F64 {
+                                        false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                                         true -> {
-                                            out.float_format = ff.value;
-                                            ReadIntrinsicResult { status: REC_OK, execution: out }
+                                            execution.float_format = format_res.value;
+                                            ReadIntrinsicResult { status: REC_OK, execution: execution }
                                         }
                                     }
                             }
                         },
                         false ->
                             match tag == INTRINSIC_NAMED_FLOAT_CONVERSION {
-                                true -> {
-                                    let src: ReadNumericTypeResult = decode_numeric_type(r, input);
-                                    match src.status != REC_OK {
-                                        true -> ReadIntrinsicResult { status: src.status, execution: out },
-                                        false -> {
-                                            let dst: ReadNumericTypeResult = decode_numeric_type(r, input);
-                                            match dst.status != REC_OK {
-                                                true -> ReadIntrinsicResult { status: dst.status, execution: out },
-                                                false -> {
-                                                    let dom: ReadU8Result = reader_u8(r, input);
-                                                    match dom.status != REC_OK {
-                                                        true -> ReadIntrinsicResult { status: dom.status, execution: out },
-                                                        false ->
-                                                            match dom.value <= ARITH_TRAPPING {
-                                                                false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: out },
-                                                                true -> {
-                                                                    out.source_numeric = src.numeric;
-                                                                    out.target_numeric = dst.numeric;
-                                                                    out.arith_domain = dom.value;
-                                                                    ReadIntrinsicResult { status: REC_OK, execution: out }
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
+                                true -> decode_float_conversion_intrinsic(reader, input, tag),
                                 false ->
                                     match tag == INTRINSIC_PRIMITIVE_FLOAT_BINARY {
-                                        true -> {
-                                            let op: ReadU8Result = reader_u8(r, input);
-                                            match op.status != REC_OK {
-                                                true -> ReadIntrinsicResult { status: op.status, execution: out },
-                                                false ->
-                                                    match op.value <= 9u8 {
-                                                        false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: out },
-                                                        true -> {
-                                                            let ff: ReadU8Result = reader_u8(r, input);
-                                                            match ff.status != REC_OK {
-                                                                true -> ReadIntrinsicResult { status: ff.status, execution: out },
-                                                                false ->
-                                                                    match ff.value <= FLOAT_FMT_F64 {
-                                                                        false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: out },
-                                                                        true -> {
-                                                                            out.op_code = op.value;
-                                                                            out.float_format = ff.value;
-                                                                            ReadIntrinsicResult { status: REC_OK, execution: out }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        },
-                                        false ->
-                                            match tag == INTRINSIC_HOSTED_EXIT_PROCESS_I32 || tag == INTRINSIC_HOSTED_WRITE_BYTE_I32 || tag == INTRINSIC_PROGRAM_IMAGE_RETAINED_SUFFIX_START
-                                                    || tag == INTRINSIC_PROGRAM_STORAGE_ENTRY || tag == INTRINSIC_TASK_REGISTER_ACTIVATE || tag == INTRINSIC_TASK_REGISTER_READ
-                                                    || tag == INTRINSIC_EMPTY_RUN_RELEASE {
-                                                true -> ReadIntrinsicResult { status: REC_OK, execution: out },
-                                                false ->
-                                                    match tag == INTRINSIC_PRIMITIVE_INTEGER_COMPARISON {
-                                                        true -> {
-                                                            let op: ReadU8Result = reader_u8(r, input);
-                                                            match op.status != REC_OK {
-                                                                true -> ReadIntrinsicResult { status: op.status, execution: out },
-                                                                false ->
-                                                                    match op.value <= 5u8 {
-                                                                        false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: out },
-                                                                        true -> {
-                                                                            let nt: ReadNumericTypeResult = decode_numeric_type(r, input);
-                                                                            match nt.status != REC_OK {
-                                                                                true -> ReadIntrinsicResult { status: nt.status, execution: out },
-                                                                                false ->
-                                                                                    match nt.numeric.kind != NUMERIC_INTEGER {
-                                                                                        true ->
-                                                                                            ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: out },
-                                                                                        false -> {
-                                                                                            out.op_code = op.value;
-                                                                                            out.source_numeric = nt.numeric;
-                                                                                            ReadIntrinsicResult { status: REC_OK, execution: out }
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        },
-                                                        false ->
-                                                            match tag == INTRINSIC_ACCESSOR_SCALAR_ACCESS {
-                                                                true -> {
-                                                                    let c: ReadDigestResult = reader_digest(r, input);
-                                                                    match c.status != REC_OK {
-                                                                        true -> ReadIntrinsicResult { status: c.status, execution: out },
-                                                                        false -> {
-                                                                            let pc: ReadDigestResult = reader_digest(r, input);
-                                                                            match pc.status != REC_OK {
-                                                                                true -> ReadIntrinsicResult { status: pc.status, execution: out },
-                                                                                false -> {
-                                                                                    let slot: ReadU32Result = reader_u32(r, input);
-                                                                                    match slot.status != REC_OK {
-                                                                                        true -> ReadIntrinsicResult { status: slot.status, execution: out },
-                                                                                        false -> {
-                                                                                            let op: ReadU8Result = reader_u8(r, input);
-                                                                                            match op.status != REC_OK {
-                                                                                                true ->
-                                                                                                    ReadIntrinsicResult { status: op.status, execution: out },
-                                                                                                false ->
-                                                                                                    match op.value <= 3u8 {
-                                                                                                        false ->
-                                                                                                            ReadIntrinsicResult {
-                                                                                                                status: REC_ERR_INVALID_TAG,
-                                                                                                                execution: out
-                                                                                                            },
-                                                                                                        true -> {
-                                                                                                            out.contract = c.digest;
-                                                                                                            out.placement_commitment = pc.digest;
-                                                                                                            out.access_slot = slot.value;
-                                                                                                            out.op_code = op.value;
-                                                                                                            ReadIntrinsicResult {
-                                                                                                                status: REC_OK,
-                                                                                                                execution: out
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false ->
-                                                                    match tag == INTRINSIC_ACCESS_LIFECYCLE {
-                                                                        true -> {
-                                                                            let op: ReadU8Result = reader_u8(r, input);
-                                                                            match op.status != REC_OK {
-                                                                                true -> ReadIntrinsicResult { status: op.status, execution: out },
-                                                                                false ->
-                                                                                    match op.value <= 3u8 {
-                                                                                        false ->
-                                                                                            ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: out },
-                                                                                        true -> {
-                                                                                            out.op_code = op.value;
-                                                                                            ReadIntrinsicResult { status: REC_OK, execution: out }
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                        },
-                                                                        false ->
-                                                                            match tag == INTRINSIC_SEGMENT_RELOAD {
-                                                                                true -> {
-                                                                                    let op: ReadU8Result = reader_u8(r, input);
-                                                                                    match op.status != REC_OK {
-                                                                                        true -> ReadIntrinsicResult { status: op.status, execution: out },
-                                                                                        false ->
-                                                                                            match op.value <= 1u8 {
-                                                                                                false ->
-                                                                                                    ReadIntrinsicResult {
-                                                                                                        status: REC_ERR_INVALID_TAG,
-                                                                                                        execution: out
-                                                                                                    },
-                                                                                                true -> {
-                                                                                                    out.op_code = op.value;
-                                                                                                    ReadIntrinsicResult { status: REC_OK, execution: out }
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                                },
-                                                                                false ->
-                                                                                    match tag == INTRINSIC_SEGMENT_READ {
-                                                                                        true -> {
-                                                                                            let op: ReadU8Result = reader_u8(r, input);
-                                                                                            match op.status != REC_OK {
-                                                                                                true ->
-                                                                                                    ReadIntrinsicResult { status: op.status, execution: out },
-                                                                                                false ->
-                                                                                                    match op.value <= 5u8 {
-                                                                                                        false ->
-                                                                                                            ReadIntrinsicResult {
-                                                                                                                status: REC_ERR_INVALID_TAG,
-                                                                                                                execution: out
-                                                                                                            },
-                                                                                                        true -> {
-                                                                                                            out.op_code = op.value;
-                                                                                                            ReadIntrinsicResult {
-                                                                                                                status: REC_OK,
-                                                                                                                execution: out
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                            }
-                                                                                        },
-                                                                                        false ->
-                                                                                            match tag == INTRINSIC_STATIC_INTERRUPT {
-                                                                                                true -> {
-                                                                                                    let op: ReadU8Result = reader_u8(r, input);
-                                                                                                    match op.status != REC_OK {
-                                                                                                        true ->
-                                                                                                            ReadIntrinsicResult {
-                                                                                                                status: op.status,
-                                                                                                                execution: out
-                                                                                                            },
-                                                                                                        false ->
-                                                                                                            match op.value <= 4u8 {
-                                                                                                                false ->
-                                                                                                                    ReadIntrinsicResult {
-                                                                                                                        status: REC_ERR_INVALID_TAG,
-                                                                                                                        execution: out
-                                                                                                                    },
-                                                                                                                true -> {
-                                                                                                                    out.op_code = op.value;
-                                                                                                                    ReadIntrinsicResult {
-                                                                                                                        status: REC_OK,
-                                                                                                                        execution: out
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                    }
-                                                                                                },
-                                                                                                false ->
-                                                                                                    ReadIntrinsicResult {
-                                                                                                        status: REC_ERR_INVALID_TAG,
-                                                                                                        execution: out
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
+                                        true -> decode_float_binary_intrinsic(reader, input, tag),
+                                        false -> decode_runtime_and_system_intrinsic(reader, input, tag)
                                     }
                             }
                     }

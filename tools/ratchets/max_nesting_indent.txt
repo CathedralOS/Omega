@@ -1477,7 +1477,6 @@
 72 source/subsystems/package-manager/review/evidence/membership-and-acceptance/review_evidence_membership_and_acceptance.omg
 68 source/subsystems/package-manager/review/evidence/recovery/recovery_calling_and_clauses.omg
 84 source/subsystems/package-manager/review/evidence/recovery/recovery_policy_components.omg
-120 source/subsystems/package-manager/review/evidence/recovery/recovery_reader_and_intrinsics.omg
 56 source/subsystems/package-manager/review/evidence/recovery/terminal_and_physical_calling/recovery_terminal_and_physical_calling.omg
 92 source/subsystems/package-manager/review/evidence/recovery/text_recovery_and_external_validation/text_framing_scanner.omg
 60 source/subsystems/package-manager/review/evidence/validation/baseline-and-external-checks/baseline_and_external_checks.omg
@@ -1485,7 +1484,6 @@
 104 source/subsystems/package-manager/review/evidence/validation/permission_acceptance.omg
 52 source/subsystems/package-manager/review/evidence/validation/provider_and_boundary_validation.omg
 56 source/subsystems/package-manager/review/evidence/validation/public-and-signature-checks/public_and_signature_checks.omg
-124 source/subsystems/package-manager/review/evidence/validation/public_and_callable_validation.omg
 52 source/subsystems/package-manager/review/evidence/validation/representation-and-terminal-checks/representation_and_terminal_checks.omg
 84 source/subsystems/package-manager/review/evidence/validation/shapes_and_policy_validation/boundary_shape_graph.omg
 76 source/subsystems/package-manager/review/evidence/validation/signature_and_declaration_validation/declaration_and_boundary_validation.omg
