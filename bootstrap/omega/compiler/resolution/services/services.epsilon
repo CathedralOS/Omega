@@ -918,47 +918,12 @@ machine OmegaScalarCompiler::check_console_read_stdin_bytes(
     }
     machine domain(arg: i32) {
         transition (self.process_entry.end > 0) && (self.build.console_installed == 1) {
-            true -> record_write(arg)
+            true -> self.use_alpha_stream(state_index, call.start, 1)
             _ -> unsupported(self.service_boundary_start(self.console_service))
-        }
-    }
-    machine record_write(arg: i32) {
-        transition self.record_console_slice_write(state_index, before, arg) {
-            1 -> self.use_alpha_stream(state_index, call.start, 1)
-            _ -> unsupported(call.start)
         }
     }
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
     machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
-}
-
-machine OmegaScalarCompiler::record_console_slice_write(
-    @mutable self, state_index: i32, before: i32, expression: i32
-) -> i32 {
-    transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::Borrow -> place_range(self.value_payloads[expression])
-        OmegaCheckedValueKind::ForwardedReference -> place_range(expression)
-        OmegaCheckedValueKind::SliceRange -> slice_range()
-        OmegaCheckedValueKind::SliceSubrange -> range(self.slice_subranges[expression].backing)
-        _ -> 0
-    }
-    machine slice_range() {
-        transition self.slice_ranges[expression].constant_image >= 0 {
-            true -> 0
-            _ -> place_range(self.slice_ranges[expression].collection)
-        }
-    }
-    machine range(backing: OmegaSliceBacking) {
-        transition backing {
-            OmegaSliceBacking::Array{place, extent} -> place_range(place)
-            OmegaSliceBacking::Descriptor{slot} -> self.call_effects.record(state_index, before, slot, 0, 8, -1, 0)
-            OmegaSliceBacking::Constant{image, extent} -> 0
-        }
-    }
-    machine place_range(place: i32) {
-        return self.call_effects.record(state_index, before, self.place_roots[place],
-            self.place_offsets[place], self.place_extent[place], -1, 0);
-    }
 }
 
 machine OmegaScalarCompiler::check_console_write_stdout_bytes(

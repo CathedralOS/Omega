@@ -46,7 +46,7 @@ machine OmegaScalarCompiler::check_ordinary_call(
     machine recorded() {
         let edge: i32 = self.state_invocation_count - 1;
         self.state_invocations[edge].ordinary_call = 1;
-        return self.retain_call_effects(caller, before, first, count, self.state_first_parameter(target));
+        return 1;
     }
 }
 

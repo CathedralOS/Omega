@@ -290,9 +290,6 @@ data OmegaScalarCompiler {
     value_befores: [i32; 65536];
     local_befores: [i32; 16384];
     pattern_field_definitions: [i32; 16384];
-    call_effects: OmegaCallEffects;
-    param_write_start: [i32; 262144];
-    param_write_end: [i32; 262144];
     parameter_types: [i32; 262144];
     transition_targets: [i32; 16384];
     // One past the first statement offset of each active transition run.
@@ -495,11 +492,9 @@ data OmegaScalarCompiler {
     // a trailing transition run inside a non-tail CaseArmBody expression.
     value_transition_type: i32;
     value_transition_done: i32;
-    // Per-match call-effect and move rewind marks for top-level MatchTest/MatchOtherwise/MatchEnd.
+    // Per-match move rewind marks for top-level MatchTest/MatchOtherwise/MatchEnd.
     match_effect_depth: i32;
     match_effect_tests: [i32; 64];
-    match_effect_starts: [i32; 64];
-    match_effect_mids: [i32; 64];
     match_move_starts: [i32; 64];
     match_move_mids: [i32; 64];
 }
@@ -2417,48 +2412,45 @@ machine OmegaScalarCompiler::check_value(
     }
     machine match_expr(row: OmegaExpressionSyntax) {
         transition true { true -> guarded_match(row.payload0, row.payload1, self.value_guard, self.first_operand_fact,
-            self.operand_fact_count, self.call_effects.count) }
+            self.operand_fact_count) }
     }
-    machine guarded_match(first_arm: i32, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_effects: i32) {
-        transition true { true -> guarded_arm(first_arm, fallback, -1, outer, first, count, match_effects, self.moved_count) }
+    machine guarded_match(first_arm: i32, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
+        transition true { true -> guarded_arm(first_arm, fallback, -1, outer, first, count, self.moved_count) }
     }
-    machine guarded_arm(index: i32, fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32, match_effects: i32, match_moved: i32) {
+    machine guarded_arm(index: i32, fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
         transition index >= 0 {
-            true -> guarded_check(self.parser.match_arms[index], fallback, outer, first, count, match_effects, match_moved)
-            _ -> guarded_fallback(fallback, last_condition, outer, first, count, match_effects, match_moved)
+            true -> guarded_check(self.parser.match_arms[index], fallback, outer, first, count, match_moved)
+            _ -> guarded_fallback(fallback, last_condition, outer, first, count, match_moved)
         }
     }
-    machine guarded_check(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_effects: i32, match_moved: i32) {
+    machine guarded_check(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
         transition self.check_value(source, owner, state_index, before, arm.condition, 1) {
-            1 -> guarded_check_value(arm, fallback, outer, first, count, match_effects, match_moved)
+            1 -> guarded_check_value(arm, fallback, outer, first, count, match_moved)
             _ -> guarded_fail(outer, first, count)
         }
     }
-    machine guarded_check_value(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_effects: i32, match_moved: i32) {
-        let arm_effects: i32 = self.call_effects.count;
+    machine guarded_check_value(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
         let arm_moved: i32 = self.moved_count;
         let ok: i32 = self.check_match_value(source, owner, state_index, before, arm.value, expected, arm.condition, 1, expression);
-        self.call_effects.rewind_arm(arm_effects);
         self.rewind_moved_arm(arm_moved);
         transition ok {
-            1 -> guarded_advance(arm, fallback, outer, first, count, match_effects, match_moved)
+            1 -> guarded_advance(arm, fallback, outer, first, count, match_moved)
             _ -> guarded_fail(outer, first, count)
         }
     }
-    machine guarded_advance(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_effects: i32, match_moved: i32) {
+    machine guarded_advance(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
         transition arm.next_arm >= 0 {
-            true -> guarded_push_negated(arm, fallback, outer, first, count, match_effects, match_moved)
-            _ -> guarded_fallback(fallback, arm.condition, outer, first, count, match_effects, match_moved)
+            true -> guarded_push_negated(arm, fallback, outer, first, count, match_moved)
+            _ -> guarded_fallback(fallback, arm.condition, outer, first, count, match_moved)
         }
     }
-    machine guarded_push_negated(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_effects: i32, match_moved: i32) {
+    machine guarded_push_negated(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
         self.enter_branch_outcome(state_index, arm.condition, 0, 0);
-        transition true { true -> guarded_arm(arm.next_arm, fallback, -1, outer, first, count, match_effects, match_moved) }
+        transition true { true -> guarded_arm(arm.next_arm, fallback, -1, outer, first, count, match_moved) }
     }
-    machine guarded_fallback(fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32, match_effects: i32, match_moved: i32) {
+    machine guarded_fallback(fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
         let ok: i32 = self.check_match_value(source, owner, state_index, before, fallback, expected, last_condition, 0, expression);
         self.restore_branch_scope(outer, first, count);
-        self.call_effects.unrewind_arm(match_effects, self.call_effects.count);
         self.unrewind_moved_arm(match_moved, self.moved_count);
         transition ok {
             1 -> retain(OmegaCheckedValueKind::MatchExpr, expression)
@@ -4722,11 +4714,9 @@ machine OmegaScalarCompiler::check_case_transition(
         let outer_fact: OmegaBranchFact = self.value_guard;
         let fact_first: i32 = self.first_operand_fact;
         let fact_count: i32 = self.operand_fact_count;
-        let entry_effects: i32 = self.call_effects.count;
         self.enter_branch_outcome(state_index, gcond, 1, 0);
         let checked: i32 = self.check_transition_target(source, owner, state_index, first, row_index);
         self.restore_branch_scope(outer_fact, fact_first, fact_count);
-        self.call_effects.rewind_arm(entry_effects);
         self.pattern_scope = outer_scope;
         transition checked {
             1 -> arm(self.next_transition_offset(state_index, cursor), wildcard)
@@ -4734,11 +4724,7 @@ machine OmegaScalarCompiler::check_case_transition(
         }
     }
     machine target(cursor: i32, wildcard: i32, row_index: i32, outer_scope: i32) {
-        // Every target terminates this activation. A sibling starts with the
-        // effects already incurred by the subject and preceding statements.
-        let entry_effects: i32 = self.call_effects.count;
         let checked: i32 = self.check_transition_target(source, owner, state_index, first, row_index);
-        self.call_effects.rewind_arm(entry_effects);
         self.pattern_scope = outer_scope;
         transition checked {
             1 -> arm(self.next_transition_offset(state_index, cursor), wildcard)
@@ -5603,7 +5589,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine storage_empty() {
         self.cell_count = 0;
         self.frame_sizes[65536] = 0;
-        self.call_effects.rewind(0);
         transition true { true -> reset_case_names(0) }
     }
     machine reset_case_names(index: i32) {
@@ -5841,7 +5826,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.state_outgoing[index] = -1;
         self.invocation_seen[index] = 0;
         self.state_crash_ceilings[index] = 0;
-        self.reset_param_writes(index);
         self.state_effects[index] = 0;
         transition self.state_block_bound(index) {
             1 -> seed_nested_block(index)
@@ -6167,7 +6151,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.terminal_loans.first_invocation = self.state_invocation_count;
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         self.diagnostic_offset = item.start;
-        self.pre_summarize_machine_writes(source, index);
         transition true { true -> check_states(index, item.first_state) }
     }
 
@@ -6311,9 +6294,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine push_match_effects_commit(index: i32, state_index: i32, offset: i32, statement: i32, d: i32) {
         self.match_effect_tests[d] = statement;
-        self.match_effect_starts[d] = self.call_effects.count;
         self.match_move_starts[d] = self.moved_count;
-        self.match_effect_mids[d] = -1;
+        self.match_move_mids[d] = -1;
         self.match_effect_depth = d + 1;
         transition true { true -> next_statement(index, state_index, offset + 1) }
     }
@@ -6325,10 +6307,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine rewind_match_otherwise(index: i32, state_index: i32, offset: i32, d: i32) {
-        self.match_effect_mids[d] = self.call_effects.count;
         self.match_move_mids[d] = self.moved_count;
         self.rewind_moved_arm(self.match_move_starts[d]);
-        self.call_effects.rewind_arm(self.match_effect_starts[d]);
         transition true { true -> next_statement(index, state_index, offset + 1) }
     }
     machine check_match_end(index: i32, state_index: i32, offset: i32, statement: i32) {
@@ -6340,15 +6320,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine pop_match_effects(index: i32, state_index: i32, offset: i32, d: i32) {
         self.match_effect_depth = d;
-        transition self.match_effect_mids[d] >= 0 {
-            true -> unrewind_match_effects(index, state_index, offset, self.match_effect_starts[d], self.match_effect_mids[d])
+        transition self.match_move_mids[d] >= 0 {
+            true -> unrewind_match_effects(index, state_index, offset)
             _ -> next_statement(index, state_index, offset + 1)
         }
     }
-    machine unrewind_match_effects(index: i32, state_index: i32, offset: i32, start: i32, mid: i32) {
+    machine unrewind_match_effects(index: i32, state_index: i32, offset: i32) {
         let depth: i32 = self.match_effect_depth;
         self.unrewind_moved_arm(self.match_move_starts[depth], self.match_move_mids[depth]);
-        self.call_effects.unrewind_arm(start, mid);
         transition true { true -> next_statement(index, state_index, offset + 1) }
     }
 
@@ -6902,7 +6881,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine finish_machine(index: i32) {
         self.finish_local_transfers(self.terminal_loans.first_invocation);
-        self.summarize_machine_writes(index, self.terminal_loans.first_invocation);
         transition true { true -> finished_private_arrivals(index) }
     }
     machine finished_private_arrivals(index: i32) {
@@ -7249,7 +7227,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine released_unit() {
         self.cell_count = self.construction.parameter_cells;
-        self.call_effects.rewind(0);
         transition true { true -> start_unit(self.parser.unit_index + 1) }
     }
     machine next_emitted_machine(index: i32) {
@@ -12954,100 +12931,6 @@ machine OmegaScalarCompiler::interval_literal(@mutable self, expression: i32) ->
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::Literal -> self.value_payloads[value]
         _ -> -1
-    }
-}
-
-// Unsigned intervals have one meaning across entry contracts, indexed
-// access and invariant-preserving stores. Missing evidence is not a runtime
-// check or an inferred precondition. A copied immutable initializer keeps its
-// earlier snapshot; mutable referents use exact root/projection versions.
-machine OmegaScalarCompiler::retain_call_effects(
-    @mutable self, state_index: i32, before: i32, first_argument: i32, count: i32, first_parameter: i32
-) -> i32 {
-    transition true { true -> next(0) }
-    machine next(index: i32) {
-        transition index < count {
-            true -> argument(index, self.parser.call_arguments[first_argument + index])
-            _ -> 1
-        }
-    }
-    machine argument(index: i32, expression: i32) {
-        transition self.parameter_types[first_parameter + index] >= 5000000 {
-            true -> borrowed(index, expression)
-            _ -> next(index + 1)
-        }
-    }
-    machine borrowed(index: i32, expression: i32) {
-        transition self.value_kinds[expression] {
-            OmegaCheckedValueKind::Borrow -> place_range(index, self.value_payloads[expression])
-            OmegaCheckedValueKind::ConstantBorrow -> next(index + 1)
-            OmegaCheckedValueKind::ForwardedReference -> place_range(index, expression)
-            OmegaCheckedValueKind::SliceRange -> slice_range(index, expression)
-            OmegaCheckedValueKind::SliceSubrange -> range(index, self.slice_subranges[expression].backing)
-            _ -> unsupported()
-        }
-    }
-    machine slice_range(index: i32, expression: i32) {
-        transition self.slice_ranges[expression].constant_image >= 0 {
-            true -> next(index + 1)
-            _ -> place_range(index, self.slice_ranges[expression].collection)
-        }
-    }
-    machine range(index: i32, backing: OmegaSliceBacking) {
-        transition backing {
-            OmegaSliceBacking::Array{place, extent} -> place_range(index, place)
-            OmegaSliceBacking::Descriptor{slot} -> descriptor(index, slot)
-            OmegaSliceBacking::Constant{image, extent} -> next(index + 1)
-        }
-    }
-    machine descriptor(index: i32, slot: i32) {
-        transition true { true -> retain_range(index, slot, 0, 16, first_parameter + index, 0) }
-    }
-    machine place_range(index: i32, place: i32) {
-        let callee_p: i32 = first_parameter + index;
-        let off: i32 = self.place_offsets[place];
-        let sz: i32 = self.place_extent[place];
-        transition (callee_p >= 0) && (callee_p < 262144) && (self.param_write_start[callee_p] >= 0) {
-            true -> narrowed_range(index, self.place_roots[place], off, sz, callee_p,
-                self.param_write_start[callee_p], self.param_write_end[callee_p])
-            _ -> retain_range(index, self.place_roots[place], off, sz, callee_p, off)
-        }
-    }
-    machine narrowed_range(index: i32, root: i32, off: i32, sz: i32, callee_p: i32, w_start: i32, w_end: i32) {
-        transition w_start >= w_end {
-            true -> retain_range(index, root, off, 0, callee_p, off)
-            _ -> narrowed_slice(index, root, off, sz, callee_p, w_start, w_end)
-        }
-    }
-    machine narrowed_slice(index: i32, root: i32, off: i32, sz: i32, callee_p: i32, w_start: i32, w_end: i32) {
-        transition (w_end <= sz) && (off <= 2147483647 - w_start) {
-            true -> retain_range(index, root, off + w_start, w_end - w_start, callee_p, off)
-            _ -> retain_range(index, root, off, sz, callee_p, off)
-        }
-    }
-    machine retain_range(index: i32, root: i32, offset: i32, size: i32, callee_p: i32, arg_offset: i32) {
-        transition self.call_effects.record(state_index, before, root, offset, size, callee_p, arg_offset) {
-            1 -> next(index + 1)
-            _ -> unsupported()
-        }
-    }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
-}
-
-machine OmegaScalarCompiler::reset_param_writes(@mutable self, state: i32) {
-    transition true {
-        true -> next(self.state_first_parameter(state), self.state_first_parameter(state) + self.state_parameter_count(state))
-    }
-    machine next(param: i32, limit: i32) {
-        transition param < limit {
-            true -> clear(param, limit)
-            _ -> {}
-        }
-    }
-    machine clear(param: i32, limit: i32) {
-        self.param_write_start[param] = -2;
-        self.param_write_end[param] = 0;
-        transition true { true -> next(param + 1, limit) }
     }
 }
 
