@@ -46,8 +46,23 @@ public machine test_private_body_demand_closure_and_sibling_order()
             callback_function_id: 102u64
         }
     ];
-    mutable table: |image_mod|::PrivateBodyDemandTable;
-    require_true(|image_mod|::demand_init_roster(occurrences[0u64..3u64], @mutable table) == |image_mod|::DEMAND_OK);
+    mutable occ_buf: [|image_mod|::CallbackOccurrenceRow; 16];
+    mutable has_pl: [bool8; 16];
+    mutable by_pl: [u64; 16];
+    mutable queued: [bool8; 16];
+    mutable pending: [u64; 16];
+    mutable occ_count: u64 = 0u64;
+    mutable pend_count: u64 = 0u64;
+    require_true(|image_mod|::demand_init_roster_with_scratch(
+        occurrences[0u64..3u64],
+        @mutable occ_buf[..],
+        @mutable has_pl[..],
+        @mutable by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable occ_count,
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_OK);
 
     // Enqueue placement 1 (occ 2) then placement 2 (occ 0), plus duplicate placement 1:
     // newly added siblings must be sorted in producer occurrence order [0, 2]!
@@ -74,12 +89,36 @@ public machine test_private_body_demand_closure_and_sibling_order()
             admitted_matches_occurrence: true
         }
     ];
-    require_true(|image_mod|::demand_enqueue_references(77u64, 77u64, 77u64, refs[0u64..3u64], @mutable table) == |image_mod|::DEMAND_OK);
-    require_true(table.pending_count == 2u64);
-    require_true(table.pending[0u64] == 0u64 && table.pending[1u64] == 2u64);
+    require_true(|image_mod|::demand_enqueue_references_with_scratch(
+        77u64,
+        77u64,
+        77u64,
+        refs[0u64..3u64],
+        @occ_buf[..],
+        occ_count,
+        @has_pl[..],
+        @by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_OK);
+    require_true(pend_count == 2u64);
+    require_true(pending[0u64] == 0u64 && pending[1u64] == 2u64);
 
     // PSI mismatch is refused
-    require_true(|image_mod|::demand_enqueue_references(77u64, 88u64, 77u64, refs[0u64..0u64], @mutable table) == |image_mod|::DEMAND_ERR_PSI_MISMATCH);
+    require_true(|image_mod|::demand_enqueue_references_with_scratch(
+        77u64,
+        88u64,
+        77u64,
+        refs[0u64..0u64],
+        @occ_buf[..],
+        occ_count,
+        @has_pl[..],
+        @by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_ERR_PSI_MISMATCH);
 
     // Duplicate placement in roster is refused
     let dup_occ: [|image_mod|::CallbackOccurrenceRow; 2] = [
@@ -94,17 +133,56 @@ public machine test_private_body_demand_closure_and_sibling_order()
             callback_function_id: 101u64
         }
     ];
-    require_true(|image_mod|::demand_init_roster(dup_occ[0u64..2u64], @mutable table) == |image_mod|::DEMAND_ERR_DUPLICATE_PLACEMENT);
+    require_true(|image_mod|::demand_init_roster_with_scratch(
+        dup_occ[0u64..2u64],
+        @mutable occ_buf[..],
+        @mutable has_pl[..],
+        @mutable by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable occ_count,
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_ERR_DUPLICATE_PLACEMENT);
 
-    // Oversized roster (> 16 occurrences) must fail closed with DEMAND_ERR_CAPACITY_EXCEEDED.
+    // Oversized roster (> caller buffer capacity 16) must fail closed with DEMAND_ERR_CAPACITY_EXCEEDED.
     mutable oversized: [|image_mod|::CallbackOccurrenceRow; 17];
-    require_true(|image_mod|::demand_init_roster(oversized[0u64..17u64], @mutable table) == |image_mod|::DEMAND_ERR_CAPACITY_EXCEEDED);
+    require_true(|image_mod|::demand_init_roster_with_scratch(
+        oversized[0u64..17u64],
+        @mutable occ_buf[..],
+        @mutable has_pl[..],
+        @mutable by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable occ_count,
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_ERR_CAPACITY_EXCEEDED);
 
     // Full pending queue must fail closed without marking the new occurrence queued.
-    require_true(|image_mod|::demand_init_roster(occurrences[0u64..3u64], @mutable table) == |image_mod|::DEMAND_OK);
-    table.pending_count = |image_mod|::MAX_CALLBACK_OCCURRENCES;
-    require_true(|image_mod|::demand_enqueue_references(77u64, 77u64, 77u64, refs[0u64..1u64], @mutable table) == |image_mod|::DEMAND_ERR_CAPACITY_EXCEEDED);
-    require_true(!table.queued[2u64]);
+    require_true(|image_mod|::demand_init_roster_with_scratch(
+        occurrences[0u64..3u64],
+        @mutable occ_buf[..],
+        @mutable has_pl[..],
+        @mutable by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable occ_count,
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_OK);
+    pend_count = 16u64;
+    require_true(|image_mod|::demand_enqueue_references_with_scratch(
+        77u64,
+        77u64,
+        77u64,
+        refs[0u64..1u64],
+        @occ_buf[..],
+        occ_count,
+        @has_pl[..],
+        @by_pl[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable pend_count
+    ) == |image_mod|::DEMAND_ERR_CAPACITY_EXCEEDED);
+    require_true(!queued[2u64]);
 }
 
 public machine test_stack_cost_cohort_guards_and_parallel_policy()

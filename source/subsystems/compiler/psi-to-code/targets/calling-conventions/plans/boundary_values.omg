@@ -39,7 +39,6 @@ public const BV_ERR_UNREPRESENTABLE_ONE_EIGHTBYTE_SSE: u8 = 12u8;
 public const BV_ERR_SIZE_ALIGNMENT_MISMATCH: u8 = 13u8;
 public const BV_ERR_CLASS_MISMATCH: u8 = 14u8;
 
-public const MAX_BOUNDARY_NESTING: u64 = 32u64;
 const TRAVERSAL_STEP_LIMIT: u64 = 1048576u64;
 
 // Frame modes for iterative DFS over the boundary value graph.
@@ -532,17 +531,6 @@ public machine classify_boundary_value_with_scratch(
     }
 }
 
-// Classify a root shape in a normalized boundary value graph under `policy`.
-public machine classify_boundary_value(
-    shapes: @[BoundaryValueShape],
-    fields: @[BoundaryValueField],
-    root: u16,
-    policy: u8
-) -> BoundaryClassifyResult {
-    mutable walk_stack: [BoundaryWalkFrame; 33];
-    classify_boundary_value_with_scratch(shapes, fields, root, policy, @mutable walk_stack[..])
-}
-
 // Validate that `abi` matches the semantic size/alignment and calling-policy class of `root`
 // using a caller-owned DFS scratch slice.
 public machine validate_abi_shape_with_scratch(
@@ -570,16 +558,4 @@ public machine validate_abi_shape_with_scratch(
         },
         false -> BV_ERR_ROOT_OUT_OF_RANGE
     }
-}
-
-// Validate that `abi` matches the semantic size/alignment and calling-policy class of `root`.
-public machine validate_abi_shape(
-    shapes: @[BoundaryValueShape],
-    fields: @[BoundaryValueField],
-    root: u16,
-    abi: |voc|::ValueShape,
-    policy: u8
-) -> u8 {
-    mutable walk_stack: [BoundaryWalkFrame; 33];
-    validate_abi_shape_with_scratch(shapes, fields, root, abi, policy, @mutable walk_stack[..])
 }

@@ -692,18 +692,6 @@ public machine assemble_labeled_stream_into(
     }
 }
 
-public machine assemble_labeled_stream(
-    steps: @[LabeledStep],
-    out: @mutable [u8]
-) -> AppendResult
-    ensures result.next_len <= out.length {
-    mutable label_ids: [u8; 32];
-    mutable label_offs: [u64; 32];
-    mutable patch_offs: [u64; 32];
-    mutable patch_targets: [u8; 32];
-    assemble_labeled_stream_into(steps, out, @mutable label_ids[..], @mutable label_offs[..], @mutable patch_offs[..], @mutable patch_targets[..])
-}
-
 // ---- Control forms (`control/jump.rs`, `control/branch_forms.rs`) ----
 
 public machine encode_jump(

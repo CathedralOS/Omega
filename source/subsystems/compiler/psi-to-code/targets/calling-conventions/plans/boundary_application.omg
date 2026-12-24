@@ -1200,11 +1200,12 @@ public machine validate_candidate_parameter_shapes(
     policy: u8,
     ptr_size: u16,
     ptr_align: u16,
+    walk_stack_scratch: @mutable [|bv|::BoundaryWalkFrame],
     out_call_params: @mutable [|voc|::ValueShape]
 ) -> CandidateParamResult {
     transition proj.error != BA_OK {
         true -> CandidateParamResult { error: proj.error, emitted_count: 0u64 },
-        false -> walk(shapes, fields, semantic_roots, native_params, proj, policy, ptr_size, ptr_align, out_call_params, 0u64, 0u64)
+        false -> walk(shapes, fields, semantic_roots, native_params, proj, policy, ptr_size, ptr_align, walk_stack_scratch, out_call_params, 0u64, 0u64)
     }
 
     machine walk(
@@ -1216,6 +1217,7 @@ public machine validate_candidate_parameter_shapes(
         pol: u8,
         psz: u16,
         pal: u16,
+        wstack: @mutable [|bv|::BoundaryWalkFrame],
         out: @mutable [|voc|::ValueShape],
         i: u64,
         w: u64
@@ -1231,7 +1233,7 @@ public machine validate_candidate_parameter_shapes(
                         transition p.origin_kind != ORIGIN_SEMANTIC_FORMAL || fo >= sroots.length || sroots[fo] != p.semantic_root {
                             true -> CandidateParamResult { error: BA_ERR_PARAM_ORIGIN_MISMATCH, emitted_count: 0u64 },
                             false -> {
-                                let cls: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(shs, fs, p.semantic_root, pol);
+                                let cls: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value_with_scratch(shs, fs, p.semantic_root, pol, wstack);
                                 transition cls.error != |bv|::BV_OK {
                                     true -> CandidateParamResult { error: BA_ERR_PARAM_CLASSIFY_FAILED, emitted_count: 0u64 },
                                     false -> {
@@ -1241,12 +1243,12 @@ public machine validate_candidate_parameter_shapes(
                                                 transition w < out.length {
                                                     true -> {
                                                         out[w] = cls.shape;
-                                                        walk(shs, fs, sroots, nps, pr, pol, psz, pal, out, i + 1u64, w + 1u64)
+                                                        walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, out, i + 1u64, w + 1u64)
                                                     },
                                                     false -> CandidateParamResult { error: BA_ERR_BUFFER_TOO_SMALL, emitted_count: 0u64 }
                                                 }
                                             },
-                                            false -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, out, i + 1u64, w)
+                                            false -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, out, i + 1u64, w)
                                         }
                                     }
                                 }
@@ -1263,12 +1265,12 @@ public machine validate_candidate_parameter_shapes(
                                         transition w < out.length {
                                             true -> {
                                                 out[w] = |voc|::shape_integer(p.ptr_byte_size as u32, p.ptr_alignment);
-                                                walk(shs, fs, sroots, nps, pr, pol, psz, pal, out, i + 1u64, w + 1u64)
+                                                walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, out, i + 1u64, w + 1u64)
                                             },
                                             false -> CandidateParamResult { error: BA_ERR_BUFFER_TOO_SMALL, emitted_count: 0u64 }
                                         }
                                     },
-                                    false -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, out, i + 1u64, w)
+                                    false -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, wstack, out, i + 1u64, w)
                                 }
                             }
                         }
