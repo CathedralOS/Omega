@@ -1810,12 +1810,11 @@ pub fn attach_native_services(
             let mut abi_direct_callbacks = Vec::with_capacity(registrar_callbacks.len());
             let mut occupied_callback_ordinals = Vec::with_capacity(registrar_callbacks.len());
             for callback in &registrar_callbacks {
-                let inbound_row = module
-                    .interfaces
-                    .boundary_machines
-                    .iter()
-                    .find(|row| row.id == callback.inbound_boundary)
-                    .ok_or("native callback lost its inbound boundary")?;
+                let inbound_row = terminal_psi::find_boundary_machine(
+                    &module.interfaces.boundary_machines,
+                    callback.inbound_boundary,
+                )
+                .ok_or("native callback lost its inbound boundary")?;
                 let inbound_req_text = identities
                     .text(inbound_row.identity)
                     .filter(|text| !text.is_empty())
@@ -2076,12 +2075,11 @@ pub fn attach_native_services(
                     continue;
                 }
                 for callback in callbacks {
-                    let inbound_boundary = module
-                        .interfaces
-                        .boundary_machines
-                        .iter()
-                        .find(|row| row.id == callback.inbound_boundary)
-                        .ok_or("native callback lost its inbound boundary")?;
+                    let inbound_boundary = terminal_psi::find_boundary_machine(
+                        &module.interfaces.boundary_machines,
+                        callback.inbound_boundary,
+                    )
+                    .ok_or("native callback lost its inbound boundary")?;
                     let inbound_callable = inbound_boundary
                         .declaration
                         .as_ref()
@@ -2214,12 +2212,9 @@ pub(super) fn ensure_default_calling_abi(
     {
         return Ok(());
     }
-    let boundary_row = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .find(|row| row.id == boundary)
-        .ok_or("default calling convention lost its boundary")?;
+    let boundary_row =
+        terminal_psi::find_boundary_machine(&module.interfaces.boundary_machines, boundary)
+            .ok_or("default calling convention lost its boundary")?;
     let requirement_text = identities
         .text(boundary_row.identity)
         .filter(|text| !text.is_empty())

@@ -1113,12 +1113,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
             names.push(machine_names);
             elaboration.names = names;
             for (machine_id, calls) in &context.clause_calls {
-                if let Some(machine) = elaboration
-                    .module
-                    .machines
-                    .iter()
-                    .find(|machine| machine.id == *machine_id)
-                {
+                if let Some(machine) = elaboration.module.machine(*machine_id) {
                     elaboration.clause_applications.push(
                         terminal_check_tables::program::ClauseApplications {
                             diagnostic: *machine_id,
@@ -3821,12 +3816,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
                 names.push(machine_names);
                 elaboration.names = names;
                 for (machine_id, calls) in &context.clause_calls {
-                    if let Some(machine) = elaboration
-                        .module
-                        .machines
-                        .iter()
-                        .find(|machine| machine.id == *machine_id)
-                    {
+                    if let Some(machine) = elaboration.module.machine(*machine_id) {
                         elaboration.clause_applications.push(
                             terminal_check_tables::program::ClauseApplications {
                                 diagnostic: *machine_id,

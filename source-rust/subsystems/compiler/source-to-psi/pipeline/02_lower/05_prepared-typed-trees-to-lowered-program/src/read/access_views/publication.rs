@@ -7,16 +7,7 @@ fn structural_type_index(
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
     id: StructuralTypeId,
 ) -> Option<usize> {
-    if let Some(probe) = usize::try_from(id.get())
-        .ok()
-        .and_then(|raw| raw.checked_sub(1))
-        && structural_types
-            .get(probe)
-            .is_some_and(|decl| decl.id == id)
-    {
-        return Some(probe);
-    }
-    structural_types.iter().position(|decl| decl.id == id)
+    terminal_psi::types::structural_type_position(structural_types, id)
 }
 
 /// Patch `StructuralRecordStorage::AccessView` / `Accessor` and field direct byte offsets
