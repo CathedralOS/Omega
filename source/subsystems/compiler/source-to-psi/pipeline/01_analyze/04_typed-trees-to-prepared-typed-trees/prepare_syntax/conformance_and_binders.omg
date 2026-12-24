@@ -1,0 +1,845 @@
+// Static callbacks, generic specialization, callable binders, conformances, requirements, and predicates.
+
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {stage04_applied_conformances}/applied_conformances.omg as app_conf;
+use {stage04_applied_implementation_args}/applied_implementation_args.omg as app_impl;
+use {stage04_call_sites}/call_sites.omg;
+use {stage04_callable_binder}/callable_binder.omg;
+use {stage04_preparation_passes}/conformances/conformance_specialization.omg as conf_pass;
+use {stage04_requirement_applications}/requirement_applications.omg as req_app;
+use {stage04_specialization_applications}/application_dispatch.omg as spec_app;
+use prepare_syntax/templates_and_layouts.omg as ps_tpl;
+use prepare_syntax/const_and_calls.omg as ps_cc;
+use prepare_syntax/contracts_and_call_sites.omg as ps_bc;
+use prepare_syntax/worklist_and_constants.omg as ps_wc;
+use prepare_syntax.omg as ps_root;
+
+// A caller outside the source has no typed call expression. Validate its
+// one static operand against the declared binder before registering it.
+// A monomorphic callback closes by declaration symbol, not by spec ID.
+public machine prepare_static_callback(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    declaration: |machines|::Machine,
+    template: u32,
+    callback: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool8 {
+    let parameters: |rel|::PageHandleSpan = declaration.generics.type_parameters;
+    let first: u64 = parameters.start.arena_index as u64;
+    let owner: u64 = template as u64;
+    transition {
+        owner == 0 || owner >(resolved.symbol_count as u64) || owner > resolved.type_parameters.length -> false,
+        parameters.count != 1 || first == 0 || first > tables.generics.types.length || first >(tables.generics.type_count as u64) -> false,
+        parameters.start.generation == 0 || parameters.start.generation != tables.text.sources[0].generation -> false,
+        resolved.type_parameters[owner - 1].count != 1 || resolved.type_parameters[owner - 1].start.arena_index != parameters.start.arena_index || resolved.type_parameters[owner - 1].start.generation != parameters.start.generation ->
+            false,
+        |pside|::find_monomorphic_spec(@prepared.specs, callback) == |pside|::SPEC_NONE -> false,
+        _ -> {
+            let kind: |decl|::TypeParameterKind = tables.generics.types[first - 1].kind;
+            let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, template, (first - 1) as u32, |rside|::KIND_GENERIC_PARAM);
+            transition {
+                !(kind in |decl|::TypeParameterKind::Const) && !(kind in |decl|::TypeParameterKind::Machine) -> false,
+                !|ps_bc|::contract_operand(resolved, typed, 0, binder, |pside|::OpenArgument::Symbol { symbol: callback }) -> false,
+                _ -> {
+                    let arguments: [u32; 1] = [callback];
+                    let spec: u32 = prepare_generic_specialization(
+                        tables,
+                        resolved,
+                        declaration,
+                        template,
+                        resolved.symbol_decl_index[owner - 1],
+                        @arguments[..],
+                        prepared
+                    );
+                    transition spec != |pside|::SPEC_NONE {
+                        false -> false,
+                        true -> {
+                            |ps_wc|::request_body(resolved, template, prepared);
+                            |ps_wc|::request_body(resolved, callback, prepared);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Specializes a generic machine template with concrete type arguments, validating
+// arity, template copyability, `[copy]` parameter bounds, and deterministic
+// FNV-1a specialization deduplication via `specialization_index` and `template_copy_validation`.
+public machine prepare_generic_specialization(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declaration: |machines|::Machine,
+    template_symbol: u32,
+    decl_index: u32,
+    type_arguments: @[u32],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> u32 {
+    transition !|pside|::is_ok(prepared) || template_symbol == |rside|::SYMBOL_NONE {
+        true -> |pside|::SPEC_NONE,
+        false -> {
+            let expected_count: u64 = declaration.generics.type_parameters.count as u64;
+            match {
+                expected_count == 0u64 || type_arguments.length != expected_count -> {
+                    |pside|::record_refusal(
+                        prepared,
+                        |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH,
+                        declaration.span.span.start as u64,
+                        declaration.span.span.end as u64,
+                        template_symbol
+                    );
+                    |pside|::SPEC_NONE
+                },
+                !|pside|::has_sym_flag_bits(prepared, template_symbol, |pside|::SYM_FLAG_COPYABLE) -> {
+                    |pside|::record_refusal(
+                        prepared,
+                        |pside|::PREP_REFUSAL_TEMPLATE_INVALID,
+                        declaration.span.span.start as u64,
+                        declaration.span.span.end as u64,
+                        template_symbol
+                    );
+                    |pside|::SPEC_NONE
+                },
+                declaration.generics.type_parameters.start.arena_index == 0u32 -> {
+                    |pside|::record_refusal(
+                        prepared,
+                        |pside|::PREP_REFUSAL_INVALID_HANDLE,
+                        declaration.span.span.start as u64,
+                        declaration.span.span.end as u64,
+                        template_symbol
+                    );
+                    |pside|::SPEC_NONE
+                },
+                _ -> {
+                    let base_slot: u64 = (declaration.generics.type_parameters.start.arena_index - 1u32) as u64;
+                    match base_slot <= tables.generics.types.length && expected_count <= tables.generics.types.length - base_slot {
+                        false -> {
+                            |pside|::record_refusal(
+                                prepared,
+                                |pside|::PREP_REFUSAL_INVALID_HANDLE,
+                                declaration.span.span.start as u64,
+                                declaration.span.span.end as u64,
+                                template_symbol
+                            );
+                            |pside|::SPEC_NONE
+                        },
+                        true -> {
+                            check_copy_bounds(
+                                tables,
+                                resolved,
+                                prepared,
+                                base_slot,
+                                0u64,
+                                expected_count,
+                                type_arguments,
+                                declaration.span.span.start as u64,
+                                declaration.span.span.end as u64
+                            );
+                            match |pside|::is_ok(prepared) {
+                                false -> |pside|::SPEC_NONE,
+                                true -> {
+                                    let key_hash: u64 = |ps_tpl|::compute_specialization_key_hash(template_symbol, type_arguments);
+                                    let spec_id: u32 = |pside|::register_parameterized_spec(
+                                        prepared,
+                                        template_symbol,
+                                        decl_index,
+                                        false,
+                                        key_hash,
+                                        type_arguments
+                                    );
+                                    match spec_id != |pside|::SPEC_NONE {
+                                        true -> {
+                                            prepared.metrics.generic_specs_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.generic_specs_count);
+                                        },
+                                        false -> {}
+                                    };
+                                    spec_id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_copy_bounds(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        base_slot: u64,
+        offset: u64,
+        param_count: u64,
+        type_arguments: @[u32],
+        span_start: u64,
+        span_end: u64
+    )
+        requires offset <= param_count
+            && param_count == type_arguments.length
+            && base_slot <= tables.generics.types.length
+            && param_count <= tables.generics.types.length - base_slot
+        terminates by param_count - offset {
+        transition offset < param_count && |pside|::is_ok(prepared) {
+            false -> {},
+            true -> {
+                let param_decl: |decl|::TypeParameter = tables.generics.types[base_slot + offset];
+                let arg_sym: u32 = type_arguments[offset];
+                let demands_copy: bool8 = param_decl.bounds.multiplicity == |semantics|::MULTIPLICITY_UNRESTRICTED;
+                let arg_is_copy: bool8 = |ps_tpl|::symbol_is_copyable_type(resolved, prepared, arg_sym);
+                match demands_copy && !arg_is_copy {
+                    true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_COPY_CONSTRAINT, span_start, span_end, arg_sym),
+                    false -> check_copy_bounds(tables, resolved, prepared, base_slot, offset + 1u64, param_count, type_arguments, span_start, span_end)
+                }
+            }
+        }
+    }
+}
+
+// Wires `{stage04_call_sites}::build_runtime_entered_arguments` to merge
+// runtime-value static parameter bindings ahead of call runtime arguments.
+public machine prepare_call_site_runtime_merge(
+    site_kind: u8,
+    bindings: @[|call_sites|::ApplicationBindingRow],
+    existing_arguments: @[u64],
+    merged_arguments: @mutable [u64],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |call_sites|::EnterRuntimeOutcome {
+    let outcome: |call_sites|::EnterRuntimeOutcome = |call_sites|::build_runtime_entered_arguments(
+        site_kind,
+        bindings,
+        bindings.length,
+        existing_arguments,
+        existing_arguments.length,
+        merged_arguments
+    );
+    match outcome.insufficient_capacity {
+        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+        false ->
+            match outcome.rewritten {
+                true -> {
+                    prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                },
+                false -> {}
+            }
+    };
+    outcome
+}
+
+// Wires `{stage04_specialization_applications}::match_bound_arguments` and
+// `plan_remaining_arguments_trim`, failing closed on arity/binder/identity mismatch.
+public machine prepare_bound_arguments_check(
+    related_symbol: u32,
+    param_symbols: @[u32],
+    source_param_symbols: @[u32],
+    requested: @[|spec_app|::BoundArgEntry],
+    selected: @[|spec_app|::BoundArgEntry],
+    original_binders: @[|spec_app|::OriginalBinderSpec],
+    enclosing_binders: @[u32],
+    copied_binders: @[|spec_app|::CopiedBinderSpec],
+    out_positions: @mutable [u32],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |spec_app|::RemainingTrimResult
+    requires original_binders.length <= 4294967295u64
+    requires copied_binders.length <= out_positions.length {
+    let bound_result: |spec_app|::BoundCheckResult = |spec_app|::match_bound_arguments(param_symbols, source_param_symbols, requested, selected);
+    match bound_result.status != |spec_app|::BOUND_OK {
+        true -> {
+            let refusal_kind: u8 = match bound_result.status == |spec_app|::BOUND_ERR_ARITY {
+                true -> |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH,
+                false -> |pside|::PREP_REFUSAL_TEMPLATE_INVALID
+            };
+            |pside|::record_refusal(prepared, refusal_kind, 0u64, 0u64, related_symbol);
+            |spec_app|::RemainingTrimResult {
+                status: |spec_app|::TRIM_ERR_ARITY,
+                used_positional_fast_path: false,
+                enclosing_count: 0u64,
+                remaining_count: 0u64
+            }
+        },
+        false -> {
+            let trim_result: |spec_app|::RemainingTrimResult = |spec_app|::plan_remaining_arguments_trim(
+                original_binders,
+                enclosing_binders,
+                copied_binders,
+                requested.length,
+                out_positions
+            );
+            match trim_result.status != |spec_app|::TRIM_OK {
+                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_TEMPLATE_INVALID, 0u64, 0u64, related_symbol),
+                false -> {
+                    prepared.metrics.template_checks_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.template_checks_count);
+                }
+            };
+            trim_result
+        }
+    }
+}
+
+// Wires `{stage04_callable_binder}` (`classify_binder_shape_preflight`,
+// `partition_bound_entries`, `compare_static_parameters`, `contract_admits_types_only`,
+// `evaluate_callable_binder`) directly into Stage 04 preparation.
+public machine prepare_callable_binder_contract(
+    related_symbol: u32,
+    binder: |callable_binder|::CallbackBinderContract,
+    callback: |callable_binder|::CallbackMachineContract,
+    bound_entries: @[|callable_binder|::BoundEntry],
+    required_parameters: @[|callable_binder|::StaticParameterSpec],
+    supplied_parameters: @[|callable_binder|::StaticParameterSpec],
+    requires_facts: @[|callable_binder|::ExpressionSubtreeRow],
+    expression_node_kinds: @[u8],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> u8 {
+    transition !|pside|::is_ok(prepared) {
+        true -> |callable_binder|::VERDICT_UNSERVED_BINDER_CONTRACT,
+        false -> {
+            let preflight_verdict: u8 = |callable_binder|::classify_binder_shape_preflight(
+                binder,
+                callback,
+                required_parameters,
+                required_parameters.length,
+                supplied_parameters.length
+            );
+            match preflight_verdict != |callable_binder|::VERDICT_OK || required_parameters.length != supplied_parameters.length {
+                true -> {
+                    let effective_verdict: u8 = match preflight_verdict != |callable_binder|::VERDICT_OK {
+                        true -> preflight_verdict,
+                        false -> |callable_binder|::VERDICT_REJECT_STATIC_PARAMETERS
+                    };
+                    record_binder_refusal(effective_verdict, related_symbol, prepared);
+                    effective_verdict
+                },
+                false -> {
+                    mutable substitutions: [|callable_binder|::SymbolPair; |ps_root|::MAX_TEMPLATE_BINDERS];
+                    mutable correspondences: [|callable_binder|::SymbolPair; |ps_root|::MAX_TEMPLATE_BINDERS];
+                    let partitioned: |callable_binder|::PartitionedBindings = |callable_binder|::partition_bound_entries(
+                        bound_entries,
+                        bound_entries.length,
+                        required_parameters,
+                        supplied_parameters,
+                        required_parameters.length,
+                        @mutable substitutions[..],
+                        @mutable correspondences[..]
+                    );
+                    match partitioned.overflowed {
+                        true -> {
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+                            |callable_binder|::VERDICT_UNSERVED_BINDER_CONTRACT
+                        },
+                        false -> {
+                            let empty_apps: [u8; 0] = [];
+                            let static_outcome: |callable_binder|::StaticParameterCheckOutcome = |callable_binder|::compare_static_parameters(
+                                required_parameters,
+                                required_parameters.length,
+                                supplied_parameters,
+                                supplied_parameters.length,
+                                @substitutions[..],
+                                partitioned.substitution_count,
+                                @correspondences[..],
+                                partitioned.correspondence_count,
+                                false,
+                                @empty_apps[..],
+                                0u64
+                            );
+                            let has_unproved_requires: bool8 = requires_facts.length > 0u64 && !|callable_binder|::contract_admits_types_only(
+                                requires_facts,
+                                requires_facts.length,
+                                expression_node_kinds
+                            );
+                            let final_verdict: u8 = |callable_binder|::evaluate_callable_binder(binder, callback, static_outcome.verdict, has_unproved_requires);
+                            match final_verdict == |callable_binder|::VERDICT_OK {
+                                true -> {
+                                    prepared.metrics.binder_checks_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.binder_checks_count);
+                                },
+                                false -> record_binder_refusal(final_verdict, related_symbol, prepared)
+                            };
+                            final_verdict
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_binder_refusal(
+        verdict: u8,
+        related_symbol: u32,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) {
+        let refusal_kind: u8 = match {
+            verdict == |callable_binder|::VERDICT_REJECT_RUNTIME_ARITY -> |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH,
+            verdict == |callable_binder|::VERDICT_REJECT_STATIC_PARAMETERS -> |pside|::PREP_REFUSAL_COPY_CONSTRAINT,
+            _ -> |pside|::PREP_REFUSAL_BINDER_CONTRACT
+        };
+        |pside|::record_refusal(prepared, refusal_kind, 0u64, 0u64, related_symbol);
+    }
+}
+
+// Wires `{stage04_callable_binder}::validate_const_callable_binder_arity` and
+// `plan_polymorphic_callable_redirect` (`#24021`) directly into live Stage 04
+// preparation so arity mismatches refuse fail-closed in `PreparedSyntaxSideTable`
+// and valid polymorphic redirects thread `conformance_owner`.
+public machine prepare_const_callable_binder_and_redirect(
+    related_symbol: u32,
+    arity_input: |callable_binder|::ConstCallableArityInput,
+    callee_is_callable_param: bool8,
+    bound_machine_valid: bool8,
+    bound_machine_symbol: u64,
+    in_trait_default_helper: bool8,
+    has_conformance_owner: bool8,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |callable_binder|::PolymorphicCallableRedirect {
+    transition !|pside|::is_ok(prepared) {
+        true -> |callable_binder|::PolymorphicCallableRedirect {
+                redirected: false,
+                target_machine_symbol: 0u64,
+                preserves_conformance_owner: false
+            },
+        false -> {
+            let arity_verdict: u8 = |callable_binder|::validate_const_callable_binder_arity(arity_input);
+            match arity_verdict == |callable_binder|::VERDICT_OK {
+                false -> {
+                    let refusal_kind: u8 = match arity_verdict == |callable_binder|::VERDICT_REJECT_RUNTIME_ARITY {
+                        true -> |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH,
+                        false -> |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH
+                    };
+                    |pside|::record_refusal(prepared, refusal_kind, 0u64, 0u64, related_symbol);
+                    |callable_binder|::PolymorphicCallableRedirect {
+                        redirected: false,
+                        target_machine_symbol: 0u64,
+                        preserves_conformance_owner: false
+                    }
+                },
+                true -> {
+                    let redirect: |callable_binder|::PolymorphicCallableRedirect = |callable_binder|::plan_polymorphic_callable_redirect(
+                        callee_is_callable_param,
+                        bound_machine_valid,
+                        bound_machine_symbol,
+                        in_trait_default_helper,
+                        has_conformance_owner
+                    );
+                    prepared.metrics.binder_checks_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.binder_checks_count);
+                    redirect
+                }
+            }
+        }
+    }
+}
+
+// Wires `{stage04_applied_conformances}` (`#23864`, `#23886`, `#24021` inherited
+// default conflict detection, `RequirementBinding` target validation, conformance
+// `requires` refinement, and same-family record transport) directly into live
+// Stage 04 preparation.
+public machine prepare_conformance_defaults_refinement_and_transport(
+    conformance_sym: u32,
+    inherited_defaults: @[|app_conf|::InheritedDefaultCandidate],
+    inherited_default_count: u64,
+    target_is_declared_conformer: bool8,
+    binding_is_plain_machine: bool8,
+    trait_matches: bool8,
+    trait_has_requires: bool8,
+    conformance_adds_extra_requires: bool8,
+    conformance_requires_proved_by_trait: bool8,
+    check_transport: bool8,
+    transport_spec: |app_conf|::SameFamilyTransportSpec,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool8
+    requires inherited_default_count <= inherited_defaults.length {
+    transition !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
+        true -> false,
+        false -> {
+            let conflict_status: u8 = |app_conf|::detect_inherited_default_conflict(inherited_defaults, inherited_default_count);
+            let binding_ok: bool8 = |app_conf|::validate_requirement_binding_target(target_is_declared_conformer, binding_is_plain_machine, trait_matches);
+            let refinement_ok: bool8 = |app_conf|::validate_conformance_requires_refinement(
+                trait_has_requires,
+                conformance_adds_extra_requires,
+                conformance_requires_proved_by_trait
+            );
+            let transport_ok: bool8 = !check_transport || |app_conf|::validate_same_family_record_transport(transport_spec);
+            match conflict_status == |app_conf|::DEFAULT_CONFLICT_OK && binding_ok && refinement_ok && transport_ok {
+                true -> {
+                    prepared.metrics.conformance_checks_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.conformance_checks_count);
+                    true
+                },
+                false -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH, 0u64, 0u64, conformance_sym);
+                    false
+                }
+            }
+        }
+    }
+}
+
+// Registers a conformance declaration's generic & lifetime arities in
+// `PreparedSyntaxSideTable` and validates generic binder uniqueness.
+public machine prepare_conformance_declaration(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    conformance: |machines|::ConformanceItem,
+    conformance_sym: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            |pside|::set_sym_flag_bits(prepared, conformance_sym, |pside|::SYM_FLAG_CONFORMANCE);
+            |pside|::set_sym_generic_param_count(prepared, conformance_sym, conformance.generics.type_parameters.count);
+            |pside|::set_sym_lifetime_param_count(prepared, conformance_sym, conformance.generics.lifetime_parameters.count);
+            match conformance.generics.type_parameters.count > 0u32 {
+                true -> |ps_tpl|::validate_generic_binders_discard(tables, resolved, conformance_sym, conformance.generics, prepared),
+                false -> {}
+            };
+            match |pside|::is_ok(prepared) {
+                true -> {
+                    prepared.metrics.conformance_checks_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.conformance_checks_count);
+                },
+                false -> {}
+            };
+        }
+    }
+}
+
+// Wires `{stage04_applied_conformances}`, `{stage04_applied_implementation_args}`,
+// and `{stage04_preparation_passes}/conformances/conformance_specialization.omg` to validate
+// applied generic conformances, capture-group uniqueness, and named conformance routing.
+public machine prepare_conformance_application(
+    conformance_sym: u32,
+    type_arguments: @[u32],
+    argument_lifetime_count: u64,
+    capture_groups: @[|conf_pass|::CaptureGroupEntry],
+    lexical_owner: u32,
+    call_facts: |conf_pass|::NamedConformanceCallFacts,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> u32 {
+    transition !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
+        true -> |pside|::SPEC_NONE,
+        false -> {
+            let is_conformance: bool8 = |pside|::has_sym_flag_bits(prepared, conformance_sym, |pside|::SYM_FLAG_CONFORMANCE);
+            let template_type_params: u32 = |pside|::get_sym_generic_param_count(prepared, conformance_sym);
+            let template_lifetimes: u32 = |pside|::get_sym_lifetime_param_count(prepared, conformance_sym);
+            let preflight_spec: |conf_pass|::ConformanceAppPreflight = |conf_pass|::ConformanceAppPreflight {
+                is_conformance: is_conformance,
+                conformance_type_param_count: template_type_params,
+                conformance_has_lifetimes: template_lifetimes > 0u32,
+                app_has_lifetimes: argument_lifetime_count > 0u64,
+                app_has_member: false,
+                app_arg_count: match type_arguments.length <= |ps_root|::MAX_U32_U64 {
+                    true -> type_arguments.length as u32,
+                    false -> 4294967295u32
+                }
+            };
+            let preflight_status: u8 = |conf_pass|::preflight_conformance_application(preflight_spec);
+            let eligibility: |app_conf|::ConformanceEligibility = |app_conf|::ConformanceEligibility {
+                argument_lifetime_count: argument_lifetime_count,
+                argument_count: type_arguments.length,
+                template_type_parameter_count: template_type_params as u64,
+                template_lifetime_parameter_count: template_lifetimes as u64
+            };
+            let eligible: bool8 = |app_conf|::is_eligible_applied_conformance(eligibility);
+            let impl_param_slot: |app_impl|::ParameterSlot = |app_impl|::ParameterSlot {
+                kind: |app_impl|::PARAMETER_KIND_IMPLEMENTATION,
+                has_static_record_schema: false
+            };
+            let impl_type_ref: |app_impl|::TypeRefDescriptor = |app_impl|::TypeRefDescriptor {
+                kind: |app_impl|::TYPE_REF_GENERIC,
+                base_symbol: conformance_sym as u64,
+                lifetime_count: argument_lifetime_count,
+                is_conformance_symbol: is_conformance,
+                is_closed_argument: eligible
+            };
+            let target_admitted: bool8 = |app_impl|::is_applied_implementation_target(impl_param_slot, impl_type_ref);
+            let named_route: u8 = |conf_pass|::route_named_conformance_call(call_facts);
+
+            match {
+                preflight_status != |conf_pass|::CONF_PREFLIGHT_CLOSE || !eligible || !target_admitted -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH, 0u64, 0u64, conformance_sym);
+                    |pside|::SPEC_NONE
+                },
+                named_route == |conf_pass|::NAMED_ROUTE_ERR_UNOWNED_BODY -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH, 0u64, 0u64, conformance_sym);
+                    |pside|::SPEC_NONE
+                },
+                _ -> {
+                    let key_hash: u64 = |ps_tpl|::compute_specialization_key_hash(conformance_sym, type_arguments);
+                    let group_lookup: |conf_pass|::CaptureGroupLookup = |conf_pass|::find_unique_capture_group(
+                        capture_groups,
+                        conformance_sym,
+                        key_hash,
+                        lexical_owner
+                    );
+                    match group_lookup.status == |conf_pass|::CAPTURE_GROUP_AMBIGUOUS {
+                        true -> {
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH, 0u64, 0u64, conformance_sym);
+                            |pside|::SPEC_NONE
+                        },
+                        false -> {
+                            let cache_hit: bool8 = |pside|::find_parameterized_spec(
+                                @prepared.specs,
+                                @prepared.spec_hashes[..],
+                                conformance_sym,
+                                key_hash,
+                                type_arguments
+                            ) != |pside|::SPEC_NONE;
+                            let work_plan: |app_conf|::ConformanceSpecWorkPlan = |app_conf|::classify_conformance_specialization_work(
+                                cache_hit,
+                                type_arguments.length,
+                                false,
+                                0u64,
+                                0u64
+                            );
+                            let spec_id: u32 = |pside|::register_parameterized_spec(prepared, conformance_sym, 0u32, false, key_hash, type_arguments);
+                            match spec_id != |pside|::SPEC_NONE && (cache_hit || work_plan.needs_key_clone) {
+                                true -> {
+                                    prepared.metrics.conformance_checks_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.conformance_checks_count);
+                                },
+                                false -> {}
+                            };
+                            spec_id
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Wires `{stage04_requirement_applications}` (`classify_callable_parameter_binding`,
+// `select_implementation_requirement_row`, `classify_requirement_application_fast_path`)
+// directly into Stage 04 preparation.
+public machine prepare_requirement_application(
+    requirement_symbol: u32,
+    parameter_kinds: @[u8],
+    argument_count: u64,
+    selection_check: |req_app|::RequirementSelectionCheck,
+    implementation_rows: @[|req_app|::ImplementationRowEntry],
+    dispatch_summary: |req_app|::RequirementDispatchSummary,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |req_app|::SelectionResult {
+    transition !|pside|::is_ok(prepared) {
+        true -> |req_app|::SelectionResult {
+                status: |req_app|::SELECTION_INVALID_BINDERS,
+                realization_machine: 0u64,
+                realization_state: 0u64
+            },
+        false -> {
+            let bind_status: u8 = |req_app|::classify_callable_parameter_binding(parameter_kinds, argument_count);
+            let fast_path: u8 = |req_app|::classify_requirement_application_fast_path(dispatch_summary);
+            match bind_status == |req_app|::BIND_CALLABLE_ARITY_MISMATCH {
+                true -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, 0u64, 0u64, requirement_symbol);
+                    |req_app|::SelectionResult {
+                        status: |req_app|::SELECTION_INVALID_BINDERS,
+                        realization_machine: 0u64,
+                        realization_state: 0u64
+                    }
+                },
+                false -> {
+                    let selection: |req_app|::SelectionResult = |req_app|::select_implementation_requirement_row(
+                        selection_check,
+                        parameter_kinds,
+                        implementation_rows
+                    );
+                    match selection.status == |req_app|::SELECTION_OK && fast_path <= |req_app|::APPLY_REQ_PREPARE_DIRECT {
+                        true -> {
+                            prepared.metrics.conformance_checks_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.conformance_checks_count);
+                        },
+                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH, 0u64, 0u64, requirement_symbol)
+                    };
+                    selection
+                }
+            }
+        }
+    }
+}
+
+// A proof application at a fact root has no executable specialization.
+// Its subjects can still contain calls that need their own preparation.
+machine prepare_proof_subjects(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    value: |rel|::PageHandle,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool8
+    terminates by value.arena_index {
+    let index: u64 = value.arena_index as u64;
+    let first: u64 = resolved.first_fixed_core as u64;
+    transition {
+        value.generation != tables.text.sources[0].generation || first == 0 -> false,
+        index == 0 || index > typed.call_targets.length || index > resolved.expr_syms.length || index > typed.expr_types.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
+            false,
+        // Stage 03 assigns Strict to each logical negation. Only the inner
+        // proof call owns a target and the subjects to prepare.
+        tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Unary -> {
+            let sort: u32 = typed.expr_types[index - 1];
+            transition tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Unary { expression } -> {
+                    let child: |rel|::PageHandle = expression.operand;
+                    transition expression.operator in |exprs|::UnaryOperator::LogicalNot && child.generation == value.generation && child.arena_index > 0
+                            && child.arena_index < value.arena_index && typed.call_targets[index - 1] == 0 && resolved.expr_syms[index - 1] == 0
+                            && |tside|::type_kind(@typed.pool, sort) == |tside|::TY_KIND_MATHEMATICAL_SORT && (|tside|::type_data_a(@typed.pool, sort) as u64) == first + (|builtin|::CORE_STRICT as u64)
+                            && |tside|::type_data_b(@typed.pool, sort) == 0 && |tside|::type_data_c(@typed.pool, sort) == 0 {
+                        true -> prepare_proof_subjects(tables, resolved, typed, child, prepared),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        typed.call_targets[index - 1] != resolved.expr_syms[index - 1] -> false,
+        _ -> {
+            let target: u64 = typed.call_targets[index - 1] as u64;
+            let sort: u32 = typed.expr_types[index - 1];
+            let owner: u64 = |tside|::type_data_a(@typed.pool, sort) as u64;
+            let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
+            transition {
+                !definition(resolved, typed, target, sort, owner == first + (|builtin|::CORE_STRICT as u64)) || |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
+                    false,
+                _ ->
+                    match tables.expressions.nodes[index - 1] {
+                        |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                            let call: @|exprs|::TableCallExpression = @tables.expressions.call_expressions[call_slot as u64];
+                            let used: u64 = tables.expressions.handle_count as u64;
+                            transition {
+                                used > tables.expressions.expression_handles.length || (call.arguments.count > 0 && call.arguments.start.generation != value.generation) || call.receiver.arena_index != 0 || call.evidence_arguments.count != 0 || call.lifetime_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+                                    false,
+                                owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal ->
+                                    subjects(tables, resolved, typed, value.generation, target, call, prepared),
+                                owner == first + (|builtin|::CORE_STRICT as u64) && call.machine_arguments.count == 0 -> {
+                                    |ps_tpl|::push_span(|ps_root|::SPAN_EXPRESSIONS, call.arguments, used, false, prepared);
+                                    true
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+            }
+        }
+    }
+
+    machine subjects(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        generation: u32,
+        target: u64,
+        call: @|exprs|::TableCallExpression,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> bool8 {
+        let head: u64 = call.callee.arena_index as u64;
+        let used: u64 = tables.expressions.handle_count as u64;
+        let carrier: u64 = call.machine_arguments.start.arena_index as u64;
+        transition {
+            call.callee.generation != generation || head == 0 || head > resolved.expr_syms.length || head > tables.expressions.count || head > tables.expressions.nodes.length ->
+                false,
+            (resolved.expr_syms[head - 1] as u64) != target || !(tables.expressions.nodes[head - 1] in |exprs|::ExpressionNode::Name) -> false,
+            call.machine_arguments.start.generation != generation || carrier == 0 || carrier > typed.static_types.length || carrier >(tables.expressions.static_count as u64) ->
+                false,
+            typed.static_types[carrier - 1] == |tside|::TYPE_NONE -> false,
+            !call.target_is_static || call.machine_arguments.count != 1 || call.arguments.count != 2 || used > tables.expressions.expression_handles.length ->
+                false,
+            _ -> {
+                |ps_tpl|::push_span(|ps_root|::SPAN_EXPRESSIONS, call.arguments, used, false, prepared);
+                true
+            }
+        }
+    }
+
+    machine definition(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target: u64,
+        sort: u32,
+        strict: bool8
+    ) -> bool8 {
+        transition target == 0 {
+            true -> false,
+            false -> {
+                let slot: u64 = target -1;
+                transition slot < resolved.symbol_kind.length && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) {
+                    true -> resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION && (!strict || typed.sym_types[slot] == sort),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// Visit each fact after machine registration, including predicates on
+// default and named domains with no membership sites.
+// Static arguments in a predicate can name the declaration's own
+// binders. Keep that owner until the call can be closed for a copy.
+public machine prepare_predicates(
+    owner: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    facts: |rel|::PageHandleSpan,
+    indexed: bool8,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition {
+        facts.count == 0 || !|pside|::is_ok(prepared) -> {},
+        facts.start.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let first: u64 = (facts.start.arena_index - 1) as u64;
+            let count: u64 = facts.count as u64;
+            transition first <= typed.fact_values.length && count <= typed.fact_values.length - first && first + count <= typed.fact_indices.length {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                true -> {
+                    prepared.prep_work_length = 0u64;
+                    prepare_facts(owner, tables, resolved, typed, indexed, first, first + count, 0, prepared);
+                }
+            }
+        }
+    }
+
+    machine prepare_facts(
+        owner: u32,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        indexed_predicate: bool8,
+        slot: u64,
+        limit: u64,
+        previous: u32,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires slot <= limit && limit <= typed.fact_values.length && limit <= typed.fact_indices.length
+        terminates by limit - slot {
+        transition slot < limit && |pside|::is_ok(prepared) {
+            false -> {},
+            true -> {
+                let value: |rel|::PageHandle = typed.fact_values[slot];
+                // Consecutive facts share a subject, but each has its own indices.
+                let indices: |rel|::PageHandleSpan = typed.fact_indices[slot];
+                |ps_cc|::push_domain_indices(tables, typed, indices.start.arena_index, indices.count, prepared);
+                match {
+                    value.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                    value.arena_index == previous -> {},
+                    prepare_proof_subjects(tables, resolved, typed, value, prepared) -> {},
+                    _ -> |ps_wc|::push_fast_body_expr(tables, resolved, value, prepared)
+                };
+                let context: |ps_root|::ExpressionUse = match indexed_predicate {
+                    true -> |ps_root|::ExpressionUse::IndexedPredicate,
+                    false -> |ps_root|::ExpressionUse::Predicate
+                };
+                |ps_wc|::drain_prep_worklist(owner, tables, resolved, typed, context, prepared, |ps_root|::WORKLIST_FUEL);
+                prepare_facts(owner, tables, resolved, typed, indexed_predicate, slot + 1, limit, value.arena_index, prepared)
+            }
+        }
+    }
+}
