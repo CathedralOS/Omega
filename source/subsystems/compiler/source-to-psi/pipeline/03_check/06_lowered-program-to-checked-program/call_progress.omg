@@ -854,30 +854,63 @@ machine compare_with_dominators(
     let block_slot: u64 = block -| block_start;
     let plain_scalar: bool8 = !source.length && !target.length && source.fixed_limit == 0 && target.fixed_limit == 0 && !source.bounded_distance
         && !target.bounded_distance && source.upper_local == 0 && target.upper_local == 0 && source.carrier == target.carrier;
-    transition !plain_scalar || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= (program.arg_count as u64)
-            || block < block_start || block_slot >= (owner.block_count as u64) || block_slot >= workspace.dominators.length {
-        true -> Comparison::Unknown,
-        false -> {
+    let same_bounded_dist: bool8 = source.bounded_distance == target.bounded_distance && !source.length && !target.length && source.fixed_limit == 0
+        && target.fixed_limit == 0 && source.upper_local != 0 && target.upper_local != 0 && source.upper_path.field == 0 && target.upper_path.field == 0
+        && source.upper_is_length == target.upper_is_length && source.scale == target.scale && source.offset == target.offset && source.carrier == target.carrier;
+    transition {
+        target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= (program.arg_count as u64) || block < block_start || block_slot >= (owner.block_count as u64) || block_slot >= workspace.dominators.length ->
+            Comparison::Unknown,
+        plain_scalar -> {
             let unsigned_rank: bool8 = |types|::type_kind(@facts.pool, source.carrier) == |types|::TY_KIND_INT && |types|::type_data_a(
                 @facts.pool,
                 source.carrier
             ) == 0u32;
             let arg_val: u32 = program.args[argument];
-            let ok: bool8 = value_strictly_below_rank(
-                workspace,
-                program,
-                facts,
-                verdict,
-                owner,
-                block_slot,
-                source.local,
-                source.carrier,
-                unsigned_rank,
-                arg_val
-            );
-            match ok {
+            match value_strictly_below_rank(workspace, program, facts, verdict, owner, block_slot, source.local, source.carrier, unsigned_rank, arg_val) {
                 true -> Comparison::Decreasing,
                 false -> Comparison::Unknown
+            }
+        },
+        same_bounded_dist -> bounded_distance_decreases(workspace, program, facts, verdict, block_slot, source, target, call, program.args[argument]),
+        _ -> Comparison::Unknown
+    }
+
+    machine bounded_distance_decreases(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checked|::CheckedProgramVerdict,
+        block_slot: u64,
+        source: Rank,
+        target: Rank,
+        call: |ir|::LoweredInst,
+        arg_val: u32
+    ) -> Comparison
+        requires block_slot < workspace.dominators.length {
+        let upper_arg_pos: u64 = (call.arg_b as u64) +| target.upper_parameter;
+        transition target.upper_parameter >= call.imm_u64 || upper_arg_pos >= program.args.length || upper_arg_pos >= (program.arg_count as u64) {
+            true -> Comparison::Unknown,
+            false -> {
+                let upper_arg: u32 = program.args[upper_arg_pos];
+                let same_upper: bool8 = match source.upper_is_length {
+                    true -> |branch_bounds|::stable_collection_local(program, facts, upper_arg) == source.upper_local,
+                    false -> |branch_bounds|::stable_local(program, upper_arg) == source.upper_local
+                };
+                let guard: |check_workspace|::Dominators = workspace.dominators[block_slot];
+                let cur_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: source.local, .. };
+                let direct_op: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, arg_val);
+                let next_op: |branch_bounds|::Operand = match direct_op.local != 0u32 {
+                    true -> direct_op,
+                    false -> |branch_bounds|::affine_operand(program, facts, verdict, arg_val)
+                };
+                let up_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: source.upper_local, .. };
+                let grows: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, cur_op, next_op);
+                let fits_upper: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, next_op, up_op);
+                let next_le_upper: bool8 = !fits_upper.greater && (fits_upper.less || fits_upper.equal);
+                match same_upper && grows.less && !grows.equal && !grows.greater && (source.positive_distance || next_le_upper) {
+                    true -> Comparison::Decreasing,
+                    false -> Comparison::Unknown
+                }
             }
         }
     }
