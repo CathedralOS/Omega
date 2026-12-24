@@ -39,7 +39,7 @@ mod x86_peephole;
 mod x86_vex_promote;
 
 use crate::frame_application::FunctionFragmentFrameApplicationError;
-use aarch64_decode::{DecodedInsn, REG_FLAGS, read_u32_le};
+use aarch64_decode::{DecodedInsn, REG_FLAGS};
 use aarch64_ldpstp::optimize_aarch64_region;
 use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBranchEvidence,
@@ -931,7 +931,15 @@ fn is_region_eligible(
         return false;
     }
     match architecture {
-        Architecture::Aarch64 => row.bytes.len() == 4,
+        Architecture::Aarch64 => {
+            let len = row.bytes.len();
+            len == 4
+                || (len >= 8
+                    && len.is_multiple_of(4)
+                    && row.bytes.as_chunks::<4>().0.iter().all(|bytes| {
+                        !aarch64_decode::decode_aarch64(u32::from_le_bytes(*bytes)).is_barrier
+                    }))
+        }
         Architecture::X86_64 => !row.bytes.is_empty(),
         Architecture::Riscv64
         | Architecture::Alpha
@@ -1012,6 +1020,7 @@ fn optimize_block(
             flags_dead_at_end,
             final_branch,
             live_gpr_at_end,
+            live_after_row,
             aarch64_words,
         );
         start = end;
@@ -1026,32 +1035,65 @@ fn optimize_region(
     flags_dead_at_end: bool,
     final_branch: Option<&[u8]>,
     live_gpr_at_end: u16,
+    aarch64_row_counts: &mut Vec<u32>,
     aarch64_words: &mut Vec<Option<u32>>,
 ) -> bool {
     let mut changed = false;
 
-    // AArch64: fold register operations before memory pairing and writeback.
+    // AArch64: flatten straight-line 4-byte-aligned rows (including multi-word
+    // frame access sequences), fold register/address/forwarding operations, then
+    // run load/store pairing and post-index writeback.
     if architecture == Architecture::Aarch64 {
         aarch64_words.clear();
-        aarch64_words.extend(region.iter().map(|row| read_u32_le(&row.bytes)));
+        aarch64_row_counts.clear();
+        for row in region.iter() {
+            let (chunks, tail) = row.bytes.as_chunks::<4>();
+            debug_assert!(tail.is_empty());
+            aarch64_row_counts.push(chunks.len() as u32);
+            for &bytes in chunks {
+                aarch64_words.push(Some(u32::from_le_bytes(bytes)));
+            }
+        }
         let folded = aarch64_arithmetic::fold_register_operations(aarch64_words);
         if optimize_aarch64_region(aarch64_words) || folded {
             changed = true;
-            for (row, &maybe_word) in region.iter_mut().zip(aarch64_words.iter()) {
-                match maybe_word {
-                    Some(word) => {
-                        let encoded = word.to_le_bytes();
-                        if row.bytes.len() == 4 {
-                            row.bytes.copy_from_slice(&encoded);
-                        } else {
-                            row.bytes.clear();
-                            row.bytes.extend_from_slice(&encoded);
+            let mut cursor = 0usize;
+            for (row, &count) in region.iter_mut().zip(aarch64_row_counts.iter()) {
+                let count = count as usize;
+                let slice = &aarch64_words[cursor..cursor + count];
+                cursor += count;
+                if count == 1 {
+                    match slice[0] {
+                        Some(word) => {
+                            let encoded = word.to_le_bytes();
+                            if row.bytes.len() == 4 {
+                                row.bytes.copy_from_slice(&encoded);
+                            } else {
+                                row.bytes.clear();
+                                row.bytes.extend_from_slice(&encoded);
+                            }
+                        }
+                        None => row.bytes.clear(),
+                    }
+                } else {
+                    let existing = row.bytes.as_chunks::<4>().0;
+                    let row_changed = slice.len() != existing.len()
+                        || slice
+                            .iter()
+                            .zip(existing.iter())
+                            .any(|(&opt, &raw)| opt != Some(u32::from_le_bytes(raw)));
+                    if row_changed {
+                        row.bytes.clear();
+                        for &maybe_word in slice {
+                            if let Some(word) = maybe_word {
+                                row.bytes.extend_from_slice(&word.to_le_bytes());
+                            }
                         }
                     }
-                    None => row.bytes.clear(),
                 }
             }
         }
+        aarch64_row_counts.clear();
     }
 
     // Wide out-of-order AArch64 cores schedule locally and benefit from keeping
