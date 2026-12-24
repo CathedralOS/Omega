@@ -1,6 +1,9 @@
-// Unified entrypoints for all 4 `backend_target_lowering_preparation` modules:
-// `invariant_block_params`, `legalization_and_projection`,
-// `native_geometry_and_bindings`, and `source_publication`.
+// Entry point for `target-lowering/selection/preparation`.
+// Directory map:
+// - `invariant_block_params.omg`: invariant block parameter tracking
+// - `legalization_and_projection.omg`: target operation legalization and projection
+// - `native_geometry_and_bindings.omg`: native layout geometry and foreign bindings
+// - `source_publication.omg`: source publication handoff helpers
 
 use invariant_block_params.omg as inv;
 use legalization_and_projection.omg as leg;

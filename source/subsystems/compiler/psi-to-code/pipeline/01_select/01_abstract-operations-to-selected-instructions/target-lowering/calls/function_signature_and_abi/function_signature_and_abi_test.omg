@@ -4,7 +4,7 @@
 // `scalar_abi.rs`, `structural_signature.rs`, `structural_type_lookup.rs`, and `native_boundaries.rs`
 // with full positive and negative twins for every public machine.
 
-use function_signature_and_abi_entrypoints.omg as ep;
+use function_signature_and_abi.omg as ep;
 use scalar_and_structural_shapes.omg as abi_shapes;
 use signature_and_contract_preparation.omg as signature_preparation;
 

@@ -1,5 +1,8 @@
-// Unified entrypoints for all 3 `dense_id_tables` modules:
-// `dense_id_map`, `dense_id_set`, and `sorted_composite_map`.
+// Entry point for `target-lowering/selection/dense_id_tables`.
+// Directory map:
+// - `dense_id_map.omg`: dense-ID map table
+// - `dense_id_set.omg`: dense-ID membership set
+// - `sorted_composite_map.omg`: sorted composite key lookup map
 
 use dense_id_map.omg as map_table;
 use dense_id_set.omg as set_table;

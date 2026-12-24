@@ -6,7 +6,7 @@
 use dense_id_map.omg as map_table;
 use dense_id_set.omg as set_table;
 use sorted_composite_map.omg as composite_table;
-use dense_id_tables_entrypoints.omg as dite;
+use dense_id_tables.omg as dite;
 
 public data DenseIdTableTestBuffers {
     primary_slots: [|map_table|::DenseIdSlot; 16];

@@ -8,7 +8,7 @@ use layout_types_and_alignment.omg as layout_base;
 use runtime_storage_projection.omg as storage_projection;
 use scalar_and_atomic_fields.omg as scalar_fields;
 use reference_and_primitive_projections.omg as reference_projections;
-use structural_layout_entrypoints.omg as sle;
+use structural_layout.omg as sle;
 
 public data StructuralLayoutTestBuffers {
     pointer_slots: [|layout_base|::StorageProjection; 8];

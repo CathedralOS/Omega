@@ -1,6 +1,9 @@
-// Unified entrypoints for all 4 `backend_target_lowering_structural_layout`
-// modules: `layout_types_and_alignment`, `reference_and_primitive_projections`,
-// `runtime_storage_projection`, and `scalar_and_atomic_fields`.
+// Entry point for `target-lowering/storage/structural_layout`.
+// Directory map:
+// - `layout_types_and_alignment.omg`: structural layout types and alignment rules
+// - `reference_and_primitive_projections.omg`: reference and primitive field projections
+// - `runtime_storage_projection.omg`: runtime storage projection helpers
+// - `scalar_and_atomic_fields.omg`: scalar and atomic field access lowering
 
 use layout_types_and_alignment.omg as layout_base;
 use reference_and_primitive_projections.omg as ref_proj;
