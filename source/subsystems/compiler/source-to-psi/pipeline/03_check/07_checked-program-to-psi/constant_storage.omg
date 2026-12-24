@@ -26,9 +26,9 @@ public machine closed(
     let count: u32 = |types|::type_data_c(@typed.pool, receiver);
     transition {
         !|types|::valid_data_application(typed, receiver) || count == 0 -> false,
-        owner == 0 || owner > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.data_parameters.length -> false,
+        owner == 0 || owner > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS -> false,
         resolved.symbol_kind[slot] != |symbols|::KIND_DATA || resolved.parameter_count[slot] != count -> false,
-        resolved.data_lifetime_count[slot] != 0 || typed.data_parameters[slot].lifetimes != 0 -> false,
+        |symbols|::data_lifetime_count_at(resolved, slot) != 0 || |types|::data_parameters_at(typed, slot).lifetimes != 0 -> false,
         _ -> check(resolved, typed, receiver, owner, |symbols|::parameter_start_at(resolved, slot), count)
     }
 

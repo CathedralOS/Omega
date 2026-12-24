@@ -27,8 +27,8 @@ public machine seed(
         false -> needed,
         true -> {
             let owner: u64 = program.machines[slot].sym_id as u64;
-            let contract: |types|::WaitingContract = match owner > 0 && owner <= facts.waiting.length {
-                true -> facts.waiting[owner - 1],
+            let contract: |types|::WaitingContract = match owner > 0 && owner <= |types|::MAX_SYMBOLS {
+                true -> |types|::waiting_at(facts, owner - 1),
                 false -> |types|::WaitingContract { .. }
             };
             let suspension: u8 = contract.suspend_modality;

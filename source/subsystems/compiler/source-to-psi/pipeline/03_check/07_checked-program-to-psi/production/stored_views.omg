@@ -70,7 +70,7 @@ public machine qualified_literal(
             let id: u64 = inst.arg_a as u64;
             transition {
                 inst.op != |ir|::OP_CAST || id == 0 || id > slot || inst.arg_b != 0 -> false,
-                domain == 0 || domain >(resolved.symbol_count as u64) || domain > resolved.symbol_kind.length || domain > typed.domain_predicates.length || domain > typed.sym_types.length ->
+                domain == 0 || domain >(resolved.symbol_count as u64) || domain > resolved.symbol_kind.length || domain > |types|::MAX_SYMBOLS || domain > typed.sym_types.length ->
                     false,
                 typed.sym_types[domain - 1] != |types|::reference_carrier(@typed.pool, inst.type_id) -> false,
                 resolved.symbol_kind[domain - 1] != |symbols|::KIND_DOMAIN || !literal_owner(resolved, resolved.symbol_parent[domain - 1], @typed.pool, inst.type_id) ->
@@ -79,7 +79,7 @@ public machine qualified_literal(
                     let source: |ir|::LoweredInst = program.insts[id - 1];
                     let start: u64 = source.arg_a as u64;
                     let end: u64 = start + (source.arg_b as u64);
-                    let bits: u8 = typed.domain_predicates[domain - 1].byte_mask;
+                    let bits: u8 = |types|::domain_predicate_mask_at(typed, domain - 1);
                     let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(bits);
                     transition {
                         bits == 0 || !required.some -> false,
@@ -181,10 +181,10 @@ public machine qualified_literal(
                                                             true -> |types|::byte_field_domain_at(typed, field_sym - 1u64) as u64,
                                                             false -> 0u64
                                                         };
-                                                        transition src_dom == 0u64 || src_dom > typed.domain_predicates.length {
+                                                        transition src_dom == 0u64 || src_dom > |types|::MAX_SYMBOLS {
                                                             true -> false,
                                                             false -> {
-                                                                let src_mask: u8 = typed.domain_predicates[src_dom - 1u64].byte_mask;
+                                                                let src_mask: u8 = |types|::domain_predicate_mask_at(typed, src_dom - 1u64);
                                                                 let established: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(src_mask);
                                                                 transition src_mask == 0u8 || !established.some {
                                                                     true -> false,

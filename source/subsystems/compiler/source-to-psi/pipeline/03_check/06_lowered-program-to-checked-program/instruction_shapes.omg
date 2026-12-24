@@ -705,8 +705,8 @@ machine symbol_byte_domain_mask(
         true -> 0u8,
         false -> {
             let dom_sym: u64 = |lowered_types|::byte_field_domain_at(facts, sym_slot - 1u64) as u64;
-            match dom_sym > 0u64 && dom_sym <= facts.domain_predicates.length {
-                true -> facts.domain_predicates[dom_sym - 1u64].byte_mask,
+            match dom_sym > 0u64 && dom_sym <= |lowered_types|::MAX_SYMBOLS {
+                true -> |lowered_types|::domain_predicate_mask_at(facts, dom_sym - 1u64),
                 false -> 0u8
             }
         }
@@ -843,14 +843,14 @@ machine byte_field_qualification(
     let carrier_kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
     transition {
         source == 0u64 || source > slot || slot >= program.insts.length || inst.arg_b != 0u32 || block_local_slot >= workspace.dominators.length -> false,
-        domain == 0u64 || domain > facts.domain_predicates.length || domain > facts.sym_types.length -> false,
+        domain == 0u64 || domain > |lowered_types|::MAX_SYMBOLS || domain > facts.sym_types.length -> false,
         |lowered_types|::type_kind(@facts.pool, inst.type_id) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(@facts.pool, inst.type_id) != |lowered_types|::REF_ACCESS_SHARED ->
             false,
         (carrier_kind != |lowered_types|::TY_KIND_SLICE && carrier_kind != |lowered_types|::TY_KIND_ARRAY) || |lowered_types|::type_data_a(@facts.pool, carrier) != |lowered_types|::TYPE_U8 ->
             false,
         program.insts[source - 1u64].type_id != inst.type_id || facts.sym_types[domain - 1u64] != carrier -> false,
         _ -> {
-            let mask: u8 = facts.domain_predicates[domain - 1u64].byte_mask;
+            let mask: u8 = |lowered_types|::domain_predicate_mask_at(facts, domain - 1u64);
             let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(mask);
             transition mask == 0u8 || !required.some {
                 true -> false,
@@ -895,10 +895,10 @@ machine field_implies(
                                         true -> false,
                                         false -> {
                                             let src_dom: u64 = |lowered_types|::byte_field_domain_at(facts, field_sym - 1u64) as u64;
-                                            transition src_dom == 0u64 || src_dom > facts.domain_predicates.length {
+                                            transition src_dom == 0u64 || src_dom > |lowered_types|::MAX_SYMBOLS {
                                                 true -> false,
                                                 false -> {
-                                                    let src_mask: u8 = facts.domain_predicates[src_dom - 1u64].byte_mask;
+                                                    let src_mask: u8 = |lowered_types|::domain_predicate_mask_at(facts, src_dom - 1u64);
                                                     let established: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(src_mask);
                                                     transition src_mask == 0u8 || !established.some {
                                                         true -> false,
@@ -1000,7 +1000,7 @@ machine trace_byte_predicates(
                         required,
                         remaining - 1u32
                     ),
-                row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= |cverdict|::MAX_CHECKED_VALUES && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && row.imm_u64 <= facts.domain_predicates.length && byte_mask_implies(facts.domain_predicates[row.imm_u64 - 1u64].byte_mask, windowed, required) ->
+                row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= |cverdict|::MAX_CHECKED_VALUES && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && row.imm_u64 <= |lowered_types|::MAX_SYMBOLS && byte_mask_implies(|lowered_types|::domain_predicate_mask_at(facts, row.imm_u64 - 1u64), windowed, required) ->
                     true,
                 row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= |cverdict|::MAX_CHECKED_VALUES && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                     trace_byte_predicates(
@@ -1093,7 +1093,7 @@ machine literal_qualification(
     let domain: u64 = inst.imm_u64;
     transition {
         source == 0 || source > slot || source > program.insts.length || inst.arg_b != 0 -> false,
-        domain == 0 || domain > facts.domain_predicates.length || domain > facts.sym_types.length -> false,
+        domain == 0 || domain > |lowered_types|::MAX_SYMBOLS || domain > facts.sym_types.length -> false,
         program.insts[source - 1].type_id != inst.type_id -> false,
         facts.sym_types[domain - 1] != |lowered_types|::reference_carrier(@facts.pool, inst.type_id) -> false,
         _ -> {
@@ -1114,7 +1114,7 @@ machine literal_qualification(
                     };
                     let start: u64 = literal.arg_a as u64;
                     let end: u64 = start + (literal.arg_b as u64);
-                    let mask: u8 = facts.domain_predicates[domain - 1].byte_mask;
+                    let mask: u8 = |lowered_types|::domain_predicate_mask_at(facts, domain - 1);
                     let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(mask);
                     transition {
                         !type_ok || mask == 0 || !required.some -> false,
@@ -1530,9 +1530,9 @@ machine valid_stored_contract(
         symbol: u64
     ) -> bool8 {
         transition {
-            symbol == 0 || symbol > facts.waiting.length -> false,
+            symbol == 0 || symbol > |lowered_types|::MAX_SYMBOLS -> false,
             _ ->
-                facts.waiting[symbol - 1].suspend_modality == |semantics|::MODALITY_NEVER && facts.waiting[symbol - 1].block_modality == |semantics|::MODALITY_NEVER
+                |lowered_types|::waiting_at(facts, symbol - 1).suspend_modality == |semantics|::MODALITY_NEVER && |lowered_types|::waiting_at(facts, symbol - 1).block_modality == |semantics|::MODALITY_NEVER
         }
     }
 

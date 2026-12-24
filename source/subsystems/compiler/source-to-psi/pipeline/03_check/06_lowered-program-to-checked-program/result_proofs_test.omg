@@ -540,9 +540,9 @@ public machine test_byte_predicate_domain_and_requires_twins()
     // Domain 1: Path (requires no_nul, preserved across subslices).
     // Domain 2: Utf8 (requires valid_utf8, NOT preserved across subslices).
     program.types.sym_types[0] = slice_u8;
-    program.types.domain_predicates[0] = |types|::DomainPredicate { byte_mask: |bp|::BP_NO_NUL };
+    _ = |types|::set_domain_predicate_mask(@mutable program.types, 0u64, |bp|::BP_NO_NUL);
     program.types.sym_types[1] = slice_u8;
-    program.types.domain_predicates[1] = |types|::DomainPredicate { byte_mask: |bp|::BP_VALID_UTF8 };
+    _ = |types|::set_domain_predicate_mask(@mutable program.types, 1u64, |bp|::BP_VALID_UTF8);
 
     // Machine 1 (`create`): path: @[u8] in Path, i: u64 requires i < path.length {
     //   let prefix = @(path as - Path)[0..i]; prefix as + Path

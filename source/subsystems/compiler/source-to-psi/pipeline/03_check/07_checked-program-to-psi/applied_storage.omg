@@ -13,12 +13,14 @@ public machine is_record(
     let kind: u8 = |types|::type_kind(@typed.pool, ty);
     let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
     transition {
-        owner == 0 || owner >(resolved.symbol_count as u64) || owner > |symbols|::MAX_SYMBOLS || owner > typed.data_parameters.length -> false,
+        owner == 0 || owner >(resolved.symbol_count as u64) || owner > |symbols|::MAX_SYMBOLS || owner > |symbols|::MAX_SYMBOLS -> false,
         resolved.parameter_count[owner - 1] != 0 -> valid_application(resolved, typed, ty),
-        resolved.data_lifetime_count[owner - 1] == 0 -> kind == |types|::TY_KIND_DATA,
+        |symbols|::data_lifetime_count_at(resolved, owner - 1) == 0 -> kind == |types|::TY_KIND_DATA,
         _ ->
-            resolved.data_lifetime_count[owner - 1] == 1 && typed.data_parameters[owner - 1].lifetimes == 1 && |types|::valid_data_application(typed, ty)
-                && |types|::type_data_c(@typed.pool, ty) == 0
+            |symbols|::data_lifetime_count_at(resolved, owner - 1) == 1 && |types|::data_parameters_at(typed, owner - 1).lifetimes == 1 && |types|::valid_data_application(
+                typed,
+                ty
+            ) && |types|::type_data_c(@typed.pool, ty) == 0
     }
 }
 
@@ -78,7 +80,10 @@ machine valid_nominal_data_argument(
             || symbol > |symbols|::MAX_SYMBOLS {
         true -> false,
         false ->
-            resolved.symbol_kind[symbol - 1u64] == |symbols|::KIND_DATA && resolved.parameter_count[symbol - 1u64] == 0u32 && resolved.data_lifetime_count[symbol - 1u64] == 0u32
+            resolved.symbol_kind[symbol - 1u64] == |symbols|::KIND_DATA && resolved.parameter_count[symbol - 1u64] == 0u32 && |symbols|::data_lifetime_count_at(
+                resolved,
+                symbol - 1u64
+            ) == 0u32
     }
 }
 
@@ -138,9 +143,9 @@ public machine valid_application(
     let count: u32 = |types|::type_data_c(@typed.pool, receiver);
     transition {
         !|types|::valid_data_application(typed, receiver) || count == 0u32 -> false,
-        owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS || owner_slot >= typed.data_parameters.length -> false,
+        owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS || owner_slot >= |symbols|::MAX_SYMBOLS -> false,
         resolved.symbol_kind[owner_slot] != |symbols|::KIND_DATA || resolved.parameter_count[owner_slot] != count -> false,
-        resolved.data_lifetime_count[owner_slot] != 0u32 || typed.data_parameters[owner_slot].lifetimes != 0u32 -> false,
+        |symbols|::data_lifetime_count_at(resolved, owner_slot) != 0u32 || |types|::data_parameters_at(typed, owner_slot).lifetimes != 0u32 -> false,
         _ -> check_application_args(resolved, typed, owner, receiver, 0u64, count as u64)
     }
 }

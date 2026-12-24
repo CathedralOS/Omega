@@ -38,7 +38,7 @@ public machine receiver_type(
         machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length -> |types|::TYPE_NONE,
         symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
         plan == 0 || plan != resolved.build_plan || plan > resolved.symbol_count || (plan as u64) > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
-        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE || resolved.machine_attached_data[slot] != 0 -> |types|::TYPE_NONE,
+        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE || |symbols|::machine_attached_data_at(resolved, slot) != 0 -> |types|::TYPE_NONE,
         resolved.symbol_kind[(plan - 1) as u64] != |symbols|::KIND_DATA -> |types|::TYPE_NONE,
         _ -> {
             let row: |ir|::LoweredMachine = program.machines[index];

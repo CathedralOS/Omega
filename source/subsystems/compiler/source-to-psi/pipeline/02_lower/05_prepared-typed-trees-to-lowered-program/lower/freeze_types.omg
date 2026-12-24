@@ -82,13 +82,31 @@ machine symbols_into(
     transition index < count {
         false -> {},
         true -> {
-            output.data_parameters[index] = |frozen|::DataParameters {
-                arguments: input.data_parameters[index].arguments,
-                lifetimes: input.data_parameters[index].lifetimes
+            match input.data_parameters[index].arguments != 0u32 || input.data_parameters[index].lifetimes != 0u32 {
+                true -> {
+                    _ = |frozen|::set_data_parameters(
+                        output,
+                        index,
+                        |frozen|::DataParameters {
+                            arguments: input.data_parameters[index].arguments,
+                            lifetimes: input.data_parameters[index].lifetimes
+                        }
+                    );
+                },
+                false -> {}
             };
-            output.waiting[index] = |frozen|::WaitingContract {
-                suspend_modality: input.waiting[index].suspend_modality,
-                block_modality: input.waiting[index].block_modality
+            match input.waiting[index].suspend_modality != 0u8 || input.waiting[index].block_modality != 0u8 {
+                true -> {
+                    _ = |frozen|::set_waiting(
+                        output,
+                        index,
+                        |frozen|::WaitingContract {
+                            suspend_modality: input.waiting[index].suspend_modality,
+                            block_modality: input.waiting[index].block_modality
+                        }
+                    );
+                },
+                false -> {}
             };
             match input.callable_contracts[index].may_diverge || input.callable_contracts[index].signature != 0u32 || input.callable_contracts[index].service_reach_is_explicit
                     || input.callable_contracts[index].plain_closed {
@@ -117,7 +135,12 @@ machine symbols_into(
             output.publication.has_applied_boundary_parent[index] = resolved.has_applied_boundary_parent[index];
             output.publication.symbol_decl_index[index] = resolved.symbol_decl_index[index];
             output.publication.module_filename[index] = resolved.module_filename[index];
-            output.publication.data_lifetime_count[index] = resolved.data_lifetime_count[index];
+            match resolved.data_lifetime_count[index] != 0u32 {
+                true -> {
+                    _ = |publication|::set_data_lifetime_count(@mutable output.publication, index, resolved.data_lifetime_count[index]);
+                },
+                false -> {}
+            };
             match resolved.stored_view_owner[index] != 0u32 {
                 true -> {
                     _ = |publication|::set_stored_view_owner(@mutable output.publication, index, resolved.stored_view_owner[index]);
@@ -126,7 +149,12 @@ machine symbols_into(
             };
             output.publication.multiplicity[index] = resolved.multiplicity[index];
             output.publication.build_prelude_data[index] = resolved.build_prelude_data[index];
-            output.publication.machine_attached_data[index] = resolved.machine_attached_data[index];
+            match resolved.machine_attached_data[index] != 0u32 {
+                true -> {
+                    _ = |publication|::set_machine_attached_data(@mutable output.publication, index, resolved.machine_attached_data[index]);
+                },
+                false -> {}
+            };
             match resolved.core_vocabulary[index].found {
                 true -> {
                     _ = |publication|::set_core_vocabulary(@mutable output.publication, index, resolved.core_vocabulary[index]);
@@ -228,7 +256,12 @@ machine symbols_into(
             };
             output.variant_owner[index] = input.variant_owner[index];
             output.variant_arity[index] = input.variant_arity[index];
-            output.domain_predicates[index] = |frozen|::DomainPredicate { byte_mask: input.domain_predicates[index].byte_mask };
+            match input.domain_predicates[index].byte_mask != 0u8 {
+                true -> {
+                    _ = |frozen|::set_domain_predicate_mask(output, index, input.domain_predicates[index].byte_mask);
+                },
+                false -> {}
+            };
             symbols_into(resolved, default_name, input, output, index + 1, count)
         }
     }
@@ -411,14 +444,11 @@ machine clear_tail(
     transition index < count {
         false -> {},
         true -> {
-            output.data_parameters[index] = |frozen|::DataParameters { .. };
-            output.waiting[index] = |frozen|::WaitingContract { .. };
             output.declarations[index] = |frozen|::Declaration { .. };
             output.sym_types[index] = 0;
             output.boundary_owner[index] = 0;
             output.variant_owner[index] = 0;
             output.variant_arity[index] = 0;
-            output.domain_predicates[index] = |frozen|::DomainPredicate { .. };
             clear_tail(output, index + 1, count)
         }
     }

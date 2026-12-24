@@ -295,8 +295,8 @@ machine translate_machines(
                                                         false -> scalars +| 1
                                                     };
                                                     let machine_sym_slot: u64 = (lowered_machine.sym_id as u64) -| 1u64;
-                                                    let machine_may_block: bool8 = lowered_machine.sym_id != 0u32 && machine_sym_slot < typed.waiting.length
-                                                        && |semantics|::modality_is_possible(typed.waiting[machine_sym_slot].block_modality);
+                                                    let machine_may_block: bool8 = lowered_machine.sym_id != 0u32 && machine_sym_slot < |typed_table|::MAX_SYMBOLS
+                                                        && |semantics|::modality_is_possible(|typed_table|::waiting_at(typed, machine_sym_slot).block_modality);
                                                     let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
                                                         numbering: numbering,
                                                         direct_calls: 0,
