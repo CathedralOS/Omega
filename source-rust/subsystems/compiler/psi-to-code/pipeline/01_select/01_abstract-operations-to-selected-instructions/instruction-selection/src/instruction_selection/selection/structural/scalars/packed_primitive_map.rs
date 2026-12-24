@@ -596,6 +596,15 @@ pub(super) fn packed_reg_equivalent(
             K::PackedWidenAddHighU8x16ToI16x8Reg,
             keys.packed_abs_diff_i16x8_reg?,
         )),
+        K::PackedMovemaskU8x16 => {
+            Some((K::PackedMovemaskU8x16Reg, keys.packed_movemask_u8x16_reg?))
+        }
+        K::PackedMovemaskU32x4 => {
+            Some((K::PackedMovemaskU32x4Reg, keys.packed_movemask_u32x4_reg?))
+        }
+        K::PackedMovemaskU64x2 => {
+            Some((K::PackedMovemaskU64x2Reg, keys.packed_movemask_u64x2_reg?))
+        }
         K::PackedMulAddI16x8Reg => Some((K::PackedMulAddI16x8Reg, keys.packed_mul_add_i16x8_reg?)),
         K::PackedMulSubI16x8Reg => Some((K::PackedMulSubI16x8Reg, keys.packed_mul_add_i16x8_reg?)),
         K::PackedWidenMulU8x8ToU16x8Reg => Some((
@@ -1499,18 +1508,24 @@ pub(crate) fn packed_consumer_admits_vector(
                     },
                     16,
                 ),
+                PackedIntegerUnaryOperation::MovemaskU8x16 => {
+                    (SelectedInstructionKind::PackedMovemaskU8x16, 16)
+                }
+                PackedIntegerUnaryOperation::MovemaskU32x4 => {
+                    (SelectedInstructionKind::PackedMovemaskU32x4, 16)
+                }
+                PackedIntegerUnaryOperation::MovemaskU64x2 => {
+                    (SelectedInstructionKind::PackedMovemaskU64x2, 16)
+                }
                 PackedIntegerUnaryOperation::LoadI16x4ZeroExtend
                 | PackedIntegerUnaryOperation::Deinterleave3U8x16
                 | PackedIntegerUnaryOperation::Interleave3U8x16
                 | PackedIntegerUnaryOperation::Deinterleave4U8x16
                 | PackedIntegerUnaryOperation::Interleave4U8x16
                 | PackedIntegerUnaryOperation::Interleave4U8x8
-                | PackedIntegerUnaryOperation::MovemaskU8x16
                 | PackedIntegerUnaryOperation::MovemaskU8x32
                 | PackedIntegerUnaryOperation::ShiftRightLogicalI16x16 { .. }
                 | PackedIntegerUnaryOperation::BitcastU8x32ToI16x16
-                | PackedIntegerUnaryOperation::MovemaskU32x4
-                | PackedIntegerUnaryOperation::MovemaskU64x2
                 | PackedIntegerUnaryOperation::ShiftRightArithmeticI16x16 { .. }
                 | PackedIntegerUnaryOperation::ShiftRightArithmeticI32x8 { .. }
                 | PackedIntegerUnaryOperation::WidenU8x16ToI16x16

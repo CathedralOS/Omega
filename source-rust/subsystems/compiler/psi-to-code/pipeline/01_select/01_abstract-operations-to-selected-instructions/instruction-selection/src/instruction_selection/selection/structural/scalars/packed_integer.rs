@@ -1939,6 +1939,9 @@ pub(crate) fn emit(
                     | PackedIntegerUnaryOperation::ReduceMaxI32x4
                     | PackedIntegerUnaryOperation::ReduceMinU32x4
                     | PackedIntegerUnaryOperation::ReduceMaxU32x4
+                    | PackedIntegerUnaryOperation::MovemaskU8x16
+                    | PackedIntegerUnaryOperation::MovemaskU32x4
+                    | PackedIntegerUnaryOperation::MovemaskU64x2
                     | PackedIntegerUnaryOperation::LoadLeI16x8
                     | PackedIntegerUnaryOperation::StoreLeI16x8
                     | PackedIntegerUnaryOperation::LoadLeU16x8
@@ -2029,7 +2032,13 @@ pub(crate) fn emit(
                     }
                 }
             }
-            if matches!(reg_kind, SelectedInstructionKind::PackedReduceIntReg { .. }) {
+            if matches!(
+                reg_kind,
+                SelectedInstructionKind::PackedReduceIntReg { .. }
+                    | SelectedInstructionKind::PackedMovemaskU8x16Reg
+                    | SelectedInstructionKind::PackedMovemaskU32x4Reg
+                    | SelectedInstructionKind::PackedMovemaskU64x2Reg
+            ) {
                 let gpr_ty = gpr_u64_scalar_type();
                 let gpr_out = push_typed_scratch(builder, reg_key, vec_len, gpr_ty)?;
                 vec_operands[vec_len] = gpr_out;
