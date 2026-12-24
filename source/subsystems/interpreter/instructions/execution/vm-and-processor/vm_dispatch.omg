@@ -2,24 +2,27 @@
 Mechanism (Notes Last Updated: 2026-12-11)
 
 Anchor for pre-compiled flat Psi VM dispatch:
-  - `MachineIndexTable`: maps machine IDs in `O(1)` via a dense array (`dense[id]`
-    for small IDs) with a bounded linear-scanned `overflow` table for sparse IDs,
+  - `MachineIndexState` + `register_machine_slices` / `lookup_machine_index_slices`:
+    maps machine IDs in `O(1)` via a caller-backed dense slice (`dense[id - 1]`
+    for small IDs) with a sorted binary-searched `overflow` slice for sparse IDs,
     using `MISSING_INDEX` (`u64::MAX`) as the empty-slot sentinel.
   - `MachineEligibility`: classifies whether a machine qualifies for the flat
     scalar register-slot fast path (no structural parameters, no entry/content/
     block affine claims, scalar or unit result, dense parameter indices).
-  - `StructuralRetirementPlan`: computes per-block structural retirement flags
+  - `StructuralRetirementSliceResult`: computes per-block structural retirement flags
     lazily, skipping dominator work when every structural block already retires
     via local structural operations (`all_have_ops`).
-  - `FastEdgePlan` & `VmFrameSlots`: pre-resolves branch edge argument-to-parameter
-    slot copies, staging through `StagedArgs` only when `has_self_rebind` is true
-    so parallel block-parameter updates cannot clobber a still-live source slot.
+  - `execute_fast_edge_binding_slices`: executes branch edge argument-to-parameter
+    slot copies over caller-backed frame slices, staging only when `has_self_rebind`
+    is true (or aliasing is detected) so parallel block-parameter updates cannot
+    clobber a still-live source slot.
 */
 /*
 Scope Boundary
 
-This module owns the fixed-capacity VM indexing, eligibility classification,
-structural retirement planning, and scalar fast-path step transitions only.
+This module owns the slice-backed VM indexing, eligibility classification,
+structural retirement planning, scalar fast-path step transitions, and lazy
+VM control validation.
 Full structural storage allocation, borrow custody, and host boundary effects
 live in sibling interpreter packages (`structural-storage/`, `storage-access/`).
 */
@@ -30,11 +33,6 @@ Provenance
 Verified by `vm_and_processor_test.omg` in the same package.
 */
 
-public const MAX_DENSE_MACHINES: u64 = 8u64;
-public const MAX_OVERFLOW_MACHINES: u64 = 8u64;
-public const MAX_VM_BLOCKS: u64 = 8u64;
-public const MAX_VM_SLOTS: u64 = 8u64;
-public const MAX_EDGE_ARGS: u64 = 8u64;
 public const MISSING_INDEX: u64 = 18446744073709551615u64; // Sentinel for absent dense/overflow entries (`u64::MAX`).
 
 public const BINOP_EXACT_ADD: u64 = 1u64;
@@ -85,107 +83,19 @@ public data OverflowMachineEntry [copy] {
     machine_idx: u64;
 }
 
-public data MachineIndexTable [copy] {
-    dense: [u64; 8]; // Direct index for `machine_id < dense_len`; `MISSING_INDEX` if absent.
-    dense_len: u64; // Active prefix length of `dense` (`<= MAX_DENSE_MACHINES`).
-    overflow: [OverflowMachineEntry; 8]; // Fallback table for `machine_id >= dense_len`.
-    overflow_len: u64; // Active prefix length of `overflow` (`<= MAX_OVERFLOW_MACHINES`).
-    overflowed: bool8; // Set true if an overflow registration exceeded `MAX_OVERFLOW_MACHINES`.
-}
-
 public data MachineEligibility [copy] {
     has_structural_params: bool8; // Any parameter carries structural storage (disqualifies scalar fast path).
     has_entry_claims: bool8; // Entry acquires affine claims that must track custody.
     has_content_claims: bool8; // Body manipulates content claims.
     has_block_claims: bool8; // Block edges transfer affine claims.
     result_is_scalar_or_unit: bool8; // Return value fits in a scalar slot or unit.
-    all_params_dense: bool8; // Parameter slot indices fit contiguously inside `0..MAX_VM_SLOTS`.
+    all_params_dense: bool8; // Parameter slot indices fit contiguously inside the dense slot range.
 }
 
 public data BlockStructuralSummary [copy] {
     block_id: u64;
     has_structural_params: bool8;
     has_structural_ops: bool8;
-}
-
-public data StructuralRetirementPlan [copy] {
-    retires: [bool8; 8]; // Per-block flag: true if entering/leaving block may retire structural storage.
-    block_count: u64; // Active prefix length of `retires` (`<= MAX_VM_BLOCKS`).
-    computed_dominators: bool8; // False when local `all_have_ops` fast path skipped dominator computation.
-}
-
-public data FastEdgePlan [copy] {
-    target_block: u64; // Destination block index.
-    arg_slots: [u64; 8]; // Source slot indices (`0..arg_count`).
-    param_slots: [u64; 8]; // Destination parameter slot indices (`0..arg_count`).
-    arg_count: u64; // Number of parallel edge bindings (`<= MAX_EDGE_ARGS`).
-    has_self_rebind: bool8; // True if any `param_slots[j]` aliases an `arg_slots[i]` (forces `StagedArgs` copy).
-}
-
-public data VmFrameSlots [copy] {
-    present: [bool8; 8]; // Initialization bit per slot; reading an unset slot returns `FLOW_MALFORMED`.
-    values: [u64; 8]; // Raw 64-bit scalar payload per slot.
-}
-
-public data VmStepResult [copy] {
-    flow: u64;
-    slots: VmFrameSlots;
-}
-
-machine pick_u64(
-    cond: bool8,
-    a: u64,
-    b: u64
-) -> u64 {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine pick_bool(
-    cond: bool8,
-    a: bool8,
-    b: bool8
-) -> bool8 {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-public machine set_u64_8(
-    arr: [u64; 8],
-    idx: u64,
-    val: u64
-) -> [u64; 8] {
-    [
-        pick_u64(idx == 0u64, val, arr[0u64]),
-        pick_u64(idx == 1u64, val, arr[1u64]),
-        pick_u64(idx == 2u64, val, arr[2u64]),
-        pick_u64(idx == 3u64, val, arr[3u64]),
-        pick_u64(idx == 4u64, val, arr[4u64]),
-        pick_u64(idx == 5u64, val, arr[5u64]),
-        pick_u64(idx == 6u64, val, arr[6u64]),
-        pick_u64(idx == 7u64, val, arr[7u64])
-    ]
-}
-
-machine set_bool_8(
-    arr: [bool8; 8],
-    idx: u64,
-    val: bool8
-) -> [bool8; 8] {
-    [
-        pick_bool(idx == 0u64, val, arr[0u64]),
-        pick_bool(idx == 1u64, val, arr[1u64]),
-        pick_bool(idx == 2u64, val, arr[2u64]),
-        pick_bool(idx == 3u64, val, arr[3u64]),
-        pick_bool(idx == 4u64, val, arr[4u64]),
-        pick_bool(idx == 5u64, val, arr[5u64]),
-        pick_bool(idx == 6u64, val, arr[6u64]),
-        pick_bool(idx == 7u64, val, arr[7u64])
-    ]
 }
 
 machine max_u64(
@@ -381,63 +291,6 @@ public machine lookup_machine_index_slices(
             }
         }
     }
-}
-
-public machine empty_machine_table(
-) -> MachineIndexTable {
-    let e: OverflowMachineEntry = OverflowMachineEntry { machine_id: 0u64, machine_idx: 0u64 };
-    MachineIndexTable {
-        dense: [
-            MISSING_INDEX,
-            MISSING_INDEX,
-            MISSING_INDEX,
-            MISSING_INDEX,
-            MISSING_INDEX,
-            MISSING_INDEX,
-            MISSING_INDEX,
-            MISSING_INDEX
-        ],
-        dense_len: 0u64,
-        overflow: [e, e, e, e, e, e, e, e],
-        overflow_len: 0u64,
-        overflowed: false
-    }
-}
-
-public machine register_machine(
-    table: MachineIndexTable,
-    machine_id: u64,
-    machine_idx: u64
-) -> MachineIndexTable {
-    mutable updated_table: MachineIndexTable = table;
-    let state: MachineIndexState = MachineIndexState {
-        dense_length: updated_table.dense_len,
-        overflow_length: updated_table.overflow_len,
-        overflowed: updated_table.overflowed
-    };
-    let next_state: MachineIndexState = register_machine_slices(
-        state,
-        @mutable updated_table.dense[..],
-        @mutable updated_table.overflow[..],
-        machine_id,
-        machine_idx
-    );
-    updated_table.dense_len = next_state.dense_length;
-    updated_table.overflow_len = next_state.overflow_length;
-    updated_table.overflowed = next_state.overflowed;
-    updated_table
-}
-
-public machine lookup_machine_index(
-    table: MachineIndexTable,
-    machine_id: u64
-) -> u64 {
-    let state: MachineIndexState = MachineIndexState {
-        dense_length: table.dense_len,
-        overflow_length: table.overflow_len,
-        overflowed: table.overflowed
-    };
-    lookup_machine_index_slices(state, @table.dense[..], @table.overflow[..], machine_id)
 }
 
 public machine is_pure_scalar_machine(
@@ -662,61 +515,6 @@ public machine compute_block_retires_structural_mask_slices(
     }
 }
 
-// `dom_masks[other_idx]` has bit `target_idx` set iff `other_idx` dominates `target_idx`.
-public machine compute_block_retires_structural(
-    blocks: [BlockStructuralSummary; 8],
-    block_count: u64,
-    dom_masks: [u64; 8]
-) -> StructuralRetirementPlan {
-    let clamped: u64 = min_u64(block_count, MAX_VM_BLOCKS);
-    mutable struct_indices: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable retires: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    let outcome: StructuralRetirementSliceResult = compute_block_retires_structural_mask_slices(
-        @blocks[..],
-        clamped,
-        @dom_masks[..],
-        @mutable struct_indices[..],
-        @mutable retires[..]
-    );
-    StructuralRetirementPlan {
-        retires: retires,
-        block_count: outcome.block_count,
-        computed_dominators: outcome.computed_dominators
-    }
-}
-
-public machine empty_frame_slots(
-) -> VmFrameSlots {
-    VmFrameSlots {
-        present: [false, false, false, false, false, false, false, false],
-        values: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    }
-}
-
-public machine set_frame_slot(
-    slots: VmFrameSlots,
-    idx: u64,
-    val: u64
-) -> VmFrameSlots {
-    transition (idx >= MAX_VM_SLOTS) {
-        true -> slots,
-        false -> VmFrameSlots {
-                present: set_bool_8(slots.present, idx, true),
-                values: set_u64_8(slots.values, idx, val)
-            }
-    }
-}
-
-public machine get_frame_slot(
-    slots: VmFrameSlots,
-    idx: u64
-) -> u64 {
-    transition (idx >= MAX_VM_SLOTS) {
-        true -> 0u64,
-        false -> slots.values[idx]
-    }
-}
-
 machine obligation_flow(
     has_obligation: bool8
 ) -> u64 {
@@ -827,19 +625,6 @@ public machine execute_fast_u64_binop_slice(
     }
 }
 
-public machine execute_fast_u64_binop(
-    slots: VmFrameSlots,
-    op: u64,
-    dst: u64,
-    lhs: u64,
-    rhs: u64,
-    has_obligation: bool8
-) -> VmStepResult {
-    mutable updated_slots: VmFrameSlots = slots;
-    let flow: u64 = execute_fast_u64_binop_slice(@mutable updated_slots.present[..], @mutable updated_slots.values[..], op, dst, lhs, rhs, has_obligation);
-    VmStepResult { flow: flow, slots: updated_slots }
-}
-
 machine eval_cmp(
     op: u64,
     a: u64,
@@ -896,18 +681,6 @@ public machine execute_fast_u64_cmp_slice(
     }
 }
 
-public machine execute_fast_u64_cmp(
-    slots: VmFrameSlots,
-    op: u64,
-    dst: u64,
-    lhs: u64,
-    rhs: u64
-) -> VmStepResult {
-    mutable updated_slots: VmFrameSlots = slots;
-    let flow: u64 = execute_fast_u64_cmp_slice(@mutable updated_slots.present[..], @mutable updated_slots.values[..], op, dst, lhs, rhs);
-    VmStepResult { flow: flow, slots: updated_slots }
-}
-
 machine slot_occurs_in_slice_range(
     slots: @[u64],
     scan_position: u64,
@@ -959,14 +732,6 @@ public machine compute_edge_has_self_rebind_slice(
         true -> true,
         false -> check_self_rebind_slice_loop(arg_slots, param_slots, 0u64, arg_count)
     }
-}
-
-public machine compute_edge_has_self_rebind(
-    arg_slots: [u64; 8],
-    param_slots: [u64; 8],
-    arg_count: u64
-) -> bool8 {
-    compute_edge_has_self_rebind_slice(@arg_slots[..], @param_slots[..], arg_count)
 }
 
 machine all_edge_params_in_bounds_slice(
@@ -1157,106 +922,9 @@ public machine execute_fast_edge_binding_slices(
     }
 }
 
-public machine execute_fast_edge_binding(
-    slots: VmFrameSlots,
-    edge: FastEdgePlan,
-    has_live_frontier_or_claims: bool8
-) -> VmStepResult {
-    mutable updated_slots: VmFrameSlots = slots;
-    mutable staged_values: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let flow: u64 = execute_fast_edge_binding_slices(
-        @mutable updated_slots.present[..],
-        @mutable updated_slots.values[..],
-        @edge.arg_slots[..],
-        @edge.param_slots[..],
-        edge.arg_count,
-        edge.has_self_rebind,
-        has_live_frontier_or_claims,
-        @mutable staged_values[..]
-    );
-    VmStepResult { flow: flow, slots: updated_slots }
-}
-
-public const MAX_FAST_ARRAYS: u64 = 4u64;
-public const MAX_FAST_ARRAY_LEN: u64 = 4u64;
-
-public data FastArraySlot [copy] {
-    field_identity: u64;
-    present: [bool8; 4];
-    values: [u64; 4];
-}
-
-public data FastArrayTable [copy] {
-    version: u64;
-    opaque_identity: u64;
-    valid: bool8;
-    active_count: u64;
-    allocated_count: u64;
-    entries: [FastArraySlot; 4];
-}
-
 public data FastArrayLookup [copy] {
     found: bool8;
     value: u64;
-}
-
-machine pick_fast_array_slot(
-    cond: bool8,
-    a: FastArraySlot,
-    b: FastArraySlot
-) -> FastArraySlot {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine set_bool_4(
-    arr: [bool8; 4],
-    element_index: u64,
-    val: bool8
-) -> [bool8; 4] {
-    [
-        pick_bool(element_index == 0u64, val, arr[0u64]),
-        pick_bool(element_index == 1u64, val, arr[1u64]),
-        pick_bool(element_index == 2u64, val, arr[2u64]),
-        pick_bool(element_index == 3u64, val, arr[3u64])
-    ]
-}
-
-machine set_u64_4(
-    arr: [u64; 4],
-    element_index: u64,
-    val: u64
-) -> [u64; 4] {
-    [
-        pick_u64(element_index == 0u64, val, arr[0u64]),
-        pick_u64(element_index == 1u64, val, arr[1u64]),
-        pick_u64(element_index == 2u64, val, arr[2u64]),
-        pick_u64(element_index == 3u64, val, arr[3u64])
-    ]
-}
-
-machine set_fast_array_slot_4(
-    arr: [FastArraySlot; 4],
-    slot_index: u64,
-    val: FastArraySlot
-) -> [FastArraySlot; 4] {
-    [
-        pick_fast_array_slot(slot_index == 0u64, val, arr[0u64]),
-        pick_fast_array_slot(slot_index == 1u64, val, arr[1u64]),
-        pick_fast_array_slot(slot_index == 2u64, val, arr[2u64]),
-        pick_fast_array_slot(slot_index == 3u64, val, arr[3u64])
-    ]
-}
-
-machine empty_fast_array_slot(
-) -> FastArraySlot {
-    FastArraySlot {
-        field_identity: 0u64,
-        present: [false, false, false, false],
-        values: [0u64, 0u64, 0u64, 0u64]
-    }
 }
 
 public machine empty_fast_array_table_state(
@@ -1438,149 +1106,6 @@ public machine fast_array_table_set_slices(
                                         element_pool_used: reused_pool_used + array_length
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine empty_fast_array_table(
-) -> FastArrayTable {
-    let slot: FastArraySlot = empty_fast_array_slot();
-    FastArrayTable {
-        version: 0u64,
-        opaque_identity: 0u64,
-        valid: false,
-        active_count: 0u64,
-        allocated_count: 0u64,
-        entries: [slot, slot, slot, slot]
-    }
-}
-
-public machine fast_array_table_get(
-    table: FastArrayTable,
-    version: u64,
-    opaque_identity: u64,
-    field_identity: u64,
-    element_index: u64
-) -> FastArrayLookup {
-    transition (!table.valid || table.version != version || table.opaque_identity != opaque_identity || element_index >= MAX_FAST_ARRAY_LEN) {
-        true -> FastArrayLookup { found: false, value: 0u64 },
-        false -> find_fast_array_element(table.entries, 0u64, min_u64(table.active_count, MAX_FAST_ARRAYS), field_identity, element_index)
-    }
-}
-
-machine find_fast_array_element(
-    entries: [FastArraySlot; 4],
-    entry_position: u64,
-    active_count: u64,
-    field_identity: u64,
-    element_index: u64
-) -> FastArrayLookup
-    requires entry_position <= MAX_FAST_ARRAYS
-    requires active_count <= MAX_FAST_ARRAYS
-    requires element_index < MAX_FAST_ARRAY_LEN
-    terminates by MAX_FAST_ARRAYS - entry_position {
-    transition (entry_position >= active_count || entry_position >= MAX_FAST_ARRAYS) {
-        true -> FastArrayLookup { found: false, value: 0u64 },
-        false -> {
-            let slot: FastArraySlot = entries[entry_position];
-            transition (slot.field_identity == field_identity) {
-                true -> {
-                    let is_present: bool8 = slot.present[element_index];
-                    FastArrayLookup {
-                        found: is_present,
-                        value: pick_u64(is_present, slot.values[element_index], 0u64)
-                    }
-                },
-                false -> find_fast_array_element(entries, entry_position + 1u64, active_count, field_identity, element_index)
-            }
-        }
-    }
-}
-
-machine find_fast_array_slot(
-    entries: [FastArraySlot; 4],
-    entry_position: u64,
-    active_count: u64,
-    field_identity: u64
-) -> u64
-    requires entry_position <= MAX_FAST_ARRAYS
-    requires active_count <= MAX_FAST_ARRAYS
-    terminates by MAX_FAST_ARRAYS - entry_position {
-    transition (entry_position >= active_count || entry_position >= MAX_FAST_ARRAYS) {
-        true -> MISSING_INDEX,
-        false -> {
-            transition (entries[entry_position].field_identity == field_identity) {
-                true -> entry_position,
-                false -> find_fast_array_slot(entries, entry_position + 1u64, active_count, field_identity)
-            }
-        }
-    }
-}
-
-public machine fast_array_table_set(
-    table: FastArrayTable,
-    version: u64,
-    opaque_identity: u64,
-    field_identity: u64,
-    element_index: u64,
-    array_len: u64,
-    value: u64
-) -> FastArrayTable {
-    transition (array_len > MAX_FAST_ARRAY_LEN || element_index >= array_len) {
-        true -> table,
-        false -> {
-            let needs_reset: bool8 = !table.valid || table.version != version || table.opaque_identity != opaque_identity;
-            let active_now: u64 = pick_u64(needs_reset, 0u64, min_u64(table.active_count, MAX_FAST_ARRAYS));
-            let clamped_active: u64 = min_u64(active_now, MAX_FAST_ARRAYS);
-            let existing_pos: u64 = find_fast_array_slot(table.entries, 0u64, clamped_active, field_identity);
-            transition (existing_pos < MAX_FAST_ARRAYS) {
-                true -> {
-                    let prev_slot: FastArraySlot = table.entries[existing_pos];
-                    let updated_slot: FastArraySlot = FastArraySlot {
-                        field_identity: field_identity,
-                        present: set_bool_4(prev_slot.present, element_index, true),
-                        values: set_u64_4(prev_slot.values, element_index, value)
-                    };
-                    FastArrayTable {
-                        version: version,
-                        opaque_identity: opaque_identity,
-                        valid: true,
-                        active_count: clamped_active,
-                        allocated_count: table.allocated_count,
-                        entries: set_fast_array_slot_4(table.entries, existing_pos, updated_slot)
-                    }
-                },
-                false -> {
-                    transition (clamped_active >= MAX_FAST_ARRAYS) {
-                        true ->
-                            FastArrayTable {
-                                version: version,
-                                opaque_identity: opaque_identity,
-                                valid: true,
-                                active_count: clamped_active,
-                                allocated_count: table.allocated_count,
-                                entries: table.entries
-                            },
-                        false -> {
-                            let fresh_slot: FastArraySlot = FastArraySlot {
-                                field_identity: field_identity,
-                                present: set_bool_4([false, false, false, false], element_index, true),
-                                values: set_u64_4([0u64, 0u64, 0u64, 0u64], element_index, value)
-                            };
-                            let next_active: u64 = clamped_active + 1u64;
-                            let next_allocated: u64 = max_u64(table.allocated_count, next_active);
-                            FastArrayTable {
-                                version: version,
-                                opaque_identity: opaque_identity,
-                                valid: true,
-                                active_count: next_active,
-                                allocated_count: next_allocated,
-                                entries: set_fast_array_slot_4(table.entries, clamped_active, fresh_slot)
                             }
                         }
                     }

@@ -155,9 +155,17 @@ public data CallAndComponentDispatchOutcome [copy] {
 public machine execute_vm_scalar_step_and_edge(
     request: @VmScalarDispatchRequest
 ) -> VmScalarDispatchOutcome {
-    let empty_table: |vm_disp|::MachineIndexTable = |vm_disp|::empty_machine_table();
-    let registered_table: |vm_disp|::MachineIndexTable = |vm_disp|::register_machine(empty_table, request.registered_machine_id, 0u64);
-    let looked_up_index: u64 = |vm_disp|::lookup_machine_index(registered_table, request.lookup_machine_id);
+    mutable dense_machines: [u64; 8];
+    |vm_disp|::init_dense_machine_slice(@mutable dense_machines[..]);
+    mutable overflow_machines: [|vm_disp|::OverflowMachineEntry; 4];
+    let registered_state: |vm_disp|::MachineIndexState = |vm_disp|::register_machine_slices(
+        |vm_disp|::empty_machine_index_state(),
+        @mutable dense_machines[..],
+        @mutable overflow_machines[..],
+        request.registered_machine_id,
+        0u64
+    );
+    let looked_up_index: u64 = |vm_disp|::lookup_machine_index_slices(registered_state, @dense_machines[..], @overflow_machines[..], request.lookup_machine_id);
     match looked_up_index == |vm_disp|::MISSING_INDEX {
         true ->
             VmScalarDispatchOutcome {
@@ -169,61 +177,77 @@ public machine execute_vm_scalar_step_and_edge(
                 cr0_readback: 0u64
             },
         false -> {
-            let initial_slots: |vm_disp|::VmFrameSlots = |vm_disp|::empty_frame_slots();
-            let slots_with_left: |vm_disp|::VmFrameSlots = |vm_disp|::set_frame_slot(initial_slots, 0u64, request.left_operand);
-            let slots_ready: |vm_disp|::VmFrameSlots = |vm_disp|::set_frame_slot(slots_with_left, 1u64, request.right_operand);
-            let binop_step: |vm_disp|::VmStepResult = |vm_disp|::execute_fast_u64_binop(
-                slots_ready,
+            mutable slot_present: [bool8; 6] = [true, true, false, false, false, false];
+            mutable slot_values: [u64; 6] = [
+                request.left_operand,
+                request.right_operand,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            let binop_flow: u64 = |vm_disp|::execute_fast_u64_binop_slice(
+                @mutable slot_present[..],
+                @mutable slot_values[..],
                 request.binop_kind,
                 2u64,
                 0u64,
                 1u64,
                 request.has_arithmetic_obligation
             );
-            match binop_step.flow != |vm_disp|::FLOW_ADVANCE {
+            match binop_flow != |vm_disp|::FLOW_ADVANCE {
                 true ->
                     VmScalarDispatchOutcome {
                         status: DISPATCH_ERR_VM_ARITHMETIC_OR_SLOT,
-                        vm_flow: binop_step.flow,
+                        vm_flow: binop_flow,
                         arithmetic_result: 0u64,
                         comparison_result: 0u64,
                         edge_rebound_value: 0u64,
                         cr0_readback: 0u64
                     },
                 false -> {
-                    let cmp_step: |vm_disp|::VmStepResult = |vm_disp|::execute_fast_u64_cmp(binop_step.slots, request.cmp_kind, 3u64, 0u64, 1u64);
-                    match cmp_step.flow != |vm_disp|::FLOW_ADVANCE {
+                    let arithmetic_result: u64 = slot_values[2u64];
+                    let cmp_flow: u64 = |vm_disp|::execute_fast_u64_cmp_slice(
+                        @mutable slot_present[..],
+                        @mutable slot_values[..],
+                        request.cmp_kind,
+                        3u64,
+                        0u64,
+                        1u64
+                    );
+                    match cmp_flow != |vm_disp|::FLOW_ADVANCE {
                         true ->
                             VmScalarDispatchOutcome {
                                 status: DISPATCH_ERR_VM_ARITHMETIC_OR_SLOT,
-                                vm_flow: cmp_step.flow,
-                                arithmetic_result: |vm_disp|::get_frame_slot(binop_step.slots, 2u64),
+                                vm_flow: cmp_flow,
+                                arithmetic_result: arithmetic_result,
                                 comparison_result: 0u64,
                                 edge_rebound_value: 0u64,
                                 cr0_readback: 0u64
                             },
                         false -> {
-                            let arg_slots: [u64; 8] = [2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                            let param_slots: [u64; 8] = [4u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                            let edge_plan: |vm_disp|::FastEdgePlan = |vm_disp|::FastEdgePlan {
-                                target_block: 1u64,
-                                arg_slots: arg_slots,
-                                param_slots: param_slots,
-                                arg_count: 2u64,
-                                has_self_rebind: |vm_disp|::compute_edge_has_self_rebind(arg_slots, param_slots, 2u64)
-                            };
-                            let edge_step: |vm_disp|::VmStepResult = |vm_disp|::execute_fast_edge_binding(
-                                cmp_step.slots,
-                                edge_plan,
-                                request.has_live_frontier_or_claims
+                            let comparison_result: u64 = slot_values[3u64];
+                            let arg_slots: [u64; 2] = [2u64, 3u64];
+                            let param_slots: [u64; 2] = [4u64, 5u64];
+                            mutable staged_values: [u64; 2];
+                            let has_self_rebind: bool8 = |vm_disp|::compute_edge_has_self_rebind_slice(@arg_slots[..], @param_slots[..], 2u64);
+                            let edge_flow: u64 = |vm_disp|::execute_fast_edge_binding_slices(
+                                @mutable slot_present[..],
+                                @mutable slot_values[..],
+                                @arg_slots[..],
+                                @param_slots[..],
+                                2u64,
+                                has_self_rebind,
+                                request.has_live_frontier_or_claims,
+                                @mutable staged_values[..]
                             );
-                            match edge_step.flow != |vm_disp|::FLOW_ADVANCE {
+                            match edge_flow != |vm_disp|::FLOW_ADVANCE {
                                 true ->
                                     VmScalarDispatchOutcome {
                                         status: DISPATCH_ERR_VM_EDGE_BINDING,
-                                        vm_flow: edge_step.flow,
-                                        arithmetic_result: |vm_disp|::get_frame_slot(binop_step.slots, 2u64),
-                                        comparison_result: |vm_disp|::get_frame_slot(cmp_step.slots, 3u64),
+                                        vm_flow: edge_flow,
+                                        arithmetic_result: arithmetic_result,
+                                        comparison_result: comparison_result,
                                         edge_rebound_value: 0u64,
                                         cr0_readback: 0u64
                                     },
@@ -248,18 +272,18 @@ public machine execute_vm_scalar_step_and_edge(
                                             VmScalarDispatchOutcome {
                                                 status: DISPATCH_ERR_PROCESSOR_CONTROL,
                                                 vm_flow: |vm_disp|::FLOW_ADVANCE,
-                                                arithmetic_result: |vm_disp|::get_frame_slot(binop_step.slots, 2u64),
-                                                comparison_result: |vm_disp|::get_frame_slot(cmp_step.slots, 3u64),
-                                                edge_rebound_value: |vm_disp|::get_frame_slot(edge_step.slots, 4u64),
+                                                arithmetic_result: arithmetic_result,
+                                                comparison_result: comparison_result,
+                                                edge_rebound_value: slot_values[4u64],
                                                 cr0_readback: cr0_read.value
                                             },
                                         false ->
                                             VmScalarDispatchOutcome {
                                                 status: DISPATCH_OK,
                                                 vm_flow: |vm_disp|::FLOW_ADVANCE,
-                                                arithmetic_result: |vm_disp|::get_frame_slot(binop_step.slots, 2u64),
-                                                comparison_result: |vm_disp|::get_frame_slot(cmp_step.slots, 3u64),
-                                                edge_rebound_value: |vm_disp|::get_frame_slot(edge_step.slots, 4u64),
+                                                arithmetic_result: arithmetic_result,
+                                                comparison_result: comparison_result,
+                                                edge_rebound_value: slot_values[4u64],
                                                 cr0_readback: cr0_read.value
                                             }
                                     }

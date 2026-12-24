@@ -26,20 +26,23 @@ machine assert_true(
 public machine test_machine_table_and_retirement()
     satisfies VmAndProcessorTests::run
     crashes? Trap {
-    let t0: |vm|::MachineIndexTable = |vm|::empty_machine_table();
-    let t1: |vm|::MachineIndexTable = |vm|::register_machine(t0, 1u64, 0u64);
-    let t2: |vm|::MachineIndexTable = |vm|::register_machine(t1, 70000u64, 1u64);
-    let t3: |vm|::MachineIndexTable = |vm|::register_machine(t2, 50000u64, 2u64);
+    mutable dense: [u64; 8];
+    |vm|::init_dense_machine_slice(@mutable dense[..]);
+    mutable overflow: [|vm|::OverflowMachineEntry; 8];
+    let t0: |vm|::MachineIndexState = |vm|::empty_machine_index_state();
+    let t1: |vm|::MachineIndexState = |vm|::register_machine_slices(t0, @mutable dense[..], @mutable overflow[..], 1u64, 0u64);
+    let t2: |vm|::MachineIndexState = |vm|::register_machine_slices(t1, @mutable dense[..], @mutable overflow[..], 70000u64, 1u64);
+    let t3: |vm|::MachineIndexState = |vm|::register_machine_slices(t2, @mutable dense[..], @mutable overflow[..], 50000u64, 2u64);
     // Ascending append fast path on overflow table + interior/endpoint/out-of-range lookups.
-    let t4: |vm|::MachineIndexTable = |vm|::register_machine(t3, 90000u64, 3u64);
-    assert_true(|vm|::lookup_machine_index(t4, 1u64) == 0u64);
-    assert_true(|vm|::lookup_machine_index(t4, 40000u64) == |vm|::MISSING_INDEX);
-    assert_true(|vm|::lookup_machine_index(t4, 50000u64) == 2u64);
-    assert_true(|vm|::lookup_machine_index(t4, 60000u64) == |vm|::MISSING_INDEX);
-    assert_true(|vm|::lookup_machine_index(t4, 70000u64) == 1u64);
-    assert_true(|vm|::lookup_machine_index(t4, 90000u64) == 3u64);
-    assert_true(|vm|::lookup_machine_index(t4, 2u64) == |vm|::MISSING_INDEX);
-    assert_true(|vm|::lookup_machine_index(t4, 90001u64) == |vm|::MISSING_INDEX);
+    let t4: |vm|::MachineIndexState = |vm|::register_machine_slices(t3, @mutable dense[..], @mutable overflow[..], 90000u64, 3u64);
+    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 1u64) == 0u64);
+    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 40000u64) == |vm|::MISSING_INDEX);
+    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 50000u64) == 2u64);
+    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 60000u64) == |vm|::MISSING_INDEX);
+    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 70000u64) == 1u64);
+    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 90000u64) == 3u64);
+    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 2u64) == |vm|::MISSING_INDEX);
+    assert_true(|vm|::lookup_machine_index_slices(t4, @dense[..], @overflow[..], 90001u64) == |vm|::MISSING_INDEX);
 
     let pure_info: |vm|::MachineEligibility = |vm|::MachineEligibility {
         has_structural_params: false,
@@ -66,11 +69,19 @@ public machine test_machine_table_and_retirement()
         has_structural_params: false,
         has_structural_ops: false
     };
-    let empty_blocks: [|vm|::BlockStructuralSummary; 8] = [e, e, e, e, e, e, e, e];
-    let zero_doms: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let pure_plan: |vm|::StructuralRetirementPlan = |vm|::compute_block_retires_structural(empty_blocks, 3u64, zero_doms);
+    let empty_blocks: [|vm|::BlockStructuralSummary; 3] = [e, e, e];
+    let zero_doms: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable scratch: [u64; 3];
+    mutable pure_retires: [bool8; 3];
+    let pure_plan: |vm|::StructuralRetirementSliceResult = |vm|::compute_block_retires_structural_mask_slices(
+        @empty_blocks[..],
+        3u64,
+        @zero_doms[..],
+        @mutable scratch[..],
+        @mutable pure_retires[..]
+    );
     assert_true(!pure_plan.computed_dominators);
-    assert_true(!pure_plan.retires[0u64] && !pure_plan.retires[1u64] && !pure_plan.retires[2u64]);
+    assert_true(!pure_retires[0u64] && !pure_retires[1u64] && !pure_retires[2u64]);
 
     // Non-dominated structural block forces retirement in sibling block 2,
     // while block 1 (dominated by block 0) does not retire.
@@ -89,84 +100,151 @@ public machine test_machine_table_and_retirement()
         has_structural_params: false,
         has_structural_ops: false
     };
-    let blks: [|vm|::BlockStructuralSummary; 8] = [b0, b1, b2, e, e, e, e, e];
+    let blks: [|vm|::BlockStructuralSummary; 3] = [b0, b1, b2];
     // block 0 dominates blocks 0 and 1 (bits 0 and 1 => mask 3), but not block 2.
-    let doms: [u64; 8] = [3u64, 2u64, 4u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let mixed_plan: |vm|::StructuralRetirementPlan = |vm|::compute_block_retires_structural(blks, 3u64, doms);
+    let doms: [u64; 3] = [3u64, 2u64, 4u64];
+    mutable mixed_retires: [bool8; 3];
+    let mixed_plan: |vm|::StructuralRetirementSliceResult = |vm|::compute_block_retires_structural_mask_slices(
+        @blks[..],
+        3u64,
+        @doms[..],
+        @mutable scratch[..],
+        @mutable mixed_retires[..]
+    );
     assert_true(mixed_plan.computed_dominators);
-    assert_true(!mixed_plan.retires[0u64] && !mixed_plan.retires[1u64] && mixed_plan.retires[2u64]);
+    assert_true(!mixed_retires[0u64] && !mixed_retires[1u64] && mixed_retires[2u64]);
 
     // Single-block machine with structural parameters skips dominator computation.
-    let single_plan: |vm|::StructuralRetirementPlan = |vm|::compute_block_retires_structural(blks, 1u64, zero_doms);
+    mutable single_retires: [bool8; 3];
+    let single_plan: |vm|::StructuralRetirementSliceResult = |vm|::compute_block_retires_structural_mask_slices(
+        @blks[..],
+        1u64,
+        @zero_doms[..],
+        @mutable scratch[..],
+        @mutable single_retires[..]
+    );
     assert_true(!single_plan.computed_dominators);
-    assert_true(!single_plan.retires[0u64]);
+    assert_true(!single_retires[0u64]);
 }
 
 public machine test_fast_ops_and_edge_swap()
     satisfies VmAndProcessorTests::run
     crashes? Trap {
-    let s0: |vm|::VmFrameSlots = |vm|::empty_frame_slots();
-    let s1: |vm|::VmFrameSlots = |vm|::set_frame_slot(s0, 0u64, 40u64);
-    let s2: |vm|::VmFrameSlots = |vm|::set_frame_slot(s1, 1u64, 2u64);
-    let add_res: |vm|::VmStepResult = |vm|::execute_fast_u64_binop(s2, |vm|::BINOP_EXACT_ADD, 2u64, 0u64, 1u64, true);
-    let cmp_res: |vm|::VmStepResult = |vm|::execute_fast_u64_cmp(add_res.slots, |vm|::CMP_EQ, 3u64, 2u64, 0u64);
-    let sub_trap: |vm|::VmStepResult = |vm|::execute_fast_u64_binop(cmp_res.slots, |vm|::BINOP_EXACT_SUB, 4u64, 1u64, 0u64, true);
+    mutable present: [bool8; 8] = [true, true, false, false, false, false, false, false];
+    mutable values: [u64; 8] = [40u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let add_flow: u64 = |vm|::execute_fast_u64_binop_slice(@mutable present[..], @mutable values[..], |vm|::BINOP_EXACT_ADD, 2u64, 0u64, 1u64, true);
+    let cmp_flow: u64 = |vm|::execute_fast_u64_cmp_slice(@mutable present[..], @mutable values[..], |vm|::CMP_EQ, 3u64, 2u64, 0u64);
+    let sub_flow: u64 = |vm|::execute_fast_u64_binop_slice(@mutable present[..], @mutable values[..], |vm|::BINOP_EXACT_SUB, 4u64, 1u64, 0u64, true);
 
-    assert_true(add_res.flow == |vm|::FLOW_ADVANCE);
-    assert_true(|vm|::get_frame_slot(add_res.slots, 2u64) == 42u64);
-    assert_true(cmp_res.flow == |vm|::FLOW_ADVANCE);
-    assert_true(|vm|::get_frame_slot(cmp_res.slots, 3u64) == 0u64);
-    assert_true(sub_trap.flow == |vm|::FLOW_OBLIGATION_VIOLATED);
+    assert_true(add_flow == |vm|::FLOW_ADVANCE);
+    assert_true(values[2u64] == 42u64);
+    assert_true(cmp_flow == |vm|::FLOW_ADVANCE);
+    assert_true(values[3u64] == 0u64);
+    assert_true(sub_flow == |vm|::FLOW_OBLIGATION_VIOLATED);
 
-    let swap_args: [u64; 8] = [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let swap_params: [u64; 8] = [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let swap_self_rebind: bool8 = |vm|::compute_edge_has_self_rebind(swap_args, swap_params, 2u64);
+    let swap_args: [u64; 2] = [0u64, 1u64];
+    let swap_params: [u64; 2] = [1u64, 0u64];
+    let swap_self_rebind: bool8 = |vm|::compute_edge_has_self_rebind_slice(@swap_args[..], @swap_params[..], 2u64);
     assert_true(swap_self_rebind);
-    let edge: |vm|::FastEdgePlan = |vm|::FastEdgePlan {
-        target_block: 2u64,
-        arg_slots: swap_args,
-        param_slots: swap_params,
-        arg_count: 2u64,
-        has_self_rebind: swap_self_rebind
-    };
-    let swapped: |vm|::VmStepResult = |vm|::execute_fast_edge_binding(add_res.slots, edge, false);
-    let blocked: |vm|::VmStepResult = |vm|::execute_fast_edge_binding(add_res.slots, edge, true);
-    assert_true(swapped.flow == |vm|::FLOW_ADVANCE);
-    assert_true(|vm|::get_frame_slot(swapped.slots, 0u64) == 2u64);
-    assert_true(|vm|::get_frame_slot(swapped.slots, 1u64) == 40u64);
-    assert_true(blocked.flow == |vm|::FLOW_FALLBACK);
+    mutable staged: [u64; 2];
+    mutable swap_present: [bool8; 8] = present;
+    mutable swap_values: [u64; 8] = values;
+    let swapped_flow: u64 = |vm|::execute_fast_edge_binding_slices(
+        @mutable swap_present[..],
+        @mutable swap_values[..],
+        @swap_args[..],
+        @swap_params[..],
+        2u64,
+        swap_self_rebind,
+        false,
+        @mutable staged[..]
+    );
+    let blocked_flow: u64 = |vm|::execute_fast_edge_binding_slices(
+        @mutable swap_present[..],
+        @mutable swap_values[..],
+        @swap_args[..],
+        @swap_params[..],
+        2u64,
+        swap_self_rebind,
+        true,
+        @mutable staged[..]
+    );
+    assert_true(swapped_flow == |vm|::FLOW_ADVANCE);
+    assert_true(swap_values[0u64] == 2u64);
+    assert_true(swap_values[1u64] == 40u64);
+    assert_true(blocked_flow == |vm|::FLOW_FALLBACK);
 
     // Non-aliasing edge (slot 0 preserved via self-copy, slot 1 copied to slot 5) takes direct path.
-    let direct_args: [u64; 8] = [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let direct_params: [u64; 8] = [0u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let direct_self_rebind: bool8 = |vm|::compute_edge_has_self_rebind(direct_args, direct_params, 2u64);
+    let direct_args: [u64; 2] = [0u64, 1u64];
+    let direct_params: [u64; 2] = [0u64, 5u64];
+    let direct_self_rebind: bool8 = |vm|::compute_edge_has_self_rebind_slice(@direct_args[..], @direct_params[..], 2u64);
     assert_true(!direct_self_rebind);
-    let direct_edge: |vm|::FastEdgePlan = |vm|::FastEdgePlan {
-        target_block: 3u64,
-        arg_slots: direct_args,
-        param_slots: direct_params,
-        arg_count: 2u64,
-        has_self_rebind: direct_self_rebind
-    };
-    let direct_res: |vm|::VmStepResult = |vm|::execute_fast_edge_binding(add_res.slots, direct_edge, false);
-    assert_true(direct_res.flow == |vm|::FLOW_ADVANCE);
-    assert_true(|vm|::get_frame_slot(direct_res.slots, 0u64) == 40u64);
-    assert_true(|vm|::get_frame_slot(direct_res.slots, 5u64) == 2u64);
+    mutable direct_present: [bool8; 8] = present;
+    mutable direct_values: [u64; 8] = values;
+    let direct_flow: u64 = |vm|::execute_fast_edge_binding_slices(
+        @mutable direct_present[..],
+        @mutable direct_values[..],
+        @direct_args[..],
+        @direct_params[..],
+        2u64,
+        direct_self_rebind,
+        false,
+        @mutable staged[..]
+    );
+    assert_true(direct_flow == |vm|::FLOW_ADVANCE);
+    assert_true(direct_values[0u64] == 40u64);
+    assert_true(direct_values[5u64] == 2u64);
 
-    // FastArrayTable reuses allocated slots across version turnover.
-    let a0: |vm|::FastArrayTable = |vm|::empty_fast_array_table();
-    let a1: |vm|::FastArrayTable = |vm|::fast_array_table_set(a0, 1u64, 100u64, 1u64, 0u64, 4u64, 11u64);
-    let a2: |vm|::FastArrayTable = |vm|::fast_array_table_set(a1, 1u64, 100u64, 2u64, 2u64, 4u64, 22u64);
-    let hit_a: |vm|::FastArrayLookup = |vm|::fast_array_table_get(a2, 1u64, 100u64, 1u64, 0u64);
-    let hit_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get(a2, 1u64, 100u64, 2u64, 2u64);
+    // FastArrayTableState reuses allocated slots across version turnover.
+    mutable descs: [|vm|::FastArraySlotDescriptor; 4];
+    mutable pres_pool: [bool8; 16];
+    mutable val_pool: [u64; 16];
+    let a0: |vm|::FastArrayTableState = |vm|::empty_fast_array_table_state();
+    let a1: |vm|::FastArrayTableState = |vm|::fast_array_table_set_slices(
+        a0,
+        @mutable descs[..],
+        @mutable pres_pool[..],
+        @mutable val_pool[..],
+        1u64,
+        100u64,
+        1u64,
+        0u64,
+        4u64,
+        11u64
+    );
+    let a2: |vm|::FastArrayTableState = |vm|::fast_array_table_set_slices(
+        a1,
+        @mutable descs[..],
+        @mutable pres_pool[..],
+        @mutable val_pool[..],
+        1u64,
+        100u64,
+        2u64,
+        2u64,
+        4u64,
+        22u64
+    );
+    let hit_a: |vm|::FastArrayLookup = |vm|::fast_array_table_get_slices(a2, @descs[..], @pres_pool[..], @val_pool[..], 1u64, 100u64, 1u64, 0u64);
+    let hit_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get_slices(a2, @descs[..], @pres_pool[..], @val_pool[..], 1u64, 100u64, 2u64, 2u64);
     assert_true(hit_a.found && hit_a.value == 11u64);
     assert_true(hit_b.found && hit_b.value == 22u64);
     assert_true(a2.active_count == 2u64 && a2.allocated_count == 2u64);
-    let a3: |vm|::FastArrayTable = |vm|::fast_array_table_set(a2, 2u64, 100u64, 2u64, 1u64, 4u64, 33u64);
+    let a3: |vm|::FastArrayTableState = |vm|::fast_array_table_set_slices(
+        a2,
+        @mutable descs[..],
+        @mutable pres_pool[..],
+        @mutable val_pool[..],
+        2u64,
+        100u64,
+        2u64,
+        1u64,
+        4u64,
+        33u64
+    );
     assert_true(a3.active_count == 1u64 && a3.allocated_count == 2u64);
-    let stale_a: |vm|::FastArrayLookup = |vm|::fast_array_table_get(a3, 2u64, 100u64, 1u64, 0u64);
-    let stale_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get(a3, 2u64, 100u64, 2u64, 2u64);
-    let fresh_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get(a3, 2u64, 100u64, 2u64, 1u64);
+    let stale_a: |vm|::FastArrayLookup = |vm|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 1u64, 0u64);
+    let stale_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 2u64, 2u64);
+    let fresh_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get_slices(a3, @descs[..], @pres_pool[..], @val_pool[..], 2u64, 100u64, 2u64, 1u64);
     assert_true(!stale_a.found && !stale_b.found);
     assert_true(fresh_b.found && fresh_b.value == 33u64);
 }
@@ -294,23 +372,38 @@ public machine test_processor_state_and_descriptors()
     assert_true(bad_reload_kind.status == |proc|::PROC_MALFORMED && !bad_reload_kind.accepted);
 
     // Overflow machine table deduplicates duplicate IDs and marks overflowed past capacity.
-    let t_dup0: |vm|::MachineIndexTable = |vm|::register_machine(|vm|::empty_machine_table(), 50000u64, 2u64);
-    let t_dup1: |vm|::MachineIndexTable = |vm|::register_machine(t_dup0, 50000u64, 9u64);
-    assert_true(!t_dup1.overflowed && t_dup1.overflow_len == 1u64 && |vm|::lookup_machine_index(t_dup1, 50000u64) == 9u64);
+    mutable dup_dense: [u64; 4];
+    |vm|::init_dense_machine_slice(@mutable dup_dense[..]);
+    mutable dup_overflow: [|vm|::OverflowMachineEntry; 4];
+    let t_dup0: |vm|::MachineIndexState = |vm|::register_machine_slices(
+        |vm|::empty_machine_index_state(),
+        @mutable dup_dense[..],
+        @mutable dup_overflow[..],
+        50000u64,
+        2u64
+    );
+    let t_dup1: |vm|::MachineIndexState = |vm|::register_machine_slices(t_dup0, @mutable dup_dense[..], @mutable dup_overflow[..], 50000u64, 9u64);
+    assert_true(!t_dup1.overflowed && t_dup1.overflow_length == 1u64 && |vm|::lookup_machine_index_slices(t_dup1, @dup_dense[..], @dup_overflow[..], 50000u64) == 9u64);
 
     // Unknown fast u64 comparison op and OOB edge param slot fall back instead of advancing.
-    let f0: |vm|::VmFrameSlots = |vm|::set_frame_slot(|vm|::set_frame_slot(|vm|::empty_frame_slots(), 0u64, 1u64), 1u64, 2u64);
-    let bad_cmp: |vm|::VmStepResult = |vm|::execute_fast_u64_cmp(f0, 99u64, 2u64, 0u64, 1u64);
-    assert_true(bad_cmp.flow == |vm|::FLOW_FALLBACK);
+    mutable f_present: [bool8; 4] = [true, true, false, false];
+    mutable f_values: [u64; 4] = [1u64, 2u64, 0u64, 0u64];
+    let bad_cmp_flow: u64 = |vm|::execute_fast_u64_cmp_slice(@mutable f_present[..], @mutable f_values[..], 99u64, 2u64, 0u64, 1u64);
+    assert_true(bad_cmp_flow == |vm|::FLOW_FALLBACK);
 
-    let oob_edge: |vm|::FastEdgePlan = |vm|::FastEdgePlan {
-        target_block: 1u64,
-        arg_slots: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        param_slots: [99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        arg_count: 1u64,
-        has_self_rebind: false
-    };
-    assert_true(|vm|::execute_fast_edge_binding(f0, oob_edge, false).flow == |vm|::FLOW_FALLBACK);
+    let oob_args: [u64; 1] = [0u64];
+    let oob_params: [u64; 1] = [99u64];
+    mutable oob_staged: [u64; 1];
+    assert_true(|vm|::execute_fast_edge_binding_slices(
+        @mutable f_present[..],
+        @mutable f_values[..],
+        @oob_args[..],
+        @oob_params[..],
+        1u64,
+        false,
+        false,
+        @mutable oob_staged[..]
+    ) == |vm|::FLOW_FALLBACK);
 }
 
 public machine test_lazy_vm_control_validation()
@@ -572,11 +665,14 @@ public machine test_unified_vm_and_processor_entrypoints()
     assert_true(rd_bad.status != |proc|::PROC_OK);
 
     // vm_dispatch: machine registration lookup positive + fail-closed missing ID.
-    let t0: |vm|::MachineIndexTable = |entry|::empty_machine_table();
-    let t1: |vm|::MachineIndexTable = |entry|::register_machine(t0, 3u64, 17u64);
-    assert_true(|entry|::lookup_machine_index(t1, 3u64) == 17u64);
-    assert_true(|entry|::lookup_machine_index(t1, 0u64) == |vm|::MISSING_INDEX);
-    assert_true(|entry|::lookup_machine_index(t1, 4u64) == |vm|::MISSING_INDEX);
+    mutable dense: [u64; 8];
+    |entry|::init_dense_machine_slice(@mutable dense[..]);
+    mutable overflow: [|vm|::OverflowMachineEntry; 4];
+    let t0: |vm|::MachineIndexState = |entry|::empty_machine_index_state();
+    let t1: |vm|::MachineIndexState = |entry|::register_machine_slices(t0, @mutable dense[..], @mutable overflow[..], 3u64, 17u64);
+    assert_true(|entry|::lookup_machine_index_slices(t1, @dense[..], @overflow[..], 3u64) == 17u64);
+    assert_true(|entry|::lookup_machine_index_slices(t1, @dense[..], @overflow[..], 0u64) == |vm|::MISSING_INDEX);
+    assert_true(|entry|::lookup_machine_index_slices(t1, @dense[..], @overflow[..], 4u64) == |vm|::MISSING_INDEX);
 }
 
 machine register_dense_range(
@@ -1110,9 +1206,4 @@ public machine test_vm_and_processor_hardening_invariants()
         456u64
     );
     assert_true(st_v2_empty.active_count == 0u64 && st_v2_empty.element_pool_used == 0u64);
-
-    let leg_v1: |vm|::FastArrayTable = |vm|::fast_array_table_set(|vm|::empty_fast_array_table(), 1u64, 55u64, 7u64, 0u64, 4u64, 123u64);
-    let leg_v2: |vm|::FastArrayTable = |vm|::fast_array_table_set(leg_v1, 2u64, 55u64, 7u64, 1u64, 4u64, 456u64);
-    let leg_miss: |vm|::FastArrayLookup = |vm|::fast_array_table_get(leg_v2, 2u64, 55u64, 7u64, 0u64);
-    assert_true(!leg_miss.found && leg_miss.value == 0u64);
 }
