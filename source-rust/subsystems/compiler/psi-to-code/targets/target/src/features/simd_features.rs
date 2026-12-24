@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn omega_target_aliases_use_the_corresponding_language_primitive() {
         let source = include_str!(
-            "../../../../../../../source/subsystems/compiler/psi-to-code/targets/target/features/simd_features.omg"
+            "../../../../../../../../source/subsystems/compiler/psi-to-code/targets/target/features/simd_features.omg"
         );
         for declaration in source
             .lines()
@@ -125,10 +125,10 @@ mod tests {
     #[test]
     fn omega_packed_catalog_matches_each_rust_mnemonic_and_feature_mask() {
         let catalog = include_str!(
-            "../../../../../../../source/subsystems/compiler/foundation/language-core/intrinsics/packed_integer_intrinsics.omg"
+            "../../../../../../../../source/subsystems/compiler/foundation/language-core/intrinsics/packed_integer_intrinsics.omg"
         );
         let features = include_str!(
-            "../../../../../../../source/subsystems/compiler/foundation/language-core/machine/cpu_features.omg"
+            "../../../../../../../../source/subsystems/compiler/foundation/language-core/machine/cpu_features.omg"
         );
         let count = format!(
             "public const PACKED_INTEGER_PRIMITIVE_COUNT: u64 = {}u64;",
@@ -139,7 +139,18 @@ mod tests {
             let declaration = line.strip_prefix("public const PACKED_")?;
             declaration.split_once(": u16 = ")
         });
-        let mut names = omega_table(catalog, "const MNEMONICS:");
+        let (_, mnemonic_fn) = catalog
+            .split_once("public machine packed_integer_mnemonic(")
+            .unwrap();
+        let (_, mnemonic_arms) = mnemonic_fn
+            .split_once("transition primitive as u64 {")
+            .unwrap();
+        let (mnemonic_arms, _) = mnemonic_arms.split_once("_ ->").unwrap();
+        let mut names = mnemonic_arms
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(|line| line.trim_end_matches(','));
         let mut operands = omega_table(catalog, "const OPERAND_COUNTS:");
         let mut masks = omega_table(features, "const PACKED_FEATURE_MASKS:");
         for (ordinal, primitive) in PackedIntegerPrimitive::ALL.into_iter().enumerate() {
@@ -149,7 +160,10 @@ mod tests {
                 name.replace('_', ""),
                 format!("{primitive:?}").to_uppercase()
             );
-            assert_eq!(names.next().unwrap(), format!("{:?}", primitive.mnemonic()));
+            assert_eq!(
+                names.next().unwrap(),
+                format!("{ordinal}u64 -> {:?}", primitive.mnemonic())
+            );
             let expected_counts =
                 format!("[{}u8, {}u8]", primitive.inputs(), primitive.immediates());
             let (counts, mnemonic) = operands.next().unwrap().split_once("//").unwrap();

@@ -1,6 +1,6 @@
 // Validate and seal evaluated foreign binding locators (`NormalizedForeignLocator`)
 // against their exact selected `TargetProfile`, computing domain-separated BLAKE3 identity digests.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/foreign_locator.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/image/foreign_locator.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;

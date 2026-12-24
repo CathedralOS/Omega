@@ -1,5 +1,5 @@
 // Target CPU feature identities, feature sets, and Build CPU feature policy normalization.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/cpu_feature_policies.rs`
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/features/cpu_feature_policies.rs`
 // and `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/cpu_features/cpu_features.rs` 1:1.
 
 use features/x86_features.omg as xf;

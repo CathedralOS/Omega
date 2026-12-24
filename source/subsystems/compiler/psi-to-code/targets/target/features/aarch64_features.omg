@@ -1,7 +1,7 @@
 // Closed AArch64 CPU target-feature sets and profile-bound feature requirements
 // (`Neon`, `DotProd`, `Pmull`, `Sha3`, `Sve`) without inferring hardware
 // capabilities from the build host.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/aarch64_features.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/features/aarch64_features.rs` 1:1.
 
 use {wire}/hashes/digest_encoder.omg as dde;
 use target_profile.omg as tp;

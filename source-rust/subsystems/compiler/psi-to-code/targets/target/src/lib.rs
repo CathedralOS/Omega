@@ -13,7 +13,7 @@
 //
 // Start at `target_profile.rs` for the canonical `TargetProfile` catalog,
 // `NativeTarget` triples, and program-entry slot declarations. Import
-// identities across `foreign_locator.rs` and `component_locator.rs` seal their
+// identities across `image/foreign_locator.rs` and `image/component_locator.rs` seal their
 // coordinates with domain-separated BLAKE3 digests.
 
 // We intentionally keep target descriptions separate from byte emission, source
@@ -27,59 +27,56 @@
 pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;
 
-mod component_locator;
-mod elf_loader;
-pub mod entry_contract;
-mod image_request;
-mod linux_filesystem;
-pub use image_request::{
+mod explicit_target_set;
+mod features;
+mod image;
+mod machine_model;
+mod target_profile;
+mod target_semantics;
+
+pub use image::entry_contract;
+
+pub use features::aarch64_features::Aarch64FeatureRequirement;
+pub use features::cpu_feature_policies::target_cpu_feature_policies;
+pub use features::float_realization::{
+    CANONICAL_FLOAT_OPERATIONS, CanonicalFloatRealization, CheckedFloatMachine,
+    FloatControlObligation, FloatIsaAdmission, NumericOperationSupport,
+    canonical_float_operation_name,
+};
+pub use features::simd_features::{
+    TargetBaselineFeatures, check_packed_primitive_for_aarch64, check_packed_primitive_for_x86,
+    target_profile_baseline_features,
+};
+pub use features::x86_features::{
+    AdmittedX86ScalarFmaProvider, X86_SCALAR_FMA_REQUIRED_FEATURES, X86DeploymentFeatures,
+    X86FeatureRequirement, X86ScalarFmaDifferentialReceipt, X86ScalarFmaSlot,
+};
+pub use image::component_locator::{
+    ImportLocatorIdentityDigest, NormalizedComponentLocator, NormalizedImportLocator,
+    NormalizedImportLocatorRef, component_export_slot,
+};
+pub use image::elf_loader::{
+    ELF_INTERPRETER_TARGET_PROFILES, NormalizedElfInterpreterPlan,
+    declared_elf_interpreter_default, normalize_elf_interpreter_plan,
+};
+pub use image::foreign_locator::{
+    ForeignLocatorCandidate, ForeignLocatorIdentityDigest, ForeignLocatorValidationError,
+    NormalizedForeignLocator, evaluated_syscall_identity_digest, normalize_foreign_locator,
+};
+pub use image::image_request::{
     ExecutableImageEmissionRequest, ForeignSharedLibraryDataRelocation,
     ForeignSharedLibraryExportRequest, ForeignSharedLibraryExportTarget,
     ForeignSharedLibraryRequest, ImageApplicationMetadataError,
 };
-pub use linux_filesystem::LinuxFilesystemOperation;
-mod aarch64_features;
-mod cpu_feature_policies;
-mod explicit_target_set;
-mod float_realization;
-mod foreign_locator;
-mod machine_model;
-mod simd_features;
-mod target_profile;
-mod target_semantics;
-mod x86_features;
-
-pub use aarch64_features::Aarch64FeatureRequirement;
-pub use cpu_feature_policies::target_cpu_feature_policies;
+pub use image::linux_filesystem::LinuxFilesystemOperation;
 pub use language_core::cpu_features::{
     Aarch64FeatureSet, Aarch64TargetFeature, CpuFeature, CpuFeaturePolicy, CpuFeatureSet,
     SimdTargetFeatureRequirement, TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature,
     packed_primitive_features,
 };
 
-pub use component_locator::{
-    ImportLocatorIdentityDigest, NormalizedComponentLocator, NormalizedImportLocator,
-    NormalizedImportLocatorRef, component_export_slot,
-};
-pub use elf_loader::{
-    ELF_INTERPRETER_TARGET_PROFILES, NormalizedElfInterpreterPlan,
-    declared_elf_interpreter_default, normalize_elf_interpreter_plan,
-};
 pub use explicit_target_set::ExplicitTargetSet;
-pub use float_realization::{
-    CANONICAL_FLOAT_OPERATIONS, CanonicalFloatRealization, CheckedFloatMachine,
-    FloatControlObligation, FloatIsaAdmission, NumericOperationSupport,
-    canonical_float_operation_name,
-};
-pub use foreign_locator::{
-    ForeignLocatorCandidate, ForeignLocatorIdentityDigest, ForeignLocatorValidationError,
-    NormalizedForeignLocator, evaluated_syscall_identity_digest, normalize_foreign_locator,
-};
 pub use machine_model::MachineModel;
-pub use simd_features::{
-    TargetBaselineFeatures, check_packed_primitive_for_aarch64, check_packed_primitive_for_x86,
-    target_profile_baseline_features,
-};
 pub use target_profile::{
     Architecture, CASE_TAG_BYTE_ALIGNMENT, CASE_TAG_BYTE_SIZE, HostedIntrinsicBundle,
     LOADER_STACK_HEADROOM_BYTES, MachoPlatform, NativeTarget, ObjectFormat, ProgramEntryArgument,
@@ -90,10 +87,6 @@ pub use target_profile::{
 };
 pub use target_semantics::{
     SymbolicTargetObservationApplication, TargetEntryStackGuarantee, TargetSemantics, UefiX86_64,
-};
-pub use x86_features::{
-    AdmittedX86ScalarFmaProvider, X86_SCALAR_FMA_REQUIRED_FEATURES, X86DeploymentFeatures,
-    X86FeatureRequirement, X86ScalarFmaDifferentialReceipt, X86ScalarFmaSlot,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

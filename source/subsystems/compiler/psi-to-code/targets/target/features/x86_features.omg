@@ -1,7 +1,7 @@
 // Closed x86-64 CPU target-feature sets, profile-bound feature requirements,
 // explicit deployment feature claims, and differential cancellation receipts
 // for x86-64 scalar FMA (`Avx` and `Fma3`).
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/x86_features.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/features/x86_features.rs` 1:1.
 
 use {compiler_foundation}/language-core/machine/cpu_features.omg as catalog;
 use {wire}/hashes/digest_encoder.omg as dde;

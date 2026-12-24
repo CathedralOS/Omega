@@ -1,6 +1,6 @@
 // Normalize physical linkage coordinates for separately published component
 // images (`NormalizedComponentLocator`) and compute component export slot digests.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/component_locator.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/image/component_locator.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
