@@ -21,6 +21,7 @@ use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_
 use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg as cache_locks;
 use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
 use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lfw;
+use {package_manager_lockfile_primitives}/roster/occurrence_roster.omg;
 use {package_manager_lockfile_primitives}/roster/policy_membership.omg;
 use {package_manager_review_compare}/graph/assembly.omg as compare_assembly;
 use {package_manager_review_compare}/diff/limits.omg as compare_limits;
@@ -257,6 +258,21 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
             resolved_custody_idx: 2u64
         }
     ];
+    mutable accepted_nodes: [|graph_reconcile|::AcceptedNode; 8];
+    mutable resolved_edges: [|graph_reconcile|::ResolvedEdge; 8];
+    mutable package_order: [u64; 8];
+    mutable node_custody_index: [u64; 8];
+    mutable queue: [u64; 8];
+    mutable indegrees: [u32; 8];
+    mutable edge_target_indices: [u32; 8];
+    mutable zero_indegree_queue: [u32; 8];
+    mutable sorted_keys: [u64; 8];
+    mutable sorted_edges: [|occurrence_roster|::DependencyRequestEdge; 8];
+    mutable purpose_masks: [u8; 8];
+    mutable roster_starts: [u32; 8];
+    mutable roster_ends: [u32; 8];
+    mutable roster_targets: [u32; 8];
+    mutable roster_pending: [u32; 8];
     mutable valid_baselines: [|policy_membership|::PolicyBaselineRow; 1] = [|policy_membership|::PolicyBaselineRow { package_id: 20u64, context_id: 1u32, referenced_pkg: 30u64, has_boundary_owner: false, owner_pkg: 0u64 }];
     let acyclic_summary: |pm_driver|::GraphValidationSummary = |pm_driver|::reconcile_and_validate_graph(
         @acyclic_custodies[..],
@@ -264,7 +280,22 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
         @acyclic_edges[..],
         limits,
         @mutable valid_baselines[..],
-        1u64
+        1u64,
+        @mutable accepted_nodes[..],
+        @mutable resolved_edges[..],
+        @mutable package_order[..],
+        @mutable node_custody_index[..],
+        @mutable queue[..],
+        @mutable indegrees[..],
+        @mutable edge_target_indices[..],
+        @mutable zero_indegree_queue[..],
+        @mutable sorted_keys[..],
+        @mutable sorted_edges[..],
+        @mutable purpose_masks[..],
+        @mutable roster_starts[..],
+        @mutable roster_ends[..],
+        @mutable roster_targets[..],
+        @mutable roster_pending[..]
     );
     let acyclic_ok: bool8 = match acyclic_summary.status {
         |pm_driver|::GraphValidationStatus::Valid -> true,
@@ -327,7 +358,22 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
         @cyclic_edges[..],
         limits,
         @mutable valid_baselines[..],
-        0u64
+        0u64,
+        @mutable accepted_nodes[..],
+        @mutable resolved_edges[..],
+        @mutable package_order[..],
+        @mutable node_custody_index[..],
+        @mutable queue[..],
+        @mutable indegrees[..],
+        @mutable edge_target_indices[..],
+        @mutable zero_indegree_queue[..],
+        @mutable sorted_keys[..],
+        @mutable sorted_edges[..],
+        @mutable purpose_masks[..],
+        @mutable roster_starts[..],
+        @mutable roster_ends[..],
+        @mutable roster_targets[..],
+        @mutable roster_pending[..]
     );
     let cycle_detected: bool8 = match cyclic_summary.status {
         |pm_driver|::GraphValidationStatus::CycleDetected -> true,
@@ -343,7 +389,22 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
         @dangling_edges[..],
         limits,
         @mutable valid_baselines[..],
-        0u64
+        0u64,
+        @mutable accepted_nodes[..],
+        @mutable resolved_edges[..],
+        @mutable package_order[..],
+        @mutable node_custody_index[..],
+        @mutable queue[..],
+        @mutable indegrees[..],
+        @mutable edge_target_indices[..],
+        @mutable zero_indegree_queue[..],
+        @mutable sorted_keys[..],
+        @mutable sorted_edges[..],
+        @mutable purpose_masks[..],
+        @mutable roster_starts[..],
+        @mutable roster_ends[..],
+        @mutable roster_targets[..],
+        @mutable roster_pending[..]
     );
     let dangling_refused: bool8 = match dangling_summary.status {
         |pm_driver|::GraphValidationStatus::MissingOrInvalidEdge -> true,
@@ -359,7 +420,22 @@ public machine test_graph_reconciliation_positive_and_negative_twins()
         @acyclic_edges[..],
         limits,
         @mutable missing_pkg_baselines[..],
-        1u64
+        1u64,
+        @mutable accepted_nodes[..],
+        @mutable resolved_edges[..],
+        @mutable package_order[..],
+        @mutable node_custody_index[..],
+        @mutable queue[..],
+        @mutable indegrees[..],
+        @mutable edge_target_indices[..],
+        @mutable zero_indegree_queue[..],
+        @mutable sorted_keys[..],
+        @mutable sorted_edges[..],
+        @mutable purpose_masks[..],
+        @mutable roster_starts[..],
+        @mutable roster_ends[..],
+        @mutable roster_targets[..],
+        @mutable roster_pending[..]
     );
     let membership_refused: bool8 = match membership_summary.status {
         |pm_driver|::GraphValidationStatus::PolicyMembershipMismatch -> true,

@@ -2130,11 +2130,11 @@ public machine inspect_lockfile_v4(
 // =========================================================================
 
 machine insert_sorted_u64_loop(
-    values: @mutable [u64; |graph_reconcile|::MAX_RECONCILED_PACKAGES],
+    values: @mutable [u64],
     slot_index: u64,
     key_value: u64
 )
-    requires slot_index < |graph_reconcile|::MAX_RECONCILED_PACKAGES
+    requires slot_index < values.length
     terminates by slot_index {
     transition slot_index > 0u64 {
         false -> {
@@ -2156,12 +2156,12 @@ machine insert_sorted_u64_loop(
 }
 
 machine collect_sorted_package_keys_loop(
-    nodes: @[|graph_reconcile|::AcceptedNode; |graph_reconcile|::MAX_RECONCILED_PACKAGES],
+    nodes: @[|graph_reconcile|::AcceptedNode],
     node_index: u64,
     package_count: u64,
-    sorted_keys: @mutable [u64; |graph_reconcile|::MAX_RECONCILED_PACKAGES]
+    sorted_keys: @mutable [u64]
 )
-    requires package_count <= |graph_reconcile|::MAX_RECONCILED_PACKAGES && node_index <= package_count
+    requires package_count <= nodes.length && package_count <= sorted_keys.length && node_index <= package_count
     terminates by package_count - node_index {
     transition node_index >= package_count {
         true -> {},
@@ -2174,11 +2174,11 @@ machine collect_sorted_package_keys_loop(
 }
 
 machine insert_sorted_edge_loop(
-    edges: @mutable [|occurrence_roster|::DependencyRequestEdge; |graph_reconcile|::MAX_RECONCILED_EDGES],
+    edges: @mutable [|occurrence_roster|::DependencyRequestEdge],
     slot_index: u64,
     candidate: |occurrence_roster|::DependencyRequestEdge
 )
-    requires slot_index < |graph_reconcile|::MAX_RECONCILED_EDGES
+    requires slot_index < edges.length
     terminates by slot_index {
     transition slot_index > 0u64 {
         false -> {
@@ -2200,12 +2200,12 @@ machine insert_sorted_edge_loop(
 }
 
 machine collect_sorted_request_edges_loop(
-    resolved_edges: @[|graph_reconcile|::ResolvedEdge; |graph_reconcile|::MAX_RECONCILED_EDGES],
+    resolved_edges: @[|graph_reconcile|::ResolvedEdge],
     edge_index: u64,
     edge_count: u64,
-    sorted_edges: @mutable [|occurrence_roster|::DependencyRequestEdge; |graph_reconcile|::MAX_RECONCILED_EDGES]
+    sorted_edges: @mutable [|occurrence_roster|::DependencyRequestEdge]
 )
-    requires edge_count <= |graph_reconcile|::MAX_RECONCILED_EDGES && edge_index <= edge_count
+    requires edge_count <= resolved_edges.length && edge_count <= sorted_edges.length && edge_index <= edge_count
     terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> {},
@@ -2233,17 +2233,43 @@ public machine reconcile_and_validate_graph(
     dependency_edges: @[|graph_reconcile|::DependencyEdgeInput],
     limits: |graph_reconcile|::ClosureLimits,
     baselines: @mutable [|policy_membership|::PolicyBaselineRow],
-    baseline_count: u64
-) -> GraphValidationSummary {
-    mutable accepted_nodes: [|graph_reconcile|::AcceptedNode; |graph_reconcile|::MAX_RECONCILED_PACKAGES];
-    mutable resolved_edges: [|graph_reconcile|::ResolvedEdge; |graph_reconcile|::MAX_RECONCILED_EDGES];
-    let reconciled: |graph_reconcile|::ReconcileResult = |graph_reconcile|::reconcile_source_closure(
+    baseline_count: u64,
+    accepted_nodes: @mutable [|graph_reconcile|::AcceptedNode],
+    resolved_edges: @mutable [|graph_reconcile|::ResolvedEdge],
+    package_order_scratch: @mutable [u64],
+    node_custody_index_scratch: @mutable [u64],
+    queue_scratch: @mutable [u64],
+    indegrees_scratch: @mutable [u32],
+    edge_target_indices_scratch: @mutable [u32],
+    zero_indegree_queue_scratch: @mutable [u32],
+    sorted_keys_scratch: @mutable [u64],
+    sorted_edges_scratch: @mutable [|occurrence_roster|::DependencyRequestEdge],
+    purpose_masks_scratch: @mutable [u8],
+    roster_starts_scratch: @mutable [u32],
+    roster_ends_scratch: @mutable [u32],
+    roster_targets_scratch: @mutable [u32],
+    roster_pending_scratch: @mutable [u32]
+) -> GraphValidationSummary
+    requires accepted_nodes.length <= package_order_scratch.length && accepted_nodes.length <= node_custody_index_scratch.length
+    requires accepted_nodes.length <= queue_scratch.length && accepted_nodes.length <= indegrees_scratch.length
+    requires accepted_nodes.length <= zero_indegree_queue_scratch.length && accepted_nodes.length <= sorted_keys_scratch.length
+    requires accepted_nodes.length <= purpose_masks_scratch.length && accepted_nodes.length <= roster_starts_scratch.length
+    requires accepted_nodes.length <= roster_ends_scratch.length && accepted_nodes.length <= roster_pending_scratch.length
+    requires resolved_edges.length <= edge_target_indices_scratch.length && resolved_edges.length <= sorted_edges_scratch.length
+    requires resolved_edges.length <= roster_targets_scratch.length {
+    let reconciled: |graph_reconcile|::ReconcileResult = |graph_reconcile|::reconcile_source_closure_slices(
         custodies,
         root_custody_index,
         dependency_edges,
         limits,
-        @mutable accepted_nodes,
-        @mutable resolved_edges
+        accepted_nodes,
+        resolved_edges,
+        package_order_scratch,
+        node_custody_index_scratch,
+        queue_scratch,
+        indegrees_scratch,
+        edge_target_indices_scratch,
+        zero_indegree_queue_scratch
     );
     transition reconciled.status != |graph_reconcile|::RECONCILE_OK {
         true -> {
@@ -2262,8 +2288,7 @@ public machine reconcile_and_validate_graph(
             }
         },
         false -> {
-            transition reconciled.package_count <= |graph_reconcile|::MAX_RECONCILED_PACKAGES && reconciled.edge_count <= |graph_reconcile|::MAX_RECONCILED_EDGES
-                    && reconciled.package_count > 0u64 {
+            transition reconciled.package_count <= accepted_nodes.length && reconciled.edge_count <= resolved_edges.length && reconciled.package_count > 0u64 {
                 false ->
                     GraphValidationSummary {
                         status: GraphValidationStatus::LimitExceeded,
@@ -2272,27 +2297,20 @@ public machine reconcile_and_validate_graph(
                         conflict_key: 0u32
                     },
                 true -> {
-                    mutable sorted_keys: [u64; |graph_reconcile|::MAX_RECONCILED_PACKAGES];
-                    mutable sorted_edges: [|occurrence_roster|::DependencyRequestEdge; |graph_reconcile|::MAX_RECONCILED_EDGES];
-                    mutable purpose_masks: [u8; |graph_reconcile|::MAX_RECONCILED_PACKAGES];
-                    collect_sorted_package_keys_loop(@accepted_nodes, 0u64, reconciled.package_count, @mutable sorted_keys);
-                    collect_sorted_request_edges_loop(@resolved_edges, 0u64, reconciled.edge_count, @mutable sorted_edges);
+                    collect_sorted_package_keys_loop(@accepted_nodes[..], 0u64, reconciled.package_count, sorted_keys_scratch);
+                    collect_sorted_request_edges_loop(@resolved_edges[..], 0u64, reconciled.edge_count, sorted_edges_scratch);
                     let root_key_id: u64 = accepted_nodes[0u64].key_id as u64;
-                    mutable starts: [u32; |graph_reconcile|::MAX_RECONCILED_PACKAGES];
-                    mutable ends: [u32; |graph_reconcile|::MAX_RECONCILED_PACKAGES];
-                    mutable targets: [u32; |graph_reconcile|::MAX_RECONCILED_EDGES];
-                    mutable pending: [u32; |graph_reconcile|::MAX_RECONCILED_PACKAGES];
                     let roster_verdict: |occurrence_roster|::OccurrenceRosterVerdict = |occurrence_roster|::derive_occurrence_purpose_masks_csr(
-                        @sorted_keys[..],
+                        @sorted_keys_scratch[..],
                         reconciled.package_count,
                         root_key_id,
-                        @sorted_edges[..],
+                        @sorted_edges_scratch[..],
                         reconciled.edge_count,
-                        @mutable starts[..],
-                        @mutable ends[..],
-                        @mutable targets[..],
-                        @mutable pending[..],
-                        @mutable purpose_masks[..]
+                        roster_starts_scratch,
+                        roster_ends_scratch,
+                        roster_targets_scratch,
+                        roster_pending_scratch,
+                        purpose_masks_scratch
                     );
                     match roster_verdict {
                         |occurrence_roster|::OccurrenceRosterVerdict::UnknownPackage ->
@@ -2311,7 +2329,7 @@ public machine reconcile_and_validate_graph(
                             },
                         |occurrence_roster|::OccurrenceRosterVerdict::Ok -> {
                             let membership_stats: |policy_membership|::MembershipIndexStats = |policy_membership|::validate_policy_source_membership_budgeted(
-                                @mutable sorted_keys[..],
+                                sorted_keys_scratch,
                                 reconciled.package_count,
                                 baselines,
                                 baseline_count,
