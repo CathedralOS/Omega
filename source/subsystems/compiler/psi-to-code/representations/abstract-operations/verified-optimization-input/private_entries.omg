@@ -256,12 +256,34 @@ machine collect_unique_ids_loop(
     }
 }
 
+machine find_machine_lower_bound(
+    machines: @[ModuleMachineEntry],
+    id: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= machines.length
+    ensures result <= machines.length
+    terminates by hi - lo {
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition machines[mid].machine_id < id {
+                true -> find_machine_lower_bound(machines, id, mid + 1u64, hi),
+                false -> find_machine_lower_bound(machines, id, lo, mid)
+            }
+        },
+        false -> lo
+    }
+}
+
 machine find_machine_loop(
     machines: @[ModuleMachineEntry],
     id: u64,
     i: u64
 ) -> u64
     requires i <= machines.length
+    ensures result <= machines.length
     terminates by machines.length - i {
     transition i < machines.length {
         true -> {
@@ -271,6 +293,23 @@ machine find_machine_loop(
             }
         },
         false -> machines.length
+    }
+}
+
+machine find_machine(
+    machines: @[ModuleMachineEntry],
+    id: u64
+) -> u64
+    ensures result <= machines.length {
+    transition id > 0u64 && (id - 1u64) < machines.length && machines[id - 1u64].machine_id == id {
+        true -> id - 1u64,
+        false -> {
+            let pos: u64 = find_machine_lower_bound(machines, id, 0u64, machines.length);
+            transition pos < machines.length && machines[pos].machine_id == id {
+                true -> pos,
+                false -> find_machine_loop(machines, id, 0u64)
+            }
+        }
     }
 }
 
@@ -285,7 +324,7 @@ machine resolve_selected_machines_loop(
     terminates by id_count - i {
     transition i < id_count {
         true -> {
-            let midx: u64 = find_machine_loop(machines, ids[i], 0u64);
+            let midx: u64 = find_machine(machines, ids[i]);
             transition midx >= machines.length {
                 true -> PE_ERR_ABSENT_CALLER,
                 false -> {
