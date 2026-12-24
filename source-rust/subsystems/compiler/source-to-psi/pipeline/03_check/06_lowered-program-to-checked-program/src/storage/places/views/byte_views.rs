@@ -1679,7 +1679,7 @@ impl<'a> Storage<'a> {
         typed: bool,
         element: Option<semantic_vocabulary::StructuralTypeId>,
         access: StructuralAccess,
-        is_descriptor: &dyn Fn(&StructuralTypeShape) -> bool,
+        is_descriptor: &impl Fn(&StructuralTypeShape) -> bool,
     ) -> Checked<()> {
         use terminal_semantics::descriptor_results::{
             DescriptorCallOrigin, DescriptorProviderOutput, DescriptorSourceOrigin,

@@ -889,9 +889,6 @@ pub(crate) enum IndexRelation {
     LessOrEqual,
 }
 
-pub(super) type IndexProof<'p> =
-    dyn FnMut(ProgramPoint, IndexRelation, IndexSelector, IndexSelector) -> Checked<bool> + 'p;
-
 pub(crate) trait IndexOracle {
     fn prove_relation(
         &mut self,
@@ -946,7 +943,12 @@ impl<'a> super::Storage<'a> {
         b: &Backing,
         point: ProgramPoint,
         concerns: Construct,
-        prove: &mut IndexProof<'_>,
+        prove: &mut impl FnMut(
+            ProgramPoint,
+            IndexRelation,
+            IndexSelector,
+            IndexSelector,
+        ) -> Checked<bool>,
     ) -> Checked<bool> {
         if let Some((left, right)) = a.competing_indices(b) {
             return prove(point, IndexRelation::Distinct, left, right);
@@ -967,7 +969,12 @@ impl<'a> super::Storage<'a> {
         a: &LoanRegion,
         b: &LoanRegion,
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-        prove: &mut IndexProof<'_>,
+        prove: &mut impl FnMut(
+            ProgramPoint,
+            IndexRelation,
+            IndexSelector,
+            IndexSelector,
+        ) -> Checked<bool>,
     ) -> Checked<bool> {
         let (true, true, Some(a), Some(b)) = (
             a.is_pure_storage(),
@@ -1020,7 +1027,7 @@ impl<'a> super::Storage<'a> {
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
         tables: &MachineTables,
         borrow_ends: Option<&[(EdgeId, PlaceId)]>,
-        prove_index: &mut dyn IndexOracle,
+        prove_index: &mut (impl IndexOracle + ?Sized),
     ) -> Checked<(Vec<(ObligationId, Checked<()>)>, Vec<ConflictingLoan>)> {
         let module = analyses.module();
         self.reference_results(references, module)?;

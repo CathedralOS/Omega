@@ -668,7 +668,12 @@ impl<'a> Storage<'a> {
         operation: OperationId,
         owner: &Owner,
         concerns: Construct,
-        prove: &mut loans::IndexProof<'_>,
+        prove: &mut impl FnMut(
+            ProgramPoint,
+            loans::IndexRelation,
+            terminal_semantics::plain_affine::IndexSelector,
+            terminal_semantics::plain_affine::IndexSelector,
+        ) -> Checked<bool>,
     ) -> Checked<bool> {
         let stored = self.operation_writes(operation)?;
         if stored.is_empty() {

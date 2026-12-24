@@ -22,7 +22,12 @@ impl<'a> super::super::Storage<'a> {
         cleanup_cohorts: &CleanupCohorts,
         prepared: &mut PreparedSiteEffects,
         events: &mut Vec<(usize, u32, LoanCheckEvent)>,
-        prove_distinct: &mut IndexProof<'_>,
+        prove_distinct: &mut impl FnMut(
+            ProgramPoint,
+            IndexRelation,
+            IndexSelector,
+            IndexSelector,
+        ) -> Checked<bool>,
     ) -> Checked<Option<(Construct, LoanConflict, Option<RetainedAccess>)>> {
         let Some(lifetime) = &loan.lifetime else {
             return Ok(None);
@@ -248,7 +253,12 @@ impl<'a> super::super::Storage<'a> {
         backing: &LoanRegion,
         touch: Touch,
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-        prove_distinct: &mut IndexProof<'_>,
+        prove_distinct: &mut impl FnMut(
+            ProgramPoint,
+            IndexRelation,
+            IndexSelector,
+            IndexSelector,
+        ) -> Checked<bool>,
     ) -> Checked<Option<LoanConflict>> {
         // A provider view stored in local storage is reached by reading the
         // reference slot that holds it. The provider permission has no
@@ -1092,7 +1102,12 @@ impl<'a> super::super::Storage<'a> {
         references: &mut super::super::DescriptorAnalysis<'a>,
         formed: &[Formed],
         active_loans: &ActiveLoanIndex,
-        prove_index: &mut IndexProof<'_>,
+        prove_index: &mut impl FnMut(
+            ProgramPoint,
+            IndexRelation,
+            IndexSelector,
+            IndexSelector,
+        ) -> Checked<bool>,
     ) -> Checked<()> {
         for block in &self.lowered.blocks {
             let successors = block.terminator.successor_edges();
