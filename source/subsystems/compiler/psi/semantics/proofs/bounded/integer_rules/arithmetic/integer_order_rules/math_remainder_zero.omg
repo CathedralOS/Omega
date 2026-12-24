@@ -2265,9 +2265,28 @@ machine expand_dividend_polynomial_wide(
     dividend_index: u32
 ) -> MathPolynomial
     requires premises.length <= MAX_PREMISES {
-    mutable scratch: ExpanderScratch = zero_value::<ExpanderScratch>();
+    // Only `nodes_visited`, `active[0..MAX_PREMISES]`, and `frames[0]` are live
+    // on entry; `frame_polys[top]` and higher `frames` are always written before read.
+    mutable scratch: ExpanderScratch;
+    scratch.nodes_visited = 0u64;
+    zero_active_flags(@mutable scratch.active[..], 0u64);
     scratch.frames[0u64] = eval_math_frame(dividend_index, 0u64);
     expand_loop(math_terms, scalar_terms, premises, @mutable scratch, false, invalid_polynomial(), 1u64, MAX_EXPAND_LOOP_STEPS)
+
+    machine zero_active_flags(
+        active: @mutable [bool8],
+        index: u64
+    )
+        requires index <= active.length
+        terminates by active.length - index {
+        transition index < active.length {
+            true -> {
+                active[index] = false;
+                zero_active_flags(active, index + 1u64)
+            },
+            false -> {}
+        }
+    }
 
     machine expand_loop(
         math_terms: @[MathTermNode],

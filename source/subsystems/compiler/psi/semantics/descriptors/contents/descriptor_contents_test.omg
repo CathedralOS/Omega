@@ -407,3 +407,37 @@ public machine incoming_memberships_unbounded_scratch_past_4096_test()
     );
     assert_true(full_ok.valid && !full_ok.used_uniform_fast_path && full_ok.qual_count == 1u64 && out[0u64] == 500u64);
 }
+
+public machine incoming_memberships_epoch_marks_test()
+    satisfies PsiSemanticsDescriptorContentsTests::run
+    crashes? Trap {
+    mutable out: [u64; 8];
+    mutable marks: [u32; 70];
+    mutable full_70: [|im|::ProjectedQualRow; 71];
+    populate_full_coverage_rows_step(@mutable full_70[..], 0u64, 70u64);
+    full_70[70u64] = |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 0u64, domain_id: 600u64 };
+
+    // Positive: full coverage across two domains exercises O(1) epoch reset cleanly.
+    let ok: |im|::IncomingSelectResult = |im|::select_element_memberships_with_epoch_marks(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        5u64,
+        5u64,
+        70u64,
+        @full_70[..],
+        @mutable out[..],
+        @mutable marks[..]
+    );
+    assert_true(ok.valid && !ok.used_uniform_fast_path && ok.qual_count == 1u64 && out[0u64] == 500u64);
+
+    // Negative twin: undersized marks slice fails closed.
+    let short_fail: |im|::IncomingSelectResult = |im|::select_element_memberships_with_epoch_marks(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        5u64,
+        5u64,
+        70u64,
+        @full_70[..],
+        @mutable out[..],
+        @mutable marks[0u64..69u64]
+    );
+    assert_true(!short_fail.valid);
+}

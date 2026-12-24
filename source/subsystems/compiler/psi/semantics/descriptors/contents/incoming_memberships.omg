@@ -1,7 +1,9 @@
 // 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/contents/incoming_memberships.rs`.
 // Selects incoming payload membership qualifications across address prefixes, ElementView
 // `AllElements` steps, and FixedArray elements (uniform fast path, sparse unmentioned
-// representative fast path, or bounded per-domain coverage check).
+// representative fast path, or `omega_arena/epoch_marks.omg` per-domain coverage check).
+
+use {omega_arena}/epoch_marks.omg as em;
 
 public const INC_SHAPE_OTHER: u8 = 0u8;
 public const INC_SHAPE_ELEMENT_VIEW: u8 = 1u8;
@@ -560,6 +562,239 @@ public machine select_element_memberships_with_scratch(
     }
 }
 
+machine scan_fixed_indices_marks(
+    rows: @[ProjectedQualRow],
+    array_length: u64,
+    row_index: u64,
+    has_fixed_index: bool8,
+    distinct_in_bounds_count: u64,
+    marks_header: @mutable |em|::EpochMarksHeader,
+    marks: @mutable [u32]
+) -> FixedIndexScanSummary
+    requires row_index <= rows.length
+    requires array_length <= marks.length
+    requires array_length <= 4294967295u64
+    terminates by rows.length - row_index {
+    transition (row_index == rows.length) {
+        true -> FixedIndexScanSummary {
+                has_fixed_index: has_fixed_index,
+                distinct_in_bounds_count: distinct_in_bounds_count
+            },
+        false -> {
+            let row: ProjectedQualRow = rows[row_index];
+            transition (row.kind == QUAL_FIXED_INDEX) {
+                true -> {
+                    transition (row.index < array_length && distinct_in_bounds_count < array_length) {
+                        true -> {
+                            let mark: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(marks_header, marks, row.index as u32);
+                            let next_count: u64 = match mark.ok && mark.newly_marked {
+                                true -> distinct_in_bounds_count + 1u64,
+                                false -> distinct_in_bounds_count
+                            };
+                            scan_fixed_indices_marks(rows, array_length, row_index + 1u64, true, next_count, marks_header, marks)
+                        },
+                        false -> scan_fixed_indices_marks(rows, array_length, row_index + 1u64, true, distinct_in_bounds_count, marks_header, marks)
+                    }
+                },
+                false -> scan_fixed_indices_marks(rows, array_length, row_index + 1u64, has_fixed_index, distinct_in_bounds_count, marks_header, marks)
+            }
+        }
+    }
+}
+
+machine domain_covers_all_indices_marks(
+    rows: @[ProjectedQualRow],
+    array_length: u64,
+    domain_id: u64,
+    row_index: u64,
+    covered_count: u64,
+    marks_header: @mutable |em|::EpochMarksHeader,
+    marks: @mutable [u32]
+) -> bool8
+    requires array_length <= marks.length
+    requires array_length <= 4294967295u64
+    requires row_index <= rows.length
+    requires covered_count <= array_length
+    terminates by rows.length - row_index {
+    transition (covered_count >= array_length) {
+        true -> true,
+        false -> {
+            transition (row_index == rows.length) {
+                true -> false,
+                false -> {
+                    let row: ProjectedQualRow = rows[row_index];
+                    transition (row.domain_id == domain_id) {
+                        true -> {
+                            transition (row.kind == QUAL_ALL_ELEMENTS) {
+                                true -> true,
+                                false -> {
+                                    transition (row.index < array_length) {
+                                        true -> {
+                                            let mark: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(marks_header, marks, row.index as u32);
+                                            let next_count: u64 = match mark.ok && mark.newly_marked {
+                                                true -> covered_count + 1u64,
+                                                false -> covered_count
+                                            };
+                                            domain_covers_all_indices_marks(rows, array_length, domain_id, row_index + 1u64, next_count, marks_header, marks)
+                                        },
+                                        false ->
+                                            domain_covers_all_indices_marks(rows, array_length, domain_id, row_index + 1u64, covered_count, marks_header, marks)
+                                    }
+                                }
+                            }
+                        },
+                        false -> domain_covers_all_indices_marks(rows, array_length, domain_id, row_index + 1u64, covered_count, marks_header, marks)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain_full_coverage_domains_marks(
+    rows: @[ProjectedQualRow],
+    array_length: u64,
+    out: @mutable [u64],
+    count: u64,
+    read_index: u64,
+    write_index: u64,
+    marks_header: @mutable |em|::EpochMarksHeader,
+    marks: @mutable [u32]
+) -> u64
+    requires array_length <= marks.length
+    requires array_length <= 4294967295u64
+    requires count <= out.length
+    requires read_index <= count
+    requires write_index <= count
+    ensures result <= out.length
+    terminates by count - read_index {
+    transition (read_index >= count || write_index >= count) {
+        true -> write_index,
+        false -> {
+            let domain_id: u64 = out[read_index];
+            |em|::epoch_marks_clear(marks_header, marks);
+            transition (domain_covers_all_indices_marks(rows, array_length, domain_id, 0u64, 0u64, marks_header, marks)) {
+                true -> {
+                    out[write_index] = domain_id;
+                    retain_full_coverage_domains_marks(rows, array_length, out, count, read_index + 1u64, write_index + 1u64, marks_header, marks)
+                },
+                false -> retain_full_coverage_domains_marks(rows, array_length, out, count, read_index + 1u64, write_index, marks_header, marks)
+            }
+        }
+    }
+}
+
+// Epoch-stamped `omega_arena/epoch_marks.omg` variant of `select_element_memberships`:
+// clears coverage state in O(1) between candidate domains with zero bitsets.
+// Fails closed (`valid: false`) if `marks` is shorter than `array_length` or `array_length` exceeds `u32`.
+public machine select_element_memberships_with_epoch_marks(
+    carrier_shape: u8,
+    actual_element: u64,
+    requested_element: u64,
+    array_length: u64,
+    projected: @[ProjectedQualRow],
+    out: @mutable [u64],
+    marks: @mutable [u32]
+) -> IncomingSelectResult
+    ensures result.qual_count <= out.length {
+    transition (actual_element != requested_element) {
+        true -> IncomingSelectResult {
+                valid: false,
+                carrier_id: 0u64,
+                qual_count: 0u64,
+                used_uniform_fast_path: false
+            },
+        false -> {
+            transition (carrier_shape == INC_SHAPE_ELEMENT_VIEW) {
+                true -> {
+                    let qual_count: u64 = collect_all_elements_loop(projected, 0u64, out, 0u64);
+                    IncomingSelectResult {
+                        valid: true,
+                        carrier_id: requested_element,
+                        qual_count: qual_count,
+                        used_uniform_fast_path: true
+                    }
+                },
+                false -> {
+                    transition (carrier_shape != INC_SHAPE_FIXED_ARRAY || array_length == 0u64) {
+                        true -> IncomingSelectResult {
+                                valid: false,
+                                carrier_id: 0u64,
+                                qual_count: 0u64,
+                                used_uniform_fast_path: false
+                            },
+                        false -> {
+                            transition (!has_any_fixed_index_loop(projected, 0u64)) {
+                                true -> {
+                                    let qual_count: u64 = collect_all_elements_loop(projected, 0u64, out, 0u64);
+                                    IncomingSelectResult {
+                                        valid: true,
+                                        carrier_id: requested_element,
+                                        qual_count: qual_count,
+                                        used_uniform_fast_path: true
+                                    }
+                                },
+                                false -> {
+                                    transition (array_length > marks.length || array_length > 4294967295u64) {
+                                        true -> IncomingSelectResult {
+                                                valid: false,
+                                                carrier_id: 0u64,
+                                                qual_count: 0u64,
+                                                used_uniform_fast_path: false
+                                            },
+                                        false -> {
+                                            mutable marks_header: |em|::EpochMarksHeader = |em|::epoch_marks_init(marks, array_length);
+                                            let summary: FixedIndexScanSummary = scan_fixed_indices_marks(
+                                                projected,
+                                                array_length,
+                                                0u64,
+                                                false,
+                                                0u64,
+                                                @mutable marks_header,
+                                                marks
+                                            );
+                                            transition (summary.distinct_in_bounds_count < array_length) {
+                                                true -> {
+                                                    let qual_count: u64 = collect_all_elements_loop(projected, 0u64, out, 0u64);
+                                                    IncomingSelectResult {
+                                                        valid: true,
+                                                        carrier_id: requested_element,
+                                                        qual_count: qual_count,
+                                                        used_uniform_fast_path: false
+                                                    }
+                                                },
+                                                false -> {
+                                                    let initial: u64 = collect_for_index_loop(projected, 0u64, 0u64, out, 0u64);
+                                                    let common: u64 = retain_full_coverage_domains_marks(
+                                                        projected,
+                                                        array_length,
+                                                        out,
+                                                        initial,
+                                                        0u64,
+                                                        0u64,
+                                                        @mutable marks_header,
+                                                        marks
+                                                    );
+                                                    IncomingSelectResult {
+                                                        valid: true,
+                                                        carrier_id: requested_element,
+                                                        qual_count: common,
+                                                        used_uniform_fast_path: false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine select_element_memberships(
     carrier_shape: u8,
     actual_element: u64,
@@ -569,6 +804,6 @@ public machine select_element_memberships(
     out: @mutable [u64]
 ) -> IncomingSelectResult
     ensures result.qual_count <= out.length {
-    mutable seen_words: [u64; 64];
-    select_element_memberships_with_scratch(carrier_shape, actual_element, requested_element, array_length, projected, out, @mutable seen_words[..])
+    mutable marks: [u32; 4096];
+    select_element_memberships_with_epoch_marks(carrier_shape, actual_element, requested_element, array_length, projected, out, @mutable marks[..])
 }
