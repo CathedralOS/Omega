@@ -66,38 +66,8 @@ public data NativePackagePublicationReceipt [copy] {
 machine zero32(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
@@ -355,6 +325,113 @@ public machine validate_exact_macos_package_tree(
                     ok0 && ok1 && ok2 && ok3
                 }
             }
+        }
+    }
+}
+
+// Flat iOS `.app` bundle Info.plist per `wiki/spec/build/ios_application.md:27`.
+public machine render_ios_info_plist_bytes(
+    application_name: @[u8],
+    identifier: @[u8],
+    is_simulator: bool8,
+    out_buf: @mutable [u8]
+) -> |pi|::EncodeResult {
+    let part0: [u8; 211] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleExecutable</key>\n\t<string>";
+    let part1: [u8; 50] = "</string>\n\t<key>CFBundleIdentifier</key>\n\t<string>";
+    let part2: [u8; 44] = "</string>\n\t<key>CFBundleName</key>\n\t<string>";
+    let part3_dev: [u8; 364] = "</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>CFBundleVersion</key>\n\t<string>1</string>\n\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n\t<key>MinimumOSVersion</key>\n\t<string>17.0</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array><string>iPhoneOS</string></array>\n</dict>\n</plist>\n";
+    let part3_sim: [u8; 371] = "</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>CFBundleVersion</key>\n\t<string>1</string>\n\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n\t<key>MinimumOSVersion</key>\n\t<string>17.0</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array><string>iPhoneSimulator</string></array>\n</dict>\n</plist>\n";
+
+    let r0: |pi|::EncodeResult = append_bytes(@part0[..], out_buf, 0u64);
+    match !r0.ok {
+        true -> r0,
+        false -> {
+            let r1: |pi|::EncodeResult = append_bytes(application_name, out_buf, r0.len);
+            match !r1.ok {
+                true -> r1,
+                false -> {
+                    let r2: |pi|::EncodeResult = append_bytes(@part1[..], out_buf, r1.len);
+                    match !r2.ok {
+                        true -> r2,
+                        false -> {
+                            let r3: |pi|::EncodeResult = append_bytes(identifier, out_buf, r2.len);
+                            match !r3.ok {
+                                true -> r3,
+                                false -> {
+                                    let r4: |pi|::EncodeResult = append_bytes(@part2[..], out_buf, r3.len);
+                                    match !r4.ok {
+                                        true -> r4,
+                                        false -> {
+                                            let r5: |pi|::EncodeResult = append_bytes(application_name, out_buf, r4.len);
+                                            match !r5.ok {
+                                                true -> r5,
+                                                false ->
+                                                    match is_simulator {
+                                                        true -> append_bytes(@part3_sim[..], out_buf, r5.len),
+                                                        false -> append_bytes(@part3_dev[..], out_buf, r5.len)
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine format_ios_executable_relative_path(
+    application_name: @[u8],
+    out_buf: @mutable [u8]
+) -> |pi|::EncodeResult {
+    append_bytes(application_name, out_buf, 0u64)
+}
+
+public machine format_ios_inner_executable_path(
+    package_root: @[u8],
+    application_name: @[u8],
+    out_buf: @mutable [u8]
+) -> |pi|::EncodeResult {
+    let trimmed: u64 = trim_trailing_slashes_loop(package_root, package_root.length);
+    match trimmed > package_root.length {
+        true -> |pi|::EncodeResult { ok: false, len: 0u64 },
+        false -> {
+            let r0: |pi|::EncodeResult = append_bytes(@package_root[0u64..trimmed], out_buf, 0u64);
+            match !r0.ok {
+                true -> r0,
+                false -> {
+                    let slash: [u8; 1] = "/";
+                    let r1: |pi|::EncodeResult = append_bytes(@slash[..], out_buf, r0.len);
+                    match !r1.ok {
+                        true -> r1,
+                        false -> append_bytes(application_name, out_buf, r1.len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Flat iOS `.app` bundle tree per `wiki/spec/build/ios_application.md:21-25`:
+//   0: ("Info.plist", RegularFile)
+//   1: ("<application_name>", RegularFile)
+public machine validate_exact_ios_package_tree(
+    application_name: @[u8],
+    observed_entries: @[PackageTreeEntry],
+    path_pool: @[u8]
+) -> bool8 {
+    match observed_entries.length != 2u64 {
+        true -> false,
+        false -> {
+            let p_plist: [u8; 10] = "Info.plist";
+            let e0: PackageTreeEntry = observed_entries[0u64];
+            let e1: PackageTreeEntry = observed_entries[1u64];
+            let ok0: bool8 = e0.kind == PKG_ENTRY_REGULAR_FILE && span_equals_bytes(path_pool, e0.path_start, e0.path_length, @p_plist[..]);
+            let ok1: bool8 = e1.kind == PKG_ENTRY_REGULAR_FILE && span_equals_bytes(path_pool, e1.path_start, e1.path_length, application_name);
+            ok0 && ok1
         }
     }
 }

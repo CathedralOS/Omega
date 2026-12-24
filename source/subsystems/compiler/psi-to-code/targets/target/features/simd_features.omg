@@ -78,7 +78,7 @@ public machine target_profile_baseline_features(
                 x86_64: |xf|::x86_set_baseline(),
                 ..
             },
-        profile == |targets|::PROFILE_MACOS_ARM64 ->
+        profile == |targets|::PROFILE_MACOS_ARM64 || |targets|::profile_is_ios(profile) ->
             TargetBaselineFeatures {
                 kind: BASELINE_KIND_AARCH64,
                 aarch64: |af|::aarch64_set_baseline_macos_arm64(),

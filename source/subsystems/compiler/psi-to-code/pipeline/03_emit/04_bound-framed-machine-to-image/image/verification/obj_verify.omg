@@ -1173,6 +1173,7 @@ public machine verify_native_executable(
     let format_matches: bool8 = match family {
         |tp|::FAMILY_LINUX -> checked.format == VERIFIED_FORMAT_ELF64,
         |tp|::FAMILY_MACOS -> checked.format == VERIFIED_FORMAT_MACHO64,
+        |tp|::FAMILY_IOS -> checked.format == VERIFIED_FORMAT_MACHO64,
         |tp|::FAMILY_WINDOWS -> checked.format == VERIFIED_FORMAT_PE64,
         |tp|::FAMILY_UEFI -> checked.format == VERIFIED_FORMAT_PE64,
         _ -> false

@@ -13,6 +13,7 @@ public const CASE_TAG_BYTE_ALIGNMENT: u64 = 4u64;
 public const WINDOWS_LOADER_STACK_RESERVE_BYTES: u64 = 1048576u64; // 0x10_0000
 public const WASM_SHADOW_STACK_RESERVE_BYTES: u64 = 1048576u64; // 0x10_0000
 public const POSIX_LOADER_STACK_LIMIT_BYTES: u64 = 8388608u64; // 8 * 0x10_0000
+public const IOS_LOADER_STACK_LIMIT_BYTES: u64 = 1048576u64; // 0x10_0000 (Apple Threading Guide)
 public const LOADER_STACK_HEADROOM_BYTES: u64 = 65536u64; // 64 * 1024
 
 // Architecture tags (internal 0..=5, wire 1..=6).
@@ -44,8 +45,15 @@ public const FAMILY_UEFI: u8 = 3u8;
 public const FAMILY_WASM: u8 = 4u8;
 public const FAMILY_COMPILER_ABSTRACT: u8 = 5u8;
 public const FAMILY_ALPHA: u8 = 6u8;
+public const FAMILY_IOS: u8 = 7u8;
 
-// TargetProfile canonical values (equal to `TargetProfile::identity_tag()` 1..=16; 0 = invalid).
+// MachoPlatform tags matching `target_profile.rs::MachoPlatform`.
+public const MACHO_PLATFORM_NONE: u8 = 0u8;
+public const MACHO_PLATFORM_MACOS: u8 = 1u8;
+public const MACHO_PLATFORM_IOS: u8 = 2u8;
+public const MACHO_PLATFORM_IOS_SIMULATOR: u8 = 3u8;
+
+// TargetProfile canonical values (equal to `TargetProfile::identity_tag()` 1..=18; 0 = invalid).
 public const PROFILE_NONE: u8 = 0u8;
 public const PROFILE_LINUX_ARM64: u8 = 1u8;
 public const PROFILE_LINUX_X64: u8 = 2u8;
@@ -63,10 +71,12 @@ public const PROFILE_WASM32_WASI_P2: u8 = 13u8;
 public const PROFILE_WASM64_WASI: u8 = 14u8;
 public const PROFILE_WASM64_FREESTANDING: u8 = 15u8;
 public const PROFILE_LINUX_RISCV64: u8 = 16u8;
+public const PROFILE_IOS_ARM64: u8 = 17u8;
+public const PROFILE_IOS_ARM64_SIMULATOR: u8 = 18u8;
 
 // Canonical catalog order matching `TargetProfile::ALL`.
-public const PROFILE_ALL_ORDER: [u8; 16] = [
-    1u8, 2u8, 3u8, 9u8, 4u8, 10u8, 5u8, 6u8, 7u8, 8u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8
+public const PROFILE_ALL_ORDER: [u8; 18] = [
+    1u8, 2u8, 3u8, 9u8, 4u8, 10u8, 5u8, 6u8, 7u8, 8u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8
 ];
 
 // HostedIntrinsicBundle tags (0 = none).
@@ -123,6 +133,8 @@ public const ENTRY_CONTRACT_PKG_WASM64_WASI: u8 = 11u8;
 public const ENTRY_CONTRACT_PKG_WASM64_FREESTANDING: u8 = 12u8;
 public const ENTRY_CONTRACT_PKG_ALPHA_BOOTSTRAP: u8 = 13u8;
 public const ENTRY_CONTRACT_PKG_LINUX_RISCV64: u8 = 14u8;
+public const ENTRY_CONTRACT_PKG_IOS_ARM64: u8 = 15u8;
+public const ENTRY_CONTRACT_PKG_IOS_ARM64_SIMULATOR: u8 = 16u8;
 
 // ProgramEntrySlots::resolve error codes.
 public const SLOT_RESOLVE_OK: u8 = 0u8;
@@ -237,7 +249,7 @@ public machine bytes_eq(
 public machine profile_is_valid(
     profile: u8
 ) -> bool8 {
-    profile >= 1u8 && profile <= 16u8
+    profile >= 1u8 && profile <= 18u8
 }
 
 public machine profile_identity_tag(
@@ -255,6 +267,8 @@ public machine profile_platform_family(
         16u8 -> FAMILY_LINUX,
         3u8 -> FAMILY_MACOS,
         9u8 -> FAMILY_MACOS,
+        17u8 -> FAMILY_IOS,
+        18u8 -> FAMILY_IOS,
         4u8 -> FAMILY_WINDOWS,
         10u8 -> FAMILY_WINDOWS,
         5u8 -> FAMILY_UEFI,
@@ -272,6 +286,58 @@ public machine profile_is_wasm(
     profile: u8
 ) -> bool8 {
     profile_platform_family(profile) == FAMILY_WASM
+}
+
+public machine profile_is_ios(
+    profile: u8
+) -> bool8 {
+    profile == PROFILE_IOS_ARM64 || profile == PROFILE_IOS_ARM64_SIMULATOR
+}
+
+public machine macho_platform_is_ios(
+    platform: u8
+) -> bool8 {
+    platform == MACHO_PLATFORM_IOS || platform == MACHO_PLATFORM_IOS_SIMULATOR
+}
+
+public machine macho_platform_build_version_id(
+    platform: u8
+) -> u32 {
+    match platform {
+        1u8 -> 1u32, // PLATFORM_MACOS
+        2u8 -> 2u32, // PLATFORM_IOS
+        3u8 -> 7u32, // PLATFORM_IOSSIMULATOR
+        _ -> 0u32
+    }
+}
+
+public machine macho_platform_minos_version(
+    platform: u8
+) -> u32 {
+    match platform {
+        1u8 -> 13u32 << 16u32,
+        2u8 -> 17u32 << 16u32,
+        3u8 -> 17u32 << 16u32,
+        _ -> 0u32
+    }
+}
+
+public machine macho_platform_sdk_version(
+    platform: u8
+) -> u32 {
+    macho_platform_minos_version(platform)
+}
+
+public machine profile_macho_platform(
+    profile: u8
+) -> u8 {
+    match profile {
+        3u8 -> MACHO_PLATFORM_MACOS,
+        9u8 -> MACHO_PLATFORM_MACOS,
+        17u8 -> MACHO_PLATFORM_IOS,
+        18u8 -> MACHO_PLATFORM_IOS_SIMULATOR,
+        _ -> MACHO_PLATFORM_NONE
+    }
 }
 
 public machine profile_is_core_wasm(
@@ -303,7 +369,7 @@ public machine profile_address_bits(
         7u8 -> OptU32 { some: false, value: 0u32 },
         0u8 -> OptU32 { some: false, value: 0u32 },
         _ ->
-            match profile <= 16u8 {
+            match profile <= 18u8 {
                 true -> OptU32 { some: true, value: 64u32 },
                 false -> OptU32 { some: false, value: 0u32 }
             }
@@ -349,6 +415,8 @@ public machine profile_identity(
         14u8 -> "omega.target-profile.v1:wasm64_wasi",
         15u8 -> "omega.target-profile.v1:wasm64_freestanding",
         16u8 -> "omega.target-profile.v1:linux_riscv64",
+        17u8 -> "omega.target-profile.v1:ios_arm64",
+        18u8 -> "omega.target-profile.v1:ios_arm64_simulator",
         _ -> ""
     }
 }
@@ -379,6 +447,8 @@ public machine profile_build_case_name(
         14u8 -> "Wasm64Wasi",
         15u8 -> "Wasm64Freestanding",
         16u8 -> "LinuxRiscv64",
+        17u8 -> "IosArm64",
+        18u8 -> "IosArm64Simulator",
         _ -> ""
     }
 }
@@ -387,6 +457,11 @@ public machine profile_from_target_name(
     name: @[u8]
 ) -> u8 {
     match name.length {
+        9u64 ->
+            match bytes_eq(name, "ios_arm64") {
+                true -> PROFILE_IOS_ARM64,
+                false -> PROFILE_NONE
+            },
         11u64 ->
             match bytes_eq(name, "linux_arm64") {
                 true -> PROFILE_LINUX_ARM64,
@@ -455,7 +530,11 @@ public machine profile_from_target_name(
                 false ->
                     match bytes_eq(name, "wasm64_freestanding") {
                         true -> PROFILE_WASM64_FREESTANDING,
-                        false -> PROFILE_NONE
+                        false ->
+                            match bytes_eq(name, "ios_arm64_simulator") {
+                                true -> PROFILE_IOS_ARM64_SIMULATOR,
+                                false -> PROFILE_NONE
+                            }
                     }
             },
         _ -> PROFILE_NONE
@@ -466,6 +545,11 @@ public machine profile_from_build_case_name(
     name: @[u8]
 ) -> u8 {
     match name.length {
+        8u64 ->
+            match bytes_eq(name, "IosArm64") {
+                true -> PROFILE_IOS_ARM64,
+                false -> PROFILE_NONE
+            },
         10u64 ->
             match bytes_eq(name, "LinuxArm64") {
                 true -> PROFILE_LINUX_ARM64,
@@ -526,6 +610,11 @@ public machine profile_from_build_case_name(
         16u64 ->
             match bytes_eq(name, "CrossPlatformCli") {
                 true -> PROFILE_CROSS_PLATFORM_CLI,
+                false -> PROFILE_NONE
+            },
+        17u64 ->
+            match bytes_eq(name, "IosArm64Simulator") {
+                true -> PROFILE_IOS_ARM64_SIMULATOR,
                 false -> PROFILE_NONE
             },
         18u64 ->
@@ -668,6 +757,8 @@ public machine profile_native_target(
         14u8 -> target_wasm64_wasi(),
         15u8 -> target_wasm64_freestanding(),
         16u8 -> target_linux_riscv64(),
+        17u8 -> target_macos_arm64(),
+        18u8 -> target_macos_arm64(),
         _ -> host_fallback
     }
 }
@@ -873,17 +964,49 @@ public machine loader_stack_supply_bytes(
     }
 }
 
+// LC_MAIN stacksize for a specific Darwin platform. On iOS, the OS main-thread
+// default is 1 MiB (`IOS_LOADER_STACK_LIMIT_BYTES`), so programs needing more
+// (including headroom) must declare an explicit `LC_MAIN.stacksize`.
+public machine macho_stack_size_for_platform(
+    target: NativeTarget,
+    frames: u64,
+    platform: u8
+) -> OptU64 {
+    let default_limit: u64 = match macho_platform_is_ios(platform) {
+        true -> IOS_LOADER_STACK_LIMIT_BYTES,
+        false -> POSIX_LOADER_STACK_LIMIT_BYTES
+    };
+    let max_u64: u64 = 18446744073709551615u64;
+    transition {
+        target.object_format != FMT_MACHO || frames > max_u64 - LOADER_STACK_HEADROOM_BYTES -> OptU64 { some: false, value: 0 },
+        _ -> {
+            let with_headroom: u64 = frames + LOADER_STACK_HEADROOM_BYTES;
+            let mask: u64 = LOADER_STACK_HEADROOM_BYTES - 1u64;
+            transition {
+                with_headroom > max_u64 - mask -> OptU64 { some: false, value: 0 },
+                _ -> {
+                    let rounded: u64 = (with_headroom + mask) & (~mask);
+                    let supply: u64 = match rounded >= default_limit {
+                        true -> rounded,
+                        false -> default_limit
+                    };
+                    transition {
+                        supply > 9223372036854775807u64 -> OptU64 { some: false, value: 0 },
+                        supply == default_limit -> OptU64 { some: true, value: 0 },
+                        _ -> OptU64 { some: true, value: supply }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A zero LC_MAIN stacksize leaves the loader default in force.
 public machine macho_stack_size(
     target: NativeTarget,
     frames: u64
 ) -> OptU64 {
-    let supply: OptU64 = loader_stack_supply_bytes(target, frames);
-    transition {
-        target.object_format != FMT_MACHO || !supply.some || supply.value > 9223372036854775807u64 -> OptU64 { some: false, value: 0 },
-        supply.value == POSIX_LOADER_STACK_LIMIT_BYTES -> OptU64 { some: true, value: 0 },
-        _ -> supply
-    }
+    macho_stack_size_for_platform(target, frames, MACHO_PLATFORM_MACOS)
 }
 
 public data WireIdentityBytesResult [copy] {
@@ -1241,6 +1364,30 @@ public machine profile_program_entry_slot(
                 visible_param_count: 0u8,
                 visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
             },
+        17u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_IOS_ARM64,
+                physical_cc: CC_AAPCS64,
+                semantic_cc: CC_AAPCS64,
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
+            },
+        18u8 ->
+            EntrySlotInfo {
+                exists: true,
+                owner: profile,
+                slot_kind: ENTRY_SLOT_KIND_PRIMARY,
+                schema: ENTRY_SCHEMA_HOSTED_APP,
+                physical_contract_package: ENTRY_CONTRACT_PKG_IOS_ARM64_SIMULATOR,
+                physical_cc: CC_AAPCS64,
+                semantic_cc: CC_AAPCS64,
+                visible_param_count: 0u8,
+                visible_param_roles: [ROOT_ROLE_NONE, ROOT_ROLE_NONE]
+            },
         _ -> entry_slot_none()
     }
 }
@@ -1355,6 +1502,8 @@ public machine entry_slot_physical_arrival_requirement(
                         14u8 -> "targets::wasm64_wasi::Wasm64WasiPhysicalEntry::enter",
                         15u8 -> "targets::wasm64_freestanding::Wasm64FreestandingPhysicalEntry::enter",
                         16u8 -> "targets::linux_riscv64::LinuxRiscv64PhysicalEntry::enter",
+                        17u8 -> "targets::ios_arm64::IosArm64PhysicalEntry::enter",
+                        18u8 -> "targets::ios_arm64_simulator::IosArm64SimulatorPhysicalEntry::enter",
                         _ -> ""
                     },
                 2u8 ->
@@ -1392,6 +1541,8 @@ public machine entry_slot_boundary_schema(
                         14u8 -> "targets::wasm64_wasi::Wasm64WasiApplication",
                         15u8 -> "targets::wasm64_freestanding::Wasm64FreestandingApplication",
                         16u8 -> "targets::linux_riscv64::LinuxRiscv64Application",
+                        17u8 -> "targets::ios_arm64::IosArm64Application",
+                        18u8 -> "targets::ios_arm64_simulator::IosArm64SimulatorApplication",
                         _ -> ""
                     },
                 2u8 ->

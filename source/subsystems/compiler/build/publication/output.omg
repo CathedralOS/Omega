@@ -479,11 +479,13 @@ public machine validate_component_process_inputs(
     }
 }
 
-// Mirrors `publication.rs::publish_executable` macOS GUI `.app` packaging gate.
-public machine plan_macos_app_packaging(
-    p: CompletedProductState
+// Mirrors `publication.rs::publish_executable` Apple `.app` packaging gate.
+// Every iOS application (Console or GUI) and every macOS GUI application packages as `.app`.
+public machine plan_apple_app_packaging(
+    p: CompletedProductState,
+    is_ios: bool8
 ) -> MacosPackagePlan {
-    let want_package: bool8 = p.target_object_format == OBJ_FMT_MACHO && p.application.intent == INTENT_GUI;
+    let want_package: bool8 = p.target_object_format == OBJ_FMT_MACHO && (is_ios || p.application.intent == INTENT_GUI);
     match want_package {
         false -> MacosPackagePlan { status: OUT_OK, package_as_app: false },
         true ->
@@ -512,6 +514,12 @@ public machine plan_macos_app_packaging(
 }
 
 // Mirrors `CompletedProduct::record_native_publication`.
+public machine plan_macos_app_packaging(
+    p: CompletedProductState
+) -> MacosPackagePlan {
+    plan_apple_app_packaging(p, false)
+}
+
 public machine record_native_publication(
     p: CompletedProductState,
     exec: ExecutableReceiptMeta,

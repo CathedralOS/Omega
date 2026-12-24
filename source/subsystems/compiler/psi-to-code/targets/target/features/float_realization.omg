@@ -105,7 +105,7 @@ public machine canonical_float_realization_by_index(
         true -> invalid,
         _ -> {
             let x86: bool8 = profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_MACOS_X64 || profile == |tp|::PROFILE_WINDOWS_X64;
-            let arm: bool8 = profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_ARM64;
+            let arm: bool8 = profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || |tp|::profile_is_ios(profile) || profile == |tp|::PROFILE_WINDOWS_ARM64;
             let riscv: bool8 = profile == |tp|::PROFILE_LINUX_RISCV64;
             let alpha: bool8 = profile == |tp|::PROFILE_ALPHA_BOOTSTRAP;
             let wasm: bool8 = |tp|::profile_is_wasm(profile);
