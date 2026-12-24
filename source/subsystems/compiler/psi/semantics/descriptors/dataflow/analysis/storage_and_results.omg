@@ -13,54 +13,6 @@ public data WriteTargetNormResult [copy] {
     out_len: u64;
 }
 
-// Storage write target with up to 4 segments (kind: 0 = Field, 1 = Case, 2 = Index, 3 = Referent).
-public data WriteTarget [copy] {
-    root: u64;
-    len: u64;
-    kinds: [u64; 4];
-    ids: [u64; 4];
-}
-
-public data WriteTargetList [copy] {
-    len: u64;
-    items: [WriteTarget; 4];
-}
-
-public machine write_target_empty(
-) -> WriteTarget
-    ensures result.len == 0u64 {
-    WriteTarget {
-        root: 0u64,
-        len: 0u64,
-        kinds: [0u64, 0u64, 0u64, 0u64],
-        ids: [0u64, 0u64, 0u64, 0u64]
-    }
-}
-
-machine pick_wt(
-    cond: bool8,
-    a: WriteTarget,
-    b: WriteTarget
-) -> WriteTarget {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine set_wt_4(
-    arr: [WriteTarget; 4],
-    slot: u64,
-    val: WriteTarget
-) -> [WriteTarget; 4] {
-    [
-        pick_wt(slot == 0u64, val, arr[0u64]),
-        pick_wt(slot == 1u64, val, arr[1u64]),
-        pick_wt(slot == 2u64, val, arr[2u64]),
-        pick_wt(slot == 3u64, val, arr[3u64])
-    ]
-}
-
 // Count leading Field (kind == 0) segments to widen sum-case payload paths.
 machine leading_field_end_slice_loop(
     kinds: @[u64],
@@ -89,15 +41,6 @@ public machine leading_field_count_slice(
 ) -> u64
     ensures result <= kinds.length {
     leading_field_end_slice_loop(kinds, 0u64, kinds.length)
-}
-
-public machine truncate_to_field_prefix(
-    wt: WriteTarget
-) -> WriteTarget
-    requires wt.len <= 4u64
-    ensures result.len <= 4u64 {
-    let n: u64 = leading_field_count_slice(@wt.kinds[0u64..wt.len]);
-    WriteTarget { root: wt.root, len: n, kinds: wt.kinds, ids: wt.ids }
 }
 
 machine wt_prefix_slice_loop(
@@ -142,22 +85,6 @@ public machine write_target_contains_slices(
             }
         }
     }
-}
-
-public machine write_target_contains(
-    prior: WriteTarget,
-    other: WriteTarget
-) -> bool8
-    requires prior.len <= 4u64
-    requires other.len <= 4u64 {
-    write_target_contains_slices(
-        prior.root,
-        @prior.kinds[0u64..prior.len],
-        @prior.ids[0u64..prior.len],
-        other.root,
-        @other.kinds[0u64..other.len],
-        @other.ids[0u64..other.len]
-    )
 }
 
 // Mirrors `normalize_write_targets` over arbitrary CSR-backed sorted write target spans.
@@ -260,68 +187,6 @@ public machine normalize_sorted_write_targets_slices(
     normalize_sorted_write_targets_slice_loop(src, @seg_kinds[0u64..common_len], @seg_ids[0u64..common_len], out, 0u64, 0u64, false, 0u64, 0u64, 0u64)
 }
 
-// Mirrors `normalize_write_targets` on an already-sorted list of write targets
-// (truncates to field prefixes and removes entries covered by an earlier prefix).
-machine normalize_dedup_loop(
-    src: WriteTargetList,
-    idx: u64,
-    out_arr: [WriteTarget; 4],
-    out_len: u64
-) -> WriteTargetList
-    requires src.len <= 4u64
-    requires idx <= src.len
-    requires out_len <= idx
-    ensures result.len <= 4u64
-    terminates by src.len - idx {
-    transition (idx < src.len) {
-        false -> WriteTargetList { len: out_len, items: out_arr },
-        true -> {
-            let raw: WriteTarget = src.items[idx];
-            transition (raw.len <= 4u64) {
-                false -> WriteTargetList { len: out_len, items: out_arr },
-                true -> {
-                    let cur: WriteTarget = truncate_to_field_prefix(raw);
-                    transition (out_len == 0u64) {
-                        true -> {
-                            let next_arr: [WriteTarget; 4] = set_wt_4(out_arr, 0u64, cur);
-                            normalize_dedup_loop(src, idx + 1u64, next_arr, 1u64)
-                        },
-                        false -> {
-                            let prev: WriteTarget = out_arr[out_len - 1u64];
-                            transition (prev.len <= 4u64) {
-                                false -> WriteTargetList { len: out_len, items: out_arr },
-                                true -> {
-                                    transition (write_target_contains(prev, cur)) {
-                                        true -> normalize_dedup_loop(src, idx + 1u64, out_arr, out_len),
-                                        false -> {
-                                            let next_arr: [WriteTarget; 4] = set_wt_4(out_arr, out_len, cur);
-                                            normalize_dedup_loop(src, idx + 1u64, next_arr, out_len + 1u64)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine normalize_sorted_write_targets(
-    src: WriteTargetList
-) -> WriteTargetList
-    requires src.len <= 4u64
-    ensures result.len <= 4u64 {
-    transition (src.len == 0u64) {
-        true -> src,
-        false -> {
-            let empty: WriteTarget = write_target_empty();
-            normalize_dedup_loop(src, 0u64, [empty, empty, empty, empty], 0u64)
-        }
-    }
-}
-
 // LocalReturnBacking classification mirroring `results.rs`:
 // 0 = Unobserved, 1 = Alternative, 2 = EveryReturn.
 public data ReturnSlotObservation [copy] {
@@ -365,34 +230,10 @@ public machine classify_local_return_backing_slice(
     }
 }
 
-public machine classify_local_return_backing(
-    return_count: u64,
-    obs: [ReturnSlotObservation; 4]
-) -> u64
-    requires return_count <= 4u64 {
-    classify_local_return_backing_slice(@obs[0u64..return_count])
-}
-
 // Sorted per-machine prepared-flow cache mirroring `install_prepared_flow` in `analysis.rs`.
 public data PreparedFlowCacheSliceResult [copy] {
     ok: bool8;
     len: u64;
-}
-
-public data PreparedFlowCache [copy] {
-    len: u64;
-    ids: [u64; 8];
-    handles: [u64; 8];
-}
-
-public machine flow_cache_empty(
-) -> PreparedFlowCache
-    ensures result.len == 0u64 {
-    PreparedFlowCache {
-        len: 0u64,
-        ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        handles: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    }
 }
 
 // O(log N) lower-bound binary search over sorted prepared-flow IDs.
@@ -530,28 +371,9 @@ public machine install_prepared_flow_slices(
     }
 }
 
-public machine install_prepared_flow(
-    cache: PreparedFlowCache,
-    id: u64,
-    handle: u64
-) -> PreparedFlowCache
-    requires cache.len <= 8u64
-    ensures result.len <= 8u64 {
-    mutable ids: [u64; 8] = cache.ids;
-    mutable handles: [u64; 8] = cache.handles;
-    let res: PreparedFlowCacheSliceResult = install_prepared_flow_slices(@mutable ids[..], @mutable handles[..], cache.len, id, handle);
-    let next_len: u64 = match res.ok && res.len <= 8u64 {
-        true -> res.len,
-        false -> cache.len
-    };
-    PreparedFlowCache { len: next_len, ids: ids, handles: handles }
-}
-
 // 1:1 mirror of `analysis.rs::PreparedFlowTable` and `StorageQueries`:
 // inline-16-to-open-addressed per-machine table with zero raw-ID-maximum allocation.
 public const FLOW_TABLE_INLINE_LIMIT: u64 = 16u64;
-public const FLOW_TABLE_MAX_ROWS: u64 = 64u64;
-public const FLOW_TABLE_SLOT_COUNT: u64 = 128u64;
 const FLOW_TABLE_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data PreparedFlowRow [copy] {
@@ -575,30 +397,9 @@ public data PreparedFlowInstallSliceResult [copy] {
     using_open_slots: bool8;
 }
 
-public data PreparedFlowTable {
-    row_count: u64;
-    using_open_slots: bool8;
-    rows: [PreparedFlowRow; 64];
-    slots: [u64; 128];
-}
-
 public machine prepared_flow_table_header_empty(
 ) -> PreparedFlowTableHeader {
     PreparedFlowTableHeader { row_count: 0u64, using_open_slots: false }
-}
-
-public machine prepared_flow_table_init(
-    table: @mutable PreparedFlowTable
-) {
-    table.row_count = 0u64;
-    table.using_open_slots = false;
-}
-
-public machine prepared_flow_table_clear(
-    table: @mutable PreparedFlowTable
-) {
-    table.row_count = 0u64;
-    table.using_open_slots = false;
 }
 
 machine prepared_flow_machine_hash(
@@ -846,50 +647,6 @@ public machine prepared_flow_table_install_slices(
                         }
                     }
             }
-        }
-    }
-}
-
-public machine prepared_flow_table_get(
-    table: @PreparedFlowTable,
-    machine_id: u64
-) -> PreparedFlowLookup {
-    let row_count: u64 = match table.row_count <= FLOW_TABLE_MAX_ROWS {
-        true -> table.row_count,
-        false -> FLOW_TABLE_MAX_ROWS
-    };
-    prepared_flow_table_get_slices(
-        @table.rows[..],
-        @table.slots[..],
-        PreparedFlowTableHeader {
-            row_count: row_count,
-            using_open_slots: table.using_open_slots
-        },
-        machine_id
-    )
-}
-
-public machine prepared_flow_table_install(
-    table: @mutable PreparedFlowTable,
-    machine_id: u64,
-    flow_handle: u64
-) -> bool8 {
-    let res: PreparedFlowInstallSliceResult = prepared_flow_table_install_slices(
-        @mutable table.rows[..],
-        @mutable table.slots[..],
-        PreparedFlowTableHeader {
-            row_count: table.row_count,
-            using_open_slots: table.using_open_slots
-        },
-        machine_id,
-        flow_handle
-    );
-    match res.ok {
-        false -> false,
-        true -> {
-            table.row_count = res.row_count;
-            table.using_open_slots = res.using_open_slots;
-            true
         }
     }
 }
