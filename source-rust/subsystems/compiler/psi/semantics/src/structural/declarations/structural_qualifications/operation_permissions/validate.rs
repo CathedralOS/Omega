@@ -203,19 +203,7 @@ pub(super) fn closed_callers(
             if machine.blocks.is_empty() {
                 continue;
             }
-            let find_block = |target_block: BlockId| -> Option<usize> {
-                let dense = usize::try_from(target_block.get().wrapping_sub(1)).ok();
-                if let Some(idx) = dense
-                    && machine
-                        .blocks
-                        .get(idx)
-                        .is_some_and(|b| b.id == target_block)
-                {
-                    return Some(idx);
-                }
-                machine.blocks.iter().position(|b| b.id == target_block)
-            };
-            let entry_index = find_block(machine.entry)?;
+            let entry_index = machine.block_slot(machine.entry)?;
             block_visited.clear();
             block_visited.resize(machine.blocks.len(), false);
             block_queue.clear();
@@ -253,7 +241,7 @@ pub(super) fn closed_callers(
                     }
                 }
                 for (_, target_block) in block.terminator.successor_edges() {
-                    if let Some(next_idx) = find_block(target_block)
+                    if let Some(next_idx) = machine.block_slot(target_block)
                         && !block_visited[next_idx]
                     {
                         block_visited[next_idx] = true;

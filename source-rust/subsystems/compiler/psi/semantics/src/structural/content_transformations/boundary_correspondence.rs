@@ -186,12 +186,11 @@ pub(crate) fn validate_authority(
     };
     let mut traversal = super::ancestry::OriginTraversal::new();
     for requirement in requirements {
-        let boundary = module
-            .interfaces
-            .boundary_machines
-            .iter()
-            .find(|boundary| boundary.id == requirement.boundary)
-            .ok_or("boundary body custody requirement is absent")?;
+        let boundary = terminal_psi::find_boundary_machine(
+            &module.interfaces.boundary_machines,
+            requirement.boundary,
+        )
+        .ok_or("boundary body custody requirement is absent")?;
         if !boundary.content_guarantees.iter().any(|guarantee| matches!(guarantee,
             terminal_psi::BoundaryContentGuarantee::Conservation(guarantee) if guarantee == &requirement.guarantee)) || !module
             .interfaces.provider_candidates

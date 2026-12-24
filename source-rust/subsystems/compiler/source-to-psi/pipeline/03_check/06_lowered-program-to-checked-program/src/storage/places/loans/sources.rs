@@ -223,9 +223,7 @@ impl<'a> super::super::Storage<'a> {
         slot: &super::super::Lineage,
     ) -> bool {
         self.lowered
-            .blocks
-            .iter()
-            .find(|block| block.id == at.0)
+            .block(&at.0)
             .and_then(|block| block.operations.get(at.1 as usize))
             .is_some_and(|operation| {
                 matches!(
@@ -1303,9 +1301,7 @@ impl<'a> super::super::Storage<'a> {
         let (block, position) = self.graph.locate(point)?;
         let length = self
             .lowered
-            .blocks
-            .iter()
-            .find(|row| row.id == block)
+            .block(&block)
             .ok_or_else(|| self.foreign(concerns, "loan has no block"))?
             .operations
             .len();

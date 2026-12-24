@@ -699,13 +699,7 @@ impl<'a> Calls<'a> {
         if path.is_empty() {
             if let Some(terminal_psi::StructuralTypeShape::PrimitiveScalar(
                 semantic_vocabulary::ScalarType::Callable(contract),
-            )) = self
-                .module
-                .types
-                .structural_types
-                .iter()
-                .find(|decl| decl.id == root)
-                .map(|decl| &decl.shape)
+            )) = self.module.structural_type(root).map(|decl| &decl.shape)
             {
                 return Ok((*contract, Vec::new()));
             }

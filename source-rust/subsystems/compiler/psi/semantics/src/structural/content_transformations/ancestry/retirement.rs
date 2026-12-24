@@ -25,12 +25,7 @@ fn owned_call<'a>(
     let callee = operation
         .kind
         .direct_callee()
-        .and_then(|identity| {
-            module
-                .machines
-                .iter()
-                .find(|machine| machine.id == identity)
-        })
+        .and_then(|identity| module.machine(identity))
         .ok_or("nominal retirement requires an exact in-module callable")?;
     let transfers = operation.kind.claim_transfers();
     Ok((callee, transfers))
