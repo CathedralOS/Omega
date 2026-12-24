@@ -1,7 +1,7 @@
 # Project builds
 
 Start at the [hosted project runner](../../../application/project_build/project_build.omg).
-It [loads the Build sources](../../../application/project_build/build_sources.omg)
+It [loads the Build sources](../../../application/project_build/inputs/build_sources.omg)
 and passes the selected stage to [prepare_build_sources](compiler_build.omg).
 This operation installs the prelude and imports in the same selection used
 by the compiler. The [root test](compiler_build_test.omg) covers admission

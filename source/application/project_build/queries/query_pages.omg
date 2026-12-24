@@ -1,0 +1,192 @@
+// Pure bundled-query page pinning and joining helpers shared by standalone
+// Alpha builds and hosted builds. Hosted `installed(...)` / `join(...)` live
+// in `bundled_query_pages.omg`.
+use {alpha_entry}/alpha_entry.omg as request;
+use {alpha_entry}/suppliers.omg;
+use {build_entry}/host/bundled/bundled_query_identity.omg as identity;
+use project_build/planning/local_build_imports.omg as local;
+use {pm_bundled_build_store}/member.omg;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {wire}/record_views.omg as views;
+use {omega_source}/source_encoding.omg as src;
+
+public data Pages [copy] {
+    case Refused;
+    case Capacity;
+    case Joined(build: |custody|::SourceFile, member: |custody|::SourceFile, used: u64);
+}
+
+// A query can read only the issuing package. Keep this view across
+// selection and checking, including retries with a larger page table.
+public data Directory<'bytes, 'members> [copy] {
+    bytes: @'bytes [u8];
+    files: @'members [|member|::Entry];
+    owner: |provenance|::PackageKeyIdentity;
+    receiver: Receiver;
+}
+
+public data Receiver [copy] {
+    case Installed(library: [u8; 32], directory: |member|::Entry);
+    case Captured(range: |request|::BuildRange);
+}
+
+public data Pinned<'bytes, 'members> [copy] {
+    case Unavailable;
+    case Verified(directory: Directory<'bytes, 'members>);
+}
+
+public machine captured<'bytes, 'members>(
+    bytes: @'bytes [u8],
+    inventory: @'members [|member|::Entry],
+    range: |request|::BuildRange
+) -> Pinned<'bytes, 'members> {
+    transition {
+        range.first >= range.end || range.end > inventory.length -> Pinned::Unavailable,
+        _ ->
+            match |suppliers|::acquire(bytes, range) {
+                |suppliers|::Acquired::Unavailable -> Pinned::Unavailable,
+                |suppliers|::Acquired::Directory { key,.. } ->
+                    Pinned::Verified {
+                        directory: Directory {
+                            bytes: bytes,
+                            files: @inventory[range.first..range.end],
+                            owner: |provenance|::PackageKeyIdentity { digest: key },
+                            receiver: Receiver::Captured { range: range }
+                        }
+                    }
+            }
+    }
+}
+
+public machine join_pages<'bytes, 'members>(
+    directory: Directory<'bytes, 'members>,
+    variant: u8,
+    name: @[u8],
+    selected: @|authored|::EntryImports,
+    author: |custody|::SourceFile,
+    inputs: @[u8],
+    pool: @mutable [u8],
+    scratch: @mutable |local|::Captured
+) -> Pages {
+    scratch.used = 0;
+    let owner: |provenance|::PackageKeyIdentity = directory.owner;
+    let matches: bool8 = match directory.receiver {
+        Receiver::Installed { library, directory as row } -> |identity|::matches(@owner.digest, library, row, directory.bytes, variant, name),
+        Receiver::Captured { range } -> |identity|::package_receiver(variant, name) && |request|::matches_supplier(directory.bytes, range, name)
+    };
+    transition {
+        !matches || !|provenance|::package_key_is_valid(owner) -> Pages::Refused,
+        selected.local_count != 1 || selected.used > selected.paths.length -> Pages::Refused,
+        author.origin != |custody|::SOURCE_ORIGIN_USER || author.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> Pages::Refused,
+        author.resolution_stratum != |custody|::STRATUM_BASE || author.package_root.len != 0 -> Pages::Refused,
+        author.has_package_identity && !|provenance|::package_key_eq(author.package_identity, owner) -> Pages::Refused,
+        !author.has_package_identity && |provenance|::package_key_is_valid(author.package_identity) -> Pages::Refused,
+        _ -> select(directory.bytes, directory.files, owner, selected.local_paths[0], @selected.paths[..selected.used], author, inputs, pool, scratch)
+    }
+}
+
+machine select(
+    library: @[u8],
+    files: @[|member|::Entry],
+    owner: |provenance|::PackageKeyIdentity,
+    requested: |custody|::TextSpan,
+    paths: @[u8],
+    author: |custody|::SourceFile,
+    inputs: @[u8],
+    pool: @mutable [u8],
+    scratch: @mutable |local|::Captured
+) -> Pages {
+    let path: |custody|::TextSpan = author.path;
+    let text: |custody|::TextSpan = author.source;
+    transition {
+        path.start > inputs.length || path.len > inputs.length - path.start -> Pages::Refused,
+        text.len == 0 || text.start > inputs.length || text.len > inputs.length - text.start -> Pages::Refused,
+        path.start < text.start + text.len && text.start < path.start + path.len -> Pages::Refused,
+        requested.start > paths.length || requested.len > paths.length - requested.start -> Pages::Refused,
+        _ -> {
+            let issuer: @[u8] = @inputs[path.start..path.start + path.len];
+            let target: @[u8] = @paths[requested.start..requested.start + requested.len];
+            let original: @[u8] = @inputs[text.start..text.start + text.len];
+            transition |member|::file(library, files, issuer) {
+                |member|::FileLookup::Found { file } -> {
+                    transition {
+                        file.body > file.limit || file.limit > library.length || |views|::view_bytes_equal(issuer, |views|::FieldSpan { offset: 0, length: issuer.length }, target) ->
+                            Pages::Refused,
+                        !|views|::view_bytes_equal(library, |views|::FieldSpan { offset: file.body, length: file.limit - file.body }, original) ->
+                            Pages::Refused,
+                        _ -> copy_pages(library, files, owner, target, author, issuer, original, pool, scratch)
+                    }
+                },
+                _ -> Pages::Refused
+            }
+        }
+    }
+}
+
+// The installed library can exceed the span limit used by the declaration
+// reader. As in the shared source batch, file zero starts at byte zero.
+// Retain the author after the entry so its original spans remain available.
+machine copy_pages(
+    library: @[u8],
+    files: @[|member|::Entry],
+    owner: |provenance|::PackageKeyIdentity,
+    target: @[u8],
+    author: |custody|::SourceFile,
+    path: @[u8],
+    original: @[u8],
+    pool: @mutable [u8],
+    scratch: @mutable |local|::Captured
+) -> Pages {
+    transition |member|::file(library, files, target) {
+        |member|::FileLookup::Found { file } -> {
+            transition {
+                file.body >= file.limit || file.limit > library.length -> Pages::Refused,
+                !entry(target, @library [file.body..file.limit], pool, scratch) -> Pages::Capacity,
+                !(|local|::store(path, original, pool, scratch, 1) in |local|::Stored::Present) -> {
+                    scratch.used = 0;
+                    Pages::Capacity
+                },
+                _ -> {
+                    mutable page: |custody|::SourceFile = scratch.files[0];
+                    mutable build: |custody|::SourceFile = author;
+                    page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+                    page.has_package_identity = true;
+                    page.package_identity = owner;
+                    build.package_root = page.package_root;
+                    build.source = scratch.files[1].source;
+                    build.path = scratch.files[1].path;
+                    build.has_package_identity = true;
+                    build.package_identity = owner;
+                    Pages::Joined { build: build, member: page, used: scratch.used }
+                }
+            }
+        },
+        _ -> Pages::Refused
+    }
+}
+
+machine entry(
+    name: @[u8],
+    source: @[u8],
+    pool: @mutable [u8],
+    scratch: @mutable |local|::Captured
+) -> bool8 {
+    transition {
+        source.length > pool.length || name.length > pool.length - source.length -> false,
+        |src|::append_bytes(pool, 0, source) != source.length -> false,
+        |src|::append_bytes(pool, source.length, name) != source.length + name.length -> false,
+        _ -> {
+            scratch.files[0] = |custody|::SourceFile {
+                source: |custody|::TextSpan { start: 0, len: source.length },
+                path: |custody|::TextSpan { start: source.length, len: name.length },
+                origin: |custody|::SOURCE_ORIGIN_USER,
+                resolution_stratum: |custody|::STRATUM_BASE,
+                ..
+            };
+            scratch.used = source.length + name.length;
+            true
+        }
+    }
+}

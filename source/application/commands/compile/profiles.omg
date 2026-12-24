@@ -2,7 +2,7 @@
 // file, parsed_file.omg calls list with the original bytes and parsed page.
 // Validate the complete set before emitting even the default name.
 use {build_entry}/profiles.omg as discovery;
-use project_build/profiles.omg;
+use project_build/inputs/profiles.omg;
 use {compiler_facade}/source_declarations.omg as declarations;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;

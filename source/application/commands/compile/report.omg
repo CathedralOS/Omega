@@ -2,8 +2,8 @@
 // compile_batch across native, check, and portable Psi modes. Do not infer an
 // executable from the working directory or reopen an image after releasing its
 // directory lease.
-use project_build/build_directory.omg as output;
-use project_build/build_lease.omg as files;
+use project_build/inputs/build_directory.omg as output;
+use project_build/inputs/build_lease.omg as files;
 use {backend_target}/target_profile.omg as profile;
 use {build_planning}/observations.omg;
 use {omega_package_manager}/driver/staged_entry.omg as paths_split;

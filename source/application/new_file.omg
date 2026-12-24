@@ -3,7 +3,7 @@
 use file_identity.omg as identity;
 use filesystem_error.omg;
 use process_id.omg;
-use project_build/host_target.omg as hosted;
+use project_build/inputs/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as targets;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;

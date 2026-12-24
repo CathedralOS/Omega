@@ -1,0 +1,429 @@
+use project_build/planning/local_build_imports.omg as local;
+// A Path registration names a member below a caller-supplied workspace.
+// Resolve that exact issued row before querying the filesystem. The child
+// has its own implicit inventory and never inherits the parent's arguments.
+use {build_entry}/host/dependencies/path_requests.omg as paths;
+use {build_entry}/host/dependencies/dependency_requests.omg as requests;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {omega_package_manager}/driver/staged_entry.omg as entries;
+use {omega_source}/source.omg as src;
+use {wire}/codec_bytes.omg as wire;
+use {wire}/record_views.omg as views;
+use arguments/build_inputs.omg as capture;
+use project_build/inputs/build_inputs.omg as inventory;
+use project_build/inputs/build_sources.omg as sources;
+use project_build/inputs/slab_views.omg as page_slabs;
+use project_build/planning/staged_entry.omg as staged;
+use read_file.omg as input;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as host_paths;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data Result [copy] {
+    case Refused(reason: |paths|::Resolution);
+    case InvalidRoot;
+    case InvalidInventory;
+    case Unavailable;
+    case Capacity;
+    case InvalidSource(reason: |batch|::BatchResult);
+    case Captured(slot: u64, alias: |views|::FieldSpan, member_start: u64, member_end: u64);
+}
+
+// On Captured, path[member_start..member_end] is the canonical parent
+// for nested requests. The alias is still a span in the issuing host.
+// Source retention cannot mark a registration prepared or admit a library.
+public machine retain(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    root: @[u8],
+    base_dir: @[u8],
+    child: @|capture|::Inventory,
+    path: @mutable [u8],
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
+) -> Result
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    invalidate(inputs);
+    transition {
+        child.count != 0 || child.used != 0 || child.arguments.cursor.count != 0 || child.arguments.cursor.used != 0 || !(child.issue in |capture|::Issue::None) ->
+            Result::InvalidInventory,
+        root.length == 0 || |entries|::check_root_length(root) == 0 || !|bytes|::no_nul(root) -> Result::InvalidRoot,
+        root.length >= path.length -> Result::Capacity,
+        _ -> {
+            let last: u8 = root[root.length - 1];
+            let start: u64 = match last == 47 || (last == 92 && root[0] != 47) {
+                true -> root.length,
+                false -> root.length + 1
+            };
+            let resolved: |paths|::Resolution = |paths|::resolve(host, identity, structural_type, base_dir, @mutable path[start..]);
+            transition resolved {
+                |paths|::Resolution::Selected { slot, alias, length } -> {
+                    transition {
+                        length == 0 || length > path.length - start -> Result::Capacity,
+                        !blocks? |local|::canonical(root) -> Result::InvalidRoot,
+                        _ -> {
+                            let parent: |wire|::WriteResult = |wire|::write_bytes(path, 0, root);
+                            match start > root.length {
+                                true -> {
+                                    path[root.length] = match root[0] != 47 {
+                                        true -> 92,
+                                        false -> 47
+                                    };
+                                },
+                                false -> {}
+                            };
+                            transition parent.ok {
+                                false -> Result::Capacity,
+                                true -> blocks? capture_entry(slot, alias, path, start, start + length, child, parsed, inputs, slabs)
+                            }
+                        }
+                    }
+                },
+                _ -> Result::Refused { reason: resolved }
+            }
+        }
+    }
+}
+
+machine invalidate(
+    inputs: @mutable |sources|::Workspace
+) {
+    // A refused request must leave neither a prepared page nor a successor
+    // from the previous child eligible for evaluation.
+    inputs.prepared.file_count = 0;
+    inputs.successors.reservations.requests.local_count = 0;
+    inputs.successors.captured.used = 0;
+    inputs.retained = 0;
+    inputs.source_length = 0;
+}
+
+// An ExternalLocal parent has its own canonical root. It can name a
+// sibling outside that directory. Never call this as a fallback when a
+// workspace request fails. The selected root is absolute in path[..end].
+public machine retain_external(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    requester: @[u8],
+    child: @|capture|::Inventory,
+    path: @mutable [u8],
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
+) -> Result
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    invalidate(inputs);
+    mutable candidate: [u8; 4096];
+    let selected: |paths|::Resolution = |paths|::external_candidate(host, identity, structural_type, requester, @mutable candidate[..]);
+    transition selected {
+        |paths|::Resolution::Selected { slot, alias, length } -> {
+            transition {
+                child.count != 0 || child.used != 0 || child.arguments.cursor.count != 0 || child.arguments.cursor.used != 0 || !(child.issue in |capture|::Issue::None) ->
+                    Result::InvalidInventory,
+                length == 0 || length > candidate.length || path.length == 0 -> Result::Capacity,
+                !|bytes|::no_nul(requester) -> Result::InvalidRoot,
+                !blocks? |local|::canonical(requester) -> Result::InvalidRoot,
+                _ -> {
+                    // Reject links in the authored walk before canonicalization
+                    // can hide them. The implicit inventory checks build.omg too.
+                    let cand_prefix: u64 = |paths|::root_prefix_length(@candidate[..length]);
+                    let entry_suffix: @[u8] = match candidate[0] != 47 {
+                        true -> "\\build.omg",
+                        false -> "/build.omg"
+                    };
+                    let entry: |wire|::WriteResult = |wire|::write_bytes(@mutable candidate[..], length, entry_suffix);
+                    transition {
+                        cand_prefix == 0 || cand_prefix >= length -> Result::InvalidRoot,
+                        !entry.ok || entry.next_pos <= length || entry.next_pos > candidate.length -> Result::Capacity,
+                        !blocks? |inventory|::admits_import(child, @candidate[..entry.next_pos], cand_prefix) -> Result::Unavailable,
+                        _ -> {
+                            mutable collapsed: [u8; 4096];
+                            let collapsed_len: u64 = collapse_directory(@candidate[..length], cand_prefix, @mutable collapsed[..]);
+                            let end: u64 = match collapsed_len > 0 && collapsed_len <= collapsed.length {
+                                true -> blocks? resolve_directory(@collapsed[..collapsed_len], path),
+                                false -> 0
+                            };
+                            let root_prefix: u64 = match end <= path.length {
+                                true -> |paths|::root_prefix_length(@path[..end]),
+                                false -> 0
+                            };
+                            transition {
+                                root_prefix == 0 || end <= root_prefix || end >= path.length -> Result::InvalidRoot,
+                                |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: end }, requester) ->
+                                    Result::Refused { reason: |paths|::Resolution::SelfDependency },
+                                _ -> blocks? capture_entry(slot, alias, path, root_prefix, end, child, parsed, inputs, slabs)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> Result::Refused { reason: selected }
+    }
+}
+
+// Only call after `admits_import` has verified every authored component with
+// symlink_metadata. Collapses `.` and `..` so Windows `canonicalize` stays under MAX_PATH.
+machine collapse_directory(
+    path: @[u8],
+    start: u64,
+    out: @mutable [u8]
+) -> u64
+    requires start <= path.length && out.length == 4096 {
+    transition start > out.length {
+        true -> 0,
+        false -> {
+            copy_prefix(path, out, 0, start);
+            step(path, start, start, start, out, start)
+        }
+    }
+
+    machine copy_prefix(
+        src: @[u8],
+        dst: @mutable [u8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= src.length && limit <= dst.length
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                dst[index] = src[index];
+                copy_prefix(src, dst, index + 1, limit)
+            }
+        }
+    }
+
+    machine step(
+        path: @[u8],
+        start: u64,
+        component: u64,
+        pos: u64,
+        walk: @mutable [u8],
+        walk_len: u64
+    ) -> u64
+        requires start <= component && component <= pos && pos <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
+        terminates by path.length - pos {
+        let windows: bool8 = path.length > 0 && path[0] != 47u8;
+        transition pos < path.length && path[pos] != 47u8 && !(windows && path[pos] == 92u8) {
+            true -> step(path, start, component, pos + 1, walk, walk_len),
+            false -> {
+                let seg_len: u64 = pos - component;
+                let is_parent: bool8 = seg_len == 2 && pos >= 2 && component <= pos - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
+                let is_dot: bool8 = seg_len == 1 && component < pos && path[component] == 46u8;
+                let next_len: u64 = match {
+                    seg_len == 0 || is_dot -> walk_len,
+                    is_parent -> pop_component(@walk[..], start, walk_len, windows),
+                    _ -> append_component(path, component, seg_len, walk, start, walk_len, windows)
+                };
+                transition next_len > walk.length || next_len < start {
+                    true -> 0,
+                    false ->
+                        match pos < path.length {
+                            true -> step(path, start, pos + 1, pos + 1, walk, next_len),
+                            false -> next_len
+                        }
+                }
+            }
+        }
+    }
+
+    machine pop_component(
+        walk: @[u8],
+        start: u64,
+        len: u64,
+        windows: bool8
+    ) -> u64
+        requires start <= len && len <= walk.length
+        terminates by len - start {
+        transition len <= start {
+            true -> start,
+            false -> {
+                let ch: u8 = walk[len - 1];
+                match ch == 47u8 || (windows && ch == 92u8) {
+                    true -> len - 1,
+                    false -> pop_component(walk, start, len - 1, windows)
+                }
+            }
+        }
+    }
+
+    machine append_component(
+        src: @[u8],
+        comp: u64,
+        seg_len: u64,
+        dst: @mutable [u8],
+        start: u64,
+        len: u64,
+        windows: bool8
+    ) -> u64
+        requires comp <= src.length && seg_len <= src.length - comp && start <= len && len <= dst.length && dst.length == 4096 {
+        transition len > start {
+            true -> {
+                transition len < dst.length && seg_len <= dst.length - (len + 1) {
+                    false -> 4097,
+                    true -> {
+                        dst[len] = match windows {
+                            true -> 92u8,
+                            false -> 47u8
+                        };
+                        let write_start: u64 = len + 1;
+                        copy_seg(src, comp, dst, write_start, 0, seg_len);
+                        write_start + seg_len
+                    }
+                }
+            },
+            false -> {
+                transition seg_len <= dst.length - len {
+                    false -> 4097,
+                    true -> {
+                        copy_seg(src, comp, dst, len, 0, seg_len);
+                        len + seg_len
+                    }
+                }
+            }
+        }
+
+        machine copy_seg(
+            src: @[u8],
+            comp: u64,
+            dst: @mutable [u8],
+            out: u64,
+            offset: u64,
+            count: u64
+        )
+            requires offset <= count && comp <= src.length && count <= src.length - comp && out <= dst.length && count <= dst.length - out
+            terminates by count - offset {
+            transition offset < count {
+                false -> {},
+                true -> {
+                    dst[out + offset] = src[comp + offset];
+                    copy_seg(src, comp, dst, out, offset + 1, count)
+                }
+            }
+        }
+    }
+}
+
+machine resolve_directory(
+    candidate: @[u8],
+    path: @mutable [u8]
+) -> u64
+    reaches |auth|::FilesystemMetadataQuery
+    blocks? {
+    transition |bytes|::no_nul(candidate) {
+        false -> 0,
+        true -> blocks? checked_directory(candidate, path)
+    }
+}
+
+machine checked_directory(
+    candidate: @[u8],
+    path: @mutable [u8]
+) -> u64
+    requires |bytes|::no_nul(candidate)
+    reaches |auth|::FilesystemMetadataQuery
+    blocks? {
+    match blocks? |fs|::Filesystem::canonicalize(candidate as + |host_paths|::Path, path) {
+        |fs|::UnitResult::Ok -> |staged|::terminated_length(path, 0),
+        _ -> 0
+    }
+}
+
+// Check each directory and the final regular file beneath this root.
+// Only imports requested by the child can extend the capture.
+machine capture_entry(
+    slot: u64,
+    alias: |views|::FieldSpan,
+    path: @mutable [u8],
+    start: u64,
+    end: u64,
+    child: @|capture|::Inventory,
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
+) -> Result
+    requires start <= end && end <= path.length
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let entry_suffix: @[u8] = match path.length > 0 && path[0] != 47 {
+        true -> "\\build.omg",
+        false -> "/build.omg"
+    };
+    let entry: |wire|::WriteResult = |wire|::write_bytes(path, end, entry_suffix);
+    transition {
+        !entry.ok || entry.next_pos <= end || entry.next_pos > path.length -> Result::Capacity,
+        !blocks? |inventory|::admits_import(child, @path[..entry.next_pos], start) -> Result::Unavailable,
+        _ -> {
+            let result: |batch|::BatchResult = blocks? load(@path[..entry.next_pos], @path[..end + 1], child, parsed, inputs, slabs);
+            transition result {
+                |batch|::BatchResult::Complete { .. } -> Result::Captured {
+                        slot: slot,
+                        alias: alias,
+                        member_start: start,
+                        member_end: end
+                    },
+                _ -> Result::InvalidSource { reason: result }
+            }
+        }
+    }
+}
+
+machine load(
+    entry: @[u8],
+    prefix: @[u8],
+    child: @|capture|::Inventory,
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
+) -> |batch|::BatchResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |input|::read(entry) {
+        |input|::Result::Failed { .. } -> |batch|::BatchResult::InvalidSource,
+        |input|::Result::OutOfMemory -> |batch|::BatchResult::PageCapacity,
+        |input|::Result::Loaded { buffer, length } -> {
+            let storage: @[u8] = |input|::as_slice(@buffer);
+            let result: |batch|::BatchResult = match {
+                length == 0 || length > storage.length -> |batch|::BatchResult::InvalidSource,
+                length > inputs.pool.length -> |batch|::BatchResult::PageCapacity,
+                _ -> {
+                    let source: @[u8] = @storage[..length];
+                    match |src|::validate_source_encoding(source) {
+                        |src|::SourceEncoding::Invalid { .. } -> |batch|::BatchResult::InvalidSource,
+                        |src|::SourceEncoding::Valid -> {
+                            let status: |syntax|::ParseResult = |syntax|::parse_text(source, parsed);
+                            match status {
+                                |syntax|::ParseResult::Complete ->
+                                    blocks? |sources|::retain(source, parsed, "build.omg", prefix, child, inputs, slabs, |sources|::Origin::Build),
+                                _ -> |batch|::BatchResult::Refused { source_id: 0, error: status }
+                            }
+                        }
+                    }
+                }
+            };
+            |input|::release(move buffer);
+            result
+        }
+    }
+}

@@ -1,0 +1,284 @@
+// Hosted page-backed wrapper around `standalone_query.omg`.
+use project_build/planning/activation.omg;
+use project_build/inputs/build_sources.omg as sources;
+use project_build/inputs/page_slabs.omg;
+use project_build/inputs/slab_views.omg as slabs;
+use {system}/virtual_memory/pages.omg as vm_pages;
+use project_build/queries/bundled_input.omg as bundle;
+use project_build/queries/bundled_query_pages.omg as hosted_pages;
+use project_build/queries/query_pages.omg as pages;
+use project_build/queries/standalone_query.omg as core;
+use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {source_admission}/custody.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public machine answer(
+    paused: |receiver|::Invocation,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slabs|::PageSlabs,
+    library: @|bundle|::Workspace,
+    index: u64,
+    slot: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable |core|::Workspace,
+    work_slabs: @mutable |slabs|::PageSlabs
+) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |page_slabs|::allocate_stage03() {
+        |page_slabs|::Stage03Allocation::Failed -> |core|::stop(execution, |receiver|::Invocation::Capacity),
+        |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage03Workspace> = move owned;
+            let result: |receiver|::Invocation = answer_with_product(
+                paused,
+                entry,
+                artifact,
+                publication,
+                roots,
+                inputs,
+                input_slabs,
+                library,
+                index,
+                slot,
+                execution,
+                work,
+                work_slabs,
+                |vm_pages|::as_mut_slice::<|frontend|::Stage03Workspace>(@mutable storage)
+            );
+            |page_slabs|::release_stage03(move storage);
+            result
+        }
+    }
+}
+
+machine answer_with_product(
+    paused: |receiver|::Invocation,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slabs|::PageSlabs,
+    library: @|bundle|::Workspace,
+    index: u64,
+    slot: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable |core|::Workspace,
+    work_slabs: @mutable |slabs|::PageSlabs,
+    slots: @mutable [|frontend|::Stage03Workspace]
+) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Abort
+    crashes? Trap {
+    transition {
+        !(paused in |receiver|::Invocation::Query) -> |core|::stop(execution, |receiver|::Invocation::InvalidPublication),
+        slots.length == 0 -> |core|::stop(execution, |receiver|::Invocation::Capacity),
+        _ ->
+            match |hosted_pages|::installed(library, index, slot) {
+                |pages|::Pinned::Unavailable -> |core|::stop(execution, |receiver|::Invocation::MissingQueryProduct),
+                |pages|::Pinned::Verified { directory } ->
+                    hosted(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, work, work_slabs, @mutable slots[0])
+            }
+    }
+}
+
+machine hosted<'bytes, 'members>(
+    paused: |receiver|::Invocation,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slabs|::PageSlabs,
+    directory: |pages|::Directory<'bytes, 'members>,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable |core|::Workspace,
+    work_slabs: @mutable |slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Abort
+    crashes? Trap {
+    transition |core|::drive(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, work, work_slabs, product) {
+        |core|::Progress::Finished { result } -> result,
+        |core|::Progress::Grow { paused as pending } ->
+            expanded_reply(
+                pending,
+                entry,
+                artifact,
+                publication,
+                roots,
+                inputs,
+                input_slabs,
+                directory,
+                execution,
+                work,
+                |page_slabs|::next_product_capacity(work_slabs.additional_bindings.length),
+                product
+            )
+    }
+}
+
+// A full page table has not consumed the pending call. Retry that call
+// on the same snapshot and use the larger loan for subsequent queries.
+// Release the loan before requesting more space.
+machine expanded_reply<'bytes, 'members>(
+    pending: |receiver|::Invocation,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slabs|::PageSlabs,
+    directory: |pages|::Directory<'bytes, 'members>,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable |core|::Workspace,
+    capacity: u64,
+    product: @mutable |frontend|::Stage03Workspace
+) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Abort
+    crashes? Trap {
+    transition capacity == 0 {
+        true -> |core|::stop(execution, |receiver|::Invocation::Capacity),
+        false ->
+            match |page_slabs|::allocate(capacity) {
+                |page_slabs|::Allocation::Failed -> |core|::stop(execution, |receiver|::Invocation::Capacity),
+                |page_slabs|::Allocation::Ready { slabs as owned } -> {
+                    mutable storage: |page_slabs|::PageStorage = move owned;
+                    mutable loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+                    |page_slabs|::borrow_pages(@mutable storage, @mutable loan);
+                    mutable scaled: |slabs|::PageSlabs = match loan {
+                        |page_slabs|::Loan::Active { pages } -> move pages,
+                        |page_slabs|::Loan::Idle -> {
+                            crash Trap;
+                        }
+                    };
+                    let outcome: |core|::Progress = |core|::drive(
+                        pending,
+                        entry,
+                        artifact,
+                        publication,
+                        roots,
+                        inputs,
+                        input_slabs,
+                        directory,
+                        execution,
+                        work,
+                        @mutable scaled,
+                        product
+                    );
+                    |page_slabs|::release(move storage);
+                    transition outcome {
+                        |core|::Progress::Finished { result } -> result,
+                        |core|::Progress::Grow { paused } -> {
+                            let next: u64 = |page_slabs|::next_product_capacity(capacity);
+                            transition next > capacity {
+                                false -> |core|::stop(execution, |receiver|::Invocation::Capacity),
+                                true ->
+                                    expanded_reply(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, work, next, product)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public data CheckedPages {
+    case Ready;
+    case Expanded(storage: |page_slabs|::PageStorage);
+    case Refused;
+    case Capacity;
+}
+
+public machine check_entry(
+    library: @|bundle|::Workspace,
+    index: u64,
+    file: |custody|::SourceFile,
+    used: u64,
+    name: @[u8],
+    work: @mutable |core|::Workspace,
+    work_slabs: @mutable |slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> CheckedPages
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition {
+        index >= library.batch.sources.length -> CheckedPages::Refused,
+        _ ->
+            match |hosted_pages|::installed(library, index, library.batch.sources[index].slot) {
+                |pages|::Pinned::Unavailable -> CheckedPages::Refused,
+                |pages|::Pinned::Verified { directory } ->
+                    match |core|::check_once(directory, file, used, name, work, work_slabs, product) {
+                        |core|::Attempt::Complete -> CheckedPages::Ready,
+                        |core|::Attempt::Refused -> CheckedPages::Refused,
+                        |core|::Attempt::Capacity ->
+                            expand(directory, file, used, name, work, product, |page_slabs|::next_product_capacity(work_slabs.additional_bindings.length))
+                    }
+            }
+    }
+}
+
+// Retry only the pinned Product. The suspended Build and its issuing page
+// stay live until the caller consumes the checked pages and releases them.
+machine expand<'bytes, 'members>(
+    directory: |pages|::Directory<'bytes, 'members>,
+    file: |custody|::SourceFile,
+    used: u64,
+    name: @[u8],
+    work: @mutable |core|::Workspace,
+    product: @mutable |frontend|::Stage03Workspace,
+    capacity: u64
+) -> CheckedPages
+    reaches |vm|::OsPageMemory
+    terminates by 18446744073709551615u64 - capacity
+    crashes? Trap
+    crashes? Abort {
+    transition capacity == 0 {
+        true -> CheckedPages::Capacity,
+        false ->
+            match |page_slabs|::allocate(capacity) {
+                |page_slabs|::Allocation::Failed -> CheckedPages::Capacity,
+                |page_slabs|::Allocation::Ready { slabs as owned } -> {
+                    mutable storage: |page_slabs|::PageStorage = move owned;
+                    mutable loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+                    |page_slabs|::borrow_pages(@mutable storage, @mutable loan);
+                    mutable scaled: |slabs|::PageSlabs = match loan {
+                        |page_slabs|::Loan::Active { pages } -> move pages,
+                        |page_slabs|::Loan::Idle -> {
+                            crash Trap;
+                        }
+                    };
+                    let outcome: |core|::Attempt = |core|::check_once(directory, file, used, name, work, @mutable scaled, product);
+                    match outcome {
+                        |core|::Attempt::Complete -> CheckedPages::Expanded { storage: move storage },
+                        |core|::Attempt::Refused -> {
+                            |page_slabs|::release(move storage);
+                            CheckedPages::Refused
+                        },
+                        |core|::Attempt::Capacity -> {
+                            |page_slabs|::release(move storage);
+                            let next: u64 = |page_slabs|::next_product_capacity(capacity);
+                            transition next > capacity {
+                                true -> expand(directory, file, used, name, work, product, next),
+                                false -> CheckedPages::Capacity
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

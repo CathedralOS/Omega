@@ -1,6 +1,6 @@
 use alpha_main.omg as alpha_app;
 use main.omg as app;
-use project_build/host_target.omg as hosted;
+use project_build/inputs/host_target.omg as hosted;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg;

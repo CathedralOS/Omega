@@ -1,0 +1,168 @@
+use {compiler_facade}/source_imports.omg as import_paths;
+use {compiler_facade}/build_publication.omg;
+// The operand of a suspended declaration query belongs to the Build page
+// that issued the call. In particular, a helper's import ordinal and alias
+// are local to that helper. Selection returns a path request only. Product
+// admission and the final reply must still verify package and file custody.
+use project_build/planning/activation.omg;
+use project_build/inputs/build_sources.omg as sources;
+use project_build/inputs/slab_views.omg as page_slabs;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {build_entry}/host/queries/query_requests.omg as queries;
+use {build_entry}/host/queries/query_imports.omg as lookup;
+use {build_entry}/product/product_imports.omg as imports;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {symbol_table}/source_selection.omg as selected;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {source_admission}/custody.omg;
+
+public data Request [copy] {
+    case Refused;
+    case Local(serial: u64, source_id: u64, generation: u32, ordinal: u64, owner_name: |custody|::TextSpan);
+}
+
+public machine request(
+    entry: u64,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    execution: @|activation|::InterpreterWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    slabs: @|page_slabs|::PageSlabs,
+    output: @mutable |authored|::EntryImports
+) -> Request {
+    |authored|::reset(output);
+    let n: u64 = execution.dependencies.call_count;
+    transition {
+        n == 0 || n > execution.dependencies.calls.length -> Request::Refused,
+        _ -> {
+            let call: |queries|::Selection = |queries|::select(
+                |build_publication|::sites(publication),
+                entry,
+                @execution.dependencies.calls[..n],
+                @execution.vm.waiting
+            );
+            locate(call, publication, roots, inputs, slabs, output)
+        }
+    }
+}
+
+machine locate(
+    call: |queries|::Selection,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    slabs: @|page_slabs|::PageSlabs,
+    output: @mutable |authored|::EntryImports
+) -> Request {
+    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
+    let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
+    locate_in_slabs(call, publication, roots, inputs, additional, typed_pages, output)
+}
+
+machine locate_in_slabs(
+    call: |queries|::Selection,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    additional: @[|batch|::ParsedSource],
+    typed_pages: @[|typing|::TypedPage],
+    output: @mutable |authored|::EntryImports
+) -> Request {
+    transition |lookup|::author(call) {
+        |lookup|::Author::Refused -> Request::Refused,
+        |lookup|::Author::Page { serial, source_id as id } -> {
+            let count: u64 = inputs.prepared.file_count;
+            mutable restored: |syntax|::ParsedText;
+            let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
+            transition {
+                id >= count || count > inputs.files.length || !owner.present || |batch|::block_count(count) > typed_pages.length -> Request::Refused,
+                inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != count -> Request::Refused,
+                id >= inputs.selection.flags.length || !inputs.selection.flags[id] -> Request::Refused,
+                owner.source_id != id -> Request::Refused,
+                owner.module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
+                id == 0 ->
+                    from_page(call, serial, id, publication, roots, @inputs.files[id], @inputs.pool[..], inputs.prepared.byte_count, owner.generation, output),
+                !|packed|::read(additional, id - 1, @mutable restored) -> Request::Refused,
+                _ ->
+                    from_page(
+                        call,
+                        serial,
+                        id,
+                        publication,
+                        @restored.roots,
+                        @inputs.files[id],
+                        @inputs.pool[..],
+                        inputs.prepared.byte_count,
+                        owner.generation,
+                        output
+                    )
+            }
+        }
+    }
+}
+
+machine from_page(
+    call: |queries|::Selection,
+    serial: u64,
+    id: u64,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    file: @|custody|::SourceFile,
+    pool: @[u8],
+    used: u64,
+    generation: u32,
+    output: @mutable |authored|::EntryImports
+) -> Request {
+    let start: u64 = file.source.start;
+    let length: u64 = file.source.len;
+    let count: u64 = roots.import_count;
+    let members: u64 = roots.used as u64;
+    transition {
+        file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
+            Request::Refused,
+        used > pool.length || start > used || length > used - start -> Request::Refused,
+        generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation -> Request::Refused,
+        (roots.tables.text.sources[0].text_len as u64) != length || count > roots.imports.length || members > roots.members.length -> Request::Refused,
+        _ -> {
+            transition |lookup|::project(
+                    call,
+                    |build_publication|::sites(publication),
+                    @pool[start..start + length],
+                    file,
+                    generation,
+                    @roots.imports[..count],
+                    @roots.members[..members],
+                    output
+                ) {
+                |imports|::Selection::Refused -> Request::Refused,
+                |imports|::Selection::Local { ordinal } -> {
+                    transition {
+                        ordinal >= count || ordinal >= roots.imports.length -> Request::Refused,
+                        _ -> {
+                            let import_route: |import_paths|::Route = |import_paths|::route(roots.imports[ordinal]);
+                            let first: u64 = import_route.alias_start;
+                            let limit: u64 = import_route.alias_end;
+                            transition {
+                                first >= limit || limit > length -> Request::Refused,
+                                _ ->
+                                    Request::Local {
+                                        serial: serial,
+                                        source_id: id,
+                                        generation: generation,
+                                        ordinal: ordinal,
+                                        owner_name: |lookup|::owner_name(call, @pool[start..start + length], first, limit, start)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,8 +1,8 @@
 // Resolve the optional single --target for inspect, analyze, complexity and rewrite.
 // These commands default to the host and reject unknown names before opening the input.
 // Build target sets and run's post-inspection target choice have different contracts.
-use project_build/host_target.omg as hosted;
-use project_build/source_diagnostics.omg as diagnostics;
+use project_build/inputs/host_target.omg as hosted;
+use project_build/diagnostics/source_diagnostics.omg as diagnostics;
 use {backend_target}/target_profile.omg as targets;
 use {cli_options}/compile.omg;
 use {omega}/language/core/authority/process_authority.omg as process;

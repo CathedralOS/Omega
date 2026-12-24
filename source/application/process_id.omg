@@ -1,6 +1,6 @@
 // Best-effort process ID for diagnostic records and per-process stage names.
 // Zero means unavailable. Exclusive file creation still decides ownership.
-use project_build/host_target.omg as hosted;
+use project_build/inputs/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as profile;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
