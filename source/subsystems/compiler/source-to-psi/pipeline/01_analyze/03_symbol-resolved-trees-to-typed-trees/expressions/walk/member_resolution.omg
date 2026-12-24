@@ -540,11 +540,20 @@ machine builtin_function_call_return_type(
                         false -> |tside|::TYPE_UNIT
                     }
                 },
-                |rside|::name_equals(@resolved.names, name_id, "embed") -> |tside|::TYPE_UNTYPED_INT,
                 _ -> |tside|::TYPE_U64
             }
         }
     }
+}
+
+machine is_embed_builtin(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    callee_sym: u32
+) -> bool8 {
+    let sym_slot: u64 = (callee_sym -| 1u32) as u64;
+    let limit: u64 = resolved.symbol_count as u64;
+    callee_sym != |rside|::SYMBOL_NONE && sym_slot < limit && sym_slot < |rside|::MAX_SYMBOLS && resolved.symbol_kind[sym_slot] == |rside|::KIND_BUILTIN_FUNCTION
+        && |rside|::name_equals(@resolved.names, resolved.symbol_name[sym_slot], "embed")
 }
 
 machine is_reflection_declaration_primitive(

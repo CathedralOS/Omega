@@ -122,6 +122,22 @@ machine const_parameter(
     }
 }
 
+// Scalar width binders (`bool<N>`, `u<N>`, `i<N>`) require an explicit `const`
+// parameter, never a runtime `Value` parameter (`N: u64`).
+machine static_const_parameter(
+    page: @|decl|::GenericParameterPage,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    transition symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
+        false -> false,
+        true -> {
+            let slot: u64 = resolved.symbol_decl_index[(symbol - 1) as u64] as u64;
+            slot < (page.type_count as u64) && slot < page.types.length && page.types[slot].kind in |decl|::TypeParameterKind::Const
+        }
+    }
+}
+
 machine value_parameter(
     page: @|decl|::GenericParameterPage,
     resolved: @|rside|::ResolvedSyntaxSideTable,

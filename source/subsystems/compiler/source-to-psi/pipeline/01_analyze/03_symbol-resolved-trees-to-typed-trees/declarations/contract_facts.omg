@@ -177,7 +177,7 @@ machine check_widths(
             // An entry requirement can constrain a runtime value as well.
             // Widths also need a static parameter at the declaration.
             let width: bool8 = id > 0 && id <= resolved.width_parameter.length && resolved.width_parameter[id - 1];
-            transition width && (!|membership|::const_parameter(@tables.generics, resolved, binder) || !positive(
+            transition width && (!|membership|::static_const_parameter(@tables.generics, resolved, binder) || !positive(
                     tables,
                     resolved,
                     clauses,

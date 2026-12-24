@@ -1293,6 +1293,8 @@ public machine test_mixed_policy_comparison_requires_the_declared_operand_order(
     mutable parameters: |machines|::ParameterPage;
     mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
     let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    let cmp_fn: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_BOOL);
+    typed.sym_types[10] = cmp_fn;
     typed.policy_operators[10] = |tside|::PolicyOperator {
         owner: 7,
         spelling: |semantics|::OP_LESS_EQUAL,
@@ -1304,6 +1306,7 @@ public machine test_mixed_policy_comparison_requires_the_declared_operand_order(
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, owner, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH && typed.call_targets[2] == 0);
     typed.refusal = |tside|::TypeRefusal { .. };
+    typed.sym_types[11] = cmp_fn;
     typed.policy_operators[11] = |tside|::PolicyOperator {
         owner: 7,
         spelling: |semantics|::OP_LESS_EQUAL,
@@ -3513,8 +3516,22 @@ public machine test_scalar_domains_and_unbounded_integers_twins()
     |typer|::type_machine_body(@tables, @resolved, @params, @clauses, |machines|::Machine { statements: make_span(0, 1),.. }, main_sym, @mutable typed);
     require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
 
-    // Negative twin 2: `let issued: u64 in AtLeast100 = plain();` refuses DOMAIN_CONSTRAINT.
+    // Negative twin 2: plain `Call` (`let issued: u64 in AtLeast100 = plain();`) defers
+    // to Stage 05/06 (matching Stage 1 Rust `known_supplied_domain`), while a binding
+    // carrying a mismatched domain (`let issued: u64 in AtLeast100 = scoped;`) refuses
+    // DOMAIN_CONSTRAINT directly in Stage 03.
     resolved.expr_syms[7] = plain_sym;
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |typer|::type_machine_body(@tables, @resolved, @params, @clauses, |machines|::Machine { statements: make_span(1, 1),.. }, main_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+
+    resolved.expr_syms[7] = local_a_sym;
+    tables.statements.local_data[1] = |flow|::TableLocalData {
+        type_reference: make_handle(6),
+        initial_value: make_handle(7),
+        ..
+    };
     typed.refusal = |tside|::TypeRefusal { .. };
     |fixtures|::prepare(@mutable tables.spellings, source);
     |typer|::type_machine_body(@tables, @resolved, @params, @clauses, |machines|::Machine { statements: make_span(1, 1),.. }, main_sym, @mutable typed);
@@ -3750,7 +3767,7 @@ public machine test_builtin_function_call_return_types_code_layout_and_address_o
     let expected_code_layout_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, code_layout_data_sym, 0u32, 0u32);
     let fn_params_start: u32 = typed.pool.args_count;
     _ = |tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_BOOL);
-    let probe_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, fn_params_start, 1u32, |tside|::TYPE_U64);
+    let probe_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, fn_params_start, 1u32, |tside|::TYPE_BOOL);
     |type_declarations|::set_sym_type(@mutable typed, code_layout_data_sym, expected_code_layout_ty);
     |type_declarations|::set_sym_type(@mutable typed, probe_sym, probe_fn_ty);
     |type_declarations|::set_sym_type(@mutable typed, flag_sym, |tside|::TYPE_BOOL);
@@ -3824,7 +3841,7 @@ public machine test_builtin_function_call_return_types_code_layout_and_address_o
     params.items[0] = |machines|::StateParameterNode { name: flag_ident, .. };
     params.used = 1u32;
     mutable clauses: |machines|::ClausePage;
-    let probe_decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 5), .. };
+    let probe_decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 4), .. };
 
     |fixtures|::prepare(@mutable tables.spellings, source);
     |typer|::type_machine_body(@tables, @resolved, @params, @clauses, probe_decl, probe_sym, @mutable typed);
@@ -3833,7 +3850,11 @@ public machine test_builtin_function_call_return_types_code_layout_and_address_o
     require_ok(typed.expr_types[2] == |tside|::TYPE_ADDRESS);
     require_ok(typed.expr_types[3] == |tside|::TYPE_BOOL);
     require_ok(typed.expr_types[4] == |tside|::TYPE_BOOL);
-    require_ok(typed.expr_types[5] == |tside|::TYPE_UNTYPED_INT);
+
+    // Negative twin: `embed(...)` is a proof-only intrinsic and must be refused in runtime bodies.
+    let embed_decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(4, 1), .. };
+    |typer|::type_machine_body(@tables, @resolved, @params, @clauses, embed_decl, probe_sym, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
 }
 
 public machine test_layout_storage_projection_carrier_init_and_accessor_coercion_twins()
@@ -5454,6 +5475,8 @@ public machine test_policy_binary_supplied_domain_twins()
             require_ok(|tside|::is_ok(@typed));
 
             // Negative twins: bool comparison, plain binary, and domain-removing cast supply no domain.
+            // Plain binary defers to Stage 05/06 (`domain_source_deferred`), while a domain-removing
+            // cast refuses DOMAIN_CONSTRAINT directly in Stage 03.
             require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(2), @typed) == 0);
             require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(3), @typed) == 0);
             require_ok(|domains|::supplied_domain(@tables.expressions, @resolved, make_handle(4), @typed) == 0);
@@ -5464,6 +5487,16 @@ public machine test_policy_binary_supplied_domain_twins()
                 @resolved,
                 local_sym,
                 make_handle(3),
+                |tside|::TypeEvidence::BindingDomain { expected: dom_sym, supplied: 0, assigned: false },
+                @mutable typed
+            );
+            require_ok(|tside|::is_ok(@typed));
+            |domains|::check_binding_domain(
+                @domain_pool,
+                @tables,
+                @resolved,
+                local_sym,
+                make_handle(4),
                 |tside|::TypeEvidence::BindingDomain { expected: dom_sym, supplied: 0, assigned: false },
                 @mutable typed
             );

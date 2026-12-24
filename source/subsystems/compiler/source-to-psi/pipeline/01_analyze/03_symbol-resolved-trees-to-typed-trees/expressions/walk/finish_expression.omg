@@ -538,6 +538,10 @@ machine finish_expression_type(
                                     };
                                     |tside|::TYPE_U64
                                 },
+                                |members|::is_embed_builtin(resolved, resolved.expr_syms[slot]) -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, span_start, span_end, 0u32, 0u32);
+                                    |tside|::TYPE_NONE
+                                },
                                 |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[slot]) == |rside|::KIND_BUILTIN_FUNCTION ->
                                     |members|::builtin_function_call_return_type(resolved, tables, value, resolved.expr_syms[slot], typed),
                                 |members|::atomic_call_return_type(source, tables, value.callee, typed) != |tside|::TYPE_NONE ->
