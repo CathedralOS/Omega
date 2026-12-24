@@ -10,18 +10,6 @@ public const INTERN_ERR_CAPACITY: u8 = 3u8;
 
 public const INDEX_NOT_FOUND: u32 = 4294967295u32;
 
-public data IdentityTable [copy] {
-    text_bytes: [u8; 256];
-    text_len: u64;
-    entry_starts: [u64; 16];
-    entry_lens: [u64; 16];
-    entries_len: u64;
-    has_invocation: bool8;
-    invocation_scope: u64;
-    invocation_local: [u32; 16];
-    invocation_local_len: u64;
-}
-
 public data IdentityTableHeader [copy] {
     text_len: u64;
     entries_len: u64;
@@ -40,19 +28,6 @@ public machine index_is_absent(
 ) -> bool8
     reaches none {
     idx == INDEX_ABSENT
-}
-
-public machine table_header_of(
-    t: @IdentityTable
-) -> IdentityTableHeader
-    reaches none {
-    IdentityTableHeader {
-        text_len: t.text_len,
-        entries_len: t.entries_len,
-        has_invocation: t.has_invocation,
-        invocation_scope: t.invocation_scope,
-        invocation_local_len: t.invocation_local_len
-    }
 }
 
 public machine table_init_portable_slice(
@@ -92,27 +67,6 @@ public machine table_init_for_invocation_slice(
             INTERN_OK
         }
     }
-}
-
-public machine table_new_portable(
-) -> IdentityTable
-    reaches none {
-    mutable t: IdentityTable;
-    // Entry 0 is always the absent empty string "".
-    t.entries_len = 1u64;
-    t.entry_starts[0u64] = 0u64;
-    t.entry_lens[0u64] = 0u64;
-    t
-}
-
-public machine table_new_for_invocation(
-    scope_id: u64
-) -> IdentityTable
-    reaches none {
-    mutable t: IdentityTable = table_new_portable();
-    t.has_invocation = true;
-    t.invocation_scope = scope_id;
-    t
 }
 
 machine two_slices_eq_step(
@@ -219,16 +173,6 @@ public machine table_index_of_slice(
     }
 }
 
-public machine table_index_of(
-    t: @IdentityTable,
-    needle: @[u8],
-    needle_len: u64
-) -> u32
-    requires needle_len <= needle.length
-    reaches none {
-    table_index_of_slice(table_header_of(t), @t.text_bytes[..], @t.entry_starts[..], @t.entry_lens[..], needle, needle_len)
-}
-
 machine contains_local_step(
     locals: @[u32],
     local_index: u64,
@@ -264,14 +208,6 @@ public machine table_is_invocation_local_slice(
         false -> false,
         true -> contains_local_step(invocation_local, 0u64, loc_len, id)
     }
-}
-
-public machine table_is_invocation_local(
-    t: @IdentityTable,
-    id: u32
-) -> bool8
-    reaches none {
-    table_is_invocation_local_slice(table_header_of(t), @t.text_bytes[..], @t.entry_starts[..], @t.entry_lens[..], @t.invocation_local[..], id)
 }
 
 machine copy_bytes_in_step(
@@ -346,34 +282,6 @@ public machine table_intern_slice(
     }
 }
 
-public machine table_intern(
-    t: @mutable IdentityTable,
-    text: @[u8],
-    text_len: u64
-) -> InternResult
-    requires text_len <= text.length
-    reaches none {
-    mutable hdr: IdentityTableHeader = IdentityTableHeader {
-        text_len: t.text_len,
-        entries_len: t.entries_len,
-        has_invocation: t.has_invocation,
-        invocation_scope: t.invocation_scope,
-        invocation_local_len: t.invocation_local_len
-    };
-    let res: InternResult = table_intern_slice(
-        @mutable hdr,
-        @mutable t.text_bytes[..],
-        @mutable t.entry_starts[..],
-        @mutable t.entry_lens[..],
-        16u64,
-        text,
-        text_len
-    );
-    t.text_len = hdr.text_len;
-    t.entries_len = hdr.entries_len;
-    res
-}
-
 public machine table_intern_invocation_local_slice(
     header: @mutable IdentityTableHeader,
     text_bytes: @mutable [u8],
@@ -446,35 +354,6 @@ public machine table_intern_invocation_local_slice(
     }
 }
 
-public machine table_intern_invocation_local(
-    t: @mutable IdentityTable,
-    coord: @[u8],
-    coord_len: u64
-) -> InternResult
-    requires coord_len <= coord.length
-    reaches none {
-    mutable hdr: IdentityTableHeader = IdentityTableHeader {
-        text_len: t.text_len,
-        entries_len: t.entries_len,
-        has_invocation: t.has_invocation,
-        invocation_scope: t.invocation_scope,
-        invocation_local_len: t.invocation_local_len
-    };
-    let res: InternResult = table_intern_invocation_local_slice(
-        @mutable hdr,
-        @mutable t.text_bytes[..],
-        @mutable t.entry_starts[..],
-        @mutable t.entry_lens[..],
-        @mutable t.invocation_local[..],
-        coord,
-        coord_len
-    );
-    t.text_len = hdr.text_len;
-    t.entries_len = hdr.entries_len;
-    t.invocation_local_len = hdr.invocation_local_len;
-    res
-}
-
 // Compares text at a_idx in slice-backed table a with b_idx in slice-backed table b.
 // If require_nonempty is true, empty strings compare false.
 public machine table_texts_equal_slice(
@@ -529,29 +408,6 @@ public machine table_texts_equal_slice(
     }
 }
 
-public machine table_texts_equal(
-    a: @IdentityTable,
-    a_idx: u32,
-    b: @IdentityTable,
-    b_idx: u32,
-    require_nonempty: bool8
-) -> bool8
-    reaches none {
-    table_texts_equal_slice(
-        table_header_of(a),
-        @a.text_bytes[..],
-        @a.entry_starts[..],
-        @a.entry_lens[..],
-        a_idx,
-        table_header_of(b),
-        @b.text_bytes[..],
-        @b.entry_starts[..],
-        @b.entry_lens[..],
-        b_idx,
-        require_nonempty
-    )
-}
-
 public machine table_same_invocation_declaration_slice(
     a_hdr: IdentityTableHeader,
     a_text: @[u8],
@@ -586,28 +442,5 @@ public machine table_same_invocation_declaration_slice(
         b_lens,
         b_idx,
         false
-    )
-}
-
-public machine table_same_invocation_declaration(
-    a: @IdentityTable,
-    a_idx: u32,
-    b: @IdentityTable,
-    b_idx: u32
-) -> bool8
-    reaches none {
-    table_same_invocation_declaration_slice(
-        table_header_of(a),
-        @a.text_bytes[..],
-        @a.entry_starts[..],
-        @a.entry_lens[..],
-        @a.invocation_local[..],
-        a_idx,
-        table_header_of(b),
-        @b.text_bytes[..],
-        @b.entry_starts[..],
-        @b.entry_lens[..],
-        @b.invocation_local[..],
-        b_idx
     )
 }
