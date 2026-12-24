@@ -281,7 +281,10 @@ machine mat_has_param_dest(
         false -> false,
         true -> {
             let row: |pi|::CallbackMatRef = mats[mat_index];
-            (row.place_kind == |pi|::NATIVE_PLACE_PARAM && row.parameter == parameter_id) || mat_has_param_dest(mats, mat_index + 1, parameter_id)
+            match row.place_kind == |pi|::NATIVE_PLACE_PARAM && row.parameter == parameter_id {
+                true -> true,
+                false -> mat_has_param_dest(mats, mat_index + 1u64, parameter_id)
+            }
         }
     }
 }
