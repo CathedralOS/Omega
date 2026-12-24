@@ -732,10 +732,81 @@ machine scan_field_length_bound(
     }
 }
 
+machine scan_inherited_length_bound(
+    program: @|ir|::LoweredProgram,
+    caller: u32,
+    rec_local: u32,
+    field_one_based: u32,
+    col_local: u32,
+    indexed: bool8,
+    slot: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition slot == 0u64 || slot > program.guard_count || slot > program.guards.length || remaining == 0u64 {
+        true -> false,
+        false -> {
+            let g: |ir|::EntryGuard = program.guards[slot - 1u64];
+            let hit: bool8 = g.machine_id == caller && g.carrier == |types|::TYPE_U64 && match g.predicate {
+                |ir|::ScalarGuard::LengthBound { value, collection } ->
+                    value.local == rec_local && value.field == field_one_based && !value.is_length && collection.local == col_local && collection.field == 0u32
+                        && !collection.is_length,
+                _ -> false
+            };
+            transition hit {
+                true -> true,
+                false -> {
+                    let next: u64 = match indexed {
+                        true -> |ir|::next_guard_for_machine(program, slot),
+                        false -> slot - 1u64
+                    };
+                    scan_inherited_length_bound(program, caller, rec_local, field_one_based, col_local, indexed, next, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine inherited_ref_length_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    caller: u32,
+    rec_base: u32,
+    field_one_based: u32,
+    col_local: u32
+) -> bool8 {
+    let rec_local: u32 = |bounds|::loaded_local(program, rec_base);
+    let rec_slot: u64 = (rec_local as u64) -| 1u64;
+    let valid: bool8 = caller != 0u32 && caller <= program.machine_count && col_local != 0u32 && rec_local != 0u32 && rec_slot < program.locals.length
+        && program.locals[rec_slot].is_param && program.guard_count <= program.guards.length && |projections|::unchanged_with_types(
+        program,
+        facts,
+        history,
+        history.latest,
+        0u32,
+        rec_local,
+        field_one_based as u64,
+        |ir|::MAX_LOWERED_INSTS
+    );
+    transition valid {
+        false -> false,
+        true -> {
+            let indexed: bool8 = |ir|::guard_index_ready(program);
+            let first: u64 = match indexed {
+                true -> |ir|::first_guard_for_machine(program, caller),
+                false -> program.guard_count
+            };
+            scan_inherited_length_bound(program, caller, rec_local, field_one_based, col_local, indexed, first, program.guard_count)
+        }
+    }
+}
+
 machine projected_field_length_bound_holds(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @|projections|::History,
+    caller: u32,
     call: |ir|::LoweredInst,
     value: |ir|::GuardSubject,
     collection: |ir|::GuardSubject,
@@ -751,7 +822,15 @@ machine projected_field_length_bound_holds(
             let rec_base: u32 = unwrap_borrow(program, record_val);
             let col_local: u32 = |bounds|::stable_collection_local(program, facts, col_val);
             let col_base: u32 = unwrap_borrow(program, col_val);
-            scan_field_length_bound(program, facts, history, rec_base, value.field, col_local, col_base, branches, positive, negative, 0u64)
+            scan_field_length_bound(program, facts, history, rec_base, value.field, col_local, col_base, branches, positive, negative, 0u64) || inherited_ref_length_bound(
+                program,
+                facts,
+                history,
+                caller,
+                rec_base,
+                value.field,
+                col_local
+            )
         }
     }
 }
@@ -1015,7 +1094,7 @@ public machine admits(
                     value.field,
                     actual(program, call, collection),
                     true
-                ) || projected_field_length_bound_holds(program, facts, history, call, value, collection, branches, positive, negative)),
+                ) || projected_field_length_bound_holds(program, facts, history, caller_machine_idx, call, value, collection, branches, positive, negative)),
             |ir|::ScalarGuard::Window { start, buffer, count } -> {
                 let index: u32 = actual(program, call, |ir|::GuardSubject { local: start,.. });
                 let receiver: u32 = actual(program, call, |ir|::GuardSubject { local: buffer,.. });
