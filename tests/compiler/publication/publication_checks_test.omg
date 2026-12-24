@@ -10,8 +10,8 @@ use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use publish_canonical_psiart_test.omg as fixtures;
 use {checked_program_to_psi}/production/storage_types.omg as storage;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {checked_program_to_psi}/production/publication/machines.omg;
-use {checked_program_to_psi}/production/publication/place_uses.omg;
+use {checked_program_to_psi}/production/publication/structure/machines.omg;
+use {checked_program_to_psi}/production/publication/places/place_uses.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 
 trait PublicationChecks {
@@ -38,7 +38,7 @@ machine test_local_bindings_belong_to_the_current_machine()
     let local: u32 = |lowered|::append_local(@mutable program, 1, |types|::TYPE_U64, false, true);
     let load: |lowered|::LoweredInst = |lowered|::LoweredInst {
         op: |lowered|::OP_LOAD_LOCAL,
-        type_id: |types|::TYPE_U64,
+        type_id: |types|::TYPE_U64 as u16,
         arg_a: local,
         ..
     };

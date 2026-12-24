@@ -54,12 +54,12 @@ machine locator(
     crashes? Trap {
     let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, name);
     let slot: u64 = (owner as u64) -| 1;
-    |fixtures|::require_ok(owner > 0 && slot < program.records.length && slot < typed.data_parameters.length && slot < resolved.type_parameters.length);
+    |fixtures|::require_ok(owner > 0 && slot < typed.data_parameters.length && slot < resolved.type_parameters.length);
     resolved.type_parameters[slot].start.arena_index = start;
     resolved.type_parameters[slot].count = 3;
     resolved.build_prelude_data[slot] = true;
     typed.data_parameters[slot].arguments = 3;
-    program.records[slot] = |ir|::SourceRecord::Cases { first: index, count: 1 };
+    |ir|::set_record_at(program, slot, |ir|::SourceRecord::Cases { first: index, count: 1 });
     owner
 }
 
@@ -98,7 +98,7 @@ public machine test_zero_requires_the_exact_constant_application()
     |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
     let owner: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Gate");
     let slot: u64 = (owner as u64) -| 1;
-    |fixtures|::require_ok(owner > 0 && slot < program.records.length && slot < typed.data_parameters.length && slot < resolved.type_parameters.length);
+    |fixtures|::require_ok(owner > 0 && slot < typed.data_parameters.length && slot < resolved.type_parameters.length);
     resolved.type_parameters[slot].start.arena_index = 1;
     resolved.type_parameters[slot].count = 1;
     typed.data_parameters[slot].arguments = 1;
@@ -106,7 +106,7 @@ public machine test_zero_requires_the_exact_constant_application()
     let field: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_FIELD, owner, "code");
     |fixtures|::require_ok(field > 0 && (field as u64) <= typed.sym_types.length);
     typed.sym_types[(field - 1) as u64] = |types|::TYPE_U8;
-    program.records[slot] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
+    |ir|::set_record_at(@mutable program, slot, |ir|::SourceRecord::Fields { first: 0, count: 1 });
     program.fields[0] = |ir|::SourceField { symbol: field, type_id: |types|::TYPE_U8, .. };
     program.field_count = 1;
     let zero: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
@@ -119,11 +119,11 @@ public machine test_zero_requires_the_exact_constant_application()
     mutable verdict: |checks|::CheckedProgramVerdict;
     |checks|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
-    program.zeroable_applications[slot] = receiver;
+    |ir|::set_zeroable_application(@mutable program, slot, receiver);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    program.zeroable_applications[slot] = 0;
-    program.zeroable_records[slot] = true;
+    |ir|::set_zeroable_application(@mutable program, slot, 0);
+    |ir|::set_zeroable_record(@mutable program, slot, true);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
@@ -218,10 +218,14 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     |fixtures|::require_ok(bufs.workspace.input.record_field_init_count == 2 && bufs.workspace.input.struct_arg_count == 2);
-    program.insts[3].type_id = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8 });
+    program.insts[3].type_id = |fixtures|::test_type_u16(|types|::intern_array(
+        @mutable typed.pool,
+        |types|::TYPE_U8,
+        |types|::FixedArrayLength::Literal { value: 8 }
+    ));
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    program.insts[3].type_id = bytes;
+    program.insts[3].type_id = |fixtures|::test_type_u16(bytes);
 
     typed.field_applications[1].type_id = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 8 });
     |handoff|::freeze(@resolved, @typed, @mutable program.types);

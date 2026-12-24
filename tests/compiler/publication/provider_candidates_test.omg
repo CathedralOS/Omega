@@ -1,5 +1,5 @@
 use prepare.omg as handoff;
-use {checked_program_to_psi}/production/publication/native_bindings.omg as native_imports;
+use {checked_program_to_psi}/production/publication/values/native_bindings.omg as native_imports;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
@@ -10,6 +10,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as lowered;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 
@@ -300,14 +301,9 @@ public machine test_application_publication_discharges_provider_and_native_bindi
     let entry_slot: u64 = (entry_sym - 1u32) as u64;
     let main_name_id: u32 = |symbols|::intern_name(@mutable resolved.names, "main");
     resolved.symbol_name[entry_slot] = main_name_id;
-    match entry_slot < program.types.declarations.length {
-        true -> {
-            program.types.declarations[entry_slot].entry_name = main_name_id;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    mutable entry_decl: |lowered|::Declaration = |lowered|::declaration_at(@program.types, entry_slot);
+    entry_decl.entry_name = main_name_id;
+    |fixtures|::require_ok(|lowered|::set_declaration(@mutable program.types, entry_slot, entry_decl));
     let unit_fn: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, typed.pool.args_count, 0u32, |types|::TYPE_UNIT);
     typed.sym_types[entry_slot] = unit_fn;
     program.machines[0].return_type = |types|::TYPE_UNIT;
