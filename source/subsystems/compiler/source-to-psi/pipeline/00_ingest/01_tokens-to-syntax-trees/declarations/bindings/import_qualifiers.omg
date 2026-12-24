@@ -170,17 +170,52 @@ public machine close_declaration(
 
 // Resolve only after checking all aliases. An import may follow its uses.
 // Each bounded import gets a contiguous range directly in its syntax page.
+// Precompute alias edge bytes once per occurrence so `append_matches` avoids
+// cold `source[start]` / `source[end - 1]` loads across every `(item, row)` pair.
+machine fill_alias_edges(
+    source: @[u8],
+    rows: @mutable [|uses|::Occurrence],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length {
+        true -> true,
+        false -> {
+            let start: u64 = rows[index].alias.start as u64;
+            let end: u64 = rows[index].alias.end as u64;
+            transition start < end && end <= source.length {
+                false -> false,
+                true -> {
+                    rows[index].alias_first = source[start];
+                    rows[index].alias_last = source[end - 1u64];
+                    fill_alias_edges(source, rows, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
 public machine attach(
     source: @[u8],
     generation: u32,
     items: @mutable [|imports|::UseItem],
     members: @[|ids|::Identifier],
-    pending: @Pending,
+    pending: @mutable Pending,
     output: @mutable QualifierPage
 ) -> bool8 {
     let count: u64 = pending.count;
     transition count <= pending.rows.length {
-        true -> count == 0 || group(source, generation, items, members, @pending.rows[0..count], output, 0),
+        true ->
+            count == 0 || items.length == 0 || (fill_alias_edges(source, @mutable pending.rows[0..count], 0) && group(
+                source,
+                generation,
+                items,
+                members,
+                @pending.rows[0..count],
+                output,
+                0
+            )),
         false -> false
     }
 }
@@ -242,28 +277,32 @@ machine append_matches(
         false -> {
             let start: u64 = rows[index].alias.start as u64;
             let end: u64 = rows[index].alias.end as u64;
-            let slot: u64 = output.used;
             transition {
                 start >= end || end > source.length -> false,
-                end - start != alias_length || alias_length == 0u64 || source[start] != alias_first || source[end - 1u64] != alias_last || !|keywords|::lexeme_equals(@source[start..end], alias) ->
+                end - start != alias_length || alias_length == 0u64 || rows[index].alias_first != alias_first || rows[index].alias_last != alias_last || !|keywords|::lexeme_equals(@source[start..end], alias) ->
                     append_matches(source, alias, alias_length, alias_first, alias_last, items, members, rows, output, index + 1),
-                slot >= output.rows.length -> false,
                 _ -> {
-                    let row: |uses|::Occurrence = rows[index];
-                    let reflect: bool8 = match row.role {
-                        |uses|::QualifierUse::Description { api } ->
-                            api.start < api.end && api.end <= source.length && reflect_import(
-                                source,
-                                @source[(api.start as u64)..(api.end as u64)],
-                                items,
-                                members,
-                                0
-                            ),
-                        _ -> false
-                    };
-                    output.rows[slot] = |uses|::file_qualifier(row, reflect, false, false);
-                    output.used = slot + 1;
-                    append_matches(source, alias, alias_length, alias_first, alias_last, items, members, rows, output, index + 1)
+                    let slot: u64 = output.used;
+                    transition slot >= output.rows.length {
+                        true -> false,
+                        false -> {
+                            let row: |uses|::Occurrence = rows[index];
+                            let reflect: bool8 = match row.role {
+                                |uses|::QualifierUse::Description { api } ->
+                                    api.start < api.end && api.end <= source.length && reflect_import(
+                                        source,
+                                        @source[(api.start as u64)..(api.end as u64)],
+                                        items,
+                                        members,
+                                        0
+                                    ),
+                                _ -> false
+                            };
+                            output.rows[slot] = |uses|::file_qualifier(row, reflect, false, false);
+                            output.used = slot + 1;
+                            append_matches(source, alias, alias_length, alias_first, alias_last, items, members, rows, output, index + 1)
+                        }
+                    }
                 }
             }
         }

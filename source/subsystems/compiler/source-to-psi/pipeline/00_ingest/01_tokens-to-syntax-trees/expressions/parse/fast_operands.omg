@@ -3,6 +3,7 @@ use operators/unary.omg;
 use patterns/match_arms.omg as arms;
 use primary/struct_literals.omg as constructors;
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
+use {compiler_foundation}/numerics/integer_carrier.omg as carriers;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {source_parser_token_input}/token_input.omg as input;
@@ -898,6 +899,126 @@ public machine fast_integer_operand_leaf(
                             };
                             stack.fast_pos = next_pos;
                             |st|::FAST_LEAF_VALUE
+                        }
+                    }
+                },
+                !has_suffix && span_len == 2u64 && first_byte >= 48u8 && first_byte <= 57u8 -> {
+                    let lexeme: @[u8] = @source[start_offset..end_offset];
+                    transition lexeme.length == 2u64 {
+                        false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+                        true -> {
+                            let second_byte: u8 = lexeme[1u64];
+                            transition second_byte >= 48u8 && second_byte <= 57u8 {
+                                false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+                                true -> {
+                                    let val: u64 = ((first_byte - 48u8) as u64) * 10u64 + ((second_byte - 48u8) as u64);
+                                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                        source_id: source_id as u32,
+                                        span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
+                                    };
+                                    let int_slot: u32 = |values|::store_integer(
+                                        table,
+                                        |numbers|::IntegerLiteral {
+                                            is_large: false,
+                                            magnitude: val,
+                                            radix: |numbers|::RADIX_DECIMAL,
+                                            negative: false,
+                                            has_landing: false,
+                                            landing: |numbers|::IntegerLanding {
+                                                landed_type: |numbers|::landed_none(),
+                                                domain: |domain|::ARITH_EXACT
+                                            }
+                                        },
+                                        |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 },
+                                        end_offset
+                                    );
+                                    transition int_slot == 4294967295u32 {
+                                        true -> |st|::FAST_LEAF_FALLBACK,
+                                        false -> {
+                                            table.nodes[expr_slot] = |values|::ExpressionNode::Integer { slot: int_slot };
+                                            table.spans[expr_slot] = location;
+                                            table.count = expr_slot + 1u64;
+                                            stack.fast_handle = |rel|::PageHandle {
+                                                arena_index: (expr_slot + 1u64) as u32,
+                                                generation: generation
+                                            };
+                                            stack.fast_pos = next_pos;
+                                            |st|::FAST_LEAF_VALUE
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                has_suffix && (span_len == 3u64 || span_len == 4u64) && first_byte >= 48u8 && first_byte <= 57u8 -> {
+                    let lexeme: @[u8] = @source[start_offset..end_offset];
+                    transition lexeme.length >= 3u64 && (lexeme[1u64] == 117u8 || lexeme[1u64] == 105u8) {
+                        false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+                        true -> {
+                            let sign: u8 = match lexeme[1u64] == 117u8 {
+                                true -> |carriers|::SIGN_UNSIGNED,
+                                false -> |carriers|::SIGN_SIGNED
+                            };
+                            let width: u64 = match lexeme.length {
+                                3u64 ->
+                                    match lexeme[2u64] == 56u8 {
+                                        true -> 8u64,
+                                        false -> 0u64
+                                    },
+                                4u64 -> {
+                                    let mid: u8 = lexeme[2u64];
+                                    let tail: u8 = lexeme[3u64];
+                                    match {
+                                        mid == 54u8 && tail == 52u8 -> 64u64,
+                                        mid == 51u8 && tail == 50u8 -> 32u64,
+                                        mid == 49u8 && tail == 54u8 -> 16u64,
+                                        _ -> 0u64
+                                    }
+                                },
+                                _ -> 0u64
+                            };
+                            transition width == 0u64 {
+                                true -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+                                false -> {
+                                    let val: u64 = (first_byte - 48u8) as u64;
+                                    let common_carrier: |numbers|::LandedIntegerType = |numbers|::landed_fixed(|carriers|::FixedInteger {
+                                        sign: sign,
+                                        width: width
+                                    });
+                                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                        source_id: source_id as u32,
+                                        span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
+                                    };
+                                    let int_slot: u32 = |values|::store_integer(
+                                        table,
+                                        |numbers|::IntegerLiteral {
+                                            is_large: false,
+                                            magnitude: val,
+                                            radix: |numbers|::RADIX_DECIMAL,
+                                            negative: false,
+                                            has_landing: true,
+                                            landing: |numbers|::IntegerLanding { landed_type: common_carrier, domain: |domain|::ARITH_EXACT }
+                                        },
+                                        |rel|::SyntaxSpan { start: tok_start_u32, end: (start_offset + 1u64) as u32 },
+                                        end_offset
+                                    );
+                                    transition int_slot == 4294967295u32 {
+                                        true -> |st|::FAST_LEAF_FALLBACK,
+                                        false -> {
+                                            table.nodes[expr_slot] = |values|::ExpressionNode::Integer { slot: int_slot };
+                                            table.spans[expr_slot] = location;
+                                            table.count = expr_slot + 1u64;
+                                            stack.fast_handle = |rel|::PageHandle {
+                                                arena_index: (expr_slot + 1u64) as u32,
+                                                generation: generation
+                                            };
+                                            stack.fast_pos = next_pos;
+                                            |st|::FAST_LEAF_VALUE
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 },
