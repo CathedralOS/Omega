@@ -1,48 +1,14 @@
-# Checking Omega programs
+# Checking Omega programs (Stage 0 check-light)
 
 [Compiler map](../README.md) · [Name resolution](../resolution/) · [Alpha emission](../alpha/)
 
-[OmegaScalarCompiler](../scalar_compilation.epsilon) records checked facts before emission. Follow the question the checker needs to answer.
+[OmegaScalarCompiler](../scalar_compilation.epsilon) performs Stage-0 check-light type, layout, resolution, and lowering validation before Alpha emission. Per [bootstrap/CONTRACT.md](../../../CONTRACT.md) and [bootstrap/omega/SUBSET.md](../../SUBSET.md), Stage 0 parses unmodified Omega contract/proof syntax (`requires`, `ensures`, `terminates`, domain qualifications) without duplicating static proof, arithmetic-overflow, slice-bounds, termination, or call-write-history checkers — Stage 1 (`omega0`) enforces full Omega static proofs during self-compilation and negative testing.
 
 | Question | Start here |
 | --- | --- |
-| Which calls and effects are permitted? | [Calls](calls/ordinary_calls.epsilon) and [effects](calls/call_effects.epsilon) |
-| What must hold on entry or return? | [Entry requirements](contracts/entry_bounds.epsilon), [scalar difference constraints](contracts/diff_normalizer.epsilon) and [result contracts](contracts/result_contracts.epsilon) |
-| Which values does this branch allow? | [Branch facts](bounds/branch_facts.epsilon) and [guards](bounds/guard_comparisons.epsilon) |
-| Can this integer operation be represented? | [Arithmetic](arithmetic/exact_arithmetic.epsilon) and [policies](arithmetic/policy_operators.epsilon) |
-| Which cases and fields does a pattern bind? | [Case matches](patterns/case_matches.epsilon) and [record patterns](patterns/record_patterns.epsilon) |
-| Which storage can be read or changed? | [Stores](storage/stores.epsilon), [slices](storage/shared_slices.epsilon) and [loans](storage/terminal_loans.epsilon) |
-
-### Scalar difference constraints
-
-[Call checking](contracts/entry_bounds.epsilon) asks the
-[normalizer](contracts/diff_normalizer.epsilon) about scalar orders, offsets,
-constant differences and intervals. Exact arithmetic, word ceilings and slice
-indexes use the same fallback. Each query interns immutable
-cells of one integer type and a zero node for constants.
-A cell is identified by root, byte offset and field identity. An immutable
-local adds two edges for its checked initializer when it has the form
-`atom + offset`. A call adds only the directions its result contract proves.
-Each local is visited once, including aliases introduced in match arms.
-An unsigned addition can also query the common carrier maximum by seeding
-all atoms at distance zero. This proves slack without encoding a wide maximum.
-For example, `first <= middle + 2`, `middle + 3 <= next` and `next <= last + 1` imply
-`first <= last`. Checked arithmetic must already be exact. A subtraction
-contract also needs independent evidence that the unsigned result cannot
-underflow.
-
-The graph lives for one query. Entry requirements belong to the current
-state, including on loop iterations. The current branch outcomes and
-enclosing matches supply additional edges. Unsupported facts add no edges.
-The search allows 128 nodes and 512 edges, and keeps finite weights and
-distances within ±1,073,741,823. Capacity exhaustion, an unrepresentable
-relaxation or a reachable negative cycle stops the proof.
-
-Run the [Alpha cases](../../../../tests/bootstrap/independent/cases/diff_normalizer/cases.tsv)
-with a native constructor and a new output directory.
-
-```sh
-omega build --build-dir build/compiler-cases tests/bootstrap/independent/cases/compiler_cases/cli/build.omg
-./build/compiler-cases/omega-program \
-  tests/bootstrap/independent/cases/diff_normalizer "$constructor" "$output" --seconds 15
-```
+| Which calls and statement invocations are lowered? | [Ordinary calls](calls/ordinary_calls.epsilon), [statement calls](calls/statement_calls.epsilon), and [copy arguments](calls/copy_arguments.epsilon) |
+| Which traits, fixtures, and copy parameters are admitted? | [Ordinary traits](contracts/ordinary_traits.epsilon), [fixture signatures](contracts/fixture_signatures.epsilon), and [copy parameters](contracts/copy_parameters.epsilon) |
+| Which record extent domains and branch narrowing guards apply? | [Extent domains](bounds/sum_bounds.epsilon) and [branch control flow](bounds/branch_facts.epsilon) |
+| Which integer carriers and arithmetic policies apply? | [Integer carriers](arithmetic/integer_carriers.epsilon) and [policies](arithmetic/policy_operators.epsilon) |
+| Which cases, transitions, and fields does a pattern bind? | [Case matches](patterns/case_matches.epsilon), [transition blocks](patterns/transition_blocks.epsilon), [case patterns](patterns/case_patterns.epsilon), [case requirements](patterns/case_requirements.epsilon), and [record patterns](patterns/record_patterns.epsilon) |
+| Which storage, slices, arrays, and loans are lowered? | [Stores](storage/stores.epsilon), [slices](storage/shared_slices.epsilon), [constant arrays](storage/constant_arrays.epsilon), [packed bytes](storage/packed_bytes.epsilon), [returned views](storage/returned_views.epsilon), [terminal loans](storage/terminal_loans.epsilon), and [terminal backing](storage/terminal_backing.epsilon) |
