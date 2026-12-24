@@ -476,8 +476,8 @@ machine drain_expr_worklist(
                                                                     |tside|::record_refusal(
                                                                         typed,
                                                                         |tside|::TYPE_REFUSAL_MISSING_ANNOTATION,
-                                                                        value.name.source_span.span.start,
-                                                                        value.name.source_span.span.end,
+                                                                        value.name.source_span.span.start as u64,
+                                                                        value.name.source_span.span.end as u64,
                                                                         0u32,
                                                                         0u32
                                                                     ),

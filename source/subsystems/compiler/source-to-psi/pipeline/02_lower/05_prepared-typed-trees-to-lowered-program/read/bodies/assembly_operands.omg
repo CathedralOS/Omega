@@ -76,7 +76,7 @@ machine valid_adjacency(
             next.parent.generation == generation && (parent == index || sibling) && matches_label(
                 tables,
                 generation,
-                |strings|::spelling(@tables.spellings, span.start, span.end),
+                |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64),
                 next.label
             )
         }
@@ -90,7 +90,7 @@ machine matches_label(
     label: |ids|::Identifier
 ) -> bool8 {
     let span: |rel|::SyntaxSpan = label.source_span.span;
-    let spelling: @[u8] = |strings|::spelling(@tables.spellings, span.start, span.end);
+    let spelling: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
     name.length > 0 && label.kind == |ids|::IDENT_KIND_SOURCE_BACKED && label.source_gen == generation && |source_text|::source_bytes_eq(
         name,
         |source_text|::SourceByteRange { start: 0, end: name.length },
@@ -193,7 +193,7 @@ machine is_block_label(
                     name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_gen == graph_blocks.start.generation && contains_label(
                         tables,
                         graph_blocks,
-                        |strings|::spelling(@tables.spellings, span.start, span.end),
+                        |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64),
                         0
                     )
                 }

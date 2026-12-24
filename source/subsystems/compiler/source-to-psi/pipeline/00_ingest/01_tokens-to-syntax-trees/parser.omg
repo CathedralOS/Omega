@@ -189,7 +189,10 @@ machine finish_imports(
                         false -> ParseResult::Incomplete
                     }
                 },
-                |imports|::FileImportCheck::PackedContract { site } -> ParseResult::Refused { error: |expected|::packed(site.span.start, site.span.end) },
+                |imports|::FileImportCheck::PackedContract { site } ->
+                    ParseResult::Refused {
+                        error: |expected|::packed(site.span.start as u64, site.span.end as u64)
+                    },
                 |imports|::FileImportCheck::Duplicate { conflict } -> ParseResult::Refused { error: |expected|::duplicate(conflict) },
                 |imports|::FileImportCheck::InvalidPage -> ParseResult::Incomplete
             }
@@ -418,7 +421,7 @@ machine parse_input_items(
                     transition parsed {
                         DefinitionResult::Parsed { root, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
-                            let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
+                            let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 };
                             transition {
                                 visible && (word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_MEASURE) -> refuse_visibility(stream, rest),
                                 !|qualifiers|::close_declaration(pending, @roots.tables, first, owner, owner, |spans|::SyntaxSpan { .. }, |ids|::ident_missing()) ->
@@ -632,8 +635,8 @@ machine resolve_root_operands(
                 match role {
                     |uses|::QualifierUse::RootOperand { schema } -> {
                         let name: |ids|::Identifier = |root_operands|::schema_name(tables, schema);
-                        let start: u64 = name.source_span.span.start;
-                        let end: u64 = name.source_span.span.end;
+                        let start: u64 = name.source_span.span.start as u64;
+                        let end: u64 = name.source_span.span.end as u64;
                         let local: bool8 = start < end && end <= source.length && record(source, items, @source[start..end], false, 0);
                         match named || local {
                             true -> {
@@ -642,11 +645,11 @@ machine resolve_root_operands(
                             false -> {}
                         };
                     },
-    |uses|::QualifierUse::Host -> {},
-    |uses|::QualifierUse::Product -> {},
-    |uses|::QualifierUse::Description -> {},
-    |uses|::QualifierUse::Service -> {}
-};
+                    |uses|::QualifierUse::Host -> {},
+                    |uses|::QualifierUse::Product -> {},
+                    |uses|::QualifierUse::Description -> {},
+                    |uses|::QualifierUse::Service -> {}
+                };
                 resolve(source, items, tables, named, rows, i + 1)
             }
         }

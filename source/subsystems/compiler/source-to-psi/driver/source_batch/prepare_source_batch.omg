@@ -559,8 +559,8 @@ machine check_callback_premises(
                                                     |pside|::record_refusal(
                                                         prepared,
                                                         |pside|::PREP_REFUSAL_BINDER_CONTRACT,
-                                                        roots.tables.expressions.spans[site].span.start,
-                                                        roots.tables.expressions.spans[site].span.end,
+                                                        roots.tables.expressions.spans[site].span.start as u64,
+                                                        roots.tables.expressions.spans[site].span.end as u64,
                                                         requirement
                                                     ),
                                                 false -> {}

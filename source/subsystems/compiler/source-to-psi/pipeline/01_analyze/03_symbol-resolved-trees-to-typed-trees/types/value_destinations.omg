@@ -258,8 +258,8 @@ machine reject_destination(
             |tside|::record_refusal(
                 typed,
                 |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                expressions.spans[row].span.start,
-                expressions.spans[row].span.end,
+                expressions.spans[row].span.start as u64,
+                expressions.spans[row].span.end as u64,
                 expected,
                 actual
             );
@@ -306,8 +306,8 @@ machine array_destination_type(
             |tside|::record_refusal(
                 typed,
                 |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                tables.expressions.spans[slot].span.start,
-                tables.expressions.spans[slot].span.end,
+                tables.expressions.spans[slot].span.start as u64,
+                tables.expressions.spans[slot].span.end as u64,
                 expected,
                 actual
             );
@@ -604,7 +604,8 @@ machine indexed_type(
                         ) != 0)
                 };
                 match (!valid) {
-    true -> |tside|::record_refusal(
+                    true ->
+                        |tside|::record_refusal(
                             typed,
                             |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
                             |queries|::expr_span_start(tables, handle),
@@ -612,13 +613,14 @@ machine indexed_type(
                             |tside|::TYPE_U64,
                             actual
                         ),
-    false -> match (actual == |tside|::TYPE_UNTYPED_INT) {
-    true -> {
-                        typed.expr_types[slot] = |tside|::TYPE_U64;
-                    },
-    false -> {}
-}
-};
+                    false ->
+                        match (actual == |tside|::TYPE_UNTYPED_INT) {
+                            true -> {
+                                typed.expr_types[slot] = |tside|::TYPE_U64;
+                            },
+                            false -> {}
+                        }
+                };
             }
         }
     }

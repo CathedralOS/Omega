@@ -55,7 +55,7 @@ machine scan(
                         true -> {
                             let target: |spans|::SyntaxSpan = value.target.source_span.span;
                             candidates[count] = |plan|::RewriteCandidateRow {
-                                anchor: |plan|::ByteSpan { start: target.start, end: target.end },
+                                anchor: |plan|::ByteSpan { start: target.start as u64, end: target.end as u64 },
                                 rule: |rules|::RULE_REDUNDANT_CALL_MARKERS,
                                 target_kind: |plan|::TARGET_CALL_MARKER,
                                 strip_suspend: decision.strip_suspend == true,

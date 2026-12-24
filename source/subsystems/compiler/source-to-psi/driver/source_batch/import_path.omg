@@ -63,8 +63,8 @@ public machine exact_path_matches_components(
             true -> cursor == 0u64,
             false -> {
                 let component: |syntax_ids|::Identifier = components[remaining - 1u64];
-                let comp_start: u64 = component.source_span.span.start;
-                let comp_end: u64 = component.source_span.span.end;
+                let comp_start: u64 = component.source_span.span.start as u64;
+                let comp_end: u64 = component.source_span.span.end as u64;
                 transition comp_start < comp_end && comp_end <= source.length {
                     false -> false,
                     true -> {

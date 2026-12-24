@@ -629,17 +629,17 @@ machine undeclared_type(
         first == 0 || first > references.names.length || last == 0 || last > references.names.length || last > references.used -> |rel|::SyntaxSpan { .. },
         _ -> {
             let start: u64 = match name.qualifier.kind == |ids|::IDENT_KIND_MISSING {
-                true -> references.names[first - 1].source_span.span.start,
+                true -> references.names[first - 1].source_span.span.start as u64,
                 false -> name.qualifier_offset
             };
-            let end: u64 = references.names[last - 1].source_span.span.end;
-            match start < end {
-                true -> |rel|::SyntaxSpan { start: start, end: end },
+            let end: u64 = references.names[last - 1].source_span.span.end as u64;
+            match start <= 4294967295u64 && end <= 4294967295u64 && start < end {
+                true -> |rel|::SyntaxSpan { start: start as u32, end: end as u32 },
                 false -> |rel|::SyntaxSpan { .. }
             }
         }
     };
-    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNDECLARED_TYPE, span.start, span.end, |tside|::TYPE_NONE, |tside|::TYPE_NONE);
+    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, |tside|::TYPE_NONE, |tside|::TYPE_NONE);
     |tside|::TYPE_NONE
 }
 
@@ -701,12 +701,12 @@ machine lookup_sibling_value_field(
         ident: |ids|::Identifier
     ) -> u32 {
         let span: |rel|::SyntaxSpan = ident.source_span.span;
-        let start: u64 = ident.owned_start;
-        let len: u64 = ident.owned_len;
+        let start: u64 = ident.owned_start as u64;
+        let len: u64 = ident.owned_len as u64;
         transition {
             ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= tables.spellings.length ->
-                |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(@tables.spellings, span.start, span.end)),
-            ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.type_references.generated_names.owned_len && tables.type_references.generated_names.owned_len <= tables.type_references.generated_names.owned_bytes.length && len <= tables.type_references.generated_names.owned_len - start ->
+                |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(@tables.spellings, span.start as u64, span.end as u64)),
+            ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.type_references.generated_names.owned_len && tables.type_references.generated_names.owned_len <= tables.type_references.generated_names.owned_bytes.length && len <= tables.type_references.generated_names.owned_len - start && start + len <= tables.type_references.generated_names.owned_bytes.length ->
                 |rside|::lookup_name_id(@resolved.names, @tables.type_references.generated_names.owned_bytes[start..start + len]),
             _ -> 0u32
         }
@@ -1181,7 +1181,14 @@ machine lower_extent(
                     },
                 kind == |rside|::KIND_GENERIC_PARAM -> |tside|::FixedArrayLength::ConstParameter { symbol: symbol },
                 _ -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT, name.source_span.span.start, name.source_span.span.end, 0, 0);
+                    |tside|::record_refusal(
+                        typed,
+                        |tside|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT,
+                        name.source_span.span.start as u64,
+                        name.source_span.span.end as u64,
+                        0,
+                        0
+                    );
                     |tside|::FixedArrayLength::Missing
                 }
             }
@@ -1639,8 +1646,8 @@ machine lower_type_or_application_with_siblings(
                                                                 |tside|::record_refusal(
                                                                     typed,
                                                                     |tside|::TYPE_REFUSAL_UNDECLARED_TYPE,
-                                                                    name.source_span.span.start,
-                                                                    name.source_span.span.end,
+                                                                    name.source_span.span.start as u64,
+                                                                    name.source_span.span.end as u64,
                                                                     slot as u32,
                                                                     0
                                                                 ),
@@ -1835,25 +1842,26 @@ public machine bind_callable(
     let destination: u64 = binding_symbol as u64;
     transition {
         !|tside|::is_ok(typed) || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_MACHINE -> {},
-        id == 0 || id > resolved.type_syms.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+        id == 0 || id > resolved.type_syms.length ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, ty),
         _ -> {
             let source_id: u64 = resolved.type_syms[id - 1] as u64;
             let source: u64 = source_id -| 1;
             transition source_id != 0 && source < typed.callable_contracts.length && source < typed.sym_types.length && source < typed.waiting.length {
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, ty),
                 true -> {
                     let contract: |tside|::CallableContract = typed.callable_contracts[source];
                     let waiting: |tside|::WaitingContract = typed.waiting[source];
                     transition {
                         typed.sym_types[source] != ty || contract.signature == 0 ->
-                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, ty),
                         require_closed && !contract.service_reach_is_explicit ->
-                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start, span.end, 0, ty),
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start as u64, span.end as u64, 0, ty),
                         destination == 0 -> {},
                         _ -> {
                             let slot: u64 = destination - 1;
                             transition slot < typed.callable_contracts.length && slot < typed.waiting.length {
-                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, ty),
                                 true -> {
                                     typed.callable_contracts[slot] = contract;
                                     |tside|::mark_symbol_dirty(typed, |tside|::COLD_CALLABLE_CONTRACTS, slot);
@@ -2018,8 +2026,8 @@ public machine type_type_alias(
                             |tside|::record_refusal(
                                 typed,
                                 |tside|::TYPE_REFUSAL_ALIAS_CYCLE,
-                                definition.name.source_span.span.start,
-                                definition.name.source_span.span.end,
+                                definition.name.source_span.span.start as u64,
+                                definition.name.source_span.span.end as u64,
                                 0u32,
                                 0u32
                             ),
@@ -2210,8 +2218,8 @@ public machine type_domain_declaration(
             |tside|::record_refusal(
                 typed,
                 |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
-                declaration.name.source_span.span.start,
-                declaration.name.source_span.span.end,
+                declaration.name.source_span.span.start as u64,
+                declaration.name.source_span.span.end as u64,
                 status as u32,
                 0
             ),
@@ -2658,7 +2666,7 @@ machine check_erased_data_field(
             typed,
             field_ty
         ) {
-        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start, span.end, |tside|::TYPE_NONE, field_ty),
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start as u64, span.end as u64, |tside|::TYPE_NONE, field_ty),
         false -> {}
     };
 }
@@ -2876,8 +2884,8 @@ public machine type_data_definition(
                             data_sym,
                             field_storage,
                             false,
-                            value.name.source_span.span.start,
-                            value.name.source_span.span.end,
+                            value.name.source_span.span.start as u64,
+                            value.name.source_span.span.end as u64,
                             typed
                         );
                     },
@@ -3025,7 +3033,7 @@ machine check_overload(
         let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
         let group_u64: u64 = item.group as u64;
         transition {
-            identity == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span.start, span.end, 0, 0),
+            identity == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span.start as u64, span.end as u64, 0, 0),
             i == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[group_u64 - 1] != 0u32 -> {
                 let parent: u32 = resolved.symbol_parent[group_u64 - 1];
                 let name: u32 = resolved.symbol_name[group_u64 - 1];
@@ -3064,7 +3072,7 @@ machine check_overload(
         let collision: |call_select|::DuplicateOverloadResult = |call_select|::check_duplicate_result_overloads(@entries[..]);
         transition (prior == |tside|::TYPE_NONE || prior_id == |tside|::TYPE_NONE) {
             true -> {
-                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
                 false
             },
             false -> {
@@ -3079,8 +3087,8 @@ machine check_overload(
                         |tside|::record_refusal(
                             typed,
                             |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
-                            span.start,
-                            span.end,
+                            span.start as u64,
+                            span.end as u64,
                             collision.callable_identity,
                             collision.earliest_ordinal
                         );
@@ -3199,7 +3207,7 @@ public machine type_mathematical_definition(
     transition {
         !|tside|::is_ok(typed) -> {},
         owner > resolved.symbol_count || lookup_symbol_kind(resolved, owner) != |rside|::KIND_MATHEMATICAL_DEFINITION ->
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span.start, span.end, 0, 0),
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span.start as u64, span.end as u64, 0, 0),
         !plain_binders(tables, definition.type_parameters, 0) -> unsupported(typed, span),
         _ -> {
             bind_const_parameters(tables, resolved, owner, definition.type_parameters, 0, typed);
@@ -3229,7 +3237,7 @@ public machine type_mathematical_definition(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         span: |rel|::SyntaxSpan
     ) {
-        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, 0, 0)
+        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, span.start as u64, span.end as u64, 0, 0)
     }
 
     machine plain_binders(
@@ -3310,7 +3318,7 @@ public machine type_mathematical_definition(
         let row: u64 = handle.arena_index as u64;
         transition {
             row == 0 || row > tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types -> {
-                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
                 |tside|::TYPE_NONE
             },
             _ -> {
@@ -3322,7 +3330,7 @@ public machine type_mathematical_definition(
                         };
                         match {
                             slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length -> {
-                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
                                 |tside|::TYPE_NONE
                             },
                             tables.type_references.nodes[slot] in |types|::TypeReferenceNode::Named -> {
@@ -3393,12 +3401,12 @@ public machine type_mathematical_definition(
         transition {
             offset == inputs.count || !|tside|::is_ok(typed) -> {},
             inputs.start.arena_index == 0 || slot >= tables.mathematics.parameters.length || slot >= (tables.mathematics.used.parameters as u64) ->
-                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0),
             _ -> {
                 let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, offset, |rside|::KIND_PARAMETER);
                 let ty: u32 = annotation(tables, resolved, owner, tables.mathematics.parameters[slot].annotation, span, typed);
                 match symbol == 0 {
-                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span.start, span.end, 0, 0),
+                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span.start as u64, span.end as u64, 0, 0),
                     false -> set_sym_type(typed, symbol, ty)
                 };
                 parameters(tables, resolved, inputs, owner, offset + 1, span, typed)
@@ -3420,7 +3428,7 @@ public machine type_mathematical_definition(
         transition {
             !|tside|::is_ok(typed) -> {},
             index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
-                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0),
             |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_MATHEMATICAL_SORT ->
                 match {
                     |predicates|::is_strict_sort(resolved, typed, result) ->
@@ -3457,7 +3465,7 @@ public machine type_mathematical_definition(
                 // would be eligible for inference in a runtime application.
                 transition {
                     actual == |tside|::TYPE_NONE -> unsupported(typed, span),
-                    actual != result -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, result, actual),
+                    actual != result -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start as u64, span.end as u64, result, actual),
                     _ -> {
                         typed.expr_types[index - 1] = actual;
                         set_sym_type(typed, owner, result)
@@ -3602,8 +3610,8 @@ machine lower_state_parameters(
                         |tside|::record_refusal(
                             typed,
                             |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL,
-                            parameter.name.source_span.span.start,
-                            parameter.name.source_span.span.end,
+                            parameter.name.source_span.span.start as u64,
+                            parameter.name.source_span.span.end as u64,
                             0,
                             0
                         ),
@@ -3922,7 +3930,7 @@ public machine type_measure_signature(
             let leaf: |rel|::SyntaxSpan = tables.expressions.path_members[end - 2].source_span.span;
             match {
                 owner > resolved.symbol_count || lookup_symbol_kind(resolved, owner) != |rside|::KIND_MEASURE ->
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, leaf.start, leaf.end, 0, 0),
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, leaf.start as u64, leaf.end as u64, 0, 0),
                 declaration.lexicographic -> {
                     match declaration.parameter.arena_index != 0 && declaration.parameter.generation == generation {
                         true -> {
@@ -3934,7 +3942,7 @@ public machine type_measure_signature(
                     set_sym_type(typed, owner, |tside|::TYPE_U64);
                 },
                 declaration.parameter.generation != generation || declaration.return_type.generation != generation || declaration.return_type.arena_index == 0 ->
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, leaf.start, leaf.end, 0, 0),
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, leaf.start as u64, leaf.end as u64, 0, 0),
                 _ -> {
                     let subject: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: declaration.parameter, count: 1u32 };
                     lower_state_parameters(tables, resolved, parameters, subject, owner, ParameterDestination::Symbols, typed);

@@ -92,8 +92,8 @@ public machine requirement_path<'page>(
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool
 ) -> @'page [u8] {
-    let start: u64 = operand.written.start;
-    let end: u64 = operand.written.end;
+    let start: u64 = operand.written.start as u64;
+    let end: u64 = operand.written.end as u64;
     transition {
         !operand.applied -> spelling(source, operand, names),
         start >= end || end > source.length -> @source[..0],
@@ -135,8 +135,8 @@ machine verified_spelling<'page>(
     operand: |types|::ProductOperand,
     path: @[u8]
 ) -> @'page [u8] {
-    let start: u64 = operand.written.start;
-    let end: u64 = operand.written.end;
+    let start: u64 = operand.written.start as u64;
+    let end: u64 = operand.written.end as u64;
     transition {
         operand.applied || start >= end || end > source.length -> @source[..0],
         path.length == 0 || !|bytes|::bytes_equal(path, @source[start..end]) -> @source[..0],
@@ -153,8 +153,8 @@ machine owns_call(
     author: |syntax|::SyntaxSourceSpan
 ) -> bool8 {
     let parent: u64 = (scope as u64) -| 1;
-    let start: u64 = author.span.start;
-    let end: u64 = author.span.end;
+    let start: u64 = author.span.start as u64;
+    let end: u64 = author.span.end as u64;
     transition {
         !|symbols|::is_ok(resolved) || !resolved.has_file_selection || scope == 0 || scope > resolved.symbol_count -> false,
         parent >= |symbols|::MAX_SYMBOLS || !resolved.module_in_build_scope[parent] || start >= end || end > source.length -> false,
@@ -305,7 +305,6 @@ machine local_alias_pools<'pool>(
                         ordinal >= items.length || selected.local_count != 1 || selected.used > selected.paths.length -> @build_pool[..0],
                         _ -> {
                             let location: |imports|::Route = |imports|::route(items[ordinal]);
-                            let alias: |syntax|::SyntaxSpan = |syntax|::SyntaxSpan { start: location.alias_start, end: location.alias_end };
                             mutable path: [u8; 4096];
                             mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
                             mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
@@ -320,8 +319,8 @@ machine local_alias_pools<'pool>(
                                 logical.status != |custody|::CUSTODY_OK || logical.written == 0 || logical.written > path.length -> @build_pool[..0],
                                 !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], |custody|::TextSpan { start: 0, len: logical.written }, @path[..]) ->
                                     @build_pool[..0],
-                                alias.start >= alias.end || alias.end > source.length -> @build_pool[..0],
-                                _ -> @source[alias.start..alias.end]
+                                location.alias_start >= location.alias_end || location.alias_end > source.length -> @build_pool[..0],
+                                _ -> @source[location.alias_start..location.alias_end]
                             }
                         }
                     }

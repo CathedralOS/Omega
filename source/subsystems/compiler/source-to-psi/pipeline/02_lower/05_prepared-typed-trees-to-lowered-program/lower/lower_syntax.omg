@@ -267,8 +267,8 @@ machine domain_symbol_from_type_ref(
                                         false -> 0u32,
                                         true -> {
                                             let leaf: |ids|::Identifier = tables.type_references.names[leaf_idx];
-                                            let start: u64 = leaf.source_span.span.start;
-                                            let end: u64 = leaf.source_span.span.end;
+                                            let start: u64 = leaf.source_span.span.start as u64;
+                                            let end: u64 = leaf.source_span.span.end as u64;
                                             transition leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {
                                                 false -> 0u32,
                                                 true -> {
@@ -562,16 +562,16 @@ machine lookup_identifier_name_id(
 ) -> u32 {
     transition identifier.kind {
         |ids|::IDENT_KIND_SOURCE_BACKED -> {
-            let start: u64 = identifier.source_span.span.start;
-            let end: u64 = identifier.source_span.span.end;
+            let start: u64 = identifier.source_span.span.start as u64;
+            let end: u64 = identifier.source_span.span.end as u64;
             transition start <= end && end <= source.length {
                 true -> |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, start, end)),
                 false -> 0u32
             }
         },
         |ids|::IDENT_KIND_OWNED -> {
-            let start: u64 = identifier.owned_start;
-            let length: u64 = identifier.owned_len;
+            let start: u64 = identifier.owned_start as u64;
+            let length: u64 = identifier.owned_len as u64;
             transition start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
                 true -> |rside|::lookup_name_id(@resolved.names, @owned_arena.owned_bytes[start..(start + length)]),
                 false -> 0u32
@@ -2070,12 +2070,12 @@ machine ident_matches(
     expected: @[u8]
 ) -> bool8 {
     let span: |rel|::SyntaxSpan = ident.source_span.span;
-    let start: u64 = ident.owned_start;
-    let length: u64 = ident.owned_len;
+    let start: u64 = ident.owned_start as u64;
+    let length: u64 = ident.owned_len as u64;
     transition {
         ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-            bytes_eq_literal(|spelling_pool|::spelling(source, span.start, span.end), expected),
-        ident.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
+            bytes_eq_literal(|spelling_pool|::spelling(source, span.start as u64, span.end as u64), expected),
+        ident.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start && start + length <= arena.owned_bytes.length ->
             bytes_eq_literal(@arena.owned_bytes[start..start + length], expected),
         _ -> false
     }
@@ -2805,7 +2805,7 @@ machine check_integer_destination(
             match outside_destination(typed, destination, value) {
                 true -> {
                     let span: |rel|::SyntaxSpan = tables.expressions.spans[index - 1].span;
-                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INTEGER_LANDING, span.start, span.end, 0);
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INTEGER_LANDING, span.start as u64, span.end as u64, 0);
                 },
                 false -> {}
             };
@@ -3038,12 +3038,12 @@ machine emit_integer128(
     };
     let bits: |numbers|::Integer128 = match digits.start < digits.end && digits.end <= source.length && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT
             && |tside|::type_data_b(@typed.pool, ty) == 128 && value.landing.landed_type.carrier.sign == sign {
-        true -> |numbers|::integer128(value, |spelling_pool|::spelling(source, digits.start, digits.end)),
+        true -> |numbers|::integer128(value, |spelling_pool|::spelling(source, digits.start as u64, digits.end as u64)),
         false -> |numbers|::Integer128::Invalid
     };
     transition bits {
         |numbers|::Integer128::Invalid -> {
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INTEGER_LANDING, digits.start, digits.end, 0);
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INTEGER_LANDING, digits.start as u64, digits.end as u64, 0);
             |lpir|::VALUE_NONE
         },
         |numbers|::Integer128::Bits { low, high } ->
@@ -3437,8 +3437,8 @@ machine finish_lower_expr(
                     };
                     let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
                     let expr_ty: u32 = runtime.carrier;
-                    let span_start: u64 = tables.expressions.spans[slot].span.start;
-                    let span_end: u64 = tables.expressions.spans[slot].span.end;
+                    let span_start: u64 = tables.expressions.spans[slot].span.start as u64;
+                    let span_end: u64 = tables.expressions.spans[slot].span.end as u64;
                     let folded: |pside|::ConstValue = prepared.expr_const[slot];
                     // An explicit suffix or named constant has its own destination,
                     // even when used under a wrapping or saturating operator.
@@ -4190,7 +4190,7 @@ machine expand_cast(
         },
         // Both decisions must fit. A signed carrier needs a bit beyond its sign.
         |tside|::type_data_b(@typed.pool, target) <= |tside|::type_data_a(@typed.pool, target) ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start, span.end, target),
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, target),
         _ -> expand_boolean_value(expression.value, result, target, stack, program)
     }
 }
@@ -4459,8 +4459,8 @@ machine finish_expand_row(
     program: @mutable |lpir|::LoweredProgram
 ) {
     transition {
-        refusal != 0 -> |lpir|::record_refusal(program, refusal, span.start, span.end, 0),
-        offset >= 4294967295 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
+        refusal != 0 -> |lpir|::record_refusal(program, refusal, span.start as u64, span.end as u64, 0),
+        offset >= 4294967295 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0),
         _ -> {
             match followed && last {
                 true -> {
@@ -5245,16 +5245,16 @@ machine drain_lower_worklist(
                                             |lpir|::record_refusal(
                                                 program,
                                                 |lpir|::LOWER_REFUSAL_SUSPENSION_POSITION,
-                                                tables.expressions.spans[slot].span.start,
-                                                tables.expressions.spans[slot].span.end,
+                                                tables.expressions.spans[slot].span.start as u64,
+                                                tables.expressions.spans[slot].span.end as u64,
                                                 0
                                             ),
                                         |tside|::type_kind(@typed.pool, typed.expr_types[slot]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
                                             |lpir|::record_refusal(
                                                 program,
                                                 |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
-                                                tables.expressions.spans[slot].span.start,
-                                                tables.expressions.spans[slot].span.end,
+                                                tables.expressions.spans[slot].span.start as u64,
+                                                tables.expressions.spans[slot].span.end as u64,
                                                 0
                                             ),
                                         _ -> {
@@ -5286,8 +5286,8 @@ machine drain_lower_worklist(
                                                             |lpir|::record_refusal(
                                                                 program,
                                                                 |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
-                                                                tables.expressions.spans[slot].span.start,
-                                                                tables.expressions.spans[slot].span.end,
+                                                                tables.expressions.spans[slot].span.start as u64,
+                                                                tables.expressions.spans[slot].span.end as u64,
                                                                 target
                                                             )
                                                     };
@@ -5303,8 +5303,8 @@ machine drain_lower_worklist(
                                                                     |lpir|::record_refusal(
                                                                         program,
                                                                         |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
-                                                                        tables.expressions.spans[slot].span.start,
-                                                                        tables.expressions.spans[slot].span.end,
+                                                                        tables.expressions.spans[slot].span.start as u64,
+                                                                        tables.expressions.spans[slot].span.end as u64,
                                                                         result
                                                                     )
                                                             };
@@ -6360,7 +6360,13 @@ machine lower_single_machine(
         // never supplies an empty implementation for OP_CALL.
         declaration.bodyless && (|tside|::is_sealed_primitive(typed, machine_sym) || (machine_sym > 0 && (machine_sym as u64) <= resolved.installed_machine_header.length && resolved.installed_machine_header[(machine_sym - 1) as u64])) -> {},
         declaration.bodyless || declaration.boundary ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY, declaration.span.span.start, declaration.span.span.end, machine_sym),
+            |lpir|::record_refusal(
+                program,
+                |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY,
+                declaration.span.span.start as u64,
+                declaration.span.span.end as u64,
+                machine_sym
+            ),
         count > |pside|::MAX_SPECS -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
         _ ->
             emit_instances(
@@ -6639,7 +6645,7 @@ machine same_binder(
 ) -> bool8 {
     let span: |rel|::SyntaxSpan = input.source_span.span;
     transition input.kind == |ids|::IDENT_KIND_SOURCE_BACKED && input.source_gen == result.source_gen && span.start < span.end && span.end <= source.length {
-        true -> ident_matches(source, @table.generated_names, result, |spelling_pool|::spelling(source, span.start, span.end)),
+        true -> ident_matches(source, @table.generated_names, result, |spelling_pool|::spelling(source, span.start as u64, span.end as u64)),
         false -> false
     }
 }
@@ -6778,7 +6784,7 @@ machine lower_instance(
                 machine_sym as u64
             );
             match refusal != |lpir|::LOWER_REFUSAL_NONE {
-                true -> |lpir|::record_refusal(program, refusal, declaration.span.span.start, declaration.span.span.end, machine_sym),
+                true -> |lpir|::record_refusal(program, refusal, declaration.span.span.start as u64, declaration.span.span.end as u64, machine_sym),
                 false -> {}
             };
         },

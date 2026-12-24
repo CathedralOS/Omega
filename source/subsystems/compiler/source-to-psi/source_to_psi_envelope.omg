@@ -747,7 +747,7 @@ machine selected_import(
             let name: |syntax_ids|::Identifier = roots.imports[ordinal].alias;
             generation != 0 && name.source_gen == generation && roots.imports[ordinal].qualifiers.start.generation == generation && bound(
                 resolved,
-                name.source_span.source_id,
+                name.source_span.source_id as u64,
                 ordinal,
                 generation,
                 0

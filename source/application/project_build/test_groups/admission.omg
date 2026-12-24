@@ -634,9 +634,9 @@ machine collect<'a>(
                     let saved: |syntax|::SyntaxSourceSpan = row.request.source_span;
                     let authored: |policy|::AuthoredFormationRow = |policy|::AuthoredFormationRow {
                         occurrence: |policy|::DeclarationOccurrenceKey {
-                            source_id: occurrence.source_id,
-                            span_start: occurrence.span.start,
-                            span_end: occurrence.span.end
+                            source_id: occurrence.source_id as u64,
+                            span_start: occurrence.span.start as u64,
+                            span_end: occurrence.span.end as u64
                         },
                         author_symbol_id: issuer as u64,
                         request_signature_id: request,
@@ -651,9 +651,9 @@ machine collect<'a>(
                     rows[index] = authored;
                     events[index] = |policy|::ExecutedDeclarationEvent {
                         occurrence: |policy|::DeclarationOccurrenceKey {
-                            source_id: saved.source_id,
-                            span_start: saved.span.start,
-                            span_end: saved.span.end
+                            source_id: saved.source_id as u64,
+                            span_start: saved.span.start as u64,
+                            span_end: saved.span.end as u64
                         },
                         request_signature_id: request,
                         author_symbol_id: issuer as u64,

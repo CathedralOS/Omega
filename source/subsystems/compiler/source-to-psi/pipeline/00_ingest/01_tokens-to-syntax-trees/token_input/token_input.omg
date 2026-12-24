@@ -519,8 +519,8 @@ public machine take_identifier(
         true -> {
             let span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                source_id: cursor.source_id as u64,
-                span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                source_id: cursor.source_id as u32,
+                span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
             };
             IdentifierResult::Taken {
                 member: |identifiers|::ident_source_backed(source_generation, location),
@@ -585,8 +585,8 @@ public machine take_optional_file_qualifier(
                         true -> {
                             let alias_span: |cm|::TokenSpan = |cm|::stream_span(stream, alias_pos);
                             let alias_location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                                source_id: cursor.source_id as u64,
-                                span: |spans|::SyntaxSpan { start: alias_span.start as u64, end: alias_span.end as u64 }
+                                source_id: cursor.source_id as u32,
+                                span: |spans|::SyntaxSpan { start: alias_span.start as u32, end: alias_span.end as u32 }
                             };
                             mutable separator_cursor: ParserCursor = cursor;
                             separator_cursor.pos = (sep_pos) as u32;

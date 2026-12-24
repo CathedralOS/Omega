@@ -21,13 +21,22 @@ public machine keep(
 public machine span(
     range: |facts|::Range
 ) -> |syntax|::SyntaxSpan {
-    |syntax|::SyntaxSpan { start: range.start, end: range.end }
+    transition range.start <= 4294967295u64 && range.end <= 4294967295u64 {
+        true -> |syntax|::SyntaxSpan { start: range.start as u32, end: range.end as u32 },
+        false -> |syntax|::SyntaxSpan { .. }
+    }
 }
 
 public machine origin(
     location: |facts|::Origin
 ) -> |syntax|::SyntaxSourceSpan {
-    |syntax|::SyntaxSourceSpan { source_id: location.source_id, span: span(location.span) }
+    transition location.source_id <= 4294967295u64 {
+        true -> |syntax|::SyntaxSourceSpan {
+                source_id: location.source_id as u32,
+                span: span(location.span)
+            },
+        false -> |syntax|::SyntaxSourceSpan { .. }
+    }
 }
 
 machine operand(

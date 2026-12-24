@@ -105,7 +105,7 @@ public machine parse_trait(
                             };
                             let first: u32 = signatures.used;
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, after_header);
-                            let extent: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
+                            let extent: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 };
                             transition |qualifiers|::close_declaration(
                                     pending,
                                     tables,
@@ -268,8 +268,8 @@ machine trait_body(
             let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, next);
             mutable declaration: |declarations|::TraitDefinition = initial;
             declaration.span = |spans|::SyntaxSourceSpan {
-                source_id: span.source_id as u64,
-                span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                source_id: span.source_id as u32,
+                span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
             };
             let entries: |spans|::PageHandleSpan = |spans|::page_handle_span(first, index, generation);
             match initial.refines.arena_index != 0 {
@@ -434,8 +434,8 @@ machine capability_body(
             mutable declaration: |decl|::CapabilityDefinition = |decl|::CapabilityDefinition {
                 name: name,
                 span: |spans|::SyntaxSourceSpan {
-                    source_id: region.source_id as u64,
-                    span: |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 }
+                    source_id: region.source_id as u32,
+                    span: |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 }
                 },
                 ..
             };
@@ -493,7 +493,7 @@ machine parse_capability_member(
                             parse_capability_field(source, stream, |input|::cursor_advance(stream, rest), generation, member, tables, stack),
                         |input|::at_contextual(source, stream, cursor, "entry") ->
                             MemberResult::Refused {
-                                error: |expected|::retired_capability_entry(member.source_span.span.start, member.source_span.span.end)
+                                error: |expected|::retired_capability_entry(member.source_span.span.start as u64, member.source_span.span.end as u64)
                             },
                         _ -> MemberResult::Refused { error: |expected|::token(stream, rest, PUNCT_COLON) }
                     }
@@ -636,8 +636,8 @@ machine state_contracts(
                         binding: |ids|::ident_missing(),
                         facts: |facts|::row_span(base, clauses.fact_count, generation),
                         keyword: |spans|::SyntaxSourceSpan {
-                            source_id: cursor.source_id as u64,
-                            span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                            source_id: cursor.source_id as u32,
+                            span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
                         }
                     };
                     let next: |input|::ParserCursor = match |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {

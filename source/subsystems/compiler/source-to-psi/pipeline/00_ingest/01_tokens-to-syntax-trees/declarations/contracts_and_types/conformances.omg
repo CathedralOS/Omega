@@ -60,7 +60,7 @@ machine close_uses(
 ) -> bool8
     crashes? Trap {
     let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
-    let extent: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
+    let extent: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 };
     |qualifiers|::close_declaration(pending, tables, first, extent, extent, |spans|::SyntaxSpan { .. }, |ids|::ident_missing())
 }
 

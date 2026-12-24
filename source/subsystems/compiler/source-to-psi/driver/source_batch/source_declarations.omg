@@ -37,9 +37,9 @@ public machine declaration(
                                 false -> Declaration::Invalid,
                                 true ->
                                     Declaration::FreeMachine {
-                                        source_id: name.source_span.source_id,
-                                        start: name.source_span.span.start,
-                                        end: name.source_span.span.end
+                                        source_id: name.source_span.source_id as u64,
+                                        start: name.source_span.span.start as u64,
+                                        end: name.source_span.span.end as u64
                                     }
                             }
                         }

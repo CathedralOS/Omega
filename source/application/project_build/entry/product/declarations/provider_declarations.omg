@@ -78,9 +78,13 @@ public machine select(
                             transition index < files.length {
                                 true -> {
                                     let route: |syntax|::Route = |syntax|::route(items[ordinal]);
-                                    Page::Selected {
-                                        index: index,
-                                        alias: |rel|::SyntaxSpan { start: route.alias_start, end: route.alias_end }
+                                    transition route.alias_start <= 4294967295u64 && route.alias_end <= 4294967295u64 {
+                                        false -> Page::Refused,
+                                        true ->
+                                            Page::Selected {
+                                                index: index,
+                                                alias: |rel|::SyntaxSpan { start: route.alias_start as u32, end: route.alias_end as u32 }
+                                            }
                                     }
                                 },
                                 false -> Page::Refused

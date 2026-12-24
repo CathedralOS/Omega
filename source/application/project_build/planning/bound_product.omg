@@ -603,8 +603,8 @@ machine entry_id(
         _ -> {
             let index: u64 = symbol - 1;
             let root: u64 = checked.resolved.symbol_decl_index[index] as u64;
-            let first: u64 = checked.resolved.machine_name_spans[index].span.start;
-            let end: u64 = checked.resolved.machine_name_spans[index].span.end;
+            let first: u64 = checked.resolved.machine_name_spans[index].span.start as u64;
+            let end: u64 = checked.resolved.machine_name_spans[index].span.end as u64;
             let spec: u32 = |prep|::find_monomorphic_spec(@checked.prepared.specs, symbol as u32);
             let id: u32 = |ir|::find_machine_by_spec(@checked.lowered, spec);
             transition {

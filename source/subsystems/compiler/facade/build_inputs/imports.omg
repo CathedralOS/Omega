@@ -16,7 +16,13 @@ public machine source_name(
     start: u64,
     end: u64
 ) -> Identifier {
-    |names|::ident_source_backed(generation, |spans|::SyntaxSourceSpan { source_id: source_id, span: |spans|::SyntaxSpan { start: start, end: end } })
+    |names|::ident_source_backed(
+        generation,
+        |spans|::SyntaxSourceSpan {
+            source_id: source_id as u32,
+            span: |spans|::SyntaxSpan { start: start as u32, end: end as u32 }
+        }
+    )
 }
 
 public data Location [copy] {
@@ -32,8 +38,8 @@ public machine locate(
     generation: u32,
     id: Identifier
 ) -> Location {
-    let start: u64 = id.source_span.span.start;
-    let end: u64 = id.source_span.span.end;
+    let start: u64 = id.source_span.span.start as u64;
+    let end: u64 = id.source_span.span.end as u64;
     Location {
         missing: id.kind == |names|::IDENT_KIND_MISSING,
         valid: id.kind == |names|::IDENT_KIND_SOURCE_BACKED && id.source_gen == generation && id.source_span.source_id == source_id && start < end

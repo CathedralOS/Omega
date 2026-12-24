@@ -68,8 +68,8 @@ public machine parse(
                             let next: |input|::ParserCursor = |input|::cursor_advance(stream, end);
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, next);
                             let owner: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
-                            let extent: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
-                            let head: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: owner.start as u64, end: owner.end as u64 };
+                            let extent: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 };
+                            let head: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: owner.start as u32, end: owner.end as u32 };
                             transition |qualifiers|::close_declaration(
                                     pending,
                                     tables,
@@ -82,7 +82,7 @@ public machine parse(
                                 false -> |items|::Result::Incomplete,
                                 true -> {
                                     mutable signature: |syntax|::Machine = declaration;
-                                    signature.span = |spans|::SyntaxSourceSpan { source_id: region.source_id as u64, span: extent };
+                                    signature.span = |spans|::SyntaxSourceSpan { source_id: region.source_id as u32, span: extent };
                                     mutable count: u32 = used;
                                     match wildcard {
                                         true -> {

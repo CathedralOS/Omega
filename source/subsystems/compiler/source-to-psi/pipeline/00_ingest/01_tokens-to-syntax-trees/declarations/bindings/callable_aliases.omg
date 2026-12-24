@@ -118,8 +118,8 @@ machine parse_signature_clauses(
                     mutable item: |declarations|::Machine = declaration;
                     let site: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
                     item.span = |spans|::SyntaxSourceSpan {
-                        source_id: site.source_id as u64,
-                        span: |spans|::SyntaxSpan { start: site.start as u64, end: site.end as u64 }
+                        source_id: site.source_id as u32,
+                        span: |spans|::SyntaxSpan { start: site.start as u32, end: site.end as u32 }
                     };
                     signatures.items[index as u64] = item;
                     signatures.used = index + 1u32;

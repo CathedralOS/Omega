@@ -18,8 +18,8 @@ public machine named(
     name: |ids|::Identifier,
     word: @[u8]
 ) -> bool8 {
-    let start: u64 = name.source_span.span.start;
-    let end: u64 = name.source_span.span.end;
+    let start: u64 = name.source_span.span.start as u64;
+    let end: u64 = name.source_span.span.end as u64;
     name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
 }
 
@@ -65,39 +65,39 @@ public machine mark_calls(
                                             true -> mark_call(source, table, table.call_expressions[slot as u64], rows),
                                             false -> {}
                                         },
-    |values|::ExpressionNode::ZeroValue -> {},
-    |values|::ExpressionNode::TypeExpression -> {},
-    |values|::ExpressionNode::Match -> {},
-    |values|::ExpressionNode::SavedSubject -> {},
-    |values|::ExpressionNode::Block -> {},
-    |values|::ExpressionNode::Float -> {},
-    |values|::ExpressionNode::Integer -> {},
-    |values|::ExpressionNode::String -> {},
-    |values|::ExpressionNode::Name -> {},
-    |values|::ExpressionNode::StructLiteral -> {},
-    |values|::ExpressionNode::Member -> {},
-    |values|::ExpressionNode::Boolean -> {},
-    |values|::ExpressionNode::ArrayLiteral -> {},
-    |values|::ExpressionNode::Indexed -> {},
-    |values|::ExpressionNode::Range -> {},
-    |values|::ExpressionNode::Membership -> {},
-    |values|::ExpressionNode::Cast -> {},
-    |values|::ExpressionNode::Borrow -> {},
-    |values|::ExpressionNode::Unary -> {},
-    |values|::ExpressionNode::Binary -> {}
-};
+                                    |values|::ExpressionNode::ZeroValue -> {},
+                                    |values|::ExpressionNode::TypeExpression -> {},
+                                    |values|::ExpressionNode::Match -> {},
+                                    |values|::ExpressionNode::SavedSubject -> {},
+                                    |values|::ExpressionNode::Block -> {},
+                                    |values|::ExpressionNode::Float -> {},
+                                    |values|::ExpressionNode::Integer -> {},
+                                    |values|::ExpressionNode::String -> {},
+                                    |values|::ExpressionNode::Name -> {},
+                                    |values|::ExpressionNode::StructLiteral -> {},
+                                    |values|::ExpressionNode::Member -> {},
+                                    |values|::ExpressionNode::Boolean -> {},
+                                    |values|::ExpressionNode::ArrayLiteral -> {},
+                                    |values|::ExpressionNode::Indexed -> {},
+                                    |values|::ExpressionNode::Range -> {},
+                                    |values|::ExpressionNode::Membership -> {},
+                                    |values|::ExpressionNode::Cast -> {},
+                                    |values|::ExpressionNode::Borrow -> {},
+                                    |values|::ExpressionNode::Unary -> {},
+                                    |values|::ExpressionNode::Binary -> {}
+                                };
                             },
                             false -> {}
                         };
                     },
-    |flow|::StatementNode::AuthoredAssembly -> {},
-    |flow|::StatementNode::LocalData -> {},
-    |flow|::StatementNode::ProofOutputBindingStatement -> {},
-    |flow|::StatementNode::Dispatch -> {},
-    |flow|::StatementNode::Transition -> {},
-    |flow|::StatementNode::Assignment -> {},
-    |flow|::StatementNode::Expression -> {}
-};
+                    |flow|::StatementNode::AuthoredAssembly -> {},
+                    |flow|::StatementNode::LocalData -> {},
+                    |flow|::StatementNode::ProofOutputBindingStatement -> {},
+                    |flow|::StatementNode::Dispatch -> {},
+                    |flow|::StatementNode::Transition -> {},
+                    |flow|::StatementNode::Assignment -> {},
+                    |flow|::StatementNode::Expression -> {}
+                };
                 visit(source, table, statements, rows, i + 1)
             },
             false -> {}
@@ -150,29 +150,29 @@ machine mark_call(
                 match table.nodes[at - 1] {
                     |values|::ExpressionNode::Name { members, extra } -> {
                         let name: |ids|::Identifier = |values|::name_identifier(table, members, extra);
-                        |uses|::mark(rows, name.source_span.span.start, |uses|::QualifierUse::RootOperand { schema: |rel|::PageHandle { .. } })
+                        |uses|::mark(rows, name.source_span.span.start as u64, |uses|::QualifierUse::RootOperand { schema: |rel|::PageHandle { .. } })
                     },
-    |values|::ExpressionNode::ZeroValue -> {},
-    |values|::ExpressionNode::TypeExpression -> {},
-    |values|::ExpressionNode::Match -> {},
-    |values|::ExpressionNode::SavedSubject -> {},
-    |values|::ExpressionNode::Block -> {},
-    |values|::ExpressionNode::Float -> {},
-    |values|::ExpressionNode::Integer -> {},
-    |values|::ExpressionNode::String -> {},
-    |values|::ExpressionNode::Call -> {},
-    |values|::ExpressionNode::StructLiteral -> {},
-    |values|::ExpressionNode::Member -> {},
-    |values|::ExpressionNode::Boolean -> {},
-    |values|::ExpressionNode::ArrayLiteral -> {},
-    |values|::ExpressionNode::Indexed -> {},
-    |values|::ExpressionNode::Range -> {},
-    |values|::ExpressionNode::Membership -> {},
-    |values|::ExpressionNode::Cast -> {},
-    |values|::ExpressionNode::Borrow -> {},
-    |values|::ExpressionNode::Unary -> {},
-    |values|::ExpressionNode::Binary -> {}
-},
+                    |values|::ExpressionNode::ZeroValue -> {},
+                    |values|::ExpressionNode::TypeExpression -> {},
+                    |values|::ExpressionNode::Match -> {},
+                    |values|::ExpressionNode::SavedSubject -> {},
+                    |values|::ExpressionNode::Block -> {},
+                    |values|::ExpressionNode::Float -> {},
+                    |values|::ExpressionNode::Integer -> {},
+                    |values|::ExpressionNode::String -> {},
+                    |values|::ExpressionNode::Call -> {},
+                    |values|::ExpressionNode::StructLiteral -> {},
+                    |values|::ExpressionNode::Member -> {},
+                    |values|::ExpressionNode::Boolean -> {},
+                    |values|::ExpressionNode::ArrayLiteral -> {},
+                    |values|::ExpressionNode::Indexed -> {},
+                    |values|::ExpressionNode::Range -> {},
+                    |values|::ExpressionNode::Membership -> {},
+                    |values|::ExpressionNode::Cast -> {},
+                    |values|::ExpressionNode::Borrow -> {},
+                    |values|::ExpressionNode::Unary -> {},
+                    |values|::ExpressionNode::Binary -> {}
+                },
             false -> {}
         }
     }
@@ -210,12 +210,12 @@ public machine close_machine(
                 match parameter.kind {
                     |decl|::TypeParameterKind::Const { type_reference } -> |uses|::record_build_binder(rows, body, false, type_reference),
                     |decl|::TypeParameterKind::Type -> |uses|::record_build_binder(rows, body, true, |rel|::PageHandle { .. }),
-    |decl|::TypeParameterKind::SomeType -> {},
-    |decl|::TypeParameterKind::Value -> {},
-    |decl|::TypeParameterKind::Proposition -> {},
-    |decl|::TypeParameterKind::Machine -> {},
-    |decl|::TypeParameterKind::InferredMachine -> {}
-}
+                    |decl|::TypeParameterKind::SomeType -> {},
+                    |decl|::TypeParameterKind::Value -> {},
+                    |decl|::TypeParameterKind::Proposition -> {},
+                    |decl|::TypeParameterKind::Machine -> {},
+                    |decl|::TypeParameterKind::InferredMachine -> {}
+                }
             }
         }
     }

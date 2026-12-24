@@ -337,9 +337,10 @@ machine finish_selection(
                             let next: Result = match {
                                 applied -> parse_static_argument_list(source, stream, rest, generation, pending, table, position, true),
                                 !(position in SelectionPosition::Type) && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN -> Result::Incomplete,
-                                _ -> Result::Uninvoked {
+                                _ ->
+                                    Result::Uninvoked {
                                         application: |values|::StaticSymbolApplication { .. },
-                                        end: name.source_span.span.end,
+                                        end: name.source_span.span.end as u64,
                                         after: rest
                                     }
                             };

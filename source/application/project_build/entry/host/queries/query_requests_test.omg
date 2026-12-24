@@ -37,10 +37,11 @@ machine check(
 machine span(
     start: u64,
     end: u64
-) -> |syntax|::SyntaxSourceSpan {
+) -> |syntax|::SyntaxSourceSpan
+    requires start <= 4294967295u64 && end <= 4294967295u64 {
     |syntax|::SyntaxSourceSpan {
         source_id: 3,
-        span: |syntax|::SyntaxSpan { start: start, end: end }
+        span: |syntax|::SyntaxSpan { start: start as u32, end: end as u32 }
     }
 }
 
@@ -53,7 +54,8 @@ machine prepare(
     alias_end: u64,
     product: @|symbols|::ResolvedSyntaxSideTable,
     payload: @mutable [u8]
-) -> u64 {
+) -> u64
+    requires alias_end <= 4294967295u64 {
     let pool: @[u8] = "/p/page.omguse page.omg as h; machine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); _ = |reflect|::field(|h|::Data::item); _ = |reflect|::case_of(|h|::Choice::Some); }public boundary trait Ops { machine run(this: u64) reaches none; } public data Data { id: u32; item: u64; } public data Choice { case Some; }";
     let identities: @[u8] = "sig|slot|formal|u64|record|instance|field|sum|app|variant";
     mutable members: [|ids|::Identifier; 1];

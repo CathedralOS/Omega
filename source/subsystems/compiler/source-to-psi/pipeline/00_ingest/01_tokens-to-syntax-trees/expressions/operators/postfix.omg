@@ -24,9 +24,9 @@ public machine parse_member_suffix(
         |paths|::FieldName::ExpectedIdentifier { site } -> MemberResult::ExpectedIdentifier { site: site },
         |paths|::FieldName::Parsed { alias, qualifier, name, rest } -> {
             let access: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                source_id: dot.source_id as u64,
+                source_id: dot.source_id as u32,
                 span: |rel|::SyntaxSpan {
-                    start: |tokens|::stream_span(stream, (dot.pos as u64)).start as u64,
+                    start: |tokens|::stream_span(stream, (dot.pos as u64)).start as u32,
                     end: name.source_span.span.end
                 }
             };

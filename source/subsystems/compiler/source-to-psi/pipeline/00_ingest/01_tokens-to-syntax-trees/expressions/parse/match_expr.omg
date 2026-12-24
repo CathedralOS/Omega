@@ -102,7 +102,7 @@ public machine match_arms(
                     let node: |values|::ExpressionNode = |values|::ExpressionNode::Match { value: value };
                     let opening: |tokens|::TokenSpan = |tokens|::stream_span(stream, frame.match_start_token);
                     |st|::Step::Value {
-                        result: |st|::insert(table, generation, |st|::list_span(stream, opening.start as u64, cursor), node, after),
+                        result: |st|::insert(table, generation, |st|::list_span(stream, opening.start as u32, cursor), node, after),
                         depth: depth
                     }
                 }

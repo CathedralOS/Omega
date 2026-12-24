@@ -36,8 +36,8 @@ public machine begin_primary(
         |lookahead|::PRIMARY_DISPATCH_SELF -> {
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                source_id: cursor.source_id as u64,
-                span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                source_id: cursor.source_id as u32,
+                span: |rel|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
             };
             single_name(
                 source,
@@ -109,8 +109,8 @@ machine primary(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-        source_id: cursor.source_id as u64,
-        span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+        source_id: cursor.source_id as u32,
+        span: |rel|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
     };
     transition {
         table.count >= table.nodes.length -> |st|::ExpressionResult::Incomplete,
@@ -202,10 +202,13 @@ machine utf16_literal(
                 _ -> {
                     let elements: |rel|::PageHandleSpan = |values|::appended_span(base, generation, (table.handle_count - base) as u64);
                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: quoted.source_id as u64,
+                        source_id: quoted.source_id as u32,
                         span: |rel|::SyntaxSpan {
-                            start: start,
-                            end: |tokens|::stream_span(stream, (quoted.pos as u64)).end as u64
+                            start: match start <= 4294967295u64 {
+                                true -> start as u32,
+                                false -> 0u32
+                            },
+                            end: |tokens|::stream_span(stream, (quoted.pos as u64)).end as u32
                         }
                     };
                     |st|::insert(table, generation, location, |values|::ExpressionNode::ArrayLiteral { elements: elements }, rest)
@@ -427,7 +430,7 @@ public machine finish_type_operand(
             let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, (start.pos as u64));
             mutable closing: |input|::ParserCursor = rest;
             closing.pos = (|input|::trim_trailing_trivia(stream, (start.pos as u64), (rest.pos as u64)) - 1) as u32;
-            let location: |rel|::SyntaxSourceSpan = |st|::list_span(stream, first.start as u64, closing);
+            let location: |rel|::SyntaxSourceSpan = |st|::list_span(stream, first.start as u32, closing);
             let node: |values|::ExpressionNode = |values|::ExpressionNode::TypeExpression { type_reference: type_reference };
             |st|::Step::Value {
                 result: |st|::insert(table, type_reference.generation, location, node, rest),
@@ -591,7 +594,7 @@ public machine at_pattern_head(
 ) -> bool8 {
     transition {
         depth == stack.base && depth < stack.starts.length && stack.goal in |st|::Goal::PatternComponent ->
-            |records|::is_head(table, handle, stack.starts[depth]),
+            |records|::is_head(table, handle, stack.starts[depth] as u64),
         depth <= stack.base || depth > stack.frames.length -> false,
         _ -> {
             transition stack.frames[depth - 1] {
@@ -738,7 +741,7 @@ public machine constructor_fields(
                                     mutable end: |input|::ParserCursor = cursor;
                                     end.pos = |input|::bounded_pos(end_pos);
                                     mutable location: |rel|::SyntaxSourceSpan = frame.constructor_name.source_span;
-                                    location.span.end = |tokens|::stream_span(stream, end_pos).end as u64;
+                                    location.span.end = |tokens|::stream_span(stream, end_pos).end as u32;
                                     let h: |rel|::PageHandle = |values|::insert_struct_literal(table, generation, location, literal);
                                     |st|::Step::Value {
                                         result: match h.arena_index == 0u32 {

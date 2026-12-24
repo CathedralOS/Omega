@@ -397,8 +397,8 @@ machine resolve_import_from_page(
     match root_ident.kind == |syntax_ids|::IDENT_KIND_MISSING {
         true -> find_file_in_package(source_arena, files, importer_package, importer_source, components, 0u64, 0u64, 0u64),
         false -> {
-            let alias_start: u64 = root_ident.source_span.span.start;
-            let alias_end: u64 = root_ident.source_span.span.end;
+            let alias_start: u64 = root_ident.source_span.span.start as u64;
+            let alias_end: u64 = root_ident.source_span.span.end as u64;
             transition alias_start < alias_end && alias_end <= importer_source.length {
                 false -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
                 true -> {

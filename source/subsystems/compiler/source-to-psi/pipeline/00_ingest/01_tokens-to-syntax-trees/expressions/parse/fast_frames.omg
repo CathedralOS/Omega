@@ -26,8 +26,8 @@ machine fast_simple_prefix_frame_leaf(
     pos: u64
 ) -> u8 {
     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-        source_id: source_id as u64,
-        span: |rel|::SyntaxSpan { start: span_start as u64, end: span_end as u64 }
+        source_id: source_id as u32,
+        span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
     };
     transition {
         tag <= 2u8 -> {
@@ -217,8 +217,8 @@ machine fast_binary_frame_leaf(
                         }
                     };
                     table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                        source_id: op_sid as u64,
-                        span: |rel|::SyntaxSpan { start: span_start as u64, end: span_end as u64 }
+                        source_id: op_sid as u32,
+                        span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
                     };
                     table.count = expr_slot + 1u64;
                     stack.fast_handle = |rel|::PageHandle {
@@ -259,8 +259,8 @@ machine fast_binary_frame_leaf(
                                 }
                             };
                             table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                                source_id: op_sid as u64,
-                                span: |rel|::SyntaxSpan { start: span_start as u64, end: span_end as u64 }
+                                source_id: op_sid as u32,
+                                span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
                             };
                             table.count = expr_slot + 1u64;
                             stack.fast_handle = |rel|::PageHandle {
@@ -364,10 +364,10 @@ machine fast_simple_call_frame_leaf(
                                 false -> |rel|::PageHandleSpan { .. }
                             };
                             let call_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: source_id as u64,
+                                source_id: source_id as u32,
                                 span: |rel|::SyntaxSpan {
                                     start: stack.starts[parent_depth],
-                                    end: stream.starts[pos + 1u64] as u64
+                                    end: stream.starts[pos + 1u64]
                                 }
                             };
                             let built: |rel|::PageHandle = |st|::fast_emit_plain_call(source, table, callee, handles, call_loc);
@@ -503,10 +503,10 @@ machine fast_close_call_leaf(
                 false -> |rel|::PageHandleSpan { .. }
             };
             let call_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                source_id: source_id as u64,
+                source_id: source_id as u32,
                 span: |rel|::SyntaxSpan {
                     start: stack.starts[parent_depth],
-                    end: stream.starts[pos + 1u64] as u64
+                    end: stream.starts[pos + 1u64]
                 }
             };
             let built: |rel|::PageHandle = match call_frame.items.arguments.count == 0u32 && call_frame.items.lifetimes.count == 0u32 {
@@ -652,8 +652,8 @@ public machine fast_enclosed_frame_leaf(
                                         expression: |values|::TableIndexedExpression { collection: site.collection, index: handle }
                                     };
                                     table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                                        source_id: site.source_id as u64,
-                                        span: |rel|::SyntaxSpan { start: site.span_start as u64, end: site.span_end as u64 }
+                                        source_id: site.source_id as u32,
+                                        span: |rel|::SyntaxSpan { start: site.span_start as u32, end: site.span_end as u32 }
                                     };
                                     table.count = expr_slot + 1u64;
                                     stack.fast_handle = |rel|::PageHandle {

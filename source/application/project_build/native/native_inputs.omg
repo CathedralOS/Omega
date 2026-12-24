@@ -195,7 +195,7 @@ machine visit_loop(
         cursor >= execution.dependencies.native.formations.length || cursor >= queue.by_formation.length -> false,
         _ -> {
             let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
-            let id: u64 = row.declaration.selecting_machine.source_id;
+            let id: u64 = row.declaration.selecting_machine.source_id as u64;
             let live: u64 = inputs.prepared.file_count;
             let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
             transition {

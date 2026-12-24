@@ -90,15 +90,15 @@ public machine identifier_name(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> u32 {
     let span: |rel|::SyntaxSpan = name.source_span.span;
-    let base: u64 = name.owned_start;
+    let base: u64 = name.owned_start as u64;
     transition {
         name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= source.length ->
             select_name(@source[span.start..span.end], span, insert, resolved),
-        name.kind == |ids|::IDENT_KIND_OWNED && base <= arena.owned_bytes.length && name.owned_len <= arena.owned_bytes.length - base ->
-            select_name(@arena.owned_bytes[base..(base + name.owned_len)], span, insert, resolved),
+        name.kind == |ids|::IDENT_KIND_OWNED && base <= arena.owned_bytes.length && (name.owned_len as u64) <= arena.owned_bytes.length - base ->
+            select_name(@arena.owned_bytes[base..(base + (name.owned_len as u64))], span, insert, resolved),
         name.kind == |ids|::IDENT_KIND_MISSING -> |rside|::SYMBOL_NONE,
         _ -> {
-            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
             |rside|::SYMBOL_NONE
         }
     }
@@ -116,7 +116,7 @@ public machine identifier_name(
             true -> {
                 let id: u32 = |rside|::intern_name(@mutable resolved.names, spelling);
                 match id == 0 {
-                    true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, span.start, span.end, 0, 0),
+                    true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, span.start as u64, span.end as u64, 0, 0),
                     false -> {}
                 };
                 id
@@ -158,20 +158,20 @@ machine append_path_segment(
 ) -> SmallPathJoin
     requires after_sep <= buf.length && buf.length <= 256u64 {
     let span: |rel|::SyntaxSpan = item.source_span.span;
-    let base: u64 = item.owned_start;
+    let base: u64 = item.owned_start as u64;
     transition {
         item.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= source.length -> {
-            let seg_len: u64 = span.end - span.start;
+            let seg_len: u64 = (span.end - span.start) as u64;
             transition seg_len <= buf.length - after_sep {
                 false -> SmallPathJoin { ok: false, len: 0u64 },
                 true -> {
-                    copy_ident_bytes(buf, after_sep, source, span.start, seg_len, 0u64);
+                    copy_ident_bytes(buf, after_sep, source, span.start as u64, seg_len, 0u64);
                     SmallPathJoin { ok: true, len: after_sep + seg_len }
                 }
             }
         },
-        item.kind == |ids|::IDENT_KIND_OWNED && base <= owned.owned_bytes.length && item.owned_len <= owned.owned_bytes.length - base -> {
-            let seg_len: u64 = item.owned_len;
+        item.kind == |ids|::IDENT_KIND_OWNED && base <= owned.owned_bytes.length && (item.owned_len as u64) <= owned.owned_bytes.length - base -> {
+            let seg_len: u64 = item.owned_len as u64;
             transition seg_len <= buf.length - after_sep {
                 false -> SmallPathJoin { ok: false, len: 0u64 },
                 true -> {
@@ -237,8 +237,8 @@ public machine declaration_path_name(
                             |rside|::record_refusal(
                                 resolved,
                                 |rside|::REFUSAL_CAPACITY,
-                                members[0].source_span.span.start,
-                                members[0].source_span.span.end,
+                                members[0].source_span.span.start as u64,
+                                members[0].source_span.span.end as u64,
                                 0u32,
                                 0u32
                             ),
@@ -275,7 +275,7 @@ public machine static_argument_symbol(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> u32
     requires members.length > 0 {
-    let source_id: u64 = members[0].source_span.source_id;
+    let source_id: u64 = members[0].source_span.source_id as u64;
     let name: u32 = declaration_path_name(source, tables, members, resolved);
     let type_symbol: u32 = resolve_named_path(resolved, owner, name, source_id, PathRole::StaticType);
     let type_kind: u8 = declaration_kind(resolved, type_symbol);
@@ -338,7 +338,7 @@ public machine resolve_ranking_view(
             let name: u32 = declaration_path_name(source, tables, members, resolved);
             match name > 0 && (name as u64) <= |rside|::MAX_NAMES {
                 true -> {
-                    let selected: |rside|::RankingViewSelection = select_view(resolved, owner, members[0].source_span.source_id, name);
+                    let selected: |rside|::RankingViewSelection = select_view(resolved, owner, members[0].source_span.source_id as u64, name);
                     |rside|::mark_cold(resolved, |rside|::COLD_RANKING_VIEWS, (owner - 1) as u64);
                     resolved.ranking_views[(owner - 1) as u64] = selected;
                 },
@@ -517,19 +517,19 @@ public machine scoped_name_id(
     let right: |rel|::SyntaxSpan = member.source_span.span;
     transition {
         carrier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || member.kind != |ids|::IDENT_KIND_SOURCE_BACKED || left.start >= left.end || left.end > source.length || right.start >= right.end || right.end > source.length -> {
-            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, right.start, right.end, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, right.start as u64, right.end as u64, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
             |rside|::SYMBOL_NONE
         },
         _ -> {
-            let left_len: u64 = left.end - left.start;
-            let right_len: u64 = right.end - right.start;
+            let left_len: u64 = (left.end - left.start) as u64;
+            let right_len: u64 = (right.end - right.start) as u64;
             transition left_len <= 254u64 && right_len <= 254u64 && right_len <= 254u64 - left_len {
                 true -> {
                     mutable fast_buf: [u8; 256];
-                    copy_ident_bytes(@mutable fast_buf[..], 0u64, source, left.start, left_len, 0u64);
+                    copy_ident_bytes(@mutable fast_buf[..], 0u64, source, left.start as u64, left_len, 0u64);
                     fast_buf[left_len] = 58u8;
                     fast_buf[left_len + 1u64] = 58u8;
-                    copy_ident_bytes(@mutable fast_buf[..], left_len + 2u64, source, right.start, right_len, 0u64);
+                    copy_ident_bytes(@mutable fast_buf[..], left_len + 2u64, source, right.start as u64, right_len, 0u64);
                     let total_len: u64 = left_len + 2u64 + right_len;
                     let spelling: @[u8] = @fast_buf[0..total_len];
                     transition declare || (resolved.has_file_selection && total_len > 0u64 && fast_buf[0] == 124u8) {
@@ -537,7 +537,7 @@ public machine scoped_name_id(
                         true -> {
                             let id: u32 = |rside|::intern_name(@mutable resolved.names, spelling);
                             match id == 0u32 {
-                                true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, right.start, right.end, 0u32, 0u32),
+                                true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, right.start as u64, right.end as u64, 0u32, 0u32),
                                 false -> {}
                             };
                             id
@@ -551,7 +551,14 @@ public machine scoped_name_id(
                     let path: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, @parts[..]);
                     transition {
                         path.kind == |ids|::IDENT_KIND_MISSING -> {
-                            |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, right.start, right.end, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
+                            |rside|::record_refusal(
+                                resolved,
+                                |rside|::REFUSAL_CAPACITY,
+                                right.start as u64,
+                                right.end as u64,
+                                |rside|::SYMBOL_NONE,
+                                |rside|::SYMBOL_NONE
+                            );
                             |rside|::SYMBOL_NONE
                         },
                         _ -> identifier_name(source, @scratch, path, declare, resolved)
@@ -752,7 +759,7 @@ machine membership_name(
     transition span.start < span.end && span.end <= source.length {
         true -> |rside|::lookup_name_id(@resolved.names, @source[span.start..span.end]),
         false -> {
-            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, span.start, span.end, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
             0u32
         }
     }
@@ -787,7 +794,13 @@ public machine select_membership(
                 file_qualified -> {
                     let members: @[|ids|::Identifier] = @tables.expressions.path_members[at - 1..last];
                     let qualified_name: u32 = declaration_path_name(source, tables, members, resolved);
-                    let found: u32 = resolve_named_path(resolved, resolved.active_module, qualified_name, head.source_span.source_id, PathRole::ValuePattern);
+                    let found: u32 = resolve_named_path(
+                        resolved,
+                        resolved.active_module,
+                        qualified_name,
+                        head.source_span.source_id as u64,
+                        PathRole::ValuePattern
+                    );
                     transition found > 0 && (found as u64) <= |rside|::MAX_SYMBOLS && resolved.symbol_kind[(found - 1) as u64] == |rside|::KIND_VARIANT {
                         true -> found,
                         false -> |rside|::SYMBOL_NONE
@@ -823,7 +836,14 @@ public machine select_membership(
                     transition {
                         domains.symbol == |rside|::SYMBOL_NONE -> variant,
                         variant != |rside|::SYMBOL_NONE && kind == |rside|::KIND_DATA -> {
-                            |rside|::record_refusal(resolved, |rside|::REFUSAL_AMBIGUOUS_MEMBERSHIP, left.start, right.end, domains.symbol, variant);
+                            |rside|::record_refusal(
+                                resolved,
+                                |rside|::REFUSAL_AMBIGUOUS_MEMBERSHIP,
+                                left.start as u64,
+                                right.end as u64,
+                                domains.symbol,
+                                variant
+                            );
                             |rside|::SYMBOL_NONE
                         },
                         // Multiple domains need the subject's type to disambiguate.
@@ -851,8 +871,8 @@ machine refinement_path_matches(
         remaining == 0 -> single_carrier(@spelling[..end], 0),
         _ -> {
             let member: |ids|::Identifier = members[remaining - 1];
-            let left: u64 = member.source_span.span.start;
-            let right: u64 = member.source_span.span.end;
+            let left: u64 = member.source_span.span.start as u64;
+            let right: u64 = member.source_span.span.end as u64;
             transition member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && left < right && right <= source.length {
                 false -> false,
                 true -> {
@@ -1208,7 +1228,7 @@ public machine byte_cast_domain(
                 true -> byte_view_domain(resolved, resolved.active_module, leaf, resolved.domain_count, 0),
                 false -> {
                     let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
-                    let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+                    let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id as u64, alias, 0);
                     let sym: u32 = byte_view_domain(resolved, file.scope, leaf, resolved.domain_count, 0);
                     transition alias != 0 && file.scope != 0 && sym != 0 && (sym as u64) <= resolved.symbol_is_public.length && (file.same_instance
                             || resolved.symbol_is_public[(sym - 1) as u64]) {
@@ -1308,7 +1328,7 @@ machine selected_member(
                     ImportedMember { .. },
                 _ -> {
                     let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, true, resolved);
-                    let file: |rside|::FileAlias = imported_scope(resolved, leaf.source_span.source_id, alias, 0);
+                    let file: |rside|::FileAlias = imported_scope(resolved, leaf.source_span.source_id as u64, alias, 0);
                     transition alias != 0 && file.scope != 0 {
                         true -> ImportedMember { file: file, name: id },
                         false -> ImportedMember { .. }
@@ -1418,10 +1438,10 @@ public machine attached_scoped_domain(
                 true -> {
                     let seg0: |ids|::Identifier = tables.type_references.names[start_slot];
                     let seg1: |ids|::Identifier = tables.type_references.names[next_slot];
-                    let s0_start: u64 = seg0.source_span.span.start;
-                    let s0_end: u64 = seg0.source_span.span.end;
-                    let s1_start: u64 = seg1.source_span.span.start;
-                    let s1_end: u64 = seg1.source_span.span.end;
+                    let s0_start: u64 = seg0.source_span.span.start as u64;
+                    let s0_end: u64 = seg0.source_span.span.end as u64;
+                    let s1_start: u64 = seg1.source_span.span.start as u64;
+                    let s1_end: u64 = seg1.source_span.span.end as u64;
                     transition seg0.kind == |ids|::IDENT_KIND_SOURCE_BACKED && seg1.kind == |ids|::IDENT_KIND_SOURCE_BACKED && s0_start < s0_end
                             && s0_start <= s0_end && s0_end <= source.length && s1_start < s1_end && s1_start <= s1_end && s1_end <= source.length {
                         false -> |rside|::SYMBOL_NONE,
@@ -1639,7 +1659,7 @@ machine type_members(
                     || part.source_gen != qualifier.source_gen)) {
                 true -> {
                     let span: |rel|::SyntaxSpan = part.source_span.span;
-                    |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, owner, 0);
+                    |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, owner, 0);
                     0
                 },
                 false -> type_members(source, tables, qualifier, found, at + 1, remaining - 1, namespace_mask, resolved)
@@ -1671,16 +1691,16 @@ machine imported_type(
 ) -> u32 {
     let at: u64 = name.path.start.arena_index as u64;
     let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, true, resolved);
-    let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+    let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id as u64, alias, 0);
     let owner: u32 = file.scope;
     let span: |rel|::SyntaxSpan = name.qualifier.source_span.span;
     transition {
         owner == |rside|::SYMBOL_NONE || name.path.count == 0 || (name.path.count > 1 && (namespace_mask & |rside|::NS_TYPE) == 0) || at == 0 || at > tables.type_references.names.length -> {
-            |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, 0, 0);
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, 0, 0);
             |rside|::SYMBOL_NONE
         },
         name.path.start.generation != name.qualifier.source_gen || tables.type_references.used > tables.type_references.names.length || at > tables.type_references.used || (name.path.count as u64) > tables.type_references.used - (at - 1) -> {
-            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
             |rside|::SYMBOL_NONE
         },
         _ -> {
@@ -1707,7 +1727,14 @@ machine imported_type(
             transition found != |rside|::SYMBOL_NONE && leaf.source_span.source_id == file.importer && leaf.source_gen == name.qualifier.source_gen {
                 true -> type_members(source, tables, name.qualifier, found, at, name.path.count - 1, namespace_mask, resolved),
                 false -> {
-                    |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, leaf.source_span.span.start, leaf.source_span.span.end, 0, 0);
+                    |rside|::record_refusal(
+                        resolved,
+                        |rside|::REFUSAL_UNDECLARED_TYPE,
+                        leaf.source_span.span.start as u64,
+                        leaf.source_span.span.end as u64,
+                        0,
+                        0
+                    );
                     |rside|::SYMBOL_NONE
                 }
             }
@@ -1815,7 +1842,7 @@ public machine domain_constraint(
         },
         _ -> {
             let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
-            let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+            let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id as u64, alias, 0);
             let site: |ids|::Identifier = tables.type_references.names[last];
             let leaf: u32 = identifier_name(source, @tables.type_references.generated_names, site, false, resolved);
             let selected: u32 = match {
@@ -1830,7 +1857,15 @@ public machine domain_constraint(
                 false -> selected
             };
             match result == 0 {
-                true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, site.source_span.span.start, site.source_span.span.end, 0, 0),
+                true ->
+                    |rside|::record_refusal(
+                        resolved,
+                        |rside|::REFUSAL_UNDECLARED_TYPE,
+                        site.source_span.span.start as u64,
+                        site.source_span.span.end as u64,
+                        0,
+                        0
+                    ),
                 false -> {}
             };
             result
@@ -1854,7 +1889,7 @@ public machine imported_domain(
             |rside|::SYMBOL_NONE,
         _ -> {
             let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
-            let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+            let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id as u64, alias, 0);
             transition {
                 alias == 0 || file.scope == 0 -> |rside|::SYMBOL_NONE,
                 count == 1 -> {
@@ -1997,8 +2032,8 @@ public machine resolve_static_name(
                                             |rside|::record_refusal(
                                                 resolved,
                                                 |rside|::REFUSAL_UNDECLARED_TYPE,
-                                                site.source_span.span.start,
-                                                site.source_span.span.end,
+                                                site.source_span.span.start as u64,
+                                                site.source_span.span.end as u64,
                                                 0u32,
                                                 0u32
                                             );

@@ -8,8 +8,8 @@ public machine location(
     written: |tokens|::TokenSpan
 ) -> |spans|::SyntaxSourceSpan {
     |spans|::SyntaxSourceSpan {
-        source_id: source_id as u64,
-        span: |spans|::SyntaxSpan { start: written.start as u64, end: written.end as u64 }
+        source_id: source_id as u32,
+        span: |spans|::SyntaxSpan { start: written.start as u32, end: written.end as u32 }
     }
 }
 

@@ -165,8 +165,8 @@ machine finish_expression_type(
             transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |tside|::MAX_EXPR_TYPES {
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 true -> {
-                    let span_start: u64 = tables.expressions.spans[slot].span.start;
-                    let span_end: u64 = tables.expressions.spans[slot].span.end;
+                    let span_start: u64 = tables.expressions.spans[slot].span.start as u64;
+                    let span_end: u64 = tables.expressions.spans[slot].span.end as u64;
                     let computed: u32 = match tables.expressions.nodes[slot] {
                         |exprs|::ExpressionNode::Boolean { .. } -> |tside|::TYPE_BOOL,
                         |exprs|::ExpressionNode::String { .. } -> |destinations|::shared_slice(|tside|::TYPE_U8, typed),

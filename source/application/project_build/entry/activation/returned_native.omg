@@ -111,9 +111,9 @@ machine preserve(
                         _ -> {
                             mutable selection: |sites|::Selection = bindings.selections[next];
                             let declaration: |sites|::Declaration = selection.declaration;
-                            let author: u64 = declaration.selecting_machine.source_id;
-                            let first: u64 = declaration.selecting_machine.span.start;
-                            let end: u64 = declaration.selecting_machine.span.end;
+                            let author: u64 = declaration.selecting_machine.source_id as u64;
+                            let first: u64 = declaration.selecting_machine.span.start as u64;
+                            let end: u64 = declaration.selecting_machine.span.end as u64;
                             let spelling: @[u8] = |retained_paths|::path(@bindings.names, declaration.operand.subject.name);
                             let name: u32 = match spelling.length == 0 {
                                 true -> 0,

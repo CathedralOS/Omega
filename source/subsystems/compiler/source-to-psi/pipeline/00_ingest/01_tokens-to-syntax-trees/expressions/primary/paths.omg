@@ -84,12 +84,12 @@ public machine parse_path_handle_span(
                             let item_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos + 4u64);
                             table.qualifiers[qual_slot] = |values|::ExpressionQualifier {
                                 offset: pipe_span.start as u64,
-                                alias: |rel|::SyntaxSpan { start: alias_span.start as u64, end: alias_span.end as u64 }
+                                alias: |rel|::SyntaxSpan { start: alias_span.start as u32, end: alias_span.end as u32 }
                             };
                             table.qualifier_count = qual_slot + 1u64;
                             let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: start.source_id as u64,
-                                span: |rel|::SyntaxSpan { start: pipe_span.start as u64, end: item_span.end as u64 }
+                                source_id: start.source_id as u32,
+                                span: |rel|::SyntaxSpan { start: pipe_span.start as u32, end: item_span.end as u32 }
                             };
                             let part: |ids|::Identifier = |ids|::ident_source_backed(generation, full_loc);
                             table.path_members[path_slot as u64] = part;
@@ -199,8 +199,8 @@ public machine field_name(
                 true -> {
                     let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (start.pos as u64));
                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: start.source_id as u64,
-                        span: |rel|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                        source_id: start.source_id as u32,
+                        span: |rel|::SyntaxSpan { start: token_span.start as u32, end: token_span.end as u32 }
                     };
                     FieldName::Parsed {
                         alias: |rel|::SyntaxSpan { .. },
@@ -377,19 +377,20 @@ machine spelling(
     arena: @mutable |ids|::IdentifierTextArena
 ) -> |ids|::Identifier {
     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-        source_id: first.source_id as u64,
+        source_id: first.source_id as u32,
         span: |rel|::SyntaxSpan {
-            start: |tokens|::stream_span(stream, (first.pos as u64)).start as u64,
-            end: |tokens|::stream_span(stream, (last.pos as u64)).end as u64
+            start: |tokens|::stream_span(stream, (first.pos as u64)).start as u32,
+            end: |tokens|::stream_span(stream, (last.pos as u64)).end as u32
         }
     };
     transition {
         first.pos > last.pos || last.pos >= |tokens|::COMPACT_MAX_TOKENS -> |ids|::ident_missing(),
         last.pos - first.pos + 1 == token_count -> |ids|::ident_source_backed(generation, location),
+        arena.owned_len > |ids|::IDENT_TEXT_CAP -> |ids|::ident_missing(),
         _ -> {
             let empty: |ids|::Identifier = |ids|::Identifier {
                 kind: |ids|::IDENT_KIND_OWNED,
-                owned_start: arena.owned_len,
+                owned_start: arena.owned_len as u16,
                 source_span: location,
                 ..
             };
@@ -411,15 +412,15 @@ machine append_spelling(
 ) -> |ids|::Identifier {
     let base: u64 = arena.owned_len;
     transition {
-        prefix.owned_start > base || prefix.owned_len != base - prefix.owned_start -> |ids|::ident_missing(),
+        prefix.owned_start > base || prefix.owned_len != base - prefix.owned_start as u64 -> |ids|::ident_missing(),
         _ -> {
             let end: u64 = copy_tokens(source, stream, first, (last.pos as u64), @mutable arena.owned_bytes[..], base, token_count);
-            transition end > base {
+            transition end > base && end <= arena.owned_bytes.length && end - (prefix.owned_start as u64) <= |ids|::IDENT_TEXT_CAP {
                 false -> |ids|::ident_missing(),
                 true -> {
                     mutable name: |ids|::Identifier = prefix;
-                    name.owned_len = end - prefix.owned_start;
-                    name.source_span.span.end = |tokens|::stream_span(stream, (last.pos as u64)).end as u64;
+                    name.owned_len = (end - (prefix.owned_start as u64)) as u16;
+                    name.source_span.span.end = |tokens|::stream_span(stream, (last.pos as u64)).end as u32;
                     arena.owned_len = end;
                     name
                 }

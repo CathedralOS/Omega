@@ -42,9 +42,9 @@ public machine record_machine(
                         _ -> {
                             roots.free_build_machine_count = 1;
                             roots.authored_entry = |build_source|::build_source_authored(
-                                name.source_span.source_id,
-                                name.source_span.span.start,
-                                name.source_span.span.end
+                                name.source_span.source_id as u64,
+                                name.source_span.span.start as u64,
+                                name.source_span.span.end as u64
                             );
                         }
                     }
@@ -76,12 +76,19 @@ machine matches_name(
     name: |ids|::Identifier,
     expected: @[u8]
 ) -> bool8 {
-    let start: u64 = name.source_span.span.start;
-    let end: u64 = name.source_span.span.end;
+    let start: u64 = name.source_span.span.start as u64;
+    let end: u64 = name.source_span.span.end as u64;
+    let owned_start: u64 = name.owned_start as u64;
+    let owned_len: u64 = name.owned_len as u64;
     transition {
         name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> |target_prof|::bytes_eq(@source[start..end], expected),
-        name.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && name.owned_start <= arena.owned_len && name.owned_len <= arena.owned_len - name.owned_start ->
-            |target_prof|::bytes_eq(@arena.owned_bytes[name.owned_start..name.owned_start + name.owned_len], expected),
+        name.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && owned_start <= arena.owned_len && owned_len <= arena.owned_len - owned_start -> {
+            let owned_end: u64 = owned_start + owned_len;
+            transition owned_start <= owned_end && owned_end <= arena.owned_bytes.length {
+                true -> |target_prof|::bytes_eq(@arena.owned_bytes[owned_start..owned_end], expected),
+                false -> false
+            }
+        },
         _ -> false
     }
 }

@@ -214,7 +214,7 @@ public data ExpressionStack {
     match_fields: |named_fields|::Pending;
     // A suffix chain starts at the operand, including a possible grouping
     // parenthesis. Member nodes carry only the member spelling.
-    starts: [u64; 129];
+    starts: [u32; 129];
     frames: [Frame; 128];
     match_frames: [|arms|::Frame; 128];
     field_value_frames: [|named_fields|::TestField; 128];
@@ -492,7 +492,7 @@ public machine fast_emit_plain_call(
                                 true -> {
                                     let t_span: |rel|::SyntaxSpan = name.source_span.span;
                                     let may_describe: bool8 = name.kind == |identifiers|::IDENT_KIND_OWNED || (t_span.end > t_span.start && t_span.end <= source.length
-                                        && (source[t_span.end - 1u64] == 100u8 || source[t_span.end - 1u64] == 114u8 || source[t_span.end - 1u64] == 102u8));
+                                        && (source[t_span.end - 1u32] == 100u8 || source[t_span.end - 1u32] == 114u8 || source[t_span.end - 1u32] == 102u8));
                                     match may_describe {
                                         true -> {
                                             table.has_description_call = true;
@@ -849,7 +849,14 @@ public machine finish_array(
             transition publish_values(generation, table, stack, base) {
                 Published::Full -> Step::Stop { result: ExpressionResult::Incomplete },
                 Published::List { handles } -> {
-                    let location: |rel|::SyntaxSourceSpan = list_span(stream, byte_start, closing);
+                    let location: |rel|::SyntaxSourceSpan = list_span(
+                        stream,
+                        match byte_start <= 4294967295u64 {
+                            true -> byte_start as u32,
+                            false -> 0u32
+                        },
+                        closing
+                    );
                     let node: |values|::ExpressionNode = |values|::ExpressionNode::ArrayLiteral { elements: handles };
                     Step::Value {
                         result: insert(table, generation, location, node, |input|::cursor_advance(stream, closing)),
@@ -863,13 +870,13 @@ public machine finish_array(
 
 public machine list_span(
     stream: @|tokens|::CompactTokenStream,
-    byte_start: u64,
+    byte_start: u32,
     closing: |input|::ParserCursor
 ) -> |rel|::SyntaxSourceSpan {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (closing.pos as u64));
     |rel|::SyntaxSourceSpan {
-        source_id: closing.source_id as u64,
-        span: |rel|::SyntaxSpan { start: byte_start, end: span.end as u64 }
+        source_id: closing.source_id as u32,
+        span: |rel|::SyntaxSpan { start: byte_start, end: span.end as u32 }
     }
 }
 

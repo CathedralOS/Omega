@@ -56,12 +56,13 @@ machine make_binary_operand_info(
     let type_kind: u8 = |tside|::type_kind(pool, type_id);
     let is_anonymous: bool8 = type_kind == |tside|::TY_KIND_UNTYPED_INT || type_kind == |tside|::TY_KIND_UNTYPED_FLOAT;
     let operand_kind: u8 = match (type_kind == |tside|::TY_KIND_INT || type_kind == |tside|::TY_KIND_FLOAT) {
-    true -> 1u8,
-    false -> match (type_kind == |tside|::TY_KIND_GENERIC_PARAM) {
-    true -> 2u8,
-    false -> 0u8
-}
-};
+        true -> 1u8,
+        false ->
+            match (type_kind == |tside|::TY_KIND_GENERIC_PARAM) {
+                true -> 2u8,
+                false -> 0u8
+            }
+    };
     |dom_queries|::BinaryOperandInfo {
         is_anonymous: is_anonymous,
         has_type: type_id != |tside|::TYPE_NONE,
@@ -80,7 +81,7 @@ machine expr_span_start(
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
             transition slot < tables.expressions.count && slot < tables.expressions.spans.length {
-                true -> tables.expressions.spans[slot].span.start,
+                true -> tables.expressions.spans[slot].span.start as u64,
                 false -> 0u64
             }
         }
@@ -96,7 +97,7 @@ machine expr_span_end(
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
             transition slot < tables.expressions.count && slot < tables.expressions.spans.length {
-                true -> tables.expressions.spans[slot].span.end,
+                true -> tables.expressions.spans[slot].span.end as u64,
                 false -> 0u64
             }
         }
@@ -111,16 +112,16 @@ machine lookup_identifier_name_id(
 ) -> u32 {
     transition identifier.kind {
         |ids|::IDENT_KIND_SOURCE_BACKED -> {
-            let start: u64 = identifier.source_span.span.start;
-            let end: u64 = identifier.source_span.span.end;
+            let start: u64 = identifier.source_span.span.start as u64;
+            let end: u64 = identifier.source_span.span.end as u64;
             transition start <= end && end <= source.length {
                 true -> |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, start, end)),
                 false -> 0u32
             }
         },
         |ids|::IDENT_KIND_OWNED -> {
-            let start: u64 = identifier.owned_start;
-            let length: u64 = identifier.owned_len;
+            let start: u64 = identifier.owned_start as u64;
+            let length: u64 = identifier.owned_len as u64;
             transition start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
                 true -> |rside|::lookup_name_id(@resolved.names, @owned_arena.owned_bytes[start..(start + length)]),
                 false -> 0u32
