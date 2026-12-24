@@ -4,7 +4,7 @@ Canonical instructions for every coding agent in this repository. Agent-specific
 
 ## Authorized scope and environment
 
-This is a first-party, owner-authorized systems compiler, runtime, and language repository (`CathedralOS/Omega`). Local and cloud agent sessions (including Codex Cloud) are explicitly authorized to edit repository sources, run `mbx` builds and tests, inspect locally compiled binaries and object files (`objdump`, `llvm-objdump`, `otool`, `nm`, `readelf`), profile local test executables, and run owner-configured LAN VM jobs (`./target/release/xtask vm`). All work stays within the repository worktree and its designated build/cache directories; do not access unrelated host files, modify system security controls, or touch external services/credentials outside the documented workflow.
+This is a first-party, owner-authorized systems compiler, runtime, and language repository (`CathedralOS/Omega`). Local and cloud agent sessions (including Codex Cloud) are explicitly authorized to edit repository sources, run Cargo builds and tests, inspect locally compiled binaries and object files (`objdump`, `llvm-objdump`, `otool`, `nm`, `readelf`), profile local test executables, and run owner-configured LAN VM jobs (`./target/release/xtask vm`). All work stays within the repository worktree and its designated build/cache directories; do not access unrelated host files, modify system security controls, or touch external services/credentials outside the documented workflow.
 
 **Invoke skills manually only.** Use a repository skill only when the user explicitly asks for it in chat (including in workers and links between skills).
 
@@ -39,7 +39,7 @@ Omega is a proof-checked systems language whose programs are data-oriented state
 
 **Goal and authority:** Ship a complete compiler across all six release gates (`repository`, `source semantics`, `build and packages`, `native matrix`, `diagnostics`, `representative programs`) and six hosted targets (`linux_x86_64`, `linux_arm64`, `macos_arm64`, `macos_x86_64`, `windows_x86_64`, `windows_arm64`).
 - [wiki/spec/](wiki/spec/) is the sole language specification. Zac and Jarod decide spec changes; when an owner makes a ruling, apply it to the governing docs/spec and update references in the same PR. Surface rare unresolved spec or design questions directly to the user in chat or open a GitHub issue with existing text, proposed text, and rationale.
-- Psi wire encoding lives beside its codec in [encoding.md](source-rust/subsystems/compiler/psi/artifact/wire/encoding.md); update it with codec changes (`mbx test -p terminal-wire --lib spec_tag_tables`).
+- Psi wire encoding lives beside its codec in [encoding.md](source-rust/subsystems/compiler/psi/artifact/wire/encoding.md); update it with codec changes (`cargo test --release -p terminal-wire --lib spec_tag_tables`).
 
 ## Bootstrap mandate
 
@@ -99,29 +99,29 @@ Keep test inputs under the crate's `tests/fixtures/<feature>/<tier>/<case>/` (sh
 
 ## Commands
 
-`mbx` (version pinned in `tools/mbx-version`) is mandatory for all Rust builds, Clippy checks, and tests; never fall back to direct `cargo build/test/clippy/run`. For first-time setup or Linux cloud baselines, see [wiki/development/testing.md](wiki/development/testing.md) (`bash tools/agent_setup.sh && mbx reserve --cpus <N> -- ./target/release/xtask doctor` on POSIX; `tools/xtask/mbx/bootstrap-mbx.sh` on Windows; `bash tools/cloud_baseline.sh <cmd>` in Linux cloud).
+Use standard `cargo` (`cargo build`, `cargo test`, `cargo clippy`) for all Rust builds, Clippy checks, and tests. For platform setup, test selection, and optional caching helpers, see [wiki/development/testing.md](wiki/development/testing.md).
 - Never run `lldb` or `gdb` in headless shells on macOS (`debugserver` hangs silently waiting for TTY/authorization); inspect crashes with `otool -tV` / `objdump -d` and exit-code probes instead.
 - Always redirect `< /dev/null` and set a bounded timeout on test and benchmark commands so no background job can hang silently.
-- **Never use debug builds when iterating:** Default to `--release` for all iteration — `xtask` (`omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg` / `.\target\release\xtask.exe <subcommand>`), `omega` (`mbx build --release -p omega`), and tests (`mbx test --release ...`).
-- Build the pure-Omega `xtask` CLI with `omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg`, then invoke `./target/release/xtask <subcommand>` (`.\target\release\xtask.exe <subcommand>` on Windows; wrap with `mbx reserve --cpus <N> -- ./target/release/xtask ...` when enforcing a host CPU ceiling).
+- **Never use debug builds when iterating:** Default to `--release` for all iteration — `xtask` (`omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg` / `.\target\release\xtask.exe <subcommand>`), `omega` (`cargo build --release -p omega`), and tests (`cargo test --release ...`).
+- Build the pure-Omega `xtask` CLI with `omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg`, then invoke `./target/release/xtask <subcommand>` (`.\target\release\xtask.exe <subcommand>` on Windows).
 - **Batch edits before compiling or testing:** Apply all planned related edits across files before running a build or test pass rather than rebuilding after every small edit.
 - **Batch verification runs:** Group independent tests and pre-push checks instead of running single-edit build loops.
-- **Reuse one built `omega` binary for `.omg`-only work:** When changing only `source/**/*.omg` (no `source-rust/` edits), reuse a single already-built release `omega` binary with `OMEGA_LIBRARY_ROOT=<worktree>/source/library` set for the target worktree rather than running redundant per-worktree `mbx build --release -p omega` Rust builds.
+- **Reuse one built `omega` binary for `.omg`-only work:** When changing only `source/**/*.omg` (no `source-rust/` edits), reuse a single already-built release `omega` binary with `OMEGA_LIBRARY_ROOT=<worktree>/source/library` set for the target worktree rather than running redundant per-worktree `cargo build --release -p omega` Rust builds.
 
 ```bash
 # Default to --release for all iteration (xtask, omega, and tests); never use debug builds:
 omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg < /dev/null
-mbx build --release -p omega < /dev/null  # for .omg-only work, reuse an existing release binary with OMEGA_LIBRARY_ROOT=<worktree>/source/library
+cargo build --release -p omega < /dev/null  # for .omg-only work, reuse an existing release binary with OMEGA_LIBRARY_ROOT=<worktree>/source/library
 
 # Focused tests (always --release) and sample native/Psi comparison:
-mbx test --release -p <crate> --test <test> < /dev/null
+cargo test --release -p <crate> --test <test> < /dev/null
 ./target/release/xtask sample-gate --filter <sample_path> < /dev/null
 
 # Pre-push rules, formatting, lint, boundary, canary, perf gate, and review packet:
 omega source format <edited_source_omg>...
 ./target/release/xtask check-rules --base origin/main --title "<lane>: <subject>" --body-file <path>
 ./target/release/xtask fmt --check --base origin/main
-mbx clippy -p <crate> --all-targets -- -D warnings
+cargo clippy -p <crate> --all-targets -- -D warnings
 ./target/release/xtask check-boundary
 ./target/release/xtask sample-gate --canary < /dev/null
 ./target/release/xtask bench gate --baseline wiki/benchmarks/data/<host>.json --only <workload>
@@ -130,8 +130,10 @@ mbx clippy -p <crate> --all-targets -- -D warnings
 
 Format any `source/**/*.omg` files you edit or add with `omega source format <path>...` before committing (`./target/release/xtask fmt --check --base origin/main` checks both changed Rust hunks and touched `source/**/*.omg` files; do not bulk-reformat untouched `.omg` files).
 
+> **Optional `mbx` alternative:** Agents or hosts that already have [`mbx`](wiki/development/testing.md#optional-mbx-alternative) installed (version pinned in `tools/mbx-version`, workspace config in `.mbx.toml`) may substitute `mbx build/test/clippy` for cross-worktree build caching and `mbx reserve --cpus <N> -- ...` for host CPU ceilings (`bash tools/agent_setup.sh --mbx-only`).
+
 <a id="heavy-checks-run-on-the-lan-vms"></a>
-**Heavy checks run on the LAN VMs, never on a GitHub runner.** Run full-workspace tests, Clippy, complexity comparisons, status-page sweeps, benchmarks, and compiler/Wasm qualification via `./target/release/xtask vm` (`start`, `fetch`, `complexity`, `status-refresh`, `bench-refresh`, `qualify`) under `~/omega-agent/bin/vm-heavy` ([build_slot.md](wiki/development/build_slot.md#on-the-test-vms)); keep one heavy job per VM. Only light [admission](.github/workflows/admission.yml), [Pages publication](.github/workflows/pages.yml), and branch cleanup run on GitHub Actions — no GitHub self-hosted runners. Run affected crates' all-target Clippy early before long runtime/perf runs, and check all consumers when changing shared Rust APIs. Run Rust builds and tests through `mbx` and reserve host CPU capacity with `mbx reserve --cpus <N> -- ...` (`mbx reserve --cpus <N> -- ./target/release/xtask doctor`) so the host CPU ceiling prevents machine saturation.
+**Heavy checks run on the LAN VMs, never on a GitHub runner.** Run full-workspace tests, Clippy, complexity comparisons, status-page sweeps, benchmarks, and compiler/Wasm qualification via `./target/release/xtask vm` (`start`, `fetch`, `complexity`, `status-refresh`, `bench-refresh`, `qualify`) under `~/omega-agent/bin/vm-heavy` ([build_slot.md](wiki/development/build_slot.md#on-the-test-vms)); keep one heavy job per VM. Only light [admission](.github/workflows/admission.yml), [Pages publication](.github/workflows/pages.yml), and branch cleanup run on GitHub Actions — no GitHub self-hosted runners. Run affected crates' all-target Clippy early before long runtime/perf runs, and check all consumers when changing shared Rust APIs. On shared workstations, keep host CPU usage bounded (`CARGO_BUILD_JOBS` / `-j`, or `mbx reserve --cpus <N> -- ...` when `mbx` is configured; see [build_slot.md](wiki/development/build_slot.md)).
 - **LAN VM disk hygiene:** Before starting heavy builds on any LAN VM (`omega-linux`, `omega-mac`, `omega-mac-intel`, etc.), check free disk space (`df -h ~`). After runs finish, clean up temporary build artifacts (`target/`, `~/.cache/mbx`, `~/Library/Caches/mbx`, `~/Library/Caches/CathedralOS`, `~/Library/Caches/omega-*`, finished `~/omega-agent/jobs/*`, and stale worktree `target/` directories — running `chmod -R u+w` first on read-only snapshot directories) so VMs never run out of disk space.
 
 ## The Psi/Omega firewall

@@ -20,13 +20,13 @@ before choosing it; an unclaimed task may still lack its prerequisites. Publicat
 
 ## Inspect and claim
 
-Run the Rust repository tool through `mbx` from the checkout:
+Run the repository tool from the checkout:
 
 ```text
 ./target/release/xtask claims status
 ./target/release/xtask claims status --include-prs
 ./target/release/xtask claims check-overlap --strict --json source/foo tools/xtask
-./target/release/xtask claims claim --board TASKS.md --item OUTCOME-ID --owner "Name / outcome" --path affected/subsystem --note "Acceptance; failure; next action; dependencies"
+./target/release/xtask claims claim --item OUTCOME-ID --owner "Name / outcome" --path affected/subsystem --note "Acceptance; failure; next action; dependencies"
 ```
 
 `status` prints JSON with `state`, `claims`, `notes_pending` and the branch
@@ -82,7 +82,7 @@ cannot be restored.
 `note` requires one ticket and nonempty text, appends a UTC-stamped note and
 renews that claim. A note lasts only as long as its claim, so it is a status
 line, not a record: put findings and what the next session needs in the pull
-request, the commits, `TASKS.md` or `OWNER_CODE_CONCERNS.md`. `release` removes the claim and forgets its ticket. Release
+request, the commits, or the tracking GitHub issue. `release` removes the claim and forgets its ticket. Release
 your claim when the original outcome completes; a checkpoint merge keeps its
 owner and claim. If the session stops, first record the unfinished outcome and
 handoff under [the law of completion](../../AGENTS.md#law-of-completion), then
