@@ -122,7 +122,8 @@ public machine orchestrate_constants_pipeline(
     anchor_target: u64,
     init_decls: @[|const_init_pkg|::ConstDeclRow],
     existing_machines: @[u64],
-    layout_scopes: @[|const_init_pkg|::LayoutScopeRow],
+    layout_scopes: @[|const_init_pkg|::LayoutScopeCsrRow],
+    layout_reached_consts: @[u64],
     deployment_outcomes: @[|const_init_pkg|::DeploymentOutcomeRow],
     initializer_check: ConstantInitializerCheck,
     program_owner_id: u64,
@@ -143,6 +144,11 @@ public machine orchestrate_constants_pipeline(
     resolved_selections: @mutable [|const_prov_pkg|::ProviderSelectionRow],
     supplied_selections: @mutable [|const_prov_pkg|::ProviderSelectionRow],
     retained_symbols: @mutable [u64],
+    ordered_scopes_scratch: @mutable [|const_init_pkg|::LayoutScopeCsrRow],
+    last_has_scratch: @mutable [bool8],
+    last_target_scratch: @mutable [u64],
+    last_facts_scratch: @mutable [u64],
+    selected_decls_scratch: @mutable [|const_init_pkg|::ConstDeclRow],
     target_assignments: @mutable [|const_init_pkg|::ConstantTargetAssignment],
     value_inputs: @mutable [|const_init_pkg|::ValueInputsRow],
     init_jobs: @mutable [|const_init_pkg|::InitJobRow],
@@ -293,6 +299,7 @@ public machine orchestrate_constants_pipeline(
                                                                         init_decls,
                                                                         existing_machines,
                                                                         layout_scopes,
+                                                                        layout_reached_consts,
                                                                         deployment_outcomes,
                                                                         initializer_check,
                                                                         program_owner_id,
@@ -306,6 +313,11 @@ public machine orchestrate_constants_pipeline(
                                                                         provider_defaults,
                                                                         initial_reached_symbols,
                                                                         retained_symbols,
+                                                                        ordered_scopes_scratch,
+                                                                        last_has_scratch,
+                                                                        last_target_scratch,
+                                                                        last_facts_scratch,
+                                                                        selected_decls_scratch,
                                                                         target_assignments,
                                                                         value_inputs,
                                                                         init_jobs,
@@ -352,7 +364,8 @@ machine orchestrate_initializers_and_receipts_with_scratch(
     target_count: u64,
     init_decls: @[|const_init_pkg|::ConstDeclRow],
     existing_machines: @[u64],
-    layout_scopes: @[|const_init_pkg|::LayoutScopeRow],
+    layout_scopes: @[|const_init_pkg|::LayoutScopeCsrRow],
+    layout_reached_consts: @[u64],
     deployment_outcomes: @[|const_init_pkg|::DeploymentOutcomeRow],
     initializer_check: ConstantInitializerCheck,
     program_owner_id: u64,
@@ -366,6 +379,11 @@ machine orchestrate_initializers_and_receipts_with_scratch(
     provider_defaults: @[|const_val_pkg|::ProviderSelectionRow],
     initial_reached_symbols: @[|const_val_pkg|::SymbolKey],
     retained_symbols: @mutable [u64],
+    ordered_scopes_scratch: @mutable [|const_init_pkg|::LayoutScopeCsrRow],
+    last_has_scratch: @mutable [bool8],
+    last_target_scratch: @mutable [u64],
+    last_facts_scratch: @mutable [u64],
+    selected_decls_scratch: @mutable [|const_init_pkg|::ConstDeclRow],
     target_assignments: @mutable [|const_init_pkg|::ConstantTargetAssignment],
     value_inputs: @mutable [|const_init_pkg|::ValueInputsRow],
     init_jobs: @mutable [|const_init_pkg|::InitJobRow],
@@ -393,16 +411,22 @@ machine orchestrate_initializers_and_receipts_with_scratch(
             transition retain_outcome.error == |const_init_pkg|::INIT_OK {
                 false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_MISSING_ENTRY, retain_outcome.error, 0u64)),
                 true -> {
-                    let deploy_outcome: |const_init_pkg|::DeploymentTargetsOutcome = |const_init_pkg|::plan_deployment_targets(
+                    let deploy_outcome: |const_init_pkg|::DeploymentTargetsOutcome = |const_init_pkg|::plan_deployment_targets_csr(
                         layout_scopes,
+                        layout_reached_consts,
                         init_decls.length,
+                        ordered_scopes_scratch,
+                        last_has_scratch,
+                        last_target_scratch,
+                        last_facts_scratch,
                         target_assignments
                     );
                     transition deploy_outcome.error == |const_init_pkg|::INIT_OK {
                         false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_SCOPE_CONFLICT, deploy_outcome.error, 0u64)),
                         true -> {
-                            let demanded_init: |const_init_pkg|::DemandedInitOutcome = |const_init_pkg|::plan_demanded_initializers(
+                            let demanded_init: |const_init_pkg|::DemandedInitOutcome = |const_init_pkg|::plan_demanded_initializers_with_scratch(
                                 init_decls,
+                                selected_decls_scratch,
                                 value_inputs,
                                 init_jobs
                             );

@@ -1,11 +1,6 @@
 // Cross-target checked provider agreement and fixed-point binding closure for compile-time constants.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/providers.rs` 1:1.
 
-public const MAX_TARGETS: u64 = 16u64;
-public const MAX_BOUNDARIES: u64 = 64u64;
-public const MAX_REQUIREMENTS: u64 = 256u64;
-public const MAX_SELECTIONS: u64 = 128u64;
-
 public const COMP_MODE_CHECKED: u8 = 0u8;
 public const COMP_MODE_INDEPENDENT: u8 = 1u8;
 
@@ -728,37 +723,6 @@ public machine resolve_provider_choices_slice(
                 }
             }
         }
-    }
-}
-
-/// 1:1 port of `constants::providers::choices`:
-/// Rejects `Independent` providers, verifies every reached boundary agrees across all
-/// targets on the exact checked provider identity, requires the anchor target to have
-/// a unique checked implementation, and returns deduplicated selections.
-machine resolve_provider_choices_wide(
-    target_count: u64,
-    requirements: @[TargetRequirementRow],
-    out_selections: @mutable [ProviderSelectionRow]
-) -> ChoicesOutcome
-    requires target_count <= MAX_TARGETS && requirements.length <= MAX_REQUIREMENTS && out_selections.length <= MAX_SELECTIONS {
-    mutable boundaries: [u64; 256];
-    mutable choices: [TargetBoundaryChoice; 256];
-    resolve_provider_choices_slice(target_count, requirements, @mutable boundaries[..], @mutable choices[..], out_selections)
-}
-
-public machine resolve_provider_choices(
-    target_count: u64,
-    requirements: @[TargetRequirementRow],
-    out_selections: @mutable [ProviderSelectionRow]
-) -> ChoicesOutcome
-    requires target_count <= MAX_TARGETS && requirements.length <= MAX_REQUIREMENTS && out_selections.length <= MAX_SELECTIONS {
-    match requirements.length <= 16u64 {
-        true -> {
-            mutable boundaries: [u64; 16];
-            mutable choices: [TargetBoundaryChoice; 16];
-            resolve_provider_choices_slice(target_count, requirements, @mutable boundaries[..], @mutable choices[..], out_selections)
-        },
-        false -> resolve_provider_choices_wide(target_count, requirements, out_selections)
     }
 }
 
