@@ -608,7 +608,7 @@ pub(super) trait HostBindingTarget<'host> {
     }
     fn bind_storage_resolver(
         &mut self,
-        resolver: std::rc::Rc<dyn terminal_interpreter::TerminalProviderStorageResolver + 'host>,
+        resolver: std::rc::Rc<allocation::AllocationStorage>,
     ) -> Result<(), TerminalRuntimeError>;
     fn import(&self, slot: BoundaryMachineId) -> Option<&terminal_psi::BoundaryMachineDeclaration>;
     fn bind_import(
@@ -623,7 +623,7 @@ impl<'host> HostBindingTarget<'host> for TerminalInstance<'host, '_> {
     }
     fn bind_storage_resolver(
         &mut self,
-        resolver: std::rc::Rc<dyn terminal_interpreter::TerminalProviderStorageResolver + 'host>,
+        resolver: std::rc::Rc<allocation::AllocationStorage>,
     ) -> Result<(), TerminalRuntimeError> {
         self.bind_storage_resolver(resolver)
             .map_err(|error| TerminalRuntimeError::missing("runtime-provider-storage", error))
@@ -643,7 +643,7 @@ impl<'host> HostBindingTarget<'host> for TerminalInstance<'host, '_> {
 impl<'host> HostBindingTarget<'host> for terminal_interpreter::TerminalComponentBinding<'host, '_> {
     fn bind_storage_resolver(
         &mut self,
-        resolver: std::rc::Rc<dyn terminal_interpreter::TerminalProviderStorageResolver + 'host>,
+        resolver: std::rc::Rc<allocation::AllocationStorage>,
     ) -> Result<(), TerminalRuntimeError> {
         self.bind_storage_resolver(resolver)
             .map_err(|error| TerminalRuntimeError::missing("runtime-provider-storage", error))
@@ -687,7 +687,7 @@ pub(super) struct InstalledAdapters {
 }
 
 impl InstalledAdapters {
-    pub(super) fn storage(&self) -> &dyn terminal_interpreter::TerminalProviderStorageResolver {
+    pub(super) fn storage(&self) -> &allocation::AllocationStorage {
         self.storage.as_ref()
     }
 }
