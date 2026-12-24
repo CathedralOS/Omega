@@ -23,10 +23,6 @@ const FRAME_FINISH_SINGLE: u8 = 0u8;
 const FRAME_MATCH_ARMS: u8 = 1u8;
 
 public const PC_INVALID_EXPR: u32 = 4294967295u32;
-public const PC_MAX_EXPRS: u64 = 64u64;
-public const PC_MAX_ARMS: u64 = 64u64;
-public const PC_MAX_VISITED: u64 = 64u64;
-public const PC_MAX_FRAMES: u64 = 64u64;
 
 public data PatternExprNode [copy] {
     valid: bool8;
@@ -39,13 +35,6 @@ public data PatternExprNode [copy] {
     target_expr: u32;
     arms_start: u32;
     arms_len: u32;
-}
-
-public data PatternExprGraph [copy] {
-    nodes: [PatternExprNode; 64];
-    len: u64;
-    arms: [u32; 64];
-    arms_len: u64;
 }
 
 public data PatternVisitedEntry [copy] {
@@ -67,25 +56,10 @@ public data PatternFrame [copy] {
     selected: u8;
 }
 
-public data PatternVisitedTable [copy] {
-    entries: [PatternVisitedEntry; 64];
-    len: u64;
-    frames: [PatternFrame; 64];
-    depth: u64;
-}
-
 public data OpenVisitedBeginOutcome [copy] {
     already_present: bool8;
     entry_index: u64;
     component: u8;
-}
-
-public machine pc_visited_reset(
-    tbl: @mutable PatternVisitedTable
-)
-    reaches none {
-    tbl.len = 0u64;
-    tbl.depth = 0u64;
 }
 
 // Mirrors `pattern_components.rs::coordinate_slot_hash`.
@@ -844,26 +818,4 @@ public machine pattern_component_query_slices(
         },
         _ -> PC_NONE
     }
-}
-
-public machine pattern_component_query(
-    graph: @PatternExprGraph,
-    visited: @mutable PatternVisitedTable,
-    expr_idx: u32
-) -> u8
-    reaches none {
-    pc_visited_reset(visited);
-    mutable slot_occupied: [bool8; 128] = zero_value::<[bool8; 128]>();
-    mutable slot_entries: [u64; 128] = zero_value::<[u64; 128]>();
-    pattern_component_query_slices(
-        @graph.nodes[..],
-        graph.len,
-        @graph.arms[..],
-        graph.arms_len,
-        @mutable visited.entries[..],
-        @mutable slot_occupied[..],
-        @mutable slot_entries[..],
-        @mutable visited.frames[..],
-        expr_idx
-    )
 }
