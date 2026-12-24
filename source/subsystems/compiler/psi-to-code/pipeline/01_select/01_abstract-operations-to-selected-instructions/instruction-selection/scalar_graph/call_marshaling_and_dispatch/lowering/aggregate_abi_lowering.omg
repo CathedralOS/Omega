@@ -2460,20 +2460,3 @@ public machine emit_aggregate_argument_into(
             }
     }
 }
-
-public machine emit_aggregate_argument(
-    st: @mutable AggState,
-    insts: @mutable [AggInst],
-    regs: @mutable [AggRegRecord],
-    mems: @mutable [AggMemAccess],
-    out_slots: @mutable [AggOutgoingSlot],
-    local_slots: @[AggLocalSlot],
-    pointers: @[AggPlacePointer],
-    fragments: @[AggFragment],
-    spec: AggregateArgSpec,
-    locations: @[AggLocationSpec],
-    out_regs: @mutable [u64]
-) -> AggregateArgResult {
-    mutable planned_scratch: [PlannedArgFragment; 64];
-    emit_aggregate_argument_into(st, insts, regs, mems, out_slots, local_slots, pointers, fragments, spec, locations, out_regs, @mutable planned_scratch[..])
-}

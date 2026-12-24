@@ -1432,9 +1432,10 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
     mutable fragments: [|aal|::AggFragment; 8];
     mutable locs: [|aal|::AggLocationSpec; 4];
     mutable out_regs: [u64; 4];
+    mutable planned_scratch: [|aal|::PlannedArgFragment; 16];
 
     // 1. Empty aggregate fast exit -> 0 instructions, 0 regs.
-    let e0: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+    let e0: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument_into(
         @mutable st,
         @mutable insts[..],
         @mutable regs[..],
@@ -1465,7 +1466,8 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
             desc_word1: 0u64
         },
         @locs[0u64..0u64],
-        @mutable out_regs[..]
+        @mutable out_regs[..],
+        @mutable planned_scratch[..]
     );
     assert_true(e0.ok && e0.reg_count == 0u64 && st.inst_len == 0u64);
 
@@ -1481,7 +1483,7 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
         copy_stack_byte_offset: 0u64
     };
     let a1_base: u64 = st.inst_len;
-    let a1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+    let a1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument_into(
         @mutable st,
         @mutable insts[..],
         @mutable regs[..],
@@ -1512,7 +1514,8 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
             desc_word1: 0u64
         },
         @locs[0u64..1u64],
-        @mutable out_regs[..]
+        @mutable out_regs[..],
+        @mutable planned_scratch[..]
     );
     assert_true(a1.ok && a1.reg_count == 0u64 && st.out_slot_len == 1u64);
     assert_true(count_agg_kind(@insts[..], a1_base, st.inst_len, |aal|::AggInstKind::CopyBytes) == 1u64);
@@ -1529,7 +1532,7 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
         copy_stack_byte_offset: 64u64
     };
     let a2_base: u64 = st.inst_len;
-    let a2: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+    let a2: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument_into(
         @mutable st,
         @mutable insts[..],
         @mutable regs[..],
@@ -1560,7 +1563,8 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
             desc_word1: 0u64
         },
         @locs[0u64..1u64],
-        @mutable out_regs[..]
+        @mutable out_regs[..],
+        @mutable planned_scratch[..]
     );
     assert_true(a2.ok && a2.reg_count == 0u64 && st.out_slot_len == 3u64);
     assert_true(out_slots[1u64].alignment == 16u64 && out_slots[1u64].byte_size == 48u64);
@@ -1573,7 +1577,7 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
 
     // 4. Duplicate outgoing (site=1, arg=1) slot is rejected fail-closed.
     let dup_loc: [|aal|::AggLocationSpec; 1] = [|aal|::AggLocationSpec { kind: |aal|::AggLocKind::Stack, reg_bank: |aal|::AggRegBank::Gpr, value_byte_offset: 0u64, byte_size: 8u64, stack_byte_offset: 0u64, alignment: 8u64, copy_stack_byte_offset: 0u64 }];
-    let dup_res: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+    let dup_res: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument_into(
         @mutable st,
         @mutable insts[..],
         @mutable regs[..],
@@ -1604,7 +1608,8 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
             desc_word1: 0u64
         },
         @dup_loc[..],
-        @mutable out_regs[..]
+        @mutable out_regs[..],
+        @mutable planned_scratch[..]
     );
     assert_true(!dup_res.ok && dup_res.error_code == |aal|::AGG_ERR_CUSTODY);
 
@@ -1627,7 +1632,7 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
         alignment: 4u64,
         copy_stack_byte_offset: 0u64
     };
-    let f1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+    let f1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument_into(
         @mutable st2,
         @mutable insts[..],
         @mutable regs[..],
@@ -1658,7 +1663,8 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
             desc_word1: 0u64
         },
         @locs[0u64..1u64],
-        @mutable out_regs[..]
+        @mutable out_regs[..],
+        @mutable planned_scratch[..]
     );
     assert_true(f1.ok && f1.reg_count == 1u64);
     assert_true(count_agg_kind(@insts[..], 0u64, st2.inst_len, |aal|::AggInstKind::WrappingShiftRightU64) == 1u64);
@@ -1685,7 +1691,7 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
         copy_stack_byte_offset: 0u64
     };
     let d_base: u64 = st2.inst_len;
-    let d1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+    let d1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument_into(
         @mutable st2,
         @mutable insts[..],
         @mutable regs[..],
@@ -1716,7 +1722,8 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
             desc_word1: 802u64
         },
         @locs[0u64..2u64],
-        @mutable out_regs[..]
+        @mutable out_regs[..],
+        @mutable planned_scratch[..]
     );
     assert_true(d1.ok && d1.reg_count == 2u64);
     assert_true(count_agg_kind(@insts[..], d_base, st2.inst_len, |aal|::AggInstKind::CopyI64) == 2u64);
@@ -1739,7 +1746,7 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
         copy_stack_byte_offset: 0u64
     };
     let v_base: u64 = st2.inst_len;
-    let v1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
+    let v1: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument_into(
         @mutable st2,
         @mutable insts[..],
         @mutable regs[..],
@@ -1770,7 +1777,8 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
             desc_word1: 0u64
         },
         @locs[0u64..1u64],
-        @mutable out_regs[..]
+        @mutable out_regs[..],
+        @mutable planned_scratch[..]
     );
     assert_true(v1.ok && v1.reg_count == 1u64);
     assert_true(count_agg_kind(@insts[..], v_base, st2.inst_len, |aal|::AggInstKind::PackedCopy128Reg) == 1u64);
@@ -1883,7 +1891,7 @@ public machine test_unbounded_aggregate_argument_planned_scratch_into()
     );
     assert_true(r_ok.ok && r_ok.reg_count == 1u64 && r_ok.error_code == |aal|::AGG_ERR_NONE);
 
-    // Negative twins: undersized 64-entry planned_scratch and legacy emit_aggregate_argument fail closed with AGG_ERR_CAPACITY.
+    // Negative twin: undersized 64-entry planned_scratch fails closed with AGG_ERR_CAPACITY.
     mutable st_short: |aal|::AggState = |cmde|::cmd_init_agg_state(caps);
     let r_short: |aal|::AggregateArgResult = |cmde|::cmd_emit_aggregate_argument_into(
         @mutable st_short,
@@ -1900,22 +1908,6 @@ public machine test_unbounded_aggregate_argument_planned_scratch_into()
         @mutable planned80[0u64..64u64]
     );
     assert_true(!r_short.ok && r_short.error_code == |aal|::AGG_ERR_CAPACITY);
-
-    mutable st_leg: |aal|::AggState = |cmde|::cmd_init_agg_state(caps);
-    let r_leg: |aal|::AggregateArgResult = |aal|::emit_aggregate_argument(
-        @mutable st_leg,
-        @mutable insts200[..],
-        @mutable regs128[..],
-        @mutable mems200[..],
-        @mutable out_slots4[..],
-        @local_slots[..],
-        @pointers[..],
-        @fragments[..],
-        spec640,
-        @locs[..],
-        @mutable out_regs4[..]
-    );
-    assert_true(!r_leg.ok && r_leg.error_code == |aal|::AGG_ERR_CAPACITY);
 }
 
 public machine test_sort_normalized_foreign_operands_with_scratch_stable_and_fail_closed()

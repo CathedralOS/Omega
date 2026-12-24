@@ -377,6 +377,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     let call_args: [u64; 2] = [31u64, 32u64];
     let call_res_locs: [|w|::WideLocationSpec; 2] = [reg0, reg1];
     mutable call_ops: [u64; 8];
+    mutable call_res_regs: [u64; 4];
     let call_spec: |wl|::WideCallSpec = |wl|::WideCallSpec {
         result_value_id: 20u64,
         bit_width: 128u64,
@@ -388,7 +389,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         selector_value_id: 77u64,
         target_id: 900u64
     };
-    let call_out: |wl|::WideCallEmitResult = |wl|::emit_wide_call(
+    let call_out: |wl|::WideCallEmitResult = |wl|::emit_wide_call_into(
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
@@ -398,7 +399,8 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         call_spec,
         @call_args[..],
         @call_res_locs[..],
-        @mutable call_ops[..]
+        @mutable call_ops[..],
+        @mutable call_res_regs[..]
     );
     assert_true(call_out.handled && call_out.operand_count == 5u64 && call_out.selector_insert_index == 2u64 && call_out.result_reg_count == 2u64);
     assert_true(call_ops[0u64] == 31u64 && call_ops[1u64] == 32u64 && call_ops[2u64] != 0u64);
@@ -840,7 +842,7 @@ public machine test_unbounded_wide_call_res_regs_into()
     );
     assert_true(r_ok.handled && st_ok.ok && r_ok.operand_count == 73u64 && r_ok.result_reg_count == 72u64 && st_ok.inst_len == 74u64);
 
-    // Negative twins: undersized 64-entry res_regs_scratch and legacy emit_wide_call both fail closed.
+    // Negative twin: undersized 64-entry res_regs_scratch fails closed.
     mutable st_short: |wl|::WideState = |wl|::init_wide_state(|wl|::WideArch::X86_64, 1u64, 100u64, false, 0u64);
     let r_short: |wl|::WideCallEmitResult = |wl|::emit_wide_call_into(
         @mutable st_short,
@@ -856,19 +858,4 @@ public machine test_unbounded_wide_call_res_regs_into()
         @mutable res_regs72[0u64..64u64]
     );
     assert_true(!r_short.handled && !st_short.ok && st_short.error_code == |wl|::WIDE_ERR_CAPACITY);
-
-    mutable st_leg: |wl|::WideState = |wl|::init_wide_state(|wl|::WideArch::X86_64, 1u64, 100u64, false, 0u64);
-    let r_leg: |wl|::WideCallEmitResult = |wl|::emit_wide_call(
-        @mutable st_leg,
-        @mutable insts96[..],
-        @mutable slots4[..],
-        @mutable regs96[..],
-        @mutable wide_defs4[..],
-        @narrow_empty[..],
-        spec72,
-        @call_args[..],
-        @locs72[..],
-        @mutable call_ops80[..]
-    );
-    assert_true(!r_leg.handled && !st_leg.ok && st_leg.error_code == |wl|::WIDE_ERR_CAPACITY);
 }
