@@ -8941,3 +8941,99 @@ public machine test_fuses_aarch64_mat_bool_add_to_csinc_and_keeps_negative_twins
     require_ok(s3 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.instruction_count == 3u64 && bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
 }
+
+public machine test_eliminates_redundant_and_mask_via_clean_bits_and_keeps_dirty_mask(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    // 1. Positive twin (both AArch64 and x86-64): AND_MASK(0xff) after AND_MASK(0x0f) is redundant -> folded away.
+    //    AND_MASK(0x0f) sets clean_bits=4; AND_MASK(0xff) covers all 4 clean bits -> rewritten to COPY_I64 and swept.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.blocks[0u64].instructions_start = 0u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 2u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_MASK,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        source_left_vreg: 0u16,
+        immediate_value: 0x0fu64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_MASK,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        immediate_value: 0xffu64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s_pos_a64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    require_ok(s_pos_a64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instruction_count == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_AND_MASK);
+    require_ok(bufs.selected_program.instructions[0u64].immediate_value == 0x0fu64);
+
+    // 2. Positive twin (x86-64): target-neutral clean_bits eliminates redundant AND_MASK identically.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.blocks[0u64].instructions_start = 0u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 2u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ZEXT_U8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        source_left_vreg: 0u16,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_MASK,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        immediate_value: 0xfffu64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s_pos_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    require_ok(s_pos_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instruction_count == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ZEXT_U8);
+
+    // 3. Negative twin: AND_MASK(0x0f) after ZEXT_U8 (clean_bits=8 > 4) MUST remain intact.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.blocks[0u64].instructions_start = 0u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 2u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ZEXT_U8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        source_left_vreg: 0u16,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_MASK,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        immediate_value: 0x0fu64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    require_ok(s_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instruction_count == 2u64 && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_AND_MASK);
+}
