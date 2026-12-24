@@ -14,7 +14,7 @@ pub(super) struct Measurement {
     mask: usize, // Bitmask over sorted rewrite sites (0 = ordinary baseline; bits 3..4 = copy chains).
     text: usize, // Final `.text` section length in bytes; primary objective.
     file: usize, // Complete emitted image length in bytes; co-primary Pareto objective.
-    digest: String, // BLAKE3 hex digest of the emitted image bytes for exact tie/reproduction checks.
+    digest: std::sync::Arc<str>, // BLAKE3 hex digest of the emitted image bytes for exact tie/reproduction checks.
     occupied: u64, // Sum of occupied body bytes across workers; breaks only exact `(text, file)` ties.
 }
 
@@ -46,7 +46,9 @@ impl Measurement {
             text: output.final_text_bytes.len(),
             file: output.bytes.len(),
             occupied,
-            digest: wire::crypto::blake3::hash(&output.bytes[..]).to_string(),
+            digest: wire::crypto::blake3::hash(&output.bytes[..])
+                .to_string()
+                .into(),
         })
     }
 
@@ -109,7 +111,7 @@ fn tied_image<'rows>(
             "graph tie expects ordinary and alternative BLAKE3 hashes",
         )]);
     };
-    if baseline.digest != ordinary || winner(rows).mask != 0 {
+    if baseline.digest.as_ref() != ordinary || winner(rows).mask != 0 {
         return Err(vec![Diagnostic::error(
             "graph tie requires the recorded ordinary image to win singles",
         )]);
@@ -119,7 +121,7 @@ fn tied_image<'rows>(
             row.text == baseline.text
                 && row.file == baseline.file
                 && row.digest != baseline.digest
-                && row.digest == alternative
+                && row.digest.as_ref() == alternative
         })
         .ok_or_else(|| {
             vec![Diagnostic::error(
@@ -494,7 +496,7 @@ mod tests {
             mask,
             text,
             file,
-            digest: String::new(),
+            digest: "".into(),
             occupied: text as u64,
         }
     }

@@ -189,7 +189,7 @@ fn plan_provider_inputs(
                     let label = labels
                         .binary_search_by_key(&boundary, |(key, _)| *key)
                         .ok()
-                        .map(|position| labels[position].1.clone());
+                        .map(|position| std::sync::Arc::from(labels[position].1.as_str()));
                     (boundary, label)
                 })
                 .collect();

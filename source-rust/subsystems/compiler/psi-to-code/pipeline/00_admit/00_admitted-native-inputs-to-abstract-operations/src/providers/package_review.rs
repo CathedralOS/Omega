@@ -110,11 +110,12 @@ impl PreparedReview {
             .map(|rows| {
                 rows.into_iter()
                     .map(|selected| ReviewedProviderRow {
-                        plan: selected.plan.name.clone(),
-                        requirement: selected
-                            .plan
-                            .identity_text(selected.row.declared_requirement_identity)
-                            .to_owned(),
+                        plan: std::sync::Arc::from(selected.plan.name.as_str()),
+                        requirement: std::sync::Arc::from(
+                            selected
+                                .plan
+                                .identity_text(selected.row.declared_requirement_identity),
+                        ),
                         candidates: selected
                             .candidates
                             .iter()
@@ -221,8 +222,8 @@ pub struct PackageTargetReview {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedProviderRow {
-    pub plan: String,
-    pub requirement: String,
+    pub plan: std::sync::Arc<str>,
+    pub requirement: std::sync::Arc<str>,
     pub candidates: Vec<(BoundaryMachineId, semantic_vocabulary::MachineId)>,
 }
 

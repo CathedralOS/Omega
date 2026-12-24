@@ -55,15 +55,15 @@ pub fn plan_unscoped_execution(
 /// Deferred `ModuleAnalyses` so callers that never read scalar or
 /// installation reach never build whole-module call and callable-value tables.
 pub(crate) enum CallAnalysesAccess<'a, 'b> {
-    Ready(Result<&'b ModuleAnalyses<'a>, &'b String>),
+    Ready(Result<&'b ModuleAnalyses<'a>, &'b str>),
     Deferred {
         module: &'a TerminalModule,
-        slot: &'b std::sync::OnceLock<Result<ModuleAnalyses<'a>, String>>,
+        slot: &'b std::sync::OnceLock<Result<ModuleAnalyses<'a>, std::sync::Arc<str>>>,
     },
 }
 
-impl<'a, 'b> From<Result<&'b ModuleAnalyses<'a>, &'b String>> for CallAnalysesAccess<'a, 'b> {
-    fn from(ready: Result<&'b ModuleAnalyses<'a>, &'b String>) -> Self {
+impl<'a, 'b> From<Result<&'b ModuleAnalyses<'a>, &'b str>> for CallAnalysesAccess<'a, 'b> {
+    fn from(ready: Result<&'b ModuleAnalyses<'a>, &'b str>) -> Self {
         Self::Ready(ready)
     }
 }
@@ -71,7 +71,7 @@ impl<'a, 'b> From<Result<&'b ModuleAnalyses<'a>, &'b String>> for CallAnalysesAc
 impl<'a, 'b> CallAnalysesAccess<'a, 'b> {
     pub(crate) fn deferred(
         module: &'a TerminalModule,
-        slot: &'b std::sync::OnceLock<Result<ModuleAnalyses<'a>, String>>,
+        slot: &'b std::sync::OnceLock<Result<ModuleAnalyses<'a>, std::sync::Arc<str>>>,
     ) -> Self {
         Self::Deferred { module, slot }
     }
@@ -86,12 +86,16 @@ impl<'a, 'b> CallAnalysesAccess<'a, 'b> {
         }
     }
 
-    pub(crate) fn get(&self) -> Result<&'b ModuleAnalyses<'a>, &'b String> {
+    pub(crate) fn get(&self) -> Result<&'b ModuleAnalyses<'a>, &'b str> {
         match self {
             Self::Ready(ready) => *ready,
             Self::Deferred { module, slot } => slot
-                .get_or_init(|| terminal_semantics::synchronous_calls::call_analyses(module))
-                .as_ref(),
+                .get_or_init(|| {
+                    terminal_semantics::synchronous_calls::call_analyses(module)
+                        .map_err(std::sync::Arc::from)
+                })
+                .as_ref()
+                .map_err(|error| error.as_ref()),
         }
     }
 }

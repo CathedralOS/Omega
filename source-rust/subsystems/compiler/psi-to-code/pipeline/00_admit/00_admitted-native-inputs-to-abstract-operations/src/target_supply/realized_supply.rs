@@ -34,7 +34,7 @@ pub struct RealizedTargetSupply(SelectedProviderRealization);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProviderRealization {
     program: terminal_psi::TerminalPsiIdentity, // Identity of the accepted artifact these plans belong to.
-    target: Option<String>, // Canonical target name (`None` for unscoped no-demand realizations).
+    target: Option<Arc<str>>, // Canonical target name (`None` for unscoped no-demand realizations).
     plans: Arc<build_providers::selections::SelectedProviderPlanFacts>, // Sole retained plan roster in canonical `selection_order`.
     realizations: Vec<PlanRealization>, // Parallel to `plans.plans()`; holds component imports, modes, and intrinsic IDs.
     direct_boundary_leaves: Vec<DirectBoundaryLeaf>, // Direct compiler-primitive, external, and Build-bound leaves.
@@ -251,7 +251,7 @@ impl RealizedTargetSupply {
         }
         Ok(Self(SelectedProviderRealization {
             program,
-            target: target.map(str::to_owned),
+            target: target.map(Arc::from),
             plans: Arc::new(
                 build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(
                     Vec::new(),
@@ -481,7 +481,7 @@ impl SelectedProviderRealization {
         )?;
         Ok(Self {
             program,
-            target: Some(target.to_owned()),
+            target: Some(Arc::from(target)),
             plans: Arc::new(plans),
             realizations,
             direct_boundary_leaves,

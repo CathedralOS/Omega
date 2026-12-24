@@ -4,10 +4,10 @@ use build_providers::plans::ProviderPlan;
 use diagnostics::Diagnostic;
 
 pub(crate) struct DirectBoundaryInput {
-    declaration_identity: String, // Canonical semantic declaration identity for the boundary.
-    callable_identity: String,    // Exact callable identity used to key the projected leaf plan.
-    provider_declaration: Option<String>, // `None` for direct callables; `Some` for target-bound checked float machines.
-    realization_owner: String, // Owning machine/provider type identity (empty for direct Build requirements).
+    declaration_identity: std::sync::Arc<str>, // Canonical semantic declaration identity for the boundary.
+    callable_identity: std::sync::Arc<str>, // Exact callable identity used to key the projected leaf plan.
+    provider_declaration: Option<std::sync::Arc<str>>, // `None` for direct callables; `Some` for target-bound checked float machines.
+    realization_owner: std::sync::Arc<str>, // Owning machine/provider type identity (empty for direct Build requirements).
     realization_package: Option<semantic_vocabulary::PackageKeyIdentity>, // Package identity owning the realization, if any.
 }
 
@@ -28,7 +28,7 @@ impl DirectBoundaryInput {
                 .identities
                 .text(id)
                 .filter(|value| !value.is_empty())
-                .map(str::to_owned)
+                .map(std::sync::Arc::<str>::from)
                 .ok_or_else(|| {
                     Diagnostic::error("direct binding has an unresolved source identity")
                         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)
@@ -39,7 +39,7 @@ impl DirectBoundaryInput {
             callable_identity: text(declaration.source.callable)?,
             provider_declaration: None,
             // A direct requirement has no selected named implementation.
-            realization_owner: String::new(),
+            realization_owner: std::sync::Arc::from(""),
             realization_package,
         })
     }
@@ -58,7 +58,7 @@ impl DirectBoundaryInput {
             identities
                 .text(identity)
                 .filter(|value| !value.is_empty())
-                .map(str::to_owned)
+                .map(std::sync::Arc::<str>::from)
                 .ok_or_else(|| {
                     Diagnostic::error("native leaf lost a complete checked declaration identity")
                         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)
@@ -73,7 +73,7 @@ impl DirectBoundaryInput {
                 .as_ref()
                 .map(|provider| text(provider.identity))
                 .transpose()?
-                .unwrap_or_default(),
+                .unwrap_or_else(|| std::sync::Arc::from("")),
             realization_package: source
                 .provider
                 .as_ref()
@@ -96,12 +96,12 @@ impl DirectBoundaryInput {
                 "direct-boundary:{}:{}",
                 original.target, self.callable_identity
             ),
-            provider_type: self.realization_owner.clone(),
+            provider_type: self.realization_owner.to_string(),
             provider_application: Default::default(),
             provider_type_package_identity: self.realization_package,
             // Direct callables carry no external provider declaration; target-bound
             // checked float machines keep their verified candidate declaration.
-            provider_declaration: self.provider_declaration.clone(),
+            provider_declaration: self.provider_declaration.as_deref().map(str::to_owned),
             row_numeric_realizations: vec![None],
             target: original.target.clone(),
             schema: original.schema.clone(),
@@ -137,13 +137,13 @@ impl DirectBoundaryInput {
         if let direct_boundary_bindings::DirectBoundaryExecution::Foreign(Ok(binding)) =
             &mut execution
         {
-            binding.trait_name = self.callable_identity.clone();
-            binding.requirement_identity = self.callable_identity.clone();
-            binding.provider_type = self.realization_owner.clone();
+            binding.trait_name = self.callable_identity.to_string();
+            binding.requirement_identity = self.callable_identity.to_string();
+            binding.provider_type = self.realization_owner.to_string();
         }
         let leaf = direct_boundary_bindings::DirectBoundaryLeaf {
-            declaration_identity: self.declaration_identity.clone(),
-            callable_identity: self.callable_identity.clone(),
+            declaration_identity: self.declaration_identity.to_string(),
+            callable_identity: self.callable_identity.to_string(),
             satisfied_schema,
             plan,
             satisfied_requirement_identity: requirement.to_owned(),
@@ -340,10 +340,14 @@ pub fn direct_compiler_primitive_leaves(
                     },
                 });
                 let input = DirectBoundaryInput {
-                    declaration_identity: text(declaration.source.semantic_declaration)?.to_owned(),
-                    callable_identity: text(declaration.source.callable)?.to_owned(),
+                    declaration_identity: std::sync::Arc::from(text(
+                        declaration.source.semantic_declaration,
+                    )?),
+                    callable_identity: std::sync::Arc::from(text(declaration.source.callable)?),
                     provider_declaration: None,
-                    realization_owner: text(declaration.source.machine.identity())?.to_owned(),
+                    realization_owner: std::sync::Arc::from(text(
+                        declaration.source.machine.identity(),
+                    )?),
                     // Receiving already verified both declarations as core
                     // members; the canonical schema keeps their package identity.
                     realization_package: original.schema.declaration.trait_package_identity,
@@ -380,10 +384,12 @@ pub fn direct_compiler_primitive_leaves(
                     },
                 });
                 let input = DirectBoundaryInput {
-                    declaration_identity: text(declaration.source.semantic_declaration)?.to_owned(),
-                    callable_identity: text(declaration.source.callable)?.to_owned(),
-                    provider_declaration: Some(provider_declaration.clone()),
-                    realization_owner: provider_identity.clone(),
+                    declaration_identity: std::sync::Arc::from(text(
+                        declaration.source.semantic_declaration,
+                    )?),
+                    callable_identity: std::sync::Arc::from(text(declaration.source.callable)?),
+                    provider_declaration: Some(std::sync::Arc::from(provider_declaration.as_str())),
+                    realization_owner: std::sync::Arc::from(provider_identity.as_str()),
                     realization_package: candidate.source_candidate_package_identity,
                 };
                 (

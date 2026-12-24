@@ -10,7 +10,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedExecution {
     result: SelectedProviderResult, // Settled provider realization, review, and entry nomination.
-    folded_reach: Option<Result<crate::folded_entry::FoldedEntryReach, String>>, // Pending scalar-evaluation reach; cleared once `bind_folded_entry` folds it.
+    folded_reach: Option<Result<crate::folded_entry::FoldedEntryReach, Arc<str>>>, // Pending scalar-evaluation reach; cleared once `bind_folded_entry` folds it.
 }
 
 /// Selected plans, realized rows, and entry nomination for this publication.
@@ -87,7 +87,7 @@ impl SelectedExecution {
         mut self,
         reach: Result<crate::folded_entry::FoldedEntryReach, String>,
     ) -> Self {
-        self.folded_reach = Some(reach);
+        self.folded_reach = Some(reach.map_err(Arc::from));
         self
     }
 
@@ -107,7 +107,7 @@ impl SelectedExecution {
             .as_ref()
             .ok_or("executable entry has no published scalar provider reach")?
             .as_ref()
-            .map_err(Clone::clone)?;
+            .map_err(|reason| reason.to_string())?;
         if let Some((realization, folded)) = RealizedTargetSupply::close_folded_entry(
             &self.realization,
             original,

@@ -909,15 +909,21 @@ pub(super) fn project(
     )?;
     let mut provided_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = candidates
         .iter()
-        .filter(|row| selected_plans.iter().any(|plan| plan.plan_name == row.plan))
+        .filter(|row| {
+            selected_plans
+                .iter()
+                .any(|plan| plan.plan_name.as_str() == row.plan.as_ref())
+        })
         .flat_map(|row| row.candidates.iter().map(|&(boundary, _)| boundary))
         .chain(projected_native.covered_boundaries.iter().copied())
         .collect();
     provided_boundaries.sort_unstable();
     provided_boundaries.dedup();
-    let all_candidates_covered = candidates
-        .iter()
-        .all(|row| selected_plans.iter().any(|plan| plan.plan_name == row.plan));
+    let all_candidates_covered = candidates.iter().all(|row| {
+        selected_plans
+            .iter()
+            .any(|plan| plan.plan_name.as_str() == row.plan.as_ref())
+    });
     let all_selections_covered = module
         .interfaces
         .provider_selections
@@ -1103,7 +1109,11 @@ pub(super) fn project(
         terminal_semantics::callable_values::CallableBoundaryImplementation,
     > = candidates
         .iter()
-        .filter(|row| selected_plans.iter().any(|plan| plan.plan_name == row.plan))
+        .filter(|row| {
+            selected_plans
+                .iter()
+                .any(|plan| plan.plan_name.as_str() == row.plan.as_ref())
+        })
         .flat_map(|row| {
             row.candidates.iter().map(|&(boundary, machine)| {
                 terminal_semantics::callable_values::CallableBoundaryImplementation {

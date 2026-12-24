@@ -251,7 +251,9 @@ fn prepare_published_application<Publisher>(
         let base_graph = match shared_for_module.and_then(|shared| shared.get().ok()) {
             Some(shared) => Ok(shared.calls()),
             None => match local_analyses_slot
-                .get_or_init(|| terminal_semantics::synchronous_calls::call_analyses(module))
+                .get_or_init(|| {
+                    terminal_semantics::synchronous_calls::call_analyses(module).map_err(Arc::from)
+                })
                 .as_ref()
             {
                 Ok(shared) => Ok(shared.calls()),
@@ -743,7 +745,7 @@ pub(crate) fn bind_published_application<Publisher>(
                 carried,
                 &[],
             )
-            .map_err(|error| error.to_string());
+            .map_err(|error| Arc::from(error.to_string()));
             let _ = shared_analyses_slot.set(rebound);
         }
         let result = {

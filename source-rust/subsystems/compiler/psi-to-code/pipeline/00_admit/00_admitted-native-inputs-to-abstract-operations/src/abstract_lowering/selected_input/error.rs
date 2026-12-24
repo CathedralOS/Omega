@@ -6,7 +6,7 @@ use crate::abstract_lowering::operations::LoweringError;
 pub enum ArtifactLoweringError {
     #[cfg(test)]
     TargetSelectionRequired,
-    TargetContext(String),
+    TargetContext(std::sync::Arc<str>),
     AccessViewInputsRequireCustodyLowering,
     AccessViewEstablishmentUnexpected {
         machine: semantic_vocabulary::MachineId,
