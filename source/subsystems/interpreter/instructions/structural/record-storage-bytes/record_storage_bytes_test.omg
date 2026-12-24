@@ -157,71 +157,52 @@ public machine test_prepare_constructor_byte_field_all_carriers()
 public machine test_relocate_place_and_packed_scalar_indexing()
     satisfies RecordStorageBytesTests::run
     crashes? Trap {
-    let src: |cs|::RuntimePlace = |cs|::RuntimePlace {
-        opaque_identity: 10u64,
-        len: 1u64,
-        segments: [3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let dst: |cs|::RuntimePlace = |cs|::RuntimePlace {
-        opaque_identity: 20u64,
-        len: 2u64,
-        segments: [7u64, 8u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let home: |cs|::RuntimePlace = |cs|::RuntimePlace {
-        opaque_identity: 10u64,
-        len: 3u64,
-        segments: [3u64, 9u64, 11u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let other_home: |cs|::RuntimePlace = |cs|::RuntimePlace {
-        opaque_identity: 10u64,
-        len: 2u64,
-        segments: [4u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
+    let src: [u64; 1] = [3u64];
+    let dst: [u64; 2] = [7u64, 8u64];
+    let home: [u64; 3] = [3u64, 9u64, 11u64];
+    let other_home: [u64; 2] = [4u64, 9u64];
+    mutable rel_segs: [u64; 8];
+    mutable miss_segs: [u64; 8];
 
-    let rel: |cs|::RelocateResult = |cs|::relocate_place(src, dst, home);
-    let miss: |cs|::RelocateResult = |cs|::relocate_place(src, dst, other_home);
+    let rel: |cs|::RelocateSliceResult = |cs|::relocate_place_into(10u64, @src[..], 20u64, @dst[..], 10u64, @home[..], @mutable rel_segs[..]);
+    let miss: |cs|::RelocateSliceResult = |cs|::relocate_place_into(10u64, @src[..], 20u64, @dst[..], 10u64, @other_home[..], @mutable miss_segs[..]);
 
     // 2x3x4 packed scalar array (24 leaves): slice [1][2] -> start = 12 + 8 = 20, count = 4.
-    let s1: |cs|::PackedSliceResult = |cs|::packed_scalars_slice_step(0u64, 24u64, 2u64, 1u64);
-    let s2: |cs|::PackedSliceResult = |cs|::packed_scalars_slice_step(s1.start, s1.count, 3u64, 2u64);
+    let s1: |cs|::PackedSliceResult = |cs|::packed_scalars_slice_step_unbounded(0u64, 24u64, 2u64, 1u64);
+    let s2: |cs|::PackedSliceResult = |cs|::packed_scalars_slice_step_unbounded(s1.start, s1.count, 3u64, 2u64);
 
     // Leaf ordinal 23 in [2, 3, 4] -> coords [1, 2, 3].
-    let coords: |cs|::LeafCoords = |cs|::leaf_coords_for_ordinal([2u64, 3u64, 4u64, 1u64], 3u64, 23u64);
+    let dims: [u64; 3] = [2u64, 3u64, 4u64];
+    mutable coords_out: [u64; 3];
+    let coords: |cs|::LeafCoordsSliceResult = |cs|::leaf_coords_for_ordinal_into(@dims[..], 23u64, @mutable coords_out[..]);
 
-    assert_true(rel.matched && rel.place.opaque_identity == 20u64 && rel.place.len == 4u64 && rel.place.segments[0u64] == 7u64 && rel.place.segments[1u64] == 8u64
-        && rel.place.segments[2u64] == 9u64 && rel.place.segments[3u64] == 11u64 && !miss.matched && s1.ok && s2.ok && s2.start == 20u64 && s2.count == 4u64
-        && coords.ok && coords.coords[0u64] == 1u64 && coords.coords[1u64] == 2u64 && coords.coords[2u64] == 3u64);
+    assert_true(rel.matched && rel.opaque_identity == 20u64 && rel.len == 4u64 && rel_segs[0u64] == 7u64 && rel_segs[1u64] == 8u64 && rel_segs[2u64] == 9u64
+        && rel_segs[3u64] == 11u64 && !miss.matched && s1.ok && s2.ok && s2.start == 20u64 && s2.count == 4u64 && coords.ok && coords.rank == 3u64
+        && coords_out[0u64] == 1u64 && coords_out[1u64] == 2u64 && coords_out[2u64] == 3u64);
 }
 
 public machine test_resident_field_bindings_short_circuit_and_overlap()
     satisfies RecordStorageBytesTests::run
     crashes? Trap {
-    let b0: |cs|::RuntimePlace = |cs|::RuntimePlace {
-        opaque_identity: 5u64,
-        len: 2u64,
-        segments: [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let z: |cs|::RuntimePlace = |cs|::empty_place(0u64);
-    let bindings: |cs|::PlaceList = |cs|::PlaceList { len: 1u64, places: [b0, z, z, z, z, z, z, z] };
-    let empty_bindings: |cs|::PlaceList = |cs|::PlaceList { len: 0u64, places: [z, z, z, z, z, z, z, z] };
-    let ancestor: |cs|::RuntimePlace = |cs|::RuntimePlace {
-        opaque_identity: 5u64,
-        len: 1u64,
-        segments: [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let sibling: |cs|::RuntimePlace = |cs|::RuntimePlace {
-        opaque_identity: 5u64,
-        len: 2u64,
-        segments: [1u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let foreign: |cs|::RuntimePlace = |cs|::RuntimePlace {
-        opaque_identity: 6u64,
-        len: 2u64,
-        segments: [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
+    let bind_ids: [u64; 1] = [5u64];
+    let bind_offs: [u64; 1] = [0u64];
+    let bind_lens: [u64; 1] = [2u64];
+    let bind_segs: [u64; 2] = [1u64, 2u64];
+    let ancestor: [u64; 1] = [1u64];
+    let sibling: [u64; 2] = [1u64, 3u64];
+    let foreign: [u64; 2] = [1u64, 2u64];
 
-    assert_true(|cs|::resident_field_has_bindings_check(1u64, empty_bindings, sibling) && |cs|::resident_field_has_bindings_check(0u64, bindings, ancestor)
-        && !|cs|::resident_field_has_bindings_check(0u64, bindings, sibling) && !|cs|::resident_field_has_bindings_check(0u64, bindings, foreign));
+    assert_true(|cs|::resident_field_has_bindings_check_csr(
+        1u64,
+        @bind_ids[0u64..0u64],
+        @bind_offs[0u64..0u64],
+        @bind_lens[0u64..0u64],
+        @bind_segs[..],
+        5u64,
+        @sibling[..]
+    ) && |cs|::resident_field_has_bindings_check_csr(0u64, @bind_ids[..], @bind_offs[..], @bind_lens[..], @bind_segs[..], 5u64, @ancestor[..])
+        && !|cs|::resident_field_has_bindings_check_csr(0u64, @bind_ids[..], @bind_offs[..], @bind_lens[..], @bind_segs[..], 5u64, @sibling[..])
+        && !|cs|::resident_field_has_bindings_check_csr(0u64, @bind_ids[..], @bind_offs[..], @bind_lens[..], @bind_segs[..], 6u64, @foreign [..]));
 }
 
 public machine test_byte_carrier_layout_sorted_array_path_and_membership_presentation()
@@ -409,11 +390,9 @@ public machine test_unified_record_storage_bytes_entrypoints()
     assert_true(|entry|::prepare_constructor_byte_field_check(non_byte) == |bf|::BYTE_FIELD_NOT_BYTE);
     assert_true(|entry|::prepare_constructor_byte_field_check(bad_view) == |bf|::BYTE_FIELD_MALFORMED);
 
-    // constructor_storage: empty_place + packed_scalars_slice_step positive and fail-closed OOB.
-    let pl: |cs|::RuntimePlace = |entry|::empty_place(42u64);
-    assert_true(pl.opaque_identity == 42u64 && pl.len == 0u64);
-    let step_ok: |cs|::PackedSliceResult = |entry|::packed_scalars_slice_step(0u64, 16u64, 4u64, 2u64);
-    let step_oob: |cs|::PackedSliceResult = |entry|::packed_scalars_slice_step(0u64, 16u64, 4u64, 4u64);
+    // constructor_storage: packed_scalars_slice_step_unbounded positive and fail-closed OOB.
+    let step_ok: |cs|::PackedSliceResult = |entry|::packed_scalars_slice_step_unbounded(0u64, 16u64, 4u64, 2u64);
+    let step_oob: |cs|::PackedSliceResult = |entry|::packed_scalars_slice_step_unbounded(0u64, 16u64, 4u64, 4u64);
     assert_true(step_ok.ok && step_ok.start == 8u64 && step_ok.count == 4u64);
     assert_true(!step_oob.ok);
 }
@@ -466,18 +445,7 @@ public machine test_constructor_storage_unbounded_slices_and_csr_24()
     let src: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
     let dst: [u64; 6] = [90u64, 91u64, 92u64, 93u64, 94u64, 95u64];
     let home: [u64; 12] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64
+        1u64, 2u64, 3u64, 4u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64
     ];
     mutable out_path: [u64; 14];
     let rel_ok: |cs|::RelocateSliceResult = |entry|::relocate_place_into(7u64, @src[..], 8u64, @dst[..], 7u64, @home[..], @mutable out_path[..]);
@@ -518,11 +486,9 @@ public machine test_constructor_storage_unbounded_slices_and_csr_24()
     assert_true(|entry|::resident_field_has_bindings_check_csr(0u64, @ids[..], @offs[..], @lens[..], @segs[..], 522u64, @hit_target[..]));
     assert_true(!|entry|::resident_field_has_bindings_check_csr(0u64, @ids[..], @offs[..], @lens[..], @segs[..], 522u64, @miss_target[..]));
 
-    // 5. Hardening: malformed CSR spans, malformed RuntimePlace len > 8, and unknown borrowed binding_kind fail closed.
+    // 5. Hardening: malformed CSR spans and unknown borrowed binding_kind fail closed.
     offs[0u64] = 999u64;
     assert_true(|entry|::resident_field_has_bindings_check_csr(0u64, @ids[..], @offs[..], @lens[..], @segs[..], 999u64, @miss_target[..]));
-    let bad_place: [|cs|::RuntimePlace; 1] = [|cs|::RuntimePlace { opaque_identity: 1u64, len: 9u64, segments: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }];
-    assert_true(|entry|::resident_field_has_bindings_check_slice(0u64, @bad_place[..], 1u64, 999u64, @miss_target[..]));
     mutable bad_binding: |bf|::ByteFieldCheckInput = base_input();
     bad_binding.carrier_kind = |bf|::CARRIER_BORROWED_UNBOUNDED;
     bad_binding.binding_kind = 99u64;

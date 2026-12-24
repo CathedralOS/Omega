@@ -510,7 +510,13 @@ public machine construct_and_verify_record(
                     let carrier_fields: [|rbytes_carr|::ByteCarrierFieldSpec; 1] = [|rbytes_carr|::ByteCarrierFieldSpec { bit_width: request.byte_field_bit_width, byte_offset: request.byte_field_offset, is_erased: false, carrier_kind: |rbytes_carr|::FIELD_CARRIER_INTEGER, has_known_bit_width: true, logical_matches_stored: true }];
                     let carrier_valid: bool8 = |rbytes_carr|::validate_byte_carrier_fields(@carrier_fields[..], 1u64, request.byte_layout_size);
                     let byte_field_status: u64 = |rbytes_field|::prepare_constructor_byte_field_check(request.byte_field_input);
-                    let coords: |rbytes_stor|::LeafCoords = |rbytes_stor|::leaf_coords_for_ordinal([2u64, 4u64, 1u64, 1u64], 2u64, request.leaf_ordinal);
+                    let dims: [u64; 2] = [2u64, 4u64];
+                    mutable coords_out: [u64; 2];
+                    let coords: |rbytes_stor|::LeafCoordsSliceResult = |rbytes_stor|::leaf_coords_for_ordinal_into(
+                        @dims[..],
+                        request.leaf_ordinal,
+                        @mutable coords_out[..]
+                    );
                     match !carrier_valid || byte_field_status == |rbytes_field|::BYTE_FIELD_MALFORMED || !coords.ok {
                         true ->
                             RecordConstructionOutcome {
@@ -524,7 +530,7 @@ public machine construct_and_verify_record(
                                 status: MEMORY_OK,
                                 staged_scalars: rec_res.staged_scalars,
                                 array_elements_validated: arr_res.elements_validated,
-                                leaf_coord_0: coords.coords[0u64]
+                                leaf_coord_0: coords_out[0u64]
                             }
                     }
                 }

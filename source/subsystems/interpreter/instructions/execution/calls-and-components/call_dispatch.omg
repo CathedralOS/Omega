@@ -20,13 +20,6 @@ public data ProviderParamSpec [copy] {
     is_scalar_array: bool8;
 }
 
-public data ProviderPartition [copy] {
-    owned_array_count: u64;
-    owned_array_positions: [u64; 8];
-    opaque_count: u64;
-    opaque_positions: [u64; 8];
-}
-
 public data ProviderPartitionSliceResult [copy] {
     ok: bool8;
     owned_array_count: u64;
@@ -150,23 +143,6 @@ public machine partition_provider_parameters_into(
     transition (required.owned_array_count > out_owned_array_positions.length || required.opaque_count > out_opaque_positions.length) {
         true -> ProviderPartitionSliceResult { ok: false, owned_array_count: 0u64, opaque_count: 0u64 },
         false -> partition_params_slice_loop(specs, 0u64, out_owned_array_positions, 0u64, out_opaque_positions, 0u64)
-    }
-}
-
-// Single-pass partition of checked-provider parameters into owned scalar arrays vs opaque positions.
-public machine partition_provider_parameters(
-    specs: [ProviderParamSpec; 8],
-    len: u64
-) -> ProviderPartition
-    requires len <= 8u64 {
-    mutable owned_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable opaque_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let res: ProviderPartitionSliceResult = partition_provider_parameters_into(@specs[0u64..len], @mutable owned_pos[..], @mutable opaque_pos[..]);
-    ProviderPartition {
-        owned_array_count: res.owned_array_count,
-        owned_array_positions: owned_pos,
-        opaque_count: res.opaque_count,
-        opaque_positions: opaque_pos
     }
 }
 

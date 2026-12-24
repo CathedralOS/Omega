@@ -3958,11 +3958,11 @@ machine store_le_bytes(
     transition write_width > 8u64 {
         true -> false,
         false -> {
-            let empty_window: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-            let encoded: |bs_write|::ByteWriteResult = |bs_write|::encode_le_lanes(empty_window, 0u64, write_width, bits);
-            transition encoded.ok {
+            mutable encoded_window: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+            let encoded_ok: bool8 = |bs_write|::encode_le_lanes_into(@mutable encoded_window[..], 0u64, write_width, bits);
+            transition encoded_ok {
                 false -> false,
-                true -> commit_le_bytes_loop(vm, binding, byte_index, @encoded.bytes, write_width, 0u64)
+                true -> commit_le_bytes_loop(vm, binding, byte_index, @encoded_window, write_width, 0u64)
             }
         }
     }

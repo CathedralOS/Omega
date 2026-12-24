@@ -207,26 +207,22 @@ public machine test_le_byte_write_and_mutable_storage_eligibility()
     assert_true(|wr|::write_width_for_bits(true, false, 65544u64) == 0u64);
     let addr_bad: u64 = |wr|::write_width_for_bits(true, true, 64u64);
 
-    let init: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     // Write 0x04030201u32 at offset 2 into length-6 buffer -> bytes[2..6] = [1, 2, 3, 4].
-    let res: |wr|::ByteWriteResult = |wr|::apply_le_byte_write(init, 6u64, 6u64, 2u64, w32, 67305985u64);
-    let oob: |wr|::ByteWriteResult = |wr|::apply_le_byte_write(init, 6u64, 6u64, 3u64, w32, 67305985u64);
-    let len_mismatch: |wr|::ByteWriteResult = |wr|::apply_le_byte_write(init, 6u64, 5u64, 0u64, w8, 42u64);
-    let invalid_width: |wr|::ByteWriteResult = |wr|::apply_le_byte_write(init, 6u64, 6u64, 0u64, 2u64, 42u64);
-    assert_true(!invalid_width.ok && invalid_width.bytes[0u64] == init[0u64]);
-    let word: |wr|::ByteWriteResult = |wr|::encode_le_lanes(init, 1u64, 2u64, 0xabcdu64);
-    assert_true(word.ok && word.bytes[1u64] == 0xcdu8 && word.bytes[2u64] == 0xabu8);
-    assert_true(!|wr|::encode_le_lanes(init, 7u64, 2u64, 0xabcdu64).ok);
+    mutable res_buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let res_ok: bool8 = |wr|::apply_le_byte_write_into(@mutable res_buf[..], 6u64, 6u64, 2u64, w32, 67305985u64);
+    mutable guard_buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let oob_ok: bool8 = |wr|::apply_le_byte_write_into(@mutable guard_buf[..], 6u64, 6u64, 3u64, w32, 67305985u64);
+    let len_mismatch_ok: bool8 = |wr|::apply_le_byte_write_into(@mutable guard_buf[..], 6u64, 5u64, 0u64, w8, 42u64);
+    let invalid_width_ok: bool8 = |wr|::apply_le_byte_write_into(@mutable guard_buf[..], 6u64, 6u64, 0u64, 2u64, 42u64);
+    assert_true(!invalid_width_ok && guard_buf[0u64] == 0u8);
+    mutable word_buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let word_ok: bool8 = |wr|::encode_le_lanes_into(@mutable word_buf[..], 1u64, 2u64, 0xabcdu64);
+    assert_true(word_ok && word_buf[1u64] == 0xcdu8 && word_buf[2u64] == 0xabu8);
+    assert_true(!|wr|::encode_le_lanes_into(@mutable guard_buf[..], 7u64, 2u64, 0xabcdu64));
 
-    assert_true(w8 == 1u64 && w32 == 4u64 && w16_bad == 0u64 && addr_bad == 0u64 && res.ok && res.bytes[2u64] == 1u8 && res.bytes[3u64] == 2u8
-        && res.bytes[4u64] == 3u8 && res.bytes[5u64] == 4u8 && !oob.ok && !len_mismatch.ok && |wr|::mutable_storage_eligible(
-        |wr|::STORAGE_OWNED,
-        false,
-        false,
-        false,
-        true,
-        false
-    ) && !|wr|::mutable_storage_eligible(|wr|::STORAGE_OWNED, false, false, true, true, false) && |wr|::mutable_storage_eligible(
+    assert_true(w8 == 1u64 && w32 == 4u64 && w16_bad == 0u64 && addr_bad == 0u64 && res_ok && res_buf[2u64] == 1u8 && res_buf[3u64] == 2u8 && res_buf[4u64] == 3u8
+        && res_buf[5u64] == 4u8 && !oob_ok && !len_mismatch_ok && |wr|::mutable_storage_eligible(|wr|::STORAGE_OWNED, false, false, false, true, false)
+        && !|wr|::mutable_storage_eligible(|wr|::STORAGE_OWNED, false, false, true, true, false) && |wr|::mutable_storage_eligible(
         |wr|::STORAGE_AFFINE_RESULT,
         false,
         false,

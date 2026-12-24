@@ -40,37 +40,6 @@ public machine prepare_constructor_byte_field_check(
     |bf|::prepare_constructor_byte_field_check(input)
 }
 
-public machine empty_place(
-    opaque_identity: u64
-) -> |cs|::RuntimePlace {
-    |cs|::empty_place(opaque_identity)
-}
-
-public machine relocate_place(
-    source: |cs|::RuntimePlace,
-    destination: |cs|::RuntimePlace,
-    home: |cs|::RuntimePlace
-) -> |cs|::RelocateResult
-    requires source.len <= 8u64
-    requires destination.len <= 8u64
-    requires home.len <= 8u64 {
-    |cs|::relocate_place(source, destination, home)
-}
-
-public machine packed_scalars_slice_step(
-    start: u64,
-    total_count: u64,
-    axis_length: u64,
-    axis_index: u64
-) -> |cs|::PackedSliceResult
-    requires start <= 65536u64
-    requires total_count <= 65536u64
-    requires axis_length <= 65536u64
-    ensures result.start <= 65536u64
-    ensures result.count <= 65536u64 {
-    |cs|::packed_scalars_slice_step(start, total_count, axis_length, axis_index)
-}
-
 public machine relocate_place_into(
     source_identity: u64,
     source_segments: @[u64],
@@ -120,15 +89,4 @@ public machine resident_field_has_bindings_check_csr(
         target_identity,
         target_segments
     )
-}
-
-public machine resident_field_has_bindings_check_slice(
-    owner_writes_count: u64,
-    bindings: @[|cs|::RuntimePlace],
-    binding_count: u64,
-    target_identity: u64,
-    target_segments: @[u64]
-) -> bool8
-    requires binding_count <= bindings.length {
-    |cs|::resident_field_has_bindings_check_slice(owner_writes_count, bindings, binding_count, target_identity, target_segments)
 }
