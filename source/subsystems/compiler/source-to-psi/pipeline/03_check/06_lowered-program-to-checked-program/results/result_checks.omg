@@ -1018,7 +1018,15 @@ machine proves_upper_param_bound(
                     row.op == |lpir|::OP_SUB && |branch_bounds|::stable_local(program, row.arg_a) == param_local
                 }
             };
-            let direct_ok: bool8 = is_zero || (!is_length && (val_local == param_local || is_sub_of_param));
+            let direct_ok: bool8 = is_zero || (!is_length && (val_local == param_local || is_sub_of_param || const_le_param_by_branch_or_entry(
+                program,
+                facts,
+                workspace,
+                block_local_slot,
+                val_iv,
+                param_local,
+                verdict
+            )));
             direct_ok || |call_preconditions|::proves_value_at_most_param(
                 program,
                 facts,
@@ -1032,6 +1040,158 @@ machine proves_upper_param_bound(
                 is_length,
                 verdict
             )
+        }
+    }
+
+    machine const_le_param_by_branch_or_entry(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block_local_slot: u64,
+        val_iv: |cverdict|::Interval,
+        param_local: u32,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        let pslot: u64 = (param_local as u64) -| 1u64;
+        transition !val_iv.known || val_iv.minimum < 0i128 || val_iv.maximum < 0i128 || param_local == 0u32 || pslot >= program.locals.length {
+            true -> false,
+            false -> {
+                let pty: u32 = program.locals[pslot].type_id as u32;
+                let unsigned_param: bool8 = |lowered_types|::type_kind(@facts.pool, pty) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+                    @facts.pool,
+                    pty
+                ) == 0u32;
+                let by_entry: bool8 = match |lpir|::local_entry_range_at(program, pslot) {
+                    |lpir|::EntryRange::Bounded { minimum,.. } -> minimum >= val_iv.maximum,
+                    |lpir|::EntryRange::Unrestricted -> false
+                };
+                by_entry || (block_local_slot < workspace.dominators.length && scan_p_lower(
+                    program,
+                    facts,
+                    verdict,
+                    param_local,
+                    unsigned_param,
+                    val_iv.maximum,
+                    @workspace.branches[..],
+                    @workspace.dominators[block_local_slot],
+                    0u64
+                ))
+            }
+        }
+
+        machine cmp_proves_p_ge(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            param_local: u32,
+            unsigned_param: bool8,
+            need: i128,
+            op: u8,
+            lhs: u32,
+            rhs: u32,
+            yes: bool8,
+            no: bool8
+        ) -> bool8 {
+            transition yes == no {
+                true -> false,
+                false -> {
+                    let l_is_p: bool8 = stable_or_param_local(program, lhs) == param_local;
+                    let r_is_p: bool8 = stable_or_param_local(program, rhs) == param_local;
+                    transition l_is_p == r_is_p {
+                        true -> false,
+                        false -> {
+                            let other: u32 = match l_is_p {
+                                true -> rhs,
+                                false -> lhs
+                            };
+                            let oiv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, other).range;
+                            let is_ge: bool8 = (l_is_p && ((yes && (op == |lpir|::OP_GE || op == |lpir|::OP_EQ)) || (no && op == |lpir|::OP_LT)))
+                                || (r_is_p && ((yes && (op == |lpir|::OP_LE || op == |lpir|::OP_EQ)) || (no && op == |lpir|::OP_GT)));
+                            let is_gt: bool8 = (l_is_p && ((yes && op == |lpir|::OP_GT) || (no && op == |lpir|::OP_LE))) || (r_is_p && ((yes && op == |lpir|::OP_LT)
+                                || (no && op == |lpir|::OP_GE)));
+                            let is_ne: bool8 = (yes && op == |lpir|::OP_NE) || (no && op == |lpir|::OP_EQ);
+                            oiv.known && ((is_ge && oiv.minimum >= need) || (is_gt && oiv.minimum +% 1i128 >= need) || (unsigned_param && is_ne
+                                && oiv.minimum == 0i128 && oiv.maximum == 0i128 && need <= 1i128))
+                        }
+                    }
+                }
+            }
+        }
+
+        machine work_p_lower(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            param_local: u32,
+            unsigned_param: bool8,
+            need: i128,
+            ids: @mutable [u32; 16],
+            yes: bool8,
+            count: u64,
+            fuel: u64
+        ) -> bool8
+            requires count <= 16u64
+            terminates by fuel {
+            transition count == 0u64 || fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let next_count: u64 = count - 1u64;
+                    let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
+                    let rid: u64 = raw as u64;
+                    transition rid == 0u64 || rid > program.insts.length {
+                        true -> work_p_lower(program, facts, verdict, param_local, unsigned_param, need, ids, yes, next_count, fuel - 1u64),
+                        false -> {
+                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
+                            transition {
+                                cmp_proves_p_ge(program, facts, verdict, param_local, unsigned_param, need, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                                ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                    ids[next_count] = row.arg_a;
+                                    ids[next_count + 1u64] = row.arg_b;
+                                    work_p_lower(program, facts, verdict, param_local, unsigned_param, need, ids, yes, next_count + 2u64, fuel - 1u64)
+                                },
+                                _ -> work_p_lower(program, facts, verdict, param_local, unsigned_param, need, ids, yes, next_count, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine scan_p_lower(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            param_local: u32,
+            unsigned_param: bool8,
+            need: i128,
+            branches: @[|branch_bounds|::Branch],
+            dominators: @|check_workspace|::Dominators,
+            slot: u64
+        ) -> bool8
+            requires slot <= branches.length
+            terminates by branches.length - slot {
+            transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+                true -> false,
+                false -> {
+                    let b: |branch_bounds|::Branch = branches[slot];
+                    let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
+                    let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
+                    let direct: bool8 = cmp_proves_p_ge(program, facts, verdict, param_local, unsigned_param, need, b.op, b.left_value, b.right_value, yes, no);
+                    let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                        true -> {
+                            mutable ids: [u32; 16];
+                            ids[0] = b.left_value;
+                            ids[1] = b.right_value;
+                            work_p_lower(program, facts, verdict, param_local, unsigned_param, need, @mutable ids, yes, 2u64, 32u64)
+                        },
+                        false -> false
+                    };
+                    transition direct || unpacked {
+                        true -> true,
+                        false -> scan_p_lower(program, facts, verdict, param_local, unsigned_param, need, branches, dominators, slot + 1u64)
+                    }
+                }
+            }
         }
     }
 }
