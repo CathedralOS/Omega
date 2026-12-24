@@ -20,7 +20,7 @@ pub struct FromFlowScratch {
     block_first_pos: Vec<u32>,
     observed_values: Vec<semantic_vocabulary::ValueId>,
     register_index: Vec<u32>,
-    operand_counts: Vec<u32>,
+    occ_events: Vec<(u32, VirtualOccurrence)>,
     csr_counts: Vec<u32>,
     csr_cursors: Vec<u32>,
     fixed_head: Vec<u32>,
@@ -221,85 +221,12 @@ pub(crate) fn compute_function_from_flow_with_scratch(
         .iter()
         .any(|block| !terminator_successors(&block.terminator).is_empty());
 
-    scratch.operand_counts.clear();
-    scratch.operand_counts.resize(register_count, 0u32);
-    let operand_counts = &mut scratch.operand_counts;
-    let mut consecutive_tuples = Vec::new();
-    let mut total_occurrences = 0usize;
-    if regs_identity {
-        for block in &selected.blocks {
-            for instruction in &block.instructions {
-                super::copy_affinities::push_consecutive_tuple(
-                    instruction,
-                    &mut consecutive_tuples,
-                );
-                for operand in &instruction.operands {
-                    let idx = operand.virtual_register.0 as usize;
-                    if idx < register_count {
-                        operand_counts[idx] += 1;
-                        total_occurrences += 1;
-                    }
-                }
-            }
-            for operand in &terminator_instruction(&block.terminator).operands {
-                let idx = operand.virtual_register.0 as usize;
-                if idx < register_count {
-                    operand_counts[idx] += 1;
-                    total_occurrences += 1;
-                }
-            }
-        }
-    } else {
-        for block in &selected.blocks {
-            for instruction in &block.instructions {
-                super::copy_affinities::push_consecutive_tuple(
-                    instruction,
-                    &mut consecutive_tuples,
-                );
-                for operand in &instruction.operands {
-                    if let Some(idx) = lookup_reg(operand.virtual_register) {
-                        operand_counts[idx] += 1;
-                        total_occurrences += 1;
-                    }
-                }
-            }
-            for operand in &terminator_instruction(&block.terminator).operands {
-                if let Some(idx) = lookup_reg(operand.virtual_register) {
-                    operand_counts[idx] += 1;
-                    total_occurrences += 1;
-                }
-            }
-        }
-    }
-    super::copy_affinities::finalize_consecutive_tuples(&mut consecutive_tuples);
-
     let mut virtual_rows = Vec::with_capacity(register_count);
-    scratch.csr_cursors.clear();
-    scratch.csr_cursors.reserve(register_count);
-    let mut occ_offset = 0usize;
-    for (pos, register) in selected.virtual_registers.iter().enumerate() {
-        let canonical_idx = if regs_identity {
-            pos
-        } else {
-            register_index[register.id.0 as usize] as usize
-        };
-        let is_canonical = pos == canonical_idx;
-        let occ_len = if is_canonical {
-            operand_counts[canonical_idx] as usize
-        } else {
-            0
-        };
-        scratch.csr_cursors.push(occ_offset as u32);
-        let occ_slice = if occ_len == 0 {
-            LiveRangeSlice::EMPTY
-        } else {
-            LiveRangeSlice::from_parts(occ_offset, occ_len)
-        };
-        occ_offset += occ_len;
+    for register in &selected.virtual_registers {
         virtual_rows.push(VirtualLiveRange {
             virtual_register: register.id,
             class: register.class,
-            occurrences: occ_slice,
+            occurrences: LiveRangeSlice::EMPTY,
             fixed_constraints: LiveRangeSlice::EMPTY,
             fragments: LiveRangeSlice::EMPTY,
             edge_connectors: LiveRangeSlice::EMPTY,
@@ -418,29 +345,22 @@ pub(crate) fn compute_function_from_flow_with_scratch(
         }
     }
 
-    let mut virtual_occurrences = if total_occurrences == 0 {
-        Vec::new()
-    } else {
-        vec![
-            VirtualOccurrence {
-                position: LivenessPosition(0),
-                point: LiveRangePoint(0),
-                instruction: selected_instructions::SelectedInstructionId(0),
-                operand: 0,
-                access: RegisterOperandAccess::Use,
-            };
-            total_occurrences
-        ]
-    };
-    scratch.csr_cursors.clear();
-    scratch
-        .csr_cursors
-        .extend(virtual_rows.iter().map(|row| row.occurrences.start));
-    let occ_cursors = &mut scratch.csr_cursors;
+    // Single pass collecting consecutive tuples, virtual occurrences, and
+    // operand fixed-view constraints together (replaces two full block walks).
+    scratch.occ_events.clear();
+    let occ_events = &mut scratch.occ_events;
+    let mut consecutive_tuples = Vec::new();
     let has_assembly_view = assembly_view.is_some();
     for (block_index, block) in selected.blocks.iter().enumerate() {
         let first_pos = block_first_pos[block_index];
+        let body_len = block.instructions.len();
         for (inst_idx, instruction) in block_instructions(block).enumerate() {
+            if inst_idx < body_len {
+                super::copy_affinities::push_consecutive_tuple(
+                    instruction,
+                    &mut consecutive_tuples,
+                );
+            }
             let pos_raw = first_pos + inst_idx as u32;
             let position = LivenessPosition(pos_raw);
             let before_raw = pos_raw * 2;
@@ -460,15 +380,16 @@ pub(crate) fn compute_function_from_flow_with_scratch(
                         });
                     }
                 });
-                let occ_slot = occ_cursors[idx] as usize;
-                virtual_occurrences[occ_slot] = VirtualOccurrence {
-                    position,
-                    point,
-                    instruction: instruction.id,
-                    operand: operand.operand,
-                    access: operand.access,
-                };
-                occ_cursors[idx] = (occ_slot + 1) as u32;
+                occ_events.push((
+                    idx as u32,
+                    VirtualOccurrence {
+                        position,
+                        point,
+                        instruction: instruction.id,
+                        operand: operand.operand,
+                        access: operand.access,
+                    },
+                ));
                 let authored = if has_assembly_view
                     && operand.access == RegisterOperandAccess::Def
                     && observed_definitions[idx] == Some(instruction.id)
@@ -510,8 +431,17 @@ pub(crate) fn compute_function_from_flow_with_scratch(
             }
         }
     }
+    super::copy_affinities::finalize_consecutive_tuples(&mut consecutive_tuples);
     observed_definitions.clear();
-    let virtual_occurrences = virtual_occurrences.into_boxed_slice();
+    let virtual_occurrences = scatter_csr(
+        register_count,
+        occ_events,
+        &mut scratch.csr_counts,
+        &mut scratch.csr_cursors,
+        |idx, slice| {
+            virtual_rows[idx].occurrences = slice;
+        },
+    );
 
     scratch.edge_events.clear();
     if has_edges {

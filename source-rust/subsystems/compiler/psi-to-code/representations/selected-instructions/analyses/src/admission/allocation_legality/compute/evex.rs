@@ -16,6 +16,121 @@ pub(crate) struct EvexVl<'a> {
 }
 
 impl<'a> EvexVl<'a> {
+    pub(crate) fn new_pair(
+        prev_plan: &'a SelectedInstructionPlan,
+        next_plan: &'a SelectedInstructionPlan,
+    ) -> (Self, Self) {
+        let prev_deployment = prev_plan.contracts.x86_deployment_features().with_implied();
+        let next_deployment = next_plan.contracts.x86_deployment_features().with_implied();
+        let has_probe = |function: &selected_instructions::SelectedFunction| {
+            function.instructions().any(|row| {
+                matches!(
+                    row.kind,
+                    Kind::RegisterAccess {
+                        operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(Avx512vl))
+                    }
+                )
+            })
+        };
+        if prev_plan.target.architecture != Architecture::X86_64
+            && next_plan.target.architecture != Architecture::X86_64
+        {
+            return (
+                Self {
+                    plan: prev_plan,
+                    entry: Vec::new(),
+                },
+                Self {
+                    plan: next_plan,
+                    entry: Vec::new(),
+                },
+            );
+        }
+        let mut next_has_probe = next_deployment.contains(Avx512vl);
+        let mut prev_has_probe = prev_deployment.contains(Avx512vl);
+        if !next_has_probe || !prev_has_probe {
+            let shared_len = prev_plan.functions.len().min(next_plan.functions.len());
+            for index in 0..shared_len {
+                let shared = prev_plan
+                    .functions
+                    .shares_function_storage(&next_plan.functions, index);
+                if shared {
+                    if !next_has_probe && !prev_has_probe {
+                        if has_probe(&next_plan.functions[index]) {
+                            next_has_probe = true;
+                            prev_has_probe = true;
+                            break;
+                        }
+                    } else if !next_has_probe {
+                        if has_probe(&next_plan.functions[index]) {
+                            next_has_probe = true;
+                            break;
+                        }
+                    } else if has_probe(&prev_plan.functions[index]) {
+                        prev_has_probe = true;
+                        break;
+                    }
+                } else {
+                    if !next_has_probe && has_probe(&next_plan.functions[index]) {
+                        next_has_probe = true;
+                    }
+                    if !prev_has_probe && has_probe(&prev_plan.functions[index]) {
+                        prev_has_probe = true;
+                    }
+                    if next_has_probe && prev_has_probe {
+                        break;
+                    }
+                }
+            }
+            if !prev_has_probe {
+                for index in shared_len..prev_plan.functions.len() {
+                    if has_probe(&prev_plan.functions[index]) {
+                        prev_has_probe = true;
+                        break;
+                    }
+                }
+            }
+            if !next_has_probe {
+                for index in shared_len..next_plan.functions.len() {
+                    if has_probe(&next_plan.functions[index]) {
+                        next_has_probe = true;
+                        break;
+                    }
+                }
+            }
+        }
+        let build =
+            |plan: &'a SelectedInstructionPlan, deployment: X86FeatureSet, active: bool| -> Self {
+                let mut entry = Vec::new();
+                if plan.target.architecture == Architecture::X86_64 && active {
+                    let functions: Vec<_> = plan.functions.iter().collect();
+                    let vl = compute_x86_entry_feature(&functions, &plan.contracts, Avx512vl);
+                    let bw = compute_x86_entry_feature(&functions, &plan.contracts, Avx512bw);
+                    entry = vl
+                        .into_iter()
+                        .zip(bw)
+                        .map(|(vl, bw)| {
+                            let features = if vl {
+                                deployment.with(Avx512vl)
+                            } else {
+                                deployment
+                            };
+                            if bw {
+                                features.with(Avx512bw)
+                            } else {
+                                features
+                            }
+                        })
+                        .collect();
+                }
+                Self { plan, entry }
+            };
+        (
+            build(prev_plan, prev_deployment, prev_has_probe),
+            build(next_plan, next_deployment, next_has_probe),
+        )
+    }
+
     pub(crate) fn new(plan: &'a SelectedInstructionPlan) -> Self {
         let deployment = plan.contracts.x86_deployment_features().with_implied();
         let mut entry = Vec::new();
