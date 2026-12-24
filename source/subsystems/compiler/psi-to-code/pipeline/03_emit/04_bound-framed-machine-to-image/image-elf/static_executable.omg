@@ -332,12 +332,36 @@ machine zero_range(
 )
     requires start <= end && end <= out.length
     terminates by end - start {
-    transition start < end {
+    transition end >= 16u64 && start <= end - 16u64 {
         true -> {
+            // Unroll 16 bytes per iteration to avoid 1-byte recursion over 64 KiB ELF padding.
             out[start] = 0u8;
-            zero_range(out, start + 1u64, end)
+            out[start + 1u64] = 0u8;
+            out[start + 2u64] = 0u8;
+            out[start + 3u64] = 0u8;
+            out[start + 4u64] = 0u8;
+            out[start + 5u64] = 0u8;
+            out[start + 6u64] = 0u8;
+            out[start + 7u64] = 0u8;
+            out[start + 8u64] = 0u8;
+            out[start + 9u64] = 0u8;
+            out[start + 10u64] = 0u8;
+            out[start + 11u64] = 0u8;
+            out[start + 12u64] = 0u8;
+            out[start + 13u64] = 0u8;
+            out[start + 14u64] = 0u8;
+            out[start + 15u64] = 0u8;
+            zero_range(out, start + 16u64, end)
         },
-        false -> {}
+        false -> {
+            transition start < end {
+                true -> {
+                    out[start] = 0u8;
+                    zero_range(out, start + 1u64, end)
+                },
+                false -> {}
+            }
+        }
     }
 }
 

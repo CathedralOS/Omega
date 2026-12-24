@@ -32,7 +32,7 @@ public data CanonicalNativeTestBufs {
     inspection: |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     wasm_workspace: |driver|::WasmCompileWorkspace;
-    image_output: [u8; 65536];
+    image_output: [u8; 131072];
 }
 
 public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBufs) crashes? Trap;

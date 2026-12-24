@@ -45,7 +45,7 @@ public data TestEmitWorkspace {
 public data EmitTestBuffers {
     bound: |bound_ir|::BoundFramedMachineProgram;
     workspace: TestEmitWorkspace;
-    image_output: [u8; 65536];
+    image_output: [u8; 131072];
 }
 
 public data EmitTestFn = machine(bufs: @mutable EmitTestBuffers) crashes? Trap;
@@ -5461,11 +5461,11 @@ machine check_shift_series(
     );
     // The Linux entry ends with MOV W0, MOV X8, SVC and BRK.
     require_ok(image.admitted && image.text_byte_length == count * 4u64 + 16u64);
-    require_ok(image.image_byte_length <= 65536u64 && image.text_file_offset <= image.image_byte_length);
+    require_ok(image.image_byte_length <= 131072u64 && image.text_file_offset <= image.image_byte_length);
     require_ok(image.text_byte_length <= image.image_byte_length - image.text_file_offset);
     let start: u64 = image.text_file_offset;
     let end: u64 = start + image.text_byte_length;
-    require_ok(end <= 65536u64 && end >= 20u64);
+    require_ok(end <= 131072u64 && end >= 20u64);
     require_ok(matches_series(@bufs.image_output[..], first_word, count, start));
     // Flip a high bit of the encoding in the last shifted word while leaving scratch intact.
     mutate_last_word(@mutable bufs.image_output[..], end - 18u64);
@@ -5585,13 +5585,13 @@ public machine test_jump_patch_crosses_text_page(
     );
     require_ok(image.admitted && image.text_byte_length > 4098);
     require_ok(bufs.workspace.state.patch_count == 1 && bufs.workspace.state.patch_text_offsets[0] == 4094);
-    require_ok(bufs.image_output[8189] == 233 && bufs.image_output[8190] > 0);
-    require_ok(bufs.image_output[8191] == 0 && bufs.image_output[8192] == 0 && bufs.image_output[8193] == 0);
-    require_ok(bufs.workspace.state.block_offsets[2] == 4098u64 + (bufs.image_output[8190] as u64));
+    require_ok(bufs.image_output[69629] == 233 && bufs.image_output[69630] > 0);
+    require_ok(bufs.image_output[69631] == 0 && bufs.image_output[69632] == 0 && bufs.image_output[69633] == 0);
+    require_ok(bufs.workspace.state.block_offsets[2] == 4098u64 + (bufs.image_output[69630] as u64));
 
     // Insufficient text and an unresolved forward edge both fail before
     // opening the image writer. Neither can overwrite the previous product.
-    let prior: u8 = bufs.image_output[8190];
+    let prior: u8 = bufs.image_output[69630];
     bufs.workspace.text_bytes[4096] = 255;
     let short: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
         @mutable bufs.workspace.text_bytes[..4096],
@@ -5613,7 +5613,7 @@ public machine test_jump_patch_crosses_text_page(
         bufs.bound.function_count
     );
     require_ok(!short.admitted && short.image_byte_length == 0 && bufs.workspace.text_bytes[4096] == 255);
-    require_ok(bufs.image_output[8190] == prior && bufs.image_output[0] == 127);
+    require_ok(bufs.image_output[69630] == prior && bufs.image_output[0] == 127);
     bufs.bound.terminators[0].taken_target_block = 4;
     let missing: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
@@ -5621,7 +5621,7 @@ public machine test_jump_patch_crosses_text_page(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(!missing.admitted && missing.image_byte_length == 0 && bufs.image_output[8190] == prior);
+    require_ok(!missing.admitted && missing.image_byte_length == 0 && bufs.image_output[69630] == prior);
 }
 
 public machine test_aarch64_trapping_shift_image_words(
@@ -5661,7 +5661,7 @@ public machine test_aarch64_trapping_shift_image_words(
     );
     // Two constant loads, nine checked shift words, one return move and the four-word Linux exit.
     require_ok(image.admitted && image.text_byte_length == 64u64);
-    require_ok(image.image_byte_length <= 65536u64 && image.text_file_offset <= image.image_byte_length);
+    require_ok(image.image_byte_length <= 131072u64 && image.text_file_offset <= image.image_byte_length);
     require_ok(image.text_byte_length <= image.image_byte_length - image.text_file_offset);
     // GNU aarch64-linux-gnu-as 2.44. Each branch skips exactly one BRK.
     let expected: [u32; 9] = [
@@ -6421,10 +6421,10 @@ public machine test_entry_after_trap_block(
         @mutable bufs.image_output[..]
     );
     // ELF entry targets JMP +2, skipping UD2 and reaching XOR EAX,EAX.
-    require_ok(linux.admitted && linux.entry_address == 4198400 && linux.text_byte_length == 20);
-    require_ok(bufs.image_output[4096] == 233 && bufs.image_output[4097] == 2 && bufs.image_output[4098] == 0 && bufs.image_output[4099] == 0
-        && bufs.image_output[4100] == 0);
-    require_ok(bufs.image_output[4101] == 15 && bufs.image_output[4102] == 11 && bufs.image_output[4103] == 49 && bufs.image_output[4104] == 192);
+    require_ok(linux.admitted && linux.entry_address == 4259840 && linux.text_byte_length == 20);
+    require_ok(bufs.image_output[65536] == 233 && bufs.image_output[65537] == 2 && bufs.image_output[65538] == 0 && bufs.image_output[65539] == 0
+        && bufs.image_output[65540] == 0);
+    require_ok(bufs.image_output[65541] == 15 && bufs.image_output[65542] == 11 && bufs.image_output[65543] == 49 && bufs.image_output[65544] == 192);
     bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
     let arm: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,

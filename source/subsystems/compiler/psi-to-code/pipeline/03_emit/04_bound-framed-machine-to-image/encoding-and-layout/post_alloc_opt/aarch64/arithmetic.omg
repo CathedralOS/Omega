@@ -7,7 +7,9 @@
 //   shifted `ADD`/`SUB`/`AND`/`ORR`/`EOR` when widths match and the temporary is
 //   overwritten by the consumer.
 
+use control.omg as ctl;
 use ldpstp.omg as ldp;
+use neon.omg;
 
 const A64_REG_MASK: u32 = 31u32;
 const A64_WIDTH_BIT: u32 = 0x8000_0000u32;
@@ -420,14 +422,47 @@ public machine fold_store_to_load(
 // Mirrors #27588's exact sequence: fold register operations, run region load/store
 // pairing & post-index folding, and re-run `fold_store_to_load` when pairing changed
 // the region so newly formed `STP` pairs immediately forward/elide trailing `LDR` reloads.
+machine fold_sub_cmp_pairs(
+    words: @mutable [u32],
+    idx: u64,
+    changed: bool8
+) -> bool8
+    requires idx <= words.length
+    terminates by words.length - idx {
+    transition words.length < 2u64 || idx >= words.length - 1u64 {
+        true -> changed,
+        false -> {
+            let sub_w: u32 = words[idx];
+            let cmp_w: u32 = words[idx + 1u64];
+            transition sub_w == |ldp|::WORD_ELIDED || cmp_w == |ldp|::WORD_ELIDED {
+                true -> fold_sub_cmp_pairs(words, idx + 1u64, changed),
+                false -> {
+                    // Case 1 only (exact same operands, exact identical NZCV flags, zero liveness assumptions).
+                    let fused: |ldp|::OptWord = |ctl|::subtract_and_test(sub_w, cmp_w, false, false);
+                    match fused.some {
+                        true -> {
+                            words[idx] = fused.word;
+                            words[idx + 1u64] = |ldp|::WORD_ELIDED;
+                            fold_sub_cmp_pairs(words, idx + 2u64, true)
+                        },
+                        false -> fold_sub_cmp_pairs(words, idx + 1u64, changed)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine optimize_aarch64_region_and_forward(
     words: @mutable [u32]
 ) -> bool8 {
     let folded: bool8 = fold_register_operations(words);
+    let neon_folded: bool8 = |neon|::fold_shift_add_words(words, 0u32, false);
+    let sub_cmp_folded: bool8 = fold_sub_cmp_pairs(words, 0u64, false);
     let paired: bool8 = |ldp|::optimize_aarch64_region(words);
     let post_s2l: bool8 = match paired {
         true -> fold_store_to_load(words),
         false -> false
     };
-    folded || paired || post_s2l
+    folded || neon_folded || sub_cmp_folded || paired || post_s2l
 }

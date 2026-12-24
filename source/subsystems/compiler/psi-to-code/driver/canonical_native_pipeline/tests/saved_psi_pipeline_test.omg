@@ -173,7 +173,7 @@ public machine test_saved_expression_on_all_hosted_targets(
     let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_X64, |fixtures|::all_opt_selections());
     check_elf(@linux, @bufs.image_output[..], 62);
     |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.immediate_folds > 0);
-    mutable repeat: [u8; 65536];
+    mutable repeat: [u8; 131072];
     let again: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..length],
         |bridge|::saved_psi_request(|profile|::PROFILE_LINUX_X64),
@@ -182,7 +182,7 @@ public machine test_saved_expression_on_all_hosted_targets(
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    |fixtures|::require_ok(again.admitted && again.image_byte_length == linux.image_byte_length && again.image_byte_length <= 65536);
+    |fixtures|::require_ok(again.admitted && again.image_byte_length == linux.image_byte_length && again.image_byte_length <= 131072);
     |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], again.image_byte_length));
     let arm: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_ARM64, |fixtures|::all_opt_selections());
     check_elf(@arm, @bufs.image_output[..], 183);
@@ -390,7 +390,7 @@ public machine test_arm64_process_exit_imports(
     |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.name_len == 23);
 
     // The decoded program carries the same completion even without publication metadata.
-    mutable repeat: [u8; 65536];
+    mutable repeat: [u8; 131072];
     mutable parameters: [|scalar|::ScalarValue; 0] = [];
     mutable operations: [|scalar|::ScalarOperation; 1] = [bufs.bridge_workspace.operations[0]];
     mutable arguments: [u64; 0] = [];
@@ -424,7 +424,7 @@ public machine test_saved_psi_incremental_reuse_and_tamper(
     mutable inc_ws: |bridge|::IncrementalBridgeWorkspace;
     mutable snap_cold: [u8; 32768];
     mutable snap_next: [u8; 32768];
-    mutable repeat: [u8; 65536];
+    mutable repeat: [u8; 131072];
     let empty: [u8; 0] = [];
     let comp_id: [u8; 32] = [
         0x33u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8,
