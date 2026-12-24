@@ -77,55 +77,32 @@ public machine test_git_executor_begin_launch_single_clock_and_output_ceiling()
 public machine test_primary_git_launchability_and_windows_git_exe()
     satisfies GitExecutableAndBudgetTests::run
     crashes? Trap {
-    // "GiT.ExE" (7 bytes) accepted on Windows; "git.cmd" rejected
-    mutable name: [u8; 16] = [
-        71u8,
-        105u8,
-        84u8,
-        46u8,
-        69u8,
-        120u8,
-        69u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let win_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, true, 0u64, @name, 7u64);
+    // "GiT.ExE" (7 bytes) accepted on Windows; "GiT.cmd" rejected
+    let win_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, true, 0u64, "GiT.ExE");
     assert_true(win_ok.err == |geb|::EXEC_OK);
     assert_true(win_ok.stat_calls == 1u64);
     assert_true(win_ok.deduped_canonical_root);
 
-    name[4u64] = 99u8;
-    name[5u64] = 109u8;
-    name[6u64] = 100u8;
-    let win_cmd: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, true, 0u64, @name, 7u64);
+    let win_cmd: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, true, 0u64, "GiT.cmd");
     assert_true(win_cmd.err == |geb|::EXEC_NOT_DIRECT_WINDOWS_EXE);
     assert_true(win_cmd.stat_calls == 1u64);
 
     // Unix mode 0o755 (493) accepted with 1 stat call; 0o644 (420) rejected
-    let unix_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, false, 493u64, @name, 3u64);
+    let unix_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, false, 493u64, "git");
     assert_true(unix_ok.err == |geb|::EXEC_OK);
     assert_true(unix_ok.stat_calls == 1u64);
 
-    let unix_noexec: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, false, 420u64, @name, 3u64);
+    let unix_noexec: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, false, 420u64, "git");
     assert_true(unix_noexec.err == |geb|::EXEC_NOT_EXECUTABLE);
 
     // Excluded root rejected with 0 stat calls
-    let excluded: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, true, true, true, false, 493u64, @name, 3u64);
+    let excluded: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, true, true, true, false, 493u64, "git");
     assert_true(excluded.err == |geb|::EXEC_INSIDE_EXCLUDED_ROOT);
     assert_true(excluded.stat_calls == 0u64);
 
-    // Unix empty or overlong basename fails closed with EXEC_NOT_EXECUTABLE.
-    let unix_empty: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, false, 493u64, @name, 0u64);
+    // Unix empty basename fails closed with EXEC_NOT_EXECUTABLE.
+    let unix_empty: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, false, 493u64, "");
     assert_true(unix_empty.err == |geb|::EXEC_NOT_EXECUTABLE);
-    let unix_over: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, false, 493u64, @name, 17u64);
-    assert_true(unix_over.err == |geb|::EXEC_NOT_EXECUTABLE);
 
     // Launches crossing 2^20 must increment monotonically without 20-bit wraparound.
     mutable big_budget: |geb|::GitExecutorBudget = |geb|::GitExecutorBudget {
