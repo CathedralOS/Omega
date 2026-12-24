@@ -431,7 +431,7 @@ pub(crate) fn stated_goal(
                 id,
                 concerns,
                 &crate::static_contracts::forwarded_at_site(tables, row.site, clause),
-                |clause, bindings| substitute_goal(clause, bindings),
+                super::substitution::CallClauseMode::Goal,
             )
         }
         ObligationKind::DataDomain { operation, clause } => {

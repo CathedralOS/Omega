@@ -261,9 +261,9 @@ pub(crate) use terminal_semantics::substitution::clauses::{
 
 /// A callee must prove every guarantee. A caller can use a guarantee as
 /// knowledge only when its post-call storage gives every term an identity.
-pub(crate) fn returned_guarantee(
+pub(crate) fn returned_guarantee<B: Bindings<Error = Unbound> + ?Sized>(
     clause: &Proposition,
-    bindings: &mut dyn Bindings<Error = Unbound>,
+    bindings: &mut B,
 ) -> Result<Option<Proposition>, Unbound> {
     match substitute_observed_premise(clause, bindings) {
         Ok(Proposition::Truth) => Ok(None),
@@ -276,9 +276,9 @@ pub(crate) fn returned_guarantee(
 /// Express a machine input contract in the same vocabulary when assuming it
 /// at entry and when proving it is forwarded intact. An observable field has
 /// an SSA identity. An unread field still names its original entry snapshot.
-pub(crate) fn entry_snapshot_conjuncts(
+pub(crate) fn entry_snapshot_conjuncts<B: Bindings<Error = Unbound> + ?Sized>(
     clause: &Proposition,
-    bindings: &mut dyn Bindings<Error = Unbound>,
+    bindings: &mut B,
 ) -> Result<Vec<Proposition>, Unbound> {
     storage_conjuncts(clause, bindings, |unread| Some(unread.clone()))
 }
@@ -290,23 +290,26 @@ pub(crate) fn entry_snapshot_conjuncts(
 /// gives the same part of a `requires` premise and a call gives a shared
 /// input it reads. The goal then names the same unread entry observation as
 /// the premises about it, and nothing else proves it.
-pub(crate) fn entry_goal(
+pub(crate) fn entry_goal<B: Bindings<Error = Unbound> + ?Sized>(
     clause: &Proposition,
-    bindings: &mut dyn Bindings<Error = Unbound>,
+    bindings: &mut B,
 ) -> Result<Proposition, Unbound> {
-    let parts = |parts: &[Proposition], bindings: &mut dyn Bindings<Error = Unbound>| {
+    fn entry_goal_parts<B: Bindings<Error = Unbound> + ?Sized>(
+        parts: &[Proposition],
+        bindings: &mut B,
+    ) -> Result<Vec<Proposition>, Unbound> {
         parts
             .iter()
             .map(|part| entry_goal(part, bindings))
-            .collect::<Result<Vec<_>, _>>()
-    };
+            .collect()
+    }
     match clause {
-        Proposition::Conjunction(conjuncts) => {
-            Ok(Proposition::Conjunction(parts(conjuncts, bindings)?))
-        }
-        Proposition::Disjunction(disjuncts) => {
-            Ok(Proposition::Disjunction(parts(disjuncts, bindings)?))
-        }
+        Proposition::Conjunction(conjuncts) => Ok(Proposition::Conjunction(entry_goal_parts(
+            conjuncts, bindings,
+        )?)),
+        Proposition::Disjunction(disjuncts) => Ok(Proposition::Disjunction(entry_goal_parts(
+            disjuncts, bindings,
+        )?)),
         part @ Proposition::Truth
         | part @ Proposition::Falsehood
         | part @ Proposition::Atom(_)
@@ -345,9 +348,9 @@ pub(crate) fn entry_goal(
 /// weakening an unread conjunct inside a disjunct via
 /// `substitute_observed_premise` still follows soundly from the original
 /// premise while keeping the observed SSA values connected.
-pub(crate) fn storage_conjuncts(
+pub(crate) fn storage_conjuncts<B: Bindings<Error = Unbound> + ?Sized>(
     clause: &Proposition,
-    bindings: &mut dyn Bindings<Error = Unbound>,
+    bindings: &mut B,
     unobserved: fn(&Proposition) -> Option<Proposition>,
 ) -> Result<Vec<Proposition>, Unbound> {
     let mut pending = vec![clause];
@@ -384,9 +387,9 @@ pub(crate) fn storage_conjuncts(
 ///
 /// Only `Unbound::Unproved` parts are dropped. A clause form this route does
 /// not serve, or a refused name, still refuses.
-pub(crate) fn substitute_goal(
+pub(crate) fn substitute_goal<B: Bindings<Error = Unbound> + ?Sized>(
     clause: &Proposition,
-    bindings: &mut dyn Bindings<Error = Unbound>,
+    bindings: &mut B,
 ) -> Result<Proposition, Unbound> {
     // A single reaching alternative may decide the whole disjunction. Keep
     // that correlation before trying the branches this arrival can observe.
@@ -424,9 +427,9 @@ pub(crate) fn substitute_goal(
 /// A read may name one leaf of a value whose type constrains several.
 /// Observing fewer conjuncts weakens a premise. Each still follows from
 /// the original clause; every alternative of a disjunction remains necessary.
-pub(crate) fn substitute_observed_premise(
+pub(crate) fn substitute_observed_premise<B: Bindings<Error = Unbound> + ?Sized>(
     clause: &Proposition,
-    bindings: &mut dyn Bindings<Error = Unbound>,
+    bindings: &mut B,
 ) -> Result<Proposition, Unbound> {
     match substitute(clause, bindings) {
         Err(Unbound::Unproved(_))
@@ -504,9 +507,9 @@ enum Observation {
     Premise,
 }
 
-fn from_observed_parts(
+fn from_observed_parts<B: Bindings<Error = Unbound> + ?Sized>(
     clause: &Proposition,
-    bindings: &mut dyn Bindings<Error = Unbound>,
+    bindings: &mut B,
     observation: Observation,
 ) -> Result<Proposition, Unbound> {
     if let Proposition::Implication {
@@ -763,12 +766,12 @@ pub(crate) fn erased_actuals(
 /// identity follows the callee's result pseudo-value
 /// (`Signature::formal_values`), so it never collides with a runtime formal;
 /// every other name is the runtime bindings' to resolve.
-pub(crate) struct ErasedTerms<'a> {
+pub(crate) struct ErasedTerms<'a, B: Bindings<Error = Unbound> + ?Sized> {
     pub(crate) terms: &'a [(ValueId, ScalarTerm)], // (erased_formal_id, supplied_term) pairs; IDs follow result pseudo-value so they never collide with runtime formals.
-    pub(crate) runtime: &'a mut dyn Bindings<Error = Unbound>,
+    pub(crate) runtime: &'a mut B,
 }
 
-impl Bindings for ErasedTerms<'_> {
+impl<B: Bindings<Error = Unbound> + ?Sized> Bindings for ErasedTerms<'_, B> {
     type Error = Unbound;
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Unbound> {
         self.runtime.whole_input(root)
@@ -977,11 +980,31 @@ impl Bindings for CollectionContractBindings<'_> {
     }
 }
 
+/// How `at_call_actuals` substitutes a callee entry clause over the call's bindings.
+#[derive(Clone, Copy)]
+pub(crate) enum CallClauseMode {
+    Direct,
+    Goal,
+}
+
+impl CallClauseMode {
+    fn state<B: Bindings<Error = Unbound> + ?Sized>(
+        self,
+        clause: &Proposition,
+        bindings: &mut B,
+    ) -> Result<Proposition, Unbound> {
+        match self {
+            Self::Direct => substitute(clause, bindings),
+            Self::Goal => substitute_goal(clause, bindings),
+        }
+    }
+}
+
 /// States one of a callee's entry clauses (a `requires` or a published crash
-/// route) over one call with `state`. A scalar formal is the scalar actual in
-/// its lane, an `[erased]` formal is the term the call supplies, and a field
-/// or element of a record formal is what that storage of the record actual
-/// holds when the call is made (calls_and_outcomes.md: "Declared
+/// route) over one call according to `mode`. A scalar formal is the scalar
+/// actual in its lane, an `[erased]` formal is the term the call supplies, and
+/// a field or element of a record formal is what that storage of the record
+/// actual holds when the call is made (calls_and_outcomes.md: "Declared
 /// requirements and published crash routes describe invocation entry").
 pub(crate) fn at_call_actuals<'a>(
     (storage, references): (
@@ -997,7 +1020,7 @@ pub(crate) fn at_call_actuals<'a>(
     id: MachineId,
     concerns: Construct,
     clause: &Proposition,
-    state: impl FnOnce(&Proposition, &mut dyn Bindings<Error = Unbound>) -> Result<Proposition, Unbound>,
+    mode: CallClauseMode,
 ) -> Checked<Proposition> {
     let mut erased = erased_actuals(
         storage.module(),
@@ -1025,21 +1048,22 @@ pub(crate) fn at_call_actuals<'a>(
                 action_ordinal,
                 concerns,
             )?;
-            return state(
-                clause,
-                &mut ErasedTerms {
-                    terms: &erased,
-                    runtime: &mut runtime,
-                },
-            )
-            .map_err(|unbound| unbound.refusal(id, concerns));
+            return mode
+                .state(
+                    clause,
+                    &mut ErasedTerms {
+                        terms: &erased,
+                        runtime: &mut runtime,
+                    },
+                )
+                .map_err(|unbound| unbound.refusal(id, concerns));
         }
     };
     let mut runtime = storage.at_call(references, tables, &row.actuals, formals, site, concerns)?;
     runtime
         .freeze_erased_terms(&mut erased, |id| clause.any_value_id(|found| found == id))
         .and_then(|()| {
-            state(
+            mode.state(
                 clause,
                 &mut ErasedTerms {
                     terms: &erased,
