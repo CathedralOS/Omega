@@ -1605,33 +1605,3 @@ public machine compute_csr_sccs_with_scratch(
         }
     }
 }
-
-// Iterative O(V + E) Tarjan SCC over a flat CSR adjacency list (`adj_offsets[0..=node_count]`,
-// `adj_targets`), recording each node's canonical SCC root in `component_root` and member count
-// in `component_size`. Returns false (with zeroed outputs) on corrupt CSR inputs or overflow.
-public machine compute_csr_sccs(
-    node_count: u64,
-    adj_offsets: @[u64],
-    adj_targets: @[u32],
-    component_root: @mutable [u32],
-    component_size: @mutable [u32]
-) -> bool8
-    requires node_count <= 512u64 && node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length {
-    mutable indices: [u32; 512];
-    mutable lowlink: [u32; 512];
-    mutable on_stack: [bool8; 512];
-    mutable tarjan_stack: [u32; 512];
-    mutable frames: [TarjanFrame; 512];
-    compute_csr_sccs_with_scratch(
-        node_count,
-        adj_offsets,
-        adj_targets,
-        component_root,
-        component_size,
-        @mutable indices[..],
-        @mutable lowlink[..],
-        @mutable on_stack[..],
-        @mutable tarjan_stack[..],
-        @mutable frames[..]
-    )
-}
