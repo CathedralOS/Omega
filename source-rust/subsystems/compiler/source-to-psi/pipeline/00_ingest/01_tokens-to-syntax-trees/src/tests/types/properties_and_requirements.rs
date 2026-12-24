@@ -1493,7 +1493,10 @@ fn whitespace_and_comments_cannot_separate_two_comparisons() {
     for gap in [" ", "\n", "\r\n", " /* note */ ", " // note\n"] {
         let source = format!("machine check(a: i32, b: i32) requires a > 0{gap}b > 0 {{}}");
         let error = crate::tests::parse_error(&source);
-        assert_eq!(error.message, "expected `;`, `,`, or end of proof facts");
+        assert_eq!(
+            error.message.as_ref(),
+            "expected `;`, `,`, or end of proof facts"
+        );
         assert_eq!(error.source_span.span.start, source.rfind('>').unwrap());
     }
 }

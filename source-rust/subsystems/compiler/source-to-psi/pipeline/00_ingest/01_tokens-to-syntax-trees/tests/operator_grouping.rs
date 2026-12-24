@@ -242,7 +242,7 @@ fn every_pair_of_operators_groups_by_tier_and_to_the_left_within_one() {
             let error = parse(&source).expect_err(&source);
             assert_eq!(
                 (
-                    error.message.as_str(),
+                    error.message.as_ref(),
                     error.source_span.span.start,
                     error.source_span.span.end
                 ),
@@ -348,7 +348,7 @@ fn touching_closers_are_one_shift_between_values_and_two_closers_after_arguments
         let start = separated.find(refused_at).expect("the refused token");
         assert_eq!(
             (
-                error.message.as_str(),
+                error.message.as_ref(),
                 error.source_span.span.start,
                 error.source_span.span.end
             ),

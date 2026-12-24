@@ -45,7 +45,7 @@ fn measure() -> Result<(), String> {
             &source,
             &mut TokenScratch::default(),
         )
-        .map_err(|error| error.message)?
+        .map_err(|error| error.message.as_ref().to_owned())?
         .retain_source(source.clone());
         for (token_index, token) in tokens.iter().enumerate() {
             format!("{:?}", token.kind).hash(&mut fingerprint);
@@ -85,7 +85,7 @@ fn measure() -> Result<(), String> {
                 SourceId(1),
                 black_box(tokens),
             )
-            .map_err(|error| error.message)?;
+            .map_err(|error| error.message.as_ref().to_owned())?;
             checksum = checksum.wrapping_add(black_box(roots.items.len()) as u64);
             black_box(&syntax);
         }

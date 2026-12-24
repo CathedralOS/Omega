@@ -400,7 +400,9 @@ mod tests {
                     .unwrap_or_else(|error| panic!("cannot parse {path}: {error:?}"));
                 for import in module.imports().filter(|import| import.package.is_none()) {
                     assert!(
-                        closure.iter().any(|&(member, _)| member == import.path),
+                        closure
+                            .iter()
+                            .any(|&(member, _)| member == import.path.as_ref()),
                         "{}: {path} imports missing file {}",
                         contract.package_relative_source(),
                         import.path

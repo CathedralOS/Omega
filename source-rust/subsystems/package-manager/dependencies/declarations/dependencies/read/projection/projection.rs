@@ -54,11 +54,13 @@ pub(crate) fn project_source_for_edit(
 
 fn parse_build(source: &str) -> Result<source_syntax::ParsedText<'_>, DependencyProjectionError> {
     source_syntax::parse_text(source).map_err(|error| match error {
-        source_syntax::SourceParseError::Lex { message, .. } => {
-            DependencyProjectionError::Lex { message }
-        }
+        source_syntax::SourceParseError::Lex { message, .. } => DependencyProjectionError::Lex {
+            message: message.as_ref().to_owned(),
+        },
         source_syntax::SourceParseError::Parse { message, .. } => {
-            DependencyProjectionError::Parse { message }
+            DependencyProjectionError::Parse {
+                message: message.as_ref().to_owned(),
+            }
         }
     })
 }

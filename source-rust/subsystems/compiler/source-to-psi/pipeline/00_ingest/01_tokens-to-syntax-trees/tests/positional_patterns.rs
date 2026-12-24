@@ -241,7 +241,10 @@ fn a_named_let_pattern_records_its_final_rest() {
 fn refusal(source: &str) -> (String, &str) {
     let error = parse(source).expect_err(source);
     let span = error.source_span.span;
-    (error.message, &source[span.start..span.end])
+    (
+        error.message.as_ref().to_owned(),
+        &source[span.start..span.end],
+    )
 }
 
 /// `..` is the last thing in a pattern. A component or a second `..` after
