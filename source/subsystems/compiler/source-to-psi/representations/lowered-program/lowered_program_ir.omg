@@ -814,6 +814,25 @@ public data EnsuresFieldBound [copy] {
     // Nonzero one-based boolean field offset of `result` for guarded postconditions
     // (`ensures !result.<guard_field> || <bound>`). Zero means unconditional.
     guard_field: u32;
+    // Nonzero variant symbol ID for variant-guarded sum postconditions
+    // (`ensures ((result in V1) && <bound>) || ...`). Zero means non-variant-guarded.
+    guard_variant: u32;
+}
+
+// Negated variant membership postcondition (`ensures !(result in Sum::Variant)`).
+public const MAX_RESULT_EXCLUDED_VARIANTS: u64 = 1024u64;
+public data ResultExcludedVariant [copy] {
+    owner: u64;
+    variant_symbol: u32;
+}
+
+// Disjunctive sum-case postcondition (`ensures ((result in V1) && ...) || ...`).
+public const MAX_RESULT_CASE_DISJUNCTIONS: u64 = 1024u64;
+public const MAX_CASE_DISJUNCTION_VARIANTS: u64 = 8u64;
+public data ResultCaseDisjunction [copy] {
+    owner: u64;
+    variant_count: u8;
+    variants: [u32; MAX_CASE_DISJUNCTION_VARIANTS];
 }
 
 // Pure single-parameter boolean predicate machine summaries used to expand
@@ -1089,6 +1108,10 @@ public data LoweredProgram {
     domain_element_bound_count: u64;
     ensures_field_bounds: [EnsuresFieldBound; MAX_ENSURES_FIELD_BOUNDS];
     ensures_field_bound_count: u64;
+    result_excluded_variants: [ResultExcludedVariant; MAX_RESULT_EXCLUDED_VARIANTS];
+    result_excluded_variant_count: u64;
+    result_case_disjunctions: [ResultCaseDisjunction; MAX_RESULT_CASE_DISJUNCTIONS];
+    result_case_disjunction_count: u64;
     predicate_summaries: [PredicateSummary; MAX_PREDICATE_SUMMARIES];
     predicate_summary_count: u64;
     predicate_conjuncts: [PredicateElementConjunct; MAX_PREDICATE_CONJUNCTS];
@@ -2232,6 +2255,8 @@ machine init_lowered_program_with_extents(
     program.embed_equation_count = 0u64;
     program.domain_element_bound_count = 0u64;
     program.ensures_field_bound_count = 0u64;
+    program.result_excluded_variant_count = 0u64;
+    program.result_case_disjunction_count = 0u64;
     program.predicate_summary_count = 0u64;
     program.predicate_conjunct_count = 0u64;
     program.comparison_indexed_count = 0u64;
@@ -2578,6 +2603,44 @@ public machine append_ensures_field_bound(
         true -> {
             program.ensures_field_bounds[slot] = row;
             program.ensures_field_bound_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+public machine append_result_excluded_variant(
+    program: @mutable LoweredProgram,
+    row: ResultExcludedVariant,
+    related_symbol: u32
+) -> bool8 {
+    let slot: u64 = program.result_excluded_variant_count;
+    transition slot < program.result_excluded_variants.length {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        true -> {
+            program.result_excluded_variants[slot] = row;
+            program.result_excluded_variant_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+public machine append_result_case_disjunction(
+    program: @mutable LoweredProgram,
+    row: ResultCaseDisjunction,
+    related_symbol: u32
+) -> bool8 {
+    let slot: u64 = program.result_case_disjunction_count;
+    transition slot < program.result_case_disjunctions.length {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        true -> {
+            program.result_case_disjunctions[slot] = row;
+            program.result_case_disjunction_count = slot + 1u64;
             true
         }
     }

@@ -87,15 +87,15 @@ machine valid_float_operation(
     transition {
         n == 0 || n > 3 || start +| n > program.args.length || start +| n >(program.arg_count as u64) -> false,
         inst.op != |lpir|::OP_FLOAT_OPERATION || (key as u64) >= |floats|::CANONICAL_FLOAT_OPERATION_COUNT -> false,
-        // Operator spellings use arithmetic instructions. Float-to-integer
-        // policies and FloatClass require facts beyond a scalar signature.
-        key < 10 || (key >= 40 && key < 58) -> false,
+        // Operator spellings use arithmetic instructions.
+        key < 10 -> false,
         _ -> {
             // In the canonical catalog each operation pairs F32 then F64,
-            // except the two consecutive eight-entry integer conversion sets.
-            let narrow: bool8 = match key >= 24 && key < 40 {
-                true -> key < 32,
-                false -> key % 2 == 0
+            // except the consecutive eight-entry integer conversion sets.
+            let narrow: bool8 = match {
+                key >= 24 && key < 40 -> key < 32,
+                key >= 40 && key < 56 -> key < 48,
+                _ -> key % 2 == 0
             };
             let float_ty: u32 = match narrow {
                 true -> |lowered_types|::TYPE_F32,
@@ -107,9 +107,14 @@ machine valid_float_operation(
                 key >= 24 && key < 40 -> integer_source(key % 8),
                 _ -> float_ty
             };
-            let valid_result: bool8 = match key >= 58 && key < 68 {
-                true -> inst.type_id == |lowered_types|::TYPE_BOOL || |lowered_types|::boolean_width(@facts.pool, inst.type_id as u32) == 8,
-                false -> inst.type_id == float_ty
+            let valid_result: bool8 = match {
+                key >= 40 && key < 56 ->
+                    (inst.type_id as u32) == integer_source(key % 8) && (inst.selection == 0u32 || inst.selection == 2u32 || inst.selection == 3u32),
+                key == 56 || key == 57 ->
+                    inst.selection == 0u32 && |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_DATA,
+                key >= 58 && key < 68 ->
+                    inst.selection == 0u32 && (inst.type_id == |lowered_types|::TYPE_BOOL || |lowered_types|::boolean_width(@facts.pool, inst.type_id as u32) == 8),
+                _ -> inst.selection == 0u32 && inst.type_id == float_ty
             };
             let arity: u64 = match {
                 key < 12 || (key >= 16 && key < 18) || (key >= 22 && key < 68) || (key >= 92 && key < 98) -> 1,

@@ -4170,8 +4170,8 @@ machine finish_lower_expr(
                                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, id);
                                                             |lpir|::VALUE_NONE
                                                         },
-                                                        false ->
-                                                            |lpir|::append_inst(
+                                                        false -> {
+                                                            let call_inst_id: u32 = |lpir|::append_inst(
                                                                 program,
                                                                 block_id,
                                                                 opcode,
@@ -4179,7 +4179,16 @@ machine finish_lower_expr(
                                                                 operation,
                                                                 args_start,
                                                                 (value.arguments.count as u64) + (extra_values as u64)
-                                                            )
+                                                            );
+                                                            match opcode == |lpir|::OP_FLOAT_OPERATION && runtime.policy != 0u8 && call_inst_id != 0u32
+                                                                    && ((call_inst_id - 1u32) as u64) < program.insts.length {
+                                                                true -> {
+                                                                    program.insts[(call_inst_id - 1u32) as u64].selection = runtime.policy as u32;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            call_inst_id
+                                                        }
                                                     }
                                                 }
                                             }

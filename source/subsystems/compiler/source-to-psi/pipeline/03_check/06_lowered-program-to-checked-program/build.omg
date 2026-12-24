@@ -74,4 +74,5 @@ machine build(
     _ = builder.tests.group::<|check_tests|::ResultLowerBoundCheckTests::run>();
     _ = builder.tests.group::<|check_tests|::ArrayLengthRequiresTests::run>();
     _ = builder.tests.group::<|unsafe_atom_tests|::UnsafeAtomExportTests::run>();
+    _ = builder.tests.group::<|result_tests|::CaseEnsuresAndCfgTests::run>();
 }

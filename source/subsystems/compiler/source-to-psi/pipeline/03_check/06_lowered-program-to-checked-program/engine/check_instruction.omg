@@ -319,7 +319,7 @@ machine check_instruction(
     match {
         (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_FIELD_WRITE) && !|instruction_shapes|::valid_record_projection(block_idx, inst_id, program, facts, inst) ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
-        inst.selection != 0 && op != |lpir|::OP_BOUNDARY_CALL ->
+        inst.selection != 0 && op != |lpir|::OP_BOUNDARY_CALL && op != |lpir|::OP_FLOAT_OPERATION ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
         op == |lpir|::OP_CONST_UINT || (op == |lpir|::OP_CONST_INT && is_signed) -> {
             match (is_signed && inst.op == |lpir|::OP_CONST_INT && carrier.known) {
@@ -1683,7 +1683,11 @@ machine check_instruction(
         op == |lpir|::OP_COLLECTION_LENGTH || op == |lpir|::OP_STORAGE_ALIGNMENT || op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_BYTE_PREDICATE -> {
             let predicate: bool8 = op == |lpir|::OP_BYTE_PREDICATE;
             let valid: bool8 = match {
-                predicate -> (inst.arg_b as u64) < |predicates|::PRED_COUNT && |lowered_types|::boolean_width(@facts.pool, inst.type_id as u32) == 8,
+                predicate ->
+                    (inst.arg_b as u64) < |predicates|::PRED_COUNT && (inst.type_id == |lowered_types|::TYPE_BOOL || |lowered_types|::boolean_width(
+                        @facts.pool,
+                        inst.type_id as u32
+                    ) == 8),
                 op == |lpir|::OP_STORAGE_ADDRESS -> inst.arg_b == 0 && inst.type_id == |lowered_types|::TYPE_ADDRESS,
                 _ -> inst.arg_b == 0 && inst.type_id == |lowered_types|::TYPE_U64
             };
@@ -1704,7 +1708,7 @@ machine check_instruction(
                         (predicate && kind == |lowered_types|::TY_KIND_SLICE && |lowered_types|::type_data_a(@facts.pool, ty) == |lowered_types|::TYPE_U8) || ((op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_STORAGE_ALIGNMENT) && (kind != |lowered_types|::TY_KIND_SLICE || (length.known && length.minimum > 0))) -> {
                             let reference: bool8 = |lowered_types|::type_kind(@facts.pool, subject.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE;
                             let access: u32 = |lowered_types|::type_data_b(@facts.pool, subject.type_id as u32);
-                            let readable: bool8 = reference && (access == |lowered_types|::REF_ACCESS_SHARED || (!predicate && access == |lowered_types|::REF_ACCESS_MUTABLE));
+                            let readable: bool8 = reference && (access == |lowered_types|::REF_ACCESS_SHARED || access == |lowered_types|::REF_ACCESS_MUTABLE);
                             let alignment: bool8 = op == |lpir|::OP_STORAGE_ALIGNMENT;
                             match readable || (alignment && !reference && |check_workspace|::val_origin_local_at(workspace, id - 1) != |lpir|::LOCAL_NONE) {
                                 false ->
@@ -2205,7 +2209,13 @@ machine check_instruction(
         },
         op == |lpir|::OP_FLOAT_OPERATION -> {
             match |instruction_shapes|::valid_float_operation(program, facts, inst) {
-                true -> |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
+                true -> {
+                    |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+                    match |cverdict|::is_ok(verdict) {
+                        true -> check_float_operation_policy(facts, inst, inst_id, machine_idx, block_idx, workspace, verdict),
+                        false -> {}
+                    };
+                },
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
@@ -2770,4 +2780,47 @@ machine window_field_sum_ok(
         false -> |collection_bounds|::window_field_bound_sum(program, facts, @workspace.history, arg_b, arg_a)
     };
     win_id != 0u32 && |check_workspace|::collection_length_at(workspace, (win_id as u64) - 1u64).known
+}
+
+machine check_float_operation_policy(
+    facts: @|lowered_types|::LoweredTypes,
+    inst: |lpir|::LoweredInst,
+    inst_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let key: u32 = inst.arg_a;
+    transition key < 40u32 || key >= 56u32 {
+        true -> {},
+        false -> {
+            let carrier_ty: u32 = inst.type_id as u32;
+            let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier_ty);
+            let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, carrier_ty);
+            let range: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
+            transition {
+                inst.selection == 2u32 -> {
+                    match range.known {
+                        true -> |cverdict|::set_value_range(verdict, inst_id, range),
+                        false -> {}
+                    };
+                },
+                inst.selection == 3u32 -> {
+                    match !workspace.normal_path || |crash_contracts|::contract_for(workspace, machine_idx).trap.unconditional {
+                        true -> {
+                            |check_workspace|::record_discharged_obligation(verdict);
+                            match range.known {
+                                true -> |cverdict|::set_value_range(verdict, inst_id, range),
+                                false -> {}
+                            };
+                        },
+                        false ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_idx, block_idx, inst_id, |lpir|::CRASH_TRAP)
+                    };
+                },
+                _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a)
+            }
+        }
+    }
 }

@@ -215,6 +215,8 @@ public machine predicate_field(
         !(table.nodes[index] in |exprs|::ExpressionNode::Name) -> 0,
         _ -> {
             let expr_sym: u32 = resolved.expr_syms[index];
+            let result_sym: u32 = resolved.result_owner[index];
+            let is_result_subject: bool8 = result_sym != 0u32 && expr_sym == result_sym;
             let subject: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, 0, |symbols|::KIND_PARAMETER);
             let is_domain_subject: bool8 = match expr_sym > 0 && expr_sym <= resolved.symbol_count {
                 false -> false,
@@ -230,10 +232,13 @@ public machine predicate_field(
                     }
                 }
             };
-            transition (subject != 0 && expr_sym == subject) || is_domain_subject {
+            transition (subject != 0 && expr_sym == subject) || is_domain_subject || is_result_subject {
                 false -> 0,
                 true -> {
-                    let active_subject: u32 = expr_sym;
+                    let active_subject: u32 = match is_result_subject {
+                        true -> result_sym,
+                        false -> expr_sym
+                    };
                     let first: u32 = next_payload_field(resolved, owner, name, |symbols|::SYMBOL_NONE);
                     let field: u32 = sole_payload_field(resolved, owner, name, first);
                     let id: u64 = field as u64;
@@ -247,6 +252,7 @@ public machine predicate_field(
                                 read,
                                 owner,
                                 active_subject,
+                                is_result_subject,
                                 name,
                                 first,
                                 resolved.symbol_count,
@@ -254,7 +260,7 @@ public machine predicate_field(
                             ),
                         true -> {
                             let variant: u32 = resolved.symbol_parent[id - 1];
-                            match guarded_read(table, resolved, typed, predicate, read, active_subject, variant) {
+                            match guarded_read(table, resolved, typed, predicate, read, active_subject, is_result_subject, variant) {
                                 true -> field,
                                 false -> 0
                             }
@@ -320,6 +326,7 @@ machine guarded_variant_field(
     read: |rel|::PageHandle,
     owner: u32,
     subject: u32,
+    by_result: bool8,
     name: u32,
     candidate: u32,
     remaining: u32,
@@ -331,7 +338,7 @@ machine guarded_variant_field(
         candidate == |symbols|::SYMBOL_NONE -> found,
         remaining == 0 || candidate_slot >= |symbols|::MAX_SYMBOLS -> |symbols|::SYMBOL_NONE,
         _ -> {
-            let guarded: bool8 = guarded_read(table, resolved, typed, predicate, read, subject, resolved.symbol_parent[candidate_slot]);
+            let guarded: bool8 = guarded_read(table, resolved, typed, predicate, read, subject, by_result, resolved.symbol_parent[candidate_slot]);
             transition guarded && found != |symbols|::SYMBOL_NONE {
                 true -> |symbols|::SYMBOL_NONE,
                 false -> {
@@ -347,6 +354,7 @@ machine guarded_variant_field(
                         read,
                         owner,
                         subject,
+                        by_result,
                         name,
                         next_payload_field(resolved, owner, name, candidate),
                         remaining - 1,
@@ -398,6 +406,7 @@ machine guarded_read(
     root: |rel|::PageHandle,
     read: |rel|::PageHandle,
     subject: u32,
+    by_result: bool8,
     variant: u32
 ) -> bool8 {
     let last: u64 = slot(root, 0);
@@ -407,12 +416,12 @@ machine guarded_read(
             match last < 64u64 {
                 true -> {
                     mutable small_rows: [Guard; 64];
-                    collect(table, resolved, typed, read, subject, variant, @mutable small_rows[..], 0, last);
+                    collect(table, resolved, typed, read, subject, by_result, variant, @mutable small_rows[..], 0, last);
                     small_rows[last].guarded && !small_rows[last].unguarded
                 },
                 false -> {
                     mutable rows: [Guard; |exprs|::EXPRESSION_CAPACITY];
-                    collect(table, resolved, typed, read, subject, variant, @mutable rows[..], 0, last);
+                    collect(table, resolved, typed, read, subject, by_result, variant, @mutable rows[..], 0, last);
                     rows[last].guarded && !rows[last].unguarded
                 }
             }
@@ -424,6 +433,7 @@ machine guarded_read(
         typed: @|types|::TypedSyntaxSideTable,
         read: |rel|::PageHandle,
         subject: u32,
+        by_result: bool8,
         variant: u32,
         rows: @mutable [Guard],
         index: u64,
@@ -439,8 +449,12 @@ machine guarded_read(
                     |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < table.membership_expressions.length -> {
                         let expression: @|exprs|::TableMembershipExpression = @table.membership_expressions[mem_slot as u64];
                         let operand: u64 = slot(expression.value, 0);
+                        let matches_subject: bool8 = match by_result {
+                            true -> operand < resolved.result_owner.length && resolved.result_owner[operand] == subject,
+                            false -> operand < resolved.expr_syms.length && resolved.expr_syms[operand] == subject
+                        };
                         let same: bool8 = resolved.expr_syms[index] == variant && typed.expr_types[index] == |types|::TYPE_BOOL && expression.value.generation == read.generation
-                            && operand < index && operand < resolved.expr_syms.length && resolved.expr_syms[operand] == subject && table.nodes[operand] in |exprs|::ExpressionNode::Name;
+                            && operand < index && matches_subject && table.nodes[operand] in |exprs|::ExpressionNode::Name;
                         Guard { proves_case: same, .. }
                     },
                     |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < table.call_expressions.length -> {
@@ -478,7 +492,7 @@ machine guarded_read(
         };
         rows[index] = row;
         transition index < last {
-            true -> collect(table, resolved, typed, read, subject, variant, rows, index + 1, last),
+            true -> collect(table, resolved, typed, read, subject, by_result, variant, rows, index + 1, last),
             false -> {}
         }
     }
