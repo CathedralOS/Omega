@@ -1000,7 +1000,6 @@
 76 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/assembly/signature_and_fact_clauses.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/contracts/effects_and_clauses.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/contracts/outcome_ensures_validation.omg
-120 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/contracts/signature_clauses_and_facts/signature_clauses_and_facts.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings/clauses/clauses.omg
 88 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings/machines_and_math_bindings.omg
