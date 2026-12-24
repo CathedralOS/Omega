@@ -102,7 +102,7 @@ pub enum MachineEffectError {
         instruction: SelectedInstructionId,
         semantic: selected_instructions::MachineSemanticKind,
         constraint: register_model::RegisterConstraintKey,
-        detail: String,
+        detail: std::sync::Arc<str>,
     },
     WorkProvenanceMismatch {
         instruction: SelectedInstructionId,

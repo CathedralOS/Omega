@@ -77,10 +77,10 @@ pub enum ForeignCallPlanError {
     InvalidForeignCallArgument {
         caller: MachineId,
         owner: target_vocabulary::CallSiteOwner,
-        import: Option<String>,
+        import: Option<std::sync::Arc<str>>,
         parameter: Option<u32>,
         reason: &'static str,
-        transport: Option<String>,
+        transport: Option<std::sync::Arc<str>>,
     },
     ForeignCallOwnerNotInProvenance {
         caller: MachineId,

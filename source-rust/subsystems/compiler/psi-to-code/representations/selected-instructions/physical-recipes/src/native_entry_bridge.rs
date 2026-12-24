@@ -87,7 +87,7 @@ pub enum NativeEntryBridgeError {
     FrameOverflow,
     Encoding,
     ReplayMismatch,
-    GeneratedEntryEffects(String),
+    GeneratedEntryEffects(std::sync::Arc<str>),
 }
 
 impl std::fmt::Display for NativeEntryBridgeError {
@@ -150,13 +150,13 @@ impl NativeEntryBridgeRequest {
             .ok_or(Error::MissingInterruptBodyFootprint)?;
         let complete = adapter.compose(body);
         complete.validate(&self.inbound.state).map_err(|reason| {
-            Error::GeneratedEntryEffects(format!(
+            Error::GeneratedEntryEffects(std::sync::Arc::from(format!(
                 "{reason}: used {:?}, permitted {:?}, clobbered {:?}, saved {:?}",
                 complete.machine_state(),
                 self.inbound.state.permitted_transitive_use,
                 complete.clobbered_state(),
                 self.inbound.state.saved_state
-            ))
+            )))
         })?;
         Ok(complete)
     }

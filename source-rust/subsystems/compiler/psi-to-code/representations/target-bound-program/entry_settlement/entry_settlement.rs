@@ -75,7 +75,11 @@ pub fn validate_native_program_entry_settlement(
             module,
             terminal_psi::TargetMachineCallable::Machine(checked_entry.terminal_entry()),
         )
-        .map_err(|error| NativeProgramEntrySettlementError::TargetContext(error.to_string()))?;
+        .map_err(|error| {
+            NativeProgramEntrySettlementError::TargetContext(std::sync::Arc::from(
+                error.to_string(),
+            ))
+        })?;
     let mut entry_count = 0usize;
     let mut entry_machine = None;
     for machine in &module.machines {

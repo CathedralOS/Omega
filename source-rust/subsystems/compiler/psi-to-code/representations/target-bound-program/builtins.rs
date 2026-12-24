@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedCompilerBuiltin {
-    requirement: String, // Terminal requirement identity satisfied by this builtin.
-    plan_index: usize,   // Index into `selection.plans()`.
+    requirement: Arc<str>, // Terminal requirement identity satisfied by this builtin.
+    plan_index: usize,     // Index into `selection.plans()`.
     selection: Arc<SelectedProviderPlanFacts>, // Owning provider selection; retained so `belongs_to` checks full provenance, not just ABI digest.
     artifact: terminal_psi::TerminalPsiIdentity, // Canonical artifact identity this boundary belongs to.
     boundary: BoundaryMachineId,                 // Reached boundary machine lowered as a builtin.
@@ -93,7 +93,7 @@ impl SelectedCompilerBuiltin {
                     .and_then(|meaning| meaning.builtin_format())
                     .map(Into::into);
                 builtins.push(Self {
-                    requirement: selected_row.requirement_identity.to_owned(),
+                    requirement: Arc::from(selected_row.requirement_identity),
                     plan_index: selected_row.plan_index,
                     selection: Arc::clone(selected),
                     artifact: artifact.identity(),
