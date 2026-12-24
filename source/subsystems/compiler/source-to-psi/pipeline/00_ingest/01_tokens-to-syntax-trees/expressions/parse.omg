@@ -518,9 +518,9 @@ machine fast_emit_plain_call(
         false -> |rel|::PageHandle { .. },
         true -> {
             transition table.nodes[callee_index - 1u64] {
-                |values|::ExpressionNode::Name { name, members, application } -> {
-                    transition members.count == 1u32 && application.arguments.count == 0u32 && application.lifetime_arguments.count == 0u32 && application.member.arena_index == 0u32
-                            && name.kind != |identifiers|::IDENT_KIND_MISSING {
+                |values|::ExpressionNode::Name { members, extra } -> {
+                    let name: |identifiers|::Identifier = |values|::name_identifier(table, members, extra);
+                    transition members.count == 1u32 && extra == 0u32 && name.kind != |identifiers|::IDENT_KIND_MISSING {
                         false ->
                             |calls|::build_call_expression_handle(
                                 source,
@@ -547,8 +547,9 @@ machine fast_emit_plain_call(
                                 },
                                 false -> {}
                             };
-                            table.nodes[expr_slot] = |values|::ExpressionNode::Call {
-                                value: |values|::TableCallExpression {
+                            let call_slot: u32 = |values|::store_call(
+                                table,
+                                |values|::TableCallExpression {
                                     callee: callee,
                                     target: name,
                                     target_is_static: true,
@@ -556,23 +557,32 @@ machine fast_emit_plain_call(
                                     operational_acknowledgement: |semantics|::ack_default(),
                                     ..
                                 }
-                            };
-                            table.spans[expr_slot] = location;
-                            table.count = expr_slot + 1u64;
-                            |rel|::PageHandle {
-                                arena_index: (expr_slot + 1u64) as u32,
-                                generation: callee.generation
+                            );
+                            transition call_slot == 4294967295u32 {
+                                true -> |rel|::PageHandle { .. },
+                                false -> {
+                                    table.nodes[expr_slot] = |values|::ExpressionNode::Call { slot: call_slot };
+                                    table.spans[expr_slot] = location;
+                                    table.count = expr_slot + 1u64;
+                                    |rel|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: callee.generation
+                                    }
+                                }
                             }
                         }
                     }
                 },
-                |values|::ExpressionNode::Member { value } -> {
+                |values|::ExpressionNode::Member { slot as member_slot } -> {
+                    let value: |values|::TableMemberExpression = |values|::member_at(table, member_slot);
                     let recv_index: u64 = value.receiver.arena_index as u64;
-                    transition recv_index > 0u64 && recv_index <= table.count && recv_index <= table.nodes.length && value.receiver.generation == callee.generation {
+                    transition (member_slot as u64) < table.member_expressions.length && recv_index > 0u64 && recv_index <= table.count && recv_index <= table.nodes.length
+                            && value.receiver.generation == callee.generation {
                         false -> |rel|::PageHandle { .. },
                         true -> {
-                            table.nodes[expr_slot] = |values|::ExpressionNode::Call {
-                                value: |values|::TableCallExpression {
+                            let call_slot: u32 = |values|::store_call(
+                                table,
+                                |values|::TableCallExpression {
                                     callee: callee,
                                     receiver: value.receiver,
                                     target: value.member,
@@ -581,12 +591,18 @@ machine fast_emit_plain_call(
                                     operational_acknowledgement: |semantics|::ack_default(),
                                     ..
                                 }
-                            };
-                            table.spans[expr_slot] = location;
-                            table.count = expr_slot + 1u64;
-                            |rel|::PageHandle {
-                                arena_index: (expr_slot + 1u64) as u32,
-                                generation: callee.generation
+                            );
+                            transition call_slot == 4294967295u32 {
+                                true -> |rel|::PageHandle { .. },
+                                false -> {
+                                    table.nodes[expr_slot] = |values|::ExpressionNode::Call { slot: call_slot };
+                                    table.spans[expr_slot] = location;
+                                    table.count = expr_slot + 1u64;
+                                    |rel|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: callee.generation
+                                    }
+                                }
                             }
                         }
                     }
@@ -794,12 +810,11 @@ machine fast_qualified_path_leaf(
                     table.path_members[path_slot as u64] = part;
                     table.path_count = path_slot + 1u32;
                     table.nodes[expr_slot] = |values|::ExpressionNode::Name {
-                        name: part,
                         members: |rel|::PageHandleSpan {
                             start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
                             count: 1u32
                         },
-                        ..
+                        extra: 0u32
                     };
                     table.spans[expr_slot] = full_loc;
                     table.count = expr_slot + 1u64;
@@ -902,22 +917,30 @@ machine fast_qualified_path_leaf(
                                 source_span: full_loc,
                                 ..
                             };
-                            table.nodes[expr_slot] = |values|::ExpressionNode::Name {
-                                name: full_id,
-                                members: |rel|::PageHandleSpan {
-                                    start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
-                                    count: 2u32
-                                },
-                                ..
+                            let name_members: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+                                start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                                count: 2u32
                             };
-                            table.spans[expr_slot] = full_loc;
-                            table.count = expr_slot + 1u64;
-                            stack.fast_handle = |rel|::PageHandle {
-                                arena_index: (expr_slot + 1u64) as u32,
-                                generation: generation
-                            };
-                            stack.fast_pos = after_bar;
-                            FAST_LEAF_VALUE
+                            let extra_slot: u32 = table.name_extra_count;
+                            transition (extra_slot as u64) >= table.name_extras.length || extra_slot >= 4294967294u32 {
+                                true -> FAST_LEAF_FALLBACK,
+                                false -> {
+                                    table.name_extras[extra_slot as u64] = |values|::TableNameExtra {
+                                        name: full_id,
+                                        application: |values|::StaticSymbolApplication { .. }
+                                    };
+                                    table.name_extra_count = extra_slot + 1u32;
+                                    table.nodes[expr_slot] = |values|::ExpressionNode::Name { members: name_members, extra: extra_slot + 1u32 };
+                                    table.spans[expr_slot] = full_loc;
+                                    table.count = expr_slot + 1u64;
+                                    stack.fast_handle = |rel|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: generation
+                                    };
+                                    stack.fast_pos = after_bar;
+                                    FAST_LEAF_VALUE
+                                }
+                            }
                         }
                     }
                 },
@@ -1311,12 +1334,11 @@ machine fast_plain_identifier_leaf(
                     table.path_members[path_slot as u64] = member;
                     table.path_count = path_slot + 1u32;
                     table.nodes[expr_slot] = |values|::ExpressionNode::Name {
-                        name: member,
                         members: |rel|::PageHandleSpan {
                             start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
                             count: 1u32
                         },
-                        ..
+                        extra: 0u32
                     };
                     table.spans[expr_slot] = location;
                     table.count = expr_slot + 1u64;
@@ -1407,22 +1429,30 @@ machine fast_two_segment_ident_leaf(
                         source_span: full_loc,
                         ..
                     };
-                    table.nodes[expr_slot] = |values|::ExpressionNode::Name {
-                        name: full_id,
-                        members: |rel|::PageHandleSpan {
-                            start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
-                            count: 2u32
-                        },
-                        ..
+                    let name_members: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+                        start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                        count: 2u32
                     };
-                    table.spans[expr_slot] = full_loc;
-                    table.count = expr_slot + 1u64;
-                    stack.fast_handle = |rel|::PageHandle {
-                        arena_index: (expr_slot + 1u64) as u32,
-                        generation: generation
-                    };
-                    stack.fast_pos = after_bar;
-                    FAST_LEAF_VALUE
+                    let extra_slot: u32 = table.name_extra_count;
+                    transition (extra_slot as u64) >= table.name_extras.length || extra_slot >= 4294967294u32 {
+                        true -> FAST_LEAF_FALLBACK,
+                        false -> {
+                            table.name_extras[extra_slot as u64] = |values|::TableNameExtra {
+                                name: full_id,
+                                application: |values|::StaticSymbolApplication { .. }
+                            };
+                            table.name_extra_count = extra_slot + 1u32;
+                            table.nodes[expr_slot] = |values|::ExpressionNode::Name { members: name_members, extra: extra_slot + 1u32 };
+                            table.spans[expr_slot] = full_loc;
+                            table.count = expr_slot + 1u64;
+                            stack.fast_handle = |rel|::PageHandle {
+                                arena_index: (expr_slot + 1u64) as u32,
+                                generation: generation
+                            };
+                            stack.fast_pos = after_bar;
+                            FAST_LEAF_VALUE
+                        }
+                    }
                 }
             }
         },
@@ -1487,8 +1517,9 @@ machine fast_integer_operand_leaf(
                         source_id: source_id as u64,
                         span: |rel|::SyntaxSpan { start: start_offset, end: end_offset }
                     };
-                    table.nodes[expr_slot] = |values|::ExpressionNode::Integer {
-                        value: |numbers|::IntegerLiteral {
+                    let int_slot: u32 = |values|::store_integer(
+                        table,
+                        |numbers|::IntegerLiteral {
                             is_large: false,
                             magnitude: val,
                             radix: |numbers|::RADIX_DECIMAL,
@@ -1499,17 +1530,23 @@ machine fast_integer_operand_leaf(
                                 domain: |domain|::ARITH_EXACT
                             }
                         },
-                        digits: |rel|::SyntaxSpan { start: start_offset, end: digit_end },
-                        spelling_end: end_offset
-                    };
-                    table.spans[expr_slot] = location;
-                    table.count = expr_slot + 1u64;
-                    stack.fast_handle = |rel|::PageHandle {
-                        arena_index: (expr_slot + 1u64) as u32,
-                        generation: generation
-                    };
-                    stack.fast_pos = next_pos;
-                    FAST_LEAF_VALUE
+                        |rel|::SyntaxSpan { start: start_offset, end: digit_end },
+                        end_offset
+                    );
+                    transition int_slot == 4294967295u32 {
+                        true -> FAST_LEAF_FALLBACK,
+                        false -> {
+                            table.nodes[expr_slot] = |values|::ExpressionNode::Integer { slot: int_slot };
+                            table.spans[expr_slot] = location;
+                            table.count = expr_slot + 1u64;
+                            stack.fast_handle = |rel|::PageHandle {
+                                arena_index: (expr_slot + 1u64) as u32,
+                                generation: generation
+                            };
+                            stack.fast_pos = next_pos;
+                            FAST_LEAF_VALUE
+                        }
+                    }
                 },
                 has_suffix && digit_count > 0u64 && digit_end < end_offset && source[digit_end] != 95u8 && !(source[digit_end] >= 48u8 && source[digit_end] <= 57u8) -> {
                     let common_carrier: |numbers|::LandedIntegerType = fast_common_int_suffix(@source[digit_end..end_offset]);
@@ -1521,8 +1558,9 @@ machine fast_integer_operand_leaf(
                                 source_id: source_id as u64,
                                 span: |rel|::SyntaxSpan { start: start_offset, end: end_offset }
                             };
-                            table.nodes[expr_slot] = |values|::ExpressionNode::Integer {
-                                value: |numbers|::IntegerLiteral {
+                            let int_slot: u32 = |values|::store_integer(
+                                table,
+                                |numbers|::IntegerLiteral {
                                     is_large: false,
                                     magnitude: val,
                                     radix: |numbers|::RADIX_DECIMAL,
@@ -1530,17 +1568,23 @@ machine fast_integer_operand_leaf(
                                     has_landing: true,
                                     landing: |numbers|::IntegerLanding { landed_type: common_carrier, domain: |domain|::ARITH_EXACT }
                                 },
-                                digits: |rel|::SyntaxSpan { start: start_offset, end: digit_end },
-                                spelling_end: end_offset
-                            };
-                            table.spans[expr_slot] = location;
-                            table.count = expr_slot + 1u64;
-                            stack.fast_handle = |rel|::PageHandle {
-                                arena_index: (expr_slot + 1u64) as u32,
-                                generation: generation
-                            };
-                            stack.fast_pos = next_pos;
-                            FAST_LEAF_VALUE
+                                |rel|::SyntaxSpan { start: start_offset, end: digit_end },
+                                end_offset
+                            );
+                            transition int_slot == 4294967295u32 {
+                                true -> FAST_LEAF_FALLBACK,
+                                false -> {
+                                    table.nodes[expr_slot] = |values|::ExpressionNode::Integer { slot: int_slot };
+                                    table.spans[expr_slot] = location;
+                                    table.count = expr_slot + 1u64;
+                                    stack.fast_handle = |rel|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: generation
+                                    };
+                                    stack.fast_pos = next_pos;
+                                    FAST_LEAF_VALUE
+                                }
+                            }
                         }
                     }
                 },
@@ -1588,18 +1632,24 @@ machine fast_integer_general_leaf(
                 true -> {
                     let start_offset: u64 = tok_start_u32 as u64;
                     let end_offset: u64 = tok_end_u32 as u64;
-                    table.nodes[expr_slot] = |values|::ExpressionNode::Integer { value: value, digits: digits, spelling_end: end_offset };
-                    table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                        source_id: source_id as u64,
-                        span: |rel|::SyntaxSpan { start: start_offset, end: end_offset }
-                    };
-                    table.count = expr_slot + 1u64;
-                    stack.fast_handle = |rel|::PageHandle {
-                        arena_index: (expr_slot + 1u64) as u32,
-                        generation: generation
-                    };
-                    stack.fast_pos = next_pos;
-                    FAST_LEAF_VALUE
+                    let int_slot: u32 = |values|::store_integer(table, value, digits, end_offset);
+                    transition int_slot == 4294967295u32 {
+                        true -> FAST_LEAF_FALLBACK,
+                        false -> {
+                            table.nodes[expr_slot] = |values|::ExpressionNode::Integer { slot: int_slot };
+                            table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
+                                source_id: source_id as u64,
+                                span: |rel|::SyntaxSpan { start: start_offset, end: end_offset }
+                            };
+                            table.count = expr_slot + 1u64;
+                            stack.fast_handle = |rel|::PageHandle {
+                                arena_index: (expr_slot + 1u64) as u32,
+                                generation: generation
+                            };
+                            stack.fast_pos = next_pos;
+                            FAST_LEAF_VALUE
+                        }
+                    }
                 }
             }
         }
@@ -1708,8 +1758,9 @@ machine fast_member_leaf(
                         source_span: member_loc,
                         ..
                     };
-                    table.nodes[expr_slot] = |values|::ExpressionNode::Member {
-                        value: |values|::TableMemberExpression {
+                    let member_slot: u32 = |values|::store_member(
+                        table,
+                        |values|::TableMemberExpression {
                             receiver: handle,
                             access_source_span: |rel|::SyntaxSourceSpan {
                                 source_id: sid,
@@ -1718,15 +1769,21 @@ machine fast_member_leaf(
                             member: member_id,
                             ..
                         }
-                    };
-                    table.spans[expr_slot] = member_loc;
-                    table.count = expr_slot + 1u64;
-                    stack.fast_handle = |rel|::PageHandle {
-                        arena_index: (expr_slot + 1u64) as u32,
-                        generation: handle.generation
-                    };
-                    stack.fast_pos = after_member;
-                    FAST_LEAF_VALUE
+                    );
+                    transition member_slot == 4294967295u32 {
+                        true -> FAST_LEAF_FALLBACK,
+                        false -> {
+                            table.nodes[expr_slot] = |values|::ExpressionNode::Member { slot: member_slot };
+                            table.spans[expr_slot] = member_loc;
+                            table.count = expr_slot + 1u64;
+                            stack.fast_handle = |rel|::PageHandle {
+                                arena_index: (expr_slot + 1u64) as u32,
+                                generation: handle.generation
+                            };
+                            stack.fast_pos = after_member;
+                            FAST_LEAF_VALUE
+                        }
+                    }
                 }
             }
         },
@@ -1861,8 +1918,9 @@ machine fast_cast_leaf(
                             };
                             types.count = type_slot + 1u64;
                             let label_end: u32 = stream.starts[after_type];
-                            table.nodes[expr_slot] = |values|::ExpressionNode::Cast {
-                                expression: |values|::TableCastExpression {
+                            let cast_slot: u32 = |values|::store_cast(
+                                table,
+                                |values|::TableCastExpression {
                                     value: handle,
                                     target_type: |rel|::PageHandle {
                                         arena_index: (type_slot + 1u64) as u32,
@@ -1873,21 +1931,27 @@ machine fast_cast_leaf(
                                     target_label: |values|::CastTargetLabel { start: t_start_u32, end: label_end },
                                     ..
                                 }
-                            };
-                            table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                                source_id: sid,
-                                span: |rel|::SyntaxSpan {
-                                    start: stream.starts[pos] as u64,
-                                    end: stream.starts[pos + 1u64] as u64
+                            );
+                            transition cast_slot == 4294967295u32 {
+                                true -> FAST_LEAF_FALLBACK,
+                                false -> {
+                                    table.nodes[expr_slot] = |values|::ExpressionNode::Cast { slot: cast_slot };
+                                    table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
+                                        source_id: sid,
+                                        span: |rel|::SyntaxSpan {
+                                            start: stream.starts[pos] as u64,
+                                            end: stream.starts[pos + 1u64] as u64
+                                        }
+                                    };
+                                    table.count = expr_slot + 1u64;
+                                    stack.fast_handle = |rel|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: handle.generation
+                                    };
+                                    stack.fast_pos = after_type;
+                                    FAST_LEAF_VALUE
                                 }
-                            };
-                            table.count = expr_slot + 1u64;
-                            stack.fast_handle = |rel|::PageHandle {
-                                arena_index: (expr_slot + 1u64) as u32,
-                                generation: handle.generation
-                            };
-                            stack.fast_pos = after_type;
-                            FAST_LEAF_VALUE
+                            }
                         }
                     }
                 }
@@ -3936,7 +4000,9 @@ machine try_uninvoked_application(
         true -> {
             let node: |values|::ExpressionNode = table.nodes[index - 1];
             transition node {
-                |values|::ExpressionNode::Name { name, members, application } -> {
+                |values|::ExpressionNode::Name { members, extra } -> {
+                    let name: |identifiers|::Identifier = |values|::name_identifier(table, members, extra);
+                    let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                     transition {
                         |values|::has_application(application) || stack.starts[depth] != name.source_span.span.start ->
                             refuse(ExpressionError::ExplicitArguments, separator),
@@ -3945,7 +4011,8 @@ machine try_uninvoked_application(
                             applied_constructor(source, stream, table, types, stack, depth, handle, root, after)
                         },
                         _ -> {
-                            table.nodes[index - 1] = |values|::ExpressionNode::Name { name: name, members: members, application: selected };
+                            let next_extra: u32 = |values|::store_name_extra(table, name, members, selected);
+                            table.nodes[index - 1] = |values|::ExpressionNode::Name { members: members, extra: next_extra };
                             table.spans[index - 1].span.end = end;
                             Step::Value {
                                 result: ExpressionResult::Parsed { handle: handle, rest: after },
@@ -4071,7 +4138,11 @@ machine member(
         |postfix|::MemberResult::Full -> ExpressionResult::Incomplete,
         |postfix|::MemberResult::ExpectedIdentifier { site } -> ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site },
         |postfix|::MemberResult::Parsed { value, after } -> {
-            insert(table, handle.generation, value.member.source_span, |values|::ExpressionNode::Member { value: value }, after)
+            let h: |rel|::PageHandle = |values|::insert_member(table, handle.generation, value.member.source_span, value);
+            match h.arena_index == 0u32 {
+                true -> ExpressionResult::Incomplete,
+                false -> ExpressionResult::Parsed { handle: h, rest: after }
+            }
         }
     }
 }
@@ -4591,7 +4662,9 @@ machine suspend_head(
                         false -> head,
                         true -> {
                             transition table.nodes[slot - 1] {
-                                |values|::ExpressionNode::Name { name, members, application } -> {
+                                |values|::ExpressionNode::Name { members, extra } -> {
+                                    let name: |identifiers|::Identifier = |values|::name_identifier(table, members, extra);
+                                    let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                                     transition |values|::has_application(application) {
                                         true -> head,
                                         false -> {
@@ -4647,7 +4720,7 @@ machine finish_static_arguments(
         |generic|::Result::Uninvoked { application, end, after } -> {
             let handle: |rel|::PageHandle = match head {
                 StaticHead::Pending { name, members } ->
-                    |values|::insert(table, generation, name.source_span, |values|::ExpressionNode::Name { name: name, members: members,.. }),
+                    |values|::insert_name(table, generation, name.source_span, name, members, |values|::StaticSymbolApplication { .. }),
                 StaticHead::Published { purpose } ->
                     match purpose {
                         ArgumentsPurpose::Call { callee } -> callee,
@@ -4947,14 +5020,24 @@ machine primary(
             transition |literals|::take_integer_literal(source, stream, cursor) {
                 |literals|::IntegerResult::Invalid -> ExpressionResult::Refused { error: ExpressionError::InvalidInteger, site: cursor },
                 |literals|::IntegerResult::UnknownSuffix -> ExpressionResult::Refused { error: ExpressionError::UnknownIntegerSuffix, site: cursor },
-                |literals|::IntegerResult::Taken { value, digits, rest } ->
-                    insert(table, generation, location, |values|::ExpressionNode::Integer { value: value, digits: digits, spelling_end: span.end as u64 }, rest)
+                |literals|::IntegerResult::Taken { value, digits, rest } -> {
+                    let h: |rel|::PageHandle = |values|::insert_integer(table, generation, location, value, digits, span.end as u64);
+                    match h.arena_index == 0u32 {
+                        true -> ExpressionResult::Incomplete,
+                        false -> ExpressionResult::Parsed { handle: h, rest: rest }
+                    }
+                }
             }
         },
         head == |lookahead|::PRIMARY_DISPATCH_FLOAT -> {
             transition |literals|::take_float_text(source, stream, cursor) {
-                |literals|::FloatResult::Taken { spelling, rest } ->
-                    insert(table, generation, location, |values|::ExpressionNode::Float { spelling: spelling }, rest),
+                |literals|::FloatResult::Taken { spelling, rest } -> {
+                    let h: |rel|::PageHandle = |values|::insert_float(table, generation, location, spelling);
+                    match h.arena_index == 0u32 {
+                        true -> ExpressionResult::Incomplete,
+                        false -> ExpressionResult::Parsed { handle: h, rest: rest }
+                    }
+                },
                 |literals|::FloatResult::Invalid -> ExpressionResult::Refused { error: ExpressionError::InvalidFloat, site: cursor },
                 |literals|::FloatResult::RetiredReal -> ExpressionResult::Refused { error: ExpressionError::RetiredReal, site: cursor },
                 |literals|::FloatResult::UnknownSuffix -> ExpressionResult::Refused { error: ExpressionError::UnknownFloatSuffix, site: cursor }
@@ -5434,9 +5517,12 @@ public machine ordinary_name(
     name: |identifiers|::Identifier,
     members: |rel|::PageHandleSpan
 ) -> Step {
-    let node: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: name, members: members, .. };
+    let h: |rel|::PageHandle = |values|::insert_name(table, generation, name.source_span, name, members, |values|::StaticSymbolApplication { .. });
     Step::Value {
-        result: insert(table, generation, name.source_span, node, rest),
+        result: match h.arena_index == 0u32 {
+            true -> ExpressionResult::Incomplete,
+            false -> ExpressionResult::Parsed { handle: h, rest: rest }
+        },
         depth: depth
     }
 }
@@ -5596,9 +5682,12 @@ machine constructor_fields(
                             end.pos = cursor.pos + closing;
                             mutable location: |rel|::SyntaxSourceSpan = frame.constructor_name.source_span;
                             location.span.end = |tokens|::stream_span(stream, end.pos).end as u64;
-                            let node: |values|::ExpressionNode = |values|::ExpressionNode::StructLiteral { value: literal };
+                            let h: |rel|::PageHandle = |values|::insert_struct_literal(table, generation, location, literal);
                             Step::Value {
-                                result: insert(table, generation, location, node, |input|::cursor_advance(stream, end)),
+                                result: match h.arena_index == 0u32 {
+                                    true -> ExpressionResult::Incomplete,
+                                    false -> ExpressionResult::Parsed { handle: h, rest: |input|::cursor_advance(stream, end) }
+                                },
                                 depth: depth
                             }
                         }

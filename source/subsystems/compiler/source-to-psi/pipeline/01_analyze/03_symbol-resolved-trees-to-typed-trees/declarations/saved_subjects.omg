@@ -436,13 +436,15 @@ machine guarded_read(
             index == slot(read, 0) -> Guard { unguarded: true, .. },
             _ ->
                 match table.nodes[index] {
-                    |exprs|::ExpressionNode::Membership { expression } -> {
+                    |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < table.membership_expressions.length -> {
+                        let expression: @|exprs|::TableMembershipExpression = @table.membership_expressions[mem_slot as u64];
                         let operand: u64 = slot(expression.value, 0);
                         let same: bool8 = resolved.expr_syms[index] == variant && typed.expr_types[index] == |types|::TYPE_BOOL && expression.value.generation == read.generation
                             && operand < index && operand < resolved.expr_syms.length && resolved.expr_syms[operand] == subject && table.nodes[operand] in |exprs|::ExpressionNode::Name;
                         Guard { proves_case: same, .. }
                     },
-                    |exprs|::ExpressionNode::Call { value } -> {
+                    |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < table.call_expressions.length -> {
+                        let value: @|exprs|::TableCallExpression = @table.call_expressions[call_slot as u64];
                         // A call evaluates its arguments under the enclosing guard.
                         // Its result never establishes a case tested by an argument.
                         let first: u64 = value.arguments.start.arena_index as u64;

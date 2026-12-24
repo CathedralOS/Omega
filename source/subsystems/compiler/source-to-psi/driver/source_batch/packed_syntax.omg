@@ -16,6 +16,7 @@ use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/types/float_spelling.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/statements/assembly.omg;
 use {syntax_trees_text}/mathematics.omg as math;
@@ -74,6 +75,14 @@ public data DirectoryEntry [copy] {
     expr_static_arguments: Range;
     expr_static_argument_ends: Range;
     expr_lifetimes: Range;
+    expr_member_expressions: Range;
+    expr_call_expressions: Range;
+    expr_integer_expressions: Range;
+    expr_cast_expressions: Range;
+    expr_struct_literals: Range;
+    expr_float_spellings: Range;
+    expr_membership_expressions: Range;
+    expr_name_extras: Range;
     flow_assembly_graphs: Range;
     flow_assembly_blocks: Range;
     flow_assembly_instructions: Range;
@@ -206,6 +215,14 @@ machine describe(
         expr_static_arguments: append_range(prior.expr_static_arguments, parsed.roots.tables.expressions.static_count as u64),
         expr_static_argument_ends: append_range(prior.expr_static_argument_ends, parsed.roots.tables.expressions.static_count as u64),
         expr_lifetimes: append_range(prior.expr_lifetimes, parsed.roots.tables.expressions.lifetime_count as u64),
+        expr_member_expressions: append_range(prior.expr_member_expressions, parsed.roots.tables.expressions.member_count as u64),
+        expr_call_expressions: append_range(prior.expr_call_expressions, parsed.roots.tables.expressions.call_count as u64),
+        expr_integer_expressions: append_range(prior.expr_integer_expressions, parsed.roots.tables.expressions.integer_count as u64),
+        expr_cast_expressions: append_range(prior.expr_cast_expressions, parsed.roots.tables.expressions.cast_count as u64),
+        expr_struct_literals: append_range(prior.expr_struct_literals, parsed.roots.tables.expressions.struct_literal_count as u64),
+        expr_float_spellings: append_range(prior.expr_float_spellings, parsed.roots.tables.expressions.float_count as u64),
+        expr_membership_expressions: append_range(prior.expr_membership_expressions, parsed.roots.tables.expressions.membership_count as u64),
+        expr_name_extras: append_range(prior.expr_name_extras, parsed.roots.tables.expressions.name_extra_count as u64),
         flow_assembly_graphs: append_range(prior.flow_assembly_graphs, parsed.roots.tables.statements.assembly.used.graphs as u64),
         flow_assembly_blocks: append_range(prior.flow_assembly_blocks, parsed.roots.tables.statements.assembly.used.blocks as u64),
         flow_assembly_instructions: append_range(prior.flow_assembly_instructions, parsed.roots.tables.statements.assembly.used.instructions as u64),
@@ -613,6 +630,136 @@ machine store_trees_nested_machines_items_through_expr_qualifiers(
                 expr_qualifiers.first,
                 0,
                 expr_qualifiers.second
+            )
+    }
+}
+
+machine store_expr_outlined(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool8 {
+    let s_member: Split = split(entry.expr_member_expressions, page.roots.tables.expressions.member_expressions.length);
+    let s_call: Split = split(entry.expr_call_expressions, page.roots.tables.expressions.call_expressions.length);
+    let s_integer: Split = split(entry.expr_integer_expressions, page.roots.tables.expressions.integer_expressions.length);
+    let s_cast: Split = split(entry.expr_cast_expressions, page.roots.tables.expressions.cast_expressions.length);
+    let s_struct: Split = split(entry.expr_struct_literals, page.roots.tables.expressions.struct_literals.length);
+    let s_float: Split = split(entry.expr_float_spellings, page.roots.tables.expressions.float_spellings.length);
+    let s_membership: Split = split(entry.expr_membership_expressions, page.roots.tables.expressions.membership_expressions.length);
+    let s_name_extra: Split = split(entry.expr_name_extras, page.roots.tables.expressions.name_extras.length);
+    transition {
+        !s_member.valid || s_member.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableMemberExpression>(@page.roots.tables.expressions.member_expressions[..], @mutable blocks[s_member.block].parsed.roots.tables.expressions.member_expressions[..], 0, s_member.slot, s_member.first) ->
+            false,
+        s_member.second > 0 && (s_member.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableMemberExpression>(@page.roots.tables.expressions.member_expressions[..], @mutable blocks[s_member.block + 1].parsed.roots.tables.expressions.member_expressions[..], s_member.first, 0, s_member.second)) ->
+            false,
+        !s_call.valid || s_call.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableCallExpression>(@page.roots.tables.expressions.call_expressions[..], @mutable blocks[s_call.block].parsed.roots.tables.expressions.call_expressions[..], 0, s_call.slot, s_call.first) ->
+            false,
+        s_call.second > 0 && (s_call.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableCallExpression>(@page.roots.tables.expressions.call_expressions[..], @mutable blocks[s_call.block + 1].parsed.roots.tables.expressions.call_expressions[..], s_call.first, 0, s_call.second)) ->
+            false,
+        !s_integer.valid || s_integer.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableIntegerExpression>(@page.roots.tables.expressions.integer_expressions[..], @mutable blocks[s_integer.block].parsed.roots.tables.expressions.integer_expressions[..], 0, s_integer.slot, s_integer.first) ->
+            false,
+        s_integer.second > 0 && (s_integer.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableIntegerExpression>(@page.roots.tables.expressions.integer_expressions[..], @mutable blocks[s_integer.block + 1].parsed.roots.tables.expressions.integer_expressions[..], s_integer.first, 0, s_integer.second)) ->
+            false,
+        !s_cast.valid || s_cast.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableCastExpression>(@page.roots.tables.expressions.cast_expressions[..], @mutable blocks[s_cast.block].parsed.roots.tables.expressions.cast_expressions[..], 0, s_cast.slot, s_cast.first) ->
+            false,
+        s_cast.second > 0 && (s_cast.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableCastExpression>(@page.roots.tables.expressions.cast_expressions[..], @mutable blocks[s_cast.block + 1].parsed.roots.tables.expressions.cast_expressions[..], s_cast.first, 0, s_cast.second)) ->
+            false,
+        !s_struct.valid || s_struct.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableStructLiteral>(@page.roots.tables.expressions.struct_literals[..], @mutable blocks[s_struct.block].parsed.roots.tables.expressions.struct_literals[..], 0, s_struct.slot, s_struct.first) ->
+            false,
+        s_struct.second > 0 && (s_struct.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableStructLiteral>(@page.roots.tables.expressions.struct_literals[..], @mutable blocks[s_struct.block + 1].parsed.roots.tables.expressions.struct_literals[..], s_struct.first, 0, s_struct.second)) ->
+            false,
+        !s_float.valid || s_float.block >= blocks.length -> false,
+        !|slice|::copy_range::<|float_spelling|::FloatSpelling>(@page.roots.tables.expressions.float_spellings[..], @mutable blocks[s_float.block].parsed.roots.tables.expressions.float_spellings[..], 0, s_float.slot, s_float.first) ->
+            false,
+        s_float.second > 0 && (s_float.block + 1 >= blocks.length || !|slice|::copy_range::<|float_spelling|::FloatSpelling>(@page.roots.tables.expressions.float_spellings[..], @mutable blocks[s_float.block + 1].parsed.roots.tables.expressions.float_spellings[..], s_float.first, 0, s_float.second)) ->
+            false,
+        !s_membership.valid || s_membership.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableMembershipExpression>(@page.roots.tables.expressions.membership_expressions[..], @mutable blocks[s_membership.block].parsed.roots.tables.expressions.membership_expressions[..], 0, s_membership.slot, s_membership.first) ->
+            false,
+        s_membership.second > 0 && (s_membership.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableMembershipExpression>(@page.roots.tables.expressions.membership_expressions[..], @mutable blocks[s_membership.block + 1].parsed.roots.tables.expressions.membership_expressions[..], s_membership.first, 0, s_membership.second)) ->
+            false,
+        !s_name_extra.valid || s_name_extra.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableNameExtra>(@page.roots.tables.expressions.name_extras[..], @mutable blocks[s_name_extra.block].parsed.roots.tables.expressions.name_extras[..], 0, s_name_extra.slot, s_name_extra.first) ->
+            false,
+        s_name_extra.second == 0 -> true,
+        s_name_extra.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|values|::TableNameExtra>(
+                @page.roots.tables.expressions.name_extras[..],
+                @mutable blocks[s_name_extra.block + 1].parsed.roots.tables.expressions.name_extras[..],
+                s_name_extra.first,
+                0,
+                s_name_extra.second
+            )
+    }
+}
+
+machine load_expr_outlined(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool8 {
+    let s_member: Split = split(entry.expr_member_expressions, page.roots.tables.expressions.member_expressions.length);
+    let s_call: Split = split(entry.expr_call_expressions, page.roots.tables.expressions.call_expressions.length);
+    let s_integer: Split = split(entry.expr_integer_expressions, page.roots.tables.expressions.integer_expressions.length);
+    let s_cast: Split = split(entry.expr_cast_expressions, page.roots.tables.expressions.cast_expressions.length);
+    let s_struct: Split = split(entry.expr_struct_literals, page.roots.tables.expressions.struct_literals.length);
+    let s_float: Split = split(entry.expr_float_spellings, page.roots.tables.expressions.float_spellings.length);
+    let s_membership: Split = split(entry.expr_membership_expressions, page.roots.tables.expressions.membership_expressions.length);
+    let s_name_extra: Split = split(entry.expr_name_extras, page.roots.tables.expressions.name_extras.length);
+    transition {
+        !s_member.valid || s_member.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableMemberExpression>(@blocks[s_member.block].parsed.roots.tables.expressions.member_expressions[..], @mutable page.roots.tables.expressions.member_expressions[..], s_member.slot, 0, s_member.first) ->
+            false,
+        s_member.second > 0 && (s_member.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableMemberExpression>(@blocks[s_member.block + 1].parsed.roots.tables.expressions.member_expressions[..], @mutable page.roots.tables.expressions.member_expressions[..], 0, s_member.first, s_member.second)) ->
+            false,
+        !s_call.valid || s_call.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableCallExpression>(@blocks[s_call.block].parsed.roots.tables.expressions.call_expressions[..], @mutable page.roots.tables.expressions.call_expressions[..], s_call.slot, 0, s_call.first) ->
+            false,
+        s_call.second > 0 && (s_call.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableCallExpression>(@blocks[s_call.block + 1].parsed.roots.tables.expressions.call_expressions[..], @mutable page.roots.tables.expressions.call_expressions[..], 0, s_call.first, s_call.second)) ->
+            false,
+        !s_integer.valid || s_integer.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableIntegerExpression>(@blocks[s_integer.block].parsed.roots.tables.expressions.integer_expressions[..], @mutable page.roots.tables.expressions.integer_expressions[..], s_integer.slot, 0, s_integer.first) ->
+            false,
+        s_integer.second > 0 && (s_integer.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableIntegerExpression>(@blocks[s_integer.block + 1].parsed.roots.tables.expressions.integer_expressions[..], @mutable page.roots.tables.expressions.integer_expressions[..], 0, s_integer.first, s_integer.second)) ->
+            false,
+        !s_cast.valid || s_cast.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableCastExpression>(@blocks[s_cast.block].parsed.roots.tables.expressions.cast_expressions[..], @mutable page.roots.tables.expressions.cast_expressions[..], s_cast.slot, 0, s_cast.first) ->
+            false,
+        s_cast.second > 0 && (s_cast.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableCastExpression>(@blocks[s_cast.block + 1].parsed.roots.tables.expressions.cast_expressions[..], @mutable page.roots.tables.expressions.cast_expressions[..], 0, s_cast.first, s_cast.second)) ->
+            false,
+        !s_struct.valid || s_struct.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableStructLiteral>(@blocks[s_struct.block].parsed.roots.tables.expressions.struct_literals[..], @mutable page.roots.tables.expressions.struct_literals[..], s_struct.slot, 0, s_struct.first) ->
+            false,
+        s_struct.second > 0 && (s_struct.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableStructLiteral>(@blocks[s_struct.block + 1].parsed.roots.tables.expressions.struct_literals[..], @mutable page.roots.tables.expressions.struct_literals[..], 0, s_struct.first, s_struct.second)) ->
+            false,
+        !s_float.valid || s_float.block >= blocks.length -> false,
+        !|slice|::copy_range::<|float_spelling|::FloatSpelling>(@blocks[s_float.block].parsed.roots.tables.expressions.float_spellings[..], @mutable page.roots.tables.expressions.float_spellings[..], s_float.slot, 0, s_float.first) ->
+            false,
+        s_float.second > 0 && (s_float.block + 1 >= blocks.length || !|slice|::copy_range::<|float_spelling|::FloatSpelling>(@blocks[s_float.block + 1].parsed.roots.tables.expressions.float_spellings[..], @mutable page.roots.tables.expressions.float_spellings[..], 0, s_float.first, s_float.second)) ->
+            false,
+        !s_membership.valid || s_membership.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableMembershipExpression>(@blocks[s_membership.block].parsed.roots.tables.expressions.membership_expressions[..], @mutable page.roots.tables.expressions.membership_expressions[..], s_membership.slot, 0, s_membership.first) ->
+            false,
+        s_membership.second > 0 && (s_membership.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableMembershipExpression>(@blocks[s_membership.block + 1].parsed.roots.tables.expressions.membership_expressions[..], @mutable page.roots.tables.expressions.membership_expressions[..], 0, s_membership.first, s_membership.second)) ->
+            false,
+        !s_name_extra.valid || s_name_extra.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableNameExtra>(@blocks[s_name_extra.block].parsed.roots.tables.expressions.name_extras[..], @mutable page.roots.tables.expressions.name_extras[..], s_name_extra.slot, 0, s_name_extra.first) ->
+            false,
+        s_name_extra.second == 0 -> true,
+        s_name_extra.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|values|::TableNameExtra>(
+                @blocks[s_name_extra.block + 1].parsed.roots.tables.expressions.name_extras[..],
+                @mutable page.roots.tables.expressions.name_extras[..],
+                0,
+                s_name_extra.first,
+                s_name_extra.second
             )
     }
 }
@@ -1525,6 +1672,7 @@ public machine append(
                 !store_trees_nested_machines_items_through_expr_qualifiers(blocks, parsed, @entry) -> false,
                 !store_expr_nodes_through_expr_fields(blocks, parsed, @entry) -> false,
                 !store_expr_static_arguments_through_flow_assembly_blocks(blocks, parsed, @entry) -> false,
+                !store_expr_outlined(blocks, parsed, @entry) -> false,
                 !store_flow_assembly_instructions_through_flow_block_statements(blocks, parsed, @entry) -> false,
                 !store_flow_dispatches_items_through_flow_statements(blocks, parsed, @entry) -> false,
                 !store_flow_targets_through_refs_names(blocks, parsed, @entry) -> false,
@@ -1601,6 +1749,14 @@ machine restore(
         entry.expr_fields.len > 4294967295u64 -> false,
         entry.expr_static_arguments.len > 4294967295u64 -> false,
         entry.expr_lifetimes.len > 4294967295u64 -> false,
+        entry.expr_member_expressions.len > 4294967295u64 -> false,
+        entry.expr_call_expressions.len > 4294967295u64 -> false,
+        entry.expr_integer_expressions.len > 4294967295u64 -> false,
+        entry.expr_cast_expressions.len > 4294967295u64 -> false,
+        entry.expr_struct_literals.len > 4294967295u64 -> false,
+        entry.expr_float_spellings.len > 4294967295u64 -> false,
+        entry.expr_membership_expressions.len > 4294967295u64 -> false,
+        entry.expr_name_extras.len > 4294967295u64 -> false,
         entry.flow_assembly_graphs.len > 4294967295u64 -> false,
         entry.flow_assembly_blocks.len > 4294967295u64 -> false,
         entry.flow_assembly_instructions.len > 4294967295u64 -> false,
@@ -1624,6 +1780,7 @@ machine restore(
         !load_trees_nested_machines_items_through_expr_qualifiers(blocks, page, entry) -> false,
         !load_expr_nodes_through_expr_fields(blocks, page, entry) -> false,
         !load_expr_static_arguments_through_flow_assembly_blocks(blocks, page, entry) -> false,
+        !load_expr_outlined(blocks, page, entry) -> false,
         !load_flow_assembly_instructions_through_flow_block_statements(blocks, page, entry) -> false,
         !load_flow_dispatches_items_through_flow_statements(blocks, page, entry) -> false,
         !load_flow_targets_through_refs_names(blocks, page, entry) -> false,
@@ -1675,6 +1832,14 @@ machine restore(
             page.roots.tables.expressions.field_count = entry.expr_fields.len as u32;
             page.roots.tables.expressions.static_count = entry.expr_static_arguments.len as u32;
             page.roots.tables.expressions.lifetime_count = entry.expr_lifetimes.len as u32;
+            page.roots.tables.expressions.member_count = entry.expr_member_expressions.len as u32;
+            page.roots.tables.expressions.call_count = entry.expr_call_expressions.len as u32;
+            page.roots.tables.expressions.integer_count = entry.expr_integer_expressions.len as u32;
+            page.roots.tables.expressions.cast_count = entry.expr_cast_expressions.len as u32;
+            page.roots.tables.expressions.struct_literal_count = entry.expr_struct_literals.len as u32;
+            page.roots.tables.expressions.float_count = entry.expr_float_spellings.len as u32;
+            page.roots.tables.expressions.membership_count = entry.expr_membership_expressions.len as u32;
+            page.roots.tables.expressions.name_extra_count = entry.expr_name_extras.len as u32;
             page.roots.tables.statements.assembly.used.graphs = entry.flow_assembly_graphs.len as u32;
             page.roots.tables.statements.assembly.used.blocks = entry.flow_assembly_blocks.len as u32;
             page.roots.tables.statements.assembly.used.instructions = entry.flow_assembly_instructions.len as u32;

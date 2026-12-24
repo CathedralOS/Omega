@@ -1331,7 +1331,17 @@ machine local_receiver(
         false -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[receiver - 1u64];
             match node {
-                |values|::ExpressionNode::Member { value } -> local_receiver(roots, workspace, value.receiver.arena_index as u64, depth - 1u64),
+                |values|::ExpressionNode::Member { slot as member_slot } ->
+                    match (member_slot as u64) < roots.tables.expressions.member_expressions.length {
+                        true ->
+                            local_receiver(
+                                roots,
+                                workspace,
+                                roots.tables.expressions.member_expressions[member_slot as u64].receiver.arena_index as u64,
+                                depth - 1u64
+                            ),
+                        false -> false
+                    },
                 _ -> {
                     let symbol: u32 = workspace.resolved.expr_syms[receiver - 1u64];
                     transition {
@@ -1469,7 +1479,8 @@ machine supported_local_store(
                 |values|::ExpressionNode::Name { .. } ->
                     names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL) && (|application|::local_scalar(@workspace.typed, type_id)
                         || |application|::nominal_value(@workspace.typed, type_id) || |application|::fixed_nested_scalar_array(@workspace.typed, type_id)),
-                |values|::ExpressionNode::Member { value } -> {
+                |values|::ExpressionNode::Member { slot as member_slot } -> {
+                    let value: |values|::TableMemberExpression = |values|::member_at(@roots.tables.expressions, member_slot);
                     let receiver: u64 = value.receiver.arena_index as u64;
                     let case_value: bool8 = |application|::nominal_value(@workspace.typed, type_id) && |lpir|::record_for(
                         @workspace.lowered,
@@ -2075,13 +2086,16 @@ machine supported_expressions(
                 |values|::ExpressionNode::Indexed { .. } -> true,
                 |values|::ExpressionNode::String { .. } -> true,
                 |values|::ExpressionNode::Cast { .. } -> true,
-                |values|::ExpressionNode::Member { value } ->
-                    index < typed.expr_types.length && (direct_field(roots, typed, value, typed.expr_types[index], true) || direct_array_length(
+                |values|::ExpressionNode::Member { slot as member_slot } -> {
+                    let value: |values|::TableMemberExpression = |values|::member_at(@roots.tables.expressions, member_slot);
+                    (member_slot as u64) < roots.tables.expressions.member_expressions.length && index < typed.expr_types.length && (direct_field(
                         roots,
                         typed,
                         value,
-                        index
-                    ) || argument_length(roots, typed, index, value)),
+                        typed.expr_types[index],
+                        true
+                    ) || direct_array_length(roots, typed, value, index) || argument_length(roots, typed, index, value))
+                },
                 // Stage 05 orders operands and Stage 07 binds the exact case or
                 // record fields. The declaration gate admits only plain storage.
                 |values|::ExpressionNode::StructLiteral { .. } ->
@@ -2106,7 +2120,14 @@ machine supported_expressions(
                 // The parser keeps a binding template as well as its typed
                 // uses. Check the operand they all read, including unused bindings.
                 |values|::ExpressionNode::SavedSubject { value } -> supported_capture(roots, resolved, typed, value),
-                |values|::ExpressionNode::Membership { expression } -> supported_membership(resolved, typed, prepared, index, expression),
+                |values|::ExpressionNode::Membership { slot as mem_slot } ->
+                    (mem_slot as u64) < roots.tables.expressions.membership_expressions.length && supported_membership(
+                        resolved,
+                        typed,
+                        prepared,
+                        index,
+                        roots.tables.expressions.membership_expressions[mem_slot as u64]
+                    ),
                 // Stage 05 selects the integer operation and policy. Stage 06
                 // checks that operation, including subtraction from zero for
                 // signed negation. Only the result carrier matters here.
@@ -2145,12 +2166,13 @@ machine supported_expressions(
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Float { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
-                |values|::ExpressionNode::Name { application,.. } ->
-                    !|values|::has_application(application) || (index < resolved.expr_syms.length && (names_kind(
+                |values|::ExpressionNode::Name { extra,.. } ->
+                    !|values|::has_application(|values|::name_application(@roots.tables.expressions, extra)) || (index < resolved.expr_syms.length
+                        && (names_kind(@resolved.symbol_kind[..], resolved.expr_syms[index], |rside|::KIND_MACHINE) || names_kind(
                         @resolved.symbol_kind[..],
                         resolved.expr_syms[index],
-                        |rside|::KIND_MACHINE
-                    ) || names_kind(@resolved.symbol_kind[..], resolved.expr_syms[index], |rside|::KIND_VARIANT))),
+                        |rside|::KIND_VARIANT
+                    ))),
                 |values|::ExpressionNode::Call { .. } -> true,
                 _ -> false
             };

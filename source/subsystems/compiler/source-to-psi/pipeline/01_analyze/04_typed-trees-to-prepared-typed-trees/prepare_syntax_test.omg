@@ -391,7 +391,9 @@ public machine test_signed_difference_and_named_operands()
     prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
     // -10i + 52i and 50u - 8u both land on 42.
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(-10), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(-10), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[1] = make_uint_node(52);
     let difference: |exprs|::ExpressionNode = tables.expressions.nodes[2];
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
@@ -444,7 +446,9 @@ public machine test_signed_difference_and_named_operands()
         }
     };
     tables.expressions.nodes[1] = make_uint_node(9223372036854775808u64);
-    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(-1), .. };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(-1), |rel|::SyntaxSpan { .. }, 0)
+    };
     typed.expr_types[4] = |tside|::TYPE_I64;
     typed.expr_types[5] = |tside|::TYPE_I64;
     |prep|::init_prepared_side_table(@mutable prepared);
@@ -466,7 +470,9 @@ public machine test_comparison_checks_each_integer_carrier()
     let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 1);
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(-1), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(-1), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[1] = make_uint_node(256);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
@@ -889,32 +895,20 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     tables.expressions.expression_handles[1] = make_handle(1u64);
     tables.expressions.handle_count = 2u32;
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(2u64),
-            arguments: make_span(0u64, 2u64),
-            ..
-        }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(2u64), arguments: make_span(0u64, 2u64),.. })
     };
     tables.expressions.nodes[4] = make_name_node();
     resolved.expr_syms[4] = state_sym;
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(4u64),
-            arguments: make_span(0u64, 2u64),
-            ..
-        }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(4u64), arguments: make_span(0u64, 2u64),.. })
     };
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(2u64),
-            arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(2u64), arguments: make_span(0u64, 1u64),.. })
     };
     tables.expressions.nodes[7] = make_name_node();
     resolved.expr_syms[7] = unknown_sym;
     tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(7u64), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(7u64),.. })
     };
     tables.expressions.count = 9u64;
 
@@ -1023,11 +1017,7 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     tables.expressions.static_count = 1;
     // Resolving a machine symbol does not establish that its declaration exists.
     tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(7),
-            machine_arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(7), machine_arguments: make_span(0, 1),.. })
     };
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, unresolved_caller, caller_sym, @mutable prepared);
@@ -1036,20 +1026,26 @@ public machine test_call_site_binding_arity_and_runtime_merge()
 
     // A direct state entry and its owning machine share one generic application.
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(2),
-            arguments: make_span(0, 2),
-            machine_arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(2),
+                arguments: make_span(0, 2),
+                machine_arguments: make_span(0, 1),
+                ..
+            }
+        )
     };
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(4),
-            arguments: make_span(0, 2),
-            machine_arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(4),
+                arguments: make_span(0, 2),
+                machine_arguments: make_span(0, 1),
+                ..
+            }
+        )
     };
     let generic_target: |machines|::Machine = |machines|::Machine {
         parameters: make_span(0, 2),
@@ -1572,7 +1568,10 @@ public machine test_domain_predicate_prepares_the_selected_membership()
     tables.expressions.nodes[0] = make_uint_node(4);
     tables.expressions.nodes[1] = make_uint_node(7);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Membership {
-        expression: |exprs|::TableMembershipExpression { value: make_handle(0), domain_arguments: make_span(1, 1), .. }
+        slot: |exprs|::store_membership(
+            @mutable tables.expressions,
+            |exprs|::TableMembershipExpression { value: make_handle(0), domain_arguments: make_span(1, 1), .. }
+        )
     };
     tables.expressions.count = 3;
     mutable typed: |tside|::TypedSyntaxSideTable;
@@ -1688,12 +1687,15 @@ public machine test_indexed_scalar_entry_keeps_the_declared_bound()
     tables.expressions.nodes[3] = make_uint_node(4);
     tables.expressions.nodes[4] = make_uint_node(3);
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(4),
-            semantic_domain: |type_nodes|::DomainConstraint { arguments: make_span(1, 1), .. },
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(4),
+                semantic_domain: |type_nodes|::DomainConstraint { arguments: make_span(1, 1), .. },
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                ..
+            }
+        )
     };
     typed.expr_types[5] = |tside|::TYPE_U8;
     typed.membership_domains[5] = domain;
@@ -1745,7 +1747,7 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
     typed.expr_types[0] = |tside|::TYPE_UNIT;
     typed.call_targets[0] = member;
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { target_is_static: true, .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { target_is_static: true,.. })
     };
     tables.expressions.count = 1;
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0) };
@@ -1797,11 +1799,7 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            target_is_static: true,
-            machine_arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { target_is_static: true, machine_arguments: make_span(0, 1),.. })
     };
     tables.expressions.static_count = 1;
     tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
@@ -2085,7 +2083,9 @@ public machine test_measure_selection_preserves_component_order_and_rejects_stal
     };
     typed.sym_types[(measure - 1) as u64] = |tside|::TYPE_I8;
     typed.expr_types[1] = |tside|::TYPE_I8;
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(-1), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(-1), |rel|::SyntaxSpan { .. }, 0)
+    };
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_measure(@tables, @resolved, @typed, computed, measure, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && prepared.expr_const[1].i64_val == -1i64);
@@ -2140,7 +2140,7 @@ public machine test_anonymous_sum_widens_past_the_small_walk()
     // Twelve pending additions overflow the eight-row table.
     write_unit_sum_chain(@mutable tables, @mutable typed, 1, 12);
     tables.expressions.nodes[13] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(12), .. }
+        slot: |exprs|::store_cast(@mutable tables.expressions, |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(12),.. })
     };
     typed.expr_types[13] = |tside|::TYPE_U8;
     tables.expressions.count = 14;
@@ -2153,7 +2153,7 @@ public machine test_anonymous_sum_widens_past_the_small_walk()
     // The large table holds 512 pending operators. One more is refused.
     write_unit_sum_chain(@mutable tables, @mutable typed, 1, 513);
     tables.expressions.nodes[514] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(513), .. }
+        slot: |exprs|::store_cast(@mutable tables.expressions, |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(513),.. })
     };
     typed.expr_types[514] = |tside|::TYPE_U64;
     tables.expressions.count = 515;
@@ -2203,7 +2203,7 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
         }
     };
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(4), .. }
+        slot: |exprs|::store_cast(@mutable tables.expressions, |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(4),.. })
     };
     typed.expr_types[0] = |tside|::TYPE_UNTYPED_INT;
     typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
@@ -2242,7 +2242,7 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     // Even under a cast, the final result must be integral.
     tables.expressions.expression_handles[0] = make_handle(5);
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(2), .. }
+        slot: |exprs|::store_cast(@mutable tables.expressions, |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(2),.. })
     };
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
@@ -2306,11 +2306,7 @@ public machine test_layout_query_requires_one_closed_type()
     tables.text.sources[0].generation = 1;
     tables.expressions.nodes[0] = make_name_node();
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(0),
-            machine_arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0), machine_arguments: make_span(0, 1),.. })
     };
     tables.expressions.count = 2;
     tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
@@ -2397,7 +2393,7 @@ public machine test_const_callable_param_and_machine_static_arg()
     tables.expressions.nodes[0] = make_name_node();
     resolved.expr_syms[0] = observe_sym;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(0u64), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0u64),.. })
     };
     // Expr 2: Name(apply), Expr 3: Call apply::<witness>() inside `main`
     tables.expressions.nodes[2] = make_name_node();
@@ -2409,11 +2405,14 @@ public machine test_const_callable_param_and_machine_static_arg()
     resolved.static_syms[0] = witness_sym;
     tables.expressions.static_count = 1u32;
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(2u64),
-            machine_arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(2u64),
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
     };
     tables.expressions.count = 4u64;
 
@@ -2583,7 +2582,7 @@ public machine test_conformance_member_dispatch_and_zero_const_arg_twins()
     tables.expressions.nodes[1] = make_name_node();
     resolved.expr_syms[1] = req_sym;
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(1u64), receiver: make_handle(0u64), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(1u64), receiver: make_handle(0u64),.. })
     };
     // Expr 3: apply, Expr 4: apply::<Selected>() inside `main`
     tables.expressions.nodes[3] = make_name_node();
@@ -2597,21 +2596,27 @@ public machine test_conformance_member_dispatch_and_zero_const_arg_twins()
     tables.expressions.static_arguments[1] = |exprs|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 0u64,.. }, .. };
     tables.expressions.static_count = 2u32;
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(3u64),
-            machine_arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(3u64),
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
     };
     // Expr 5: take_zero, Expr 6: take_zero::<0>() inside `main`
     tables.expressions.nodes[5] = make_name_node();
     resolved.expr_syms[5] = zero_fn_sym;
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(5u64),
-            machine_arguments: make_span(1u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(5u64),
+                machine_arguments: make_span(1u64, 1u64),
+                ..
+            }
+        )
     };
     tables.expressions.count = 7u64;
 
@@ -2802,11 +2807,7 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     tables.expressions.expression_handles[0] = make_handle(2u64);
     tables.expressions.handle_count = 1u32;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(0u64),
-            arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0u64), arguments: make_span(0u64, 1u64),.. })
     };
 
     // Expr 3: read_at, Expr 4: read_at::<count>() (Value generic arg = KIND_LOCAL)
@@ -2818,11 +2819,14 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     };
     resolved.static_syms[0] = count_sym;
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(3u64),
-            machine_arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(3u64),
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
     };
 
     // Expr 5: 3, Expr 6: 4, Expr 7: 3 + 4, TypeRef 0: ConstExpression(7)
@@ -2848,11 +2852,14 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     tables.expressions.nodes[8] = make_name_node();
     resolved.expr_syms[8] = take_const_sym;
     tables.expressions.nodes[9] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(8u64),
-            machine_arguments: make_span(1u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(8u64),
+                machine_arguments: make_span(1u64, 1u64),
+                ..
+            }
+        )
     };
     tables.expressions.count = 10u64;
 
@@ -2920,7 +2927,7 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
 
     // Negative twin 1: runtime callable called with wrong arity (0 != 1) fails closed with CALL_ARITY_MISMATCH.
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(0u64), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0u64),.. })
     };
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, read_at_decl, read_at_sym, 2u32, @mutable prepared);
@@ -2939,11 +2946,7 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     // Negative twin 3: passing KIND_LOCAL to a `Const` (not `Value`) generic param fails closed.
     resolved.expr_syms[0] = step_sym;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(0u64),
-            arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0u64), arguments: make_span(0u64, 1u64),.. })
     };
     tables.generics.types[0] = |decl|::TypeParameter {
         name: |ids|::ident_missing(),
@@ -3018,31 +3021,40 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     // Expression 0: callee path (unresolved on callee_slot, resolved on call expr_slot 1)
     tables.expressions.nodes[0] = make_name_node();
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(0u64),
-            target_is_static: true,
-            machine_arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(0u64),
+                target_is_static: true,
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
     };
     // Expression 2: `forward::<64>()`
     tables.expressions.nodes[2] = make_name_node();
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(2u64),
-            target_is_static: true,
-            machine_arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(2u64),
+                target_is_static: true,
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
     };
     // Expression 4: `forward::<128>()`
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(2u64),
-            target_is_static: true,
-            machine_arguments: make_span(1u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(2u64),
+                target_is_static: true,
+                machine_arguments: make_span(1u64, 1u64),
+                ..
+            }
+        )
     };
     tables.expressions.count = 5u64;
     tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 64u64,.. }, .. };
@@ -3117,11 +3129,16 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     let original_call: |exprs|::ExpressionNode = tables.expressions.nodes[3];
     tables.text.sources[0].generation = 1;
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
-        application: |exprs|::StaticSymbolApplication { arguments: make_span(0, 1), .. },
-        ..
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            |ids|::ident_missing(),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { arguments: make_span(0, 1), .. }
+        )
     };
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(2), target_is_static: true, .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(2), target_is_static: true,.. })
     };
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, |machines|::Machine { statements: make_span(1, 1),.. }, main_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && |pside|::machine_spec(prepared.calls[3]) == spec64);
@@ -3130,12 +3147,15 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
 
     // Negative twin 1: boundary generic call with wrong static argument count (0 instead of 1) fails closed.
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(0u64),
-            target_is_static: true,
-            machine_arguments: make_span(0u64, 0u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(0u64),
+                target_is_static: true,
+                machine_arguments: make_span(0u64, 0u64),
+                ..
+            }
+        )
     };
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, bound_decl, bound_sym, 0u32, @mutable prepared);
@@ -3145,12 +3165,15 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
 
     // Negative twin 2: boundary call with missing boundary application fails closed with UNRESOLVED_CALL_TARGET.
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(0u64),
-            target_is_static: true,
-            machine_arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(0u64),
+                target_is_static: true,
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
     };
     // A retained member application for a different tuple cannot stand
     // in for the requested one, even with the same runtime signature.
@@ -3299,10 +3322,10 @@ public machine test_build_prelude_machine_and_selection_preparation_twins()
     tables.expressions.expression_handles[0] = make_handle(0u64);
     tables.expressions.handle_count = 1u32;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 1u64), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 1u64),.. })
     };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 1u64), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 1u64),.. })
     };
     tables.expressions.count = 3u64;
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
@@ -3354,7 +3377,7 @@ public machine test_build_prelude_machine_and_selection_preparation_twins()
 
     // Negative twin 1: wrong runtime arity (0 instead of 1) on `Build::artifact_only` fails closed.
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 0u64), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 0u64),.. })
     };
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, main_decl, main_sym, 0u32, @mutable prepared);
@@ -3363,7 +3386,7 @@ public machine test_build_prelude_machine_and_selection_preparation_twins()
 
     // Negative twin 2: ordinary non-build scope refuses synthetic prelude machine with UNRESOLVED_CALL_TARGET.
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 1u64), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 1u64),.. })
     };
     resolved.module_in_build_scope[0] = false;
     |prep|::init_prepared_side_table(@mutable prepared);
@@ -3440,12 +3463,12 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
     // Expr 0: receiver `Operations`, Expr 1: `Operations::combine()`
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { receiver: make_handle(0u64), target_is_static: true, .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { receiver: make_handle(0u64), target_is_static: true,.. })
     };
     // Expr 2: `Callback`, Expr 3: `Callback()`
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { .. };
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(2u64), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(2u64),.. })
     };
     tables.expressions.count = 4u64;
     resolved.expr_syms[0] = ops_sym;
@@ -3513,12 +3536,15 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
     tables.text.sources[0].generation = 1;
     resolved.expr_syms[0] = sum_sym;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            receiver: make_handle(0),
-            target_is_static: true,
-            machine_arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                receiver: make_handle(0),
+                target_is_static: true,
+                machine_arguments: make_span(0, 1),
+                ..
+            }
+        )
     };
     tables.expressions.static_count = 1;
     tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
@@ -3551,12 +3577,15 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
     tables.generics.types[2] = |decl|::TypeParameter { kind: |decl|::TypeParameterKind::Const { .. }, .. };
     tables.generics.type_count = 3;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            receiver: make_handle(0),
-            target_is_static: true,
-            machine_arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                receiver: make_handle(0),
+                target_is_static: true,
+                machine_arguments: make_span(0, 1),
+                ..
+            }
+        )
     };
     tables.expressions.static_count = 1;
     tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 7,.. }, .. };
@@ -3674,29 +3703,38 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
     tables.expressions.fields[0] = |exprs|::TableStructLiteralField { value: make_handle(1u64), .. };
     tables.expressions.field_count = 1u32;
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::StructLiteral {
-        value: |exprs|::TableStructLiteral { fields: make_span(0u64, 1u64), .. }
+        slot: |exprs|::store_struct_literal(@mutable tables.expressions, |exprs|::TableStructLiteral { fields: make_span(0u64, 1u64),.. })
     };
     tables.expressions.nodes[3] = make_name_node();
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            target_is_static: true,
-            machine_arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                target_is_static: true,
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
     };
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(2u64),
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(2u64),
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                ..
+            }
+        )
     };
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(2u64),
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE,.. }),
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(2u64),
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE,.. }),
+                ..
+            }
+        )
     };
     tables.expressions.count = 7u64;
 
@@ -3885,11 +3923,14 @@ public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_b
     tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), .. };
     tables.expressions.static_count = 1u32;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(0u64),
-            machine_arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(0u64),
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
     };
     tables.expressions.nodes[2] = make_uint_node(1u64);
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
@@ -4032,27 +4073,29 @@ public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_b
     tables.expressions.handle_count = 4u32;
 
     tables.expressions.nodes[10] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(9u64),
-            machine_arguments: make_span(1u64, 2u64),
-            arguments: make_span(0u64, 2u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(9u64),
+                machine_arguments: make_span(1u64, 2u64),
+                arguments: make_span(0u64, 2u64),
+                ..
+            }
+        )
     };
     tables.expressions.nodes[12] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(11u64),
-            arguments: make_span(2u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(11u64), arguments: make_span(2u64, 1u64),.. })
     };
     tables.expressions.nodes[14] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(13u64),
-            machine_arguments: make_span(3u64, 1u64),
-            arguments: make_span(3u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(13u64),
+                machine_arguments: make_span(3u64, 1u64),
+                arguments: make_span(3u64, 1u64),
+                ..
+            }
+        )
     };
     resolved.expr_syms[10] = visit_sym;
     resolved.expr_syms[12] = encode_sym;
@@ -4120,18 +4163,24 @@ public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_b
     tables.generics.type_count = 3u32;
 
     tables.expressions.nodes[20] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(19u64),
-            machine_arguments: make_span(4u64, 2u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(19u64),
+                machine_arguments: make_span(4u64, 2u64),
+                ..
+            }
+        )
     };
     tables.expressions.nodes[21] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(19u64),
-            machine_arguments: make_span(6u64, 2u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(19u64),
+                machine_arguments: make_span(6u64, 2u64),
+                ..
+            }
+        )
     };
     tables.expressions.count = 22u64;
     resolved.expr_syms[20] = configure_sym;
@@ -4332,12 +4381,15 @@ public machine test_mixed_arguments_close_under_the_caller_only()
     resolved.static_syms[0] = formal;
     tables.expressions.nodes[0] = make_name_node();
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(0),
-            target_is_static: true,
-            machine_arguments: make_span(0, 2),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(0),
+                target_is_static: true,
+                machine_arguments: make_span(0, 2),
+                ..
+            }
+        )
     };
     tables.expressions.count = 2;
     resolved.expr_syms[0] = target;
@@ -4394,7 +4446,7 @@ public machine test_mixed_arguments_close_under_the_caller_only()
     require_ok(|tside|::append_type_arg(@mutable typed.pool, extent));
     typed.inferred_calls[1] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, target, first, 2);
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(0), target_is_static: true, .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0), target_is_static: true,.. })
     };
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, target_decl, target, 1, @mutable prepared);
@@ -4474,24 +4526,27 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
     resolved.static_syms[0u64] = formal;
     tables.expressions.nodes[0u64] = make_name_node();
     tables.expressions.nodes[1u64] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(0), target_is_static: true, .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0), target_is_static: true,.. })
     };
     tables.expressions.nodes[2u64] = make_name_node();
     tables.expressions.nodes[3u64] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(2), target_is_static: true, .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(2), target_is_static: true,.. })
     };
     tables.expressions.nodes[4u64] = make_name_node();
     tables.expressions.nodes[5u64] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(4), target_is_static: true, .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(4), target_is_static: true,.. })
     };
     tables.expressions.nodes[6u64] = make_name_node();
     tables.expressions.nodes[7u64] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(6),
-            target_is_static: true,
-            machine_arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(6),
+                target_is_static: true,
+                machine_arguments: make_span(0, 1),
+                ..
+            }
+        )
     };
     tables.expressions.count = 8;
     resolved.expr_syms[0u64] = step;
@@ -4677,21 +4732,27 @@ public machine test_applied_template_static_arguments_and_open_deferral_twins()
     // Expr 2: operate, Expr 3: operate::<Kind, increment<Kind>>()
     tables.expressions.nodes[0] = make_name_node();
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(0u64),
-            target_is_static: true,
-            machine_arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(0u64),
+                target_is_static: true,
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
     };
     tables.expressions.nodes[2] = make_name_node();
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(2u64),
-            target_is_static: true,
-            machine_arguments: make_span(1u64, 2u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(2u64),
+                target_is_static: true,
+                machine_arguments: make_span(1u64, 2u64),
+                ..
+            }
+        )
     };
     tables.expressions.count = 4u64;
     resolved.expr_syms[0] = safe_sym;
@@ -5156,9 +5217,13 @@ public machine test_const_string_literal_prepares_as_aggregate()
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::String { byte_start: 0u32, byte_end: 4u32 };
     typed.expr_types[0] = byte_array;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
-        name: |ids|::ident_missing(),
         members: |rel|::PageHandleSpan { .. },
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            |ids|::ident_missing(),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
     };
     resolved.expr_syms[1] = unknown_sym;
     typed.expr_types[1] = |tside|::TYPE_U64;
@@ -5213,15 +5278,11 @@ public machine test_const_integer128_folds_and_refuses_overflow()
         ..
     };
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
-        value: lit_value,
-        digits: |rel|::SyntaxSpan { start: 0u64, end: 24u64 },
-        spelling_end: 24u64
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_value, |rel|::SyntaxSpan { start: 0u64, end: 24u64 }, 24u64)
     };
     typed.expr_types[0] = wide_ty;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
-        value: lit_value,
-        digits: |rel|::SyntaxSpan { start: 24u64, end: 63u64 },
-        spelling_end: 63u64
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_value, |rel|::SyntaxSpan { start: 24u64, end: 63u64 }, 63u64)
     };
     typed.expr_types[1] = wide_ty;
     tables.expressions.count = 2u64;
@@ -5301,11 +5362,14 @@ public machine test_constrained_static_type_arg_unwraps_non_policy_domains()
     tables.expressions.static_count = 3u32;
 
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            target_is_static: true,
-            machine_arguments: make_span(0u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                target_is_static: true,
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
     };
     tables.expressions.count = 1u64;
     resolved.expr_syms[0] = id_sym;
@@ -5331,11 +5395,14 @@ public machine test_constrained_static_type_arg_unwraps_non_policy_domains()
 
     // Positive 2: conjunction domain (resolved.type_syms == SYMBOL_NONE) unwraps to Item.
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            target_is_static: true,
-            machine_arguments: make_span(1u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                target_is_static: true,
+                machine_arguments: make_span(1u64, 1u64),
+                ..
+            }
+        )
     };
     typed.static_types[1] = item_ty;
     |prep|::init_prepared_side_table(@mutable prepared);
@@ -5345,11 +5412,14 @@ public machine test_constrained_static_type_arg_unwraps_non_policy_domains()
 
     // Negative twin: policy-integer qualification keeps wrap_sym instead of unwrapping.
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            target_is_static: true,
-            machine_arguments: make_span(2u64, 1u64),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                target_is_static: true,
+                machine_arguments: make_span(2u64, 1u64),
+                ..
+            }
+        )
     };
     typed.static_types[2] = policy_u64;
     |prep|::init_prepared_side_table(@mutable prepared);

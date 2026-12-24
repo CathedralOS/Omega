@@ -506,10 +506,16 @@ public machine test_constants_infer_from_typed_operands_and_earlier_constants()
         domain: |numeric|::ARITH_EXACT
     };
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
-        value: |numbers|::int_lit_with_landing(|numbers|::int_lit_from_value(2), landing),
-        ..
+        slot: |exprs|::store_integer(
+            @mutable tables.expressions,
+            |numbers|::int_lit_with_landing(|numbers|::int_lit_from_value(2), landing),
+            |rel|::SyntaxSpan { .. },
+            0
+        )
     };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(3), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(3), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(0),
@@ -519,7 +525,10 @@ public machine test_constants_infer_from_typed_operands_and_earlier_constants()
             ..
         }
     };
-    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { name: make_ident(36, 41), .. };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(36, 41), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.count = 4;
     resolved.expr_syms[3] = total;
     let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax { name: make_ident(6, 11), initializer: make_handle(2), .. };
@@ -572,7 +581,9 @@ public machine test_constants_infer_from_typed_operands_and_earlier_constants()
     require_ok(|tside|::is_ok(@typed) && |tside|::type_kind(@typed.pool, array_type) == |tside|::TY_KIND_ARRAY);
     require_ok(|tside|::type_data_a(@typed.pool, array_type) == |tside|::TYPE_U8 && typed.expr_types[1] == |tside|::TYPE_U8);
 
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(256), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(256), |rel|::SyntaxSpan { .. }, 0)
+    };
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     |fixtures|::prepare(@mutable tables.spellings, "const total = [256, 2u8];");
     |typer|::type_const_declaration(@tables, @resolved, declaration, total, @mutable typed);
@@ -580,7 +591,9 @@ public machine test_constants_infer_from_typed_operands_and_earlier_constants()
     require_ok(|type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_NONE);
 
     // Without a suffixed operand the array cannot supply its own element type.
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(2), |rel|::SyntaxSpan { .. }, 0)
+    };
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     |fixtures|::prepare(@mutable tables.spellings, "const total = [256, 2];");
     |typer|::type_const_declaration(@tables, @resolved, declaration, total, @mutable typed);
@@ -702,7 +715,9 @@ public machine test_match_result_uses_every_live_arm()
     |trees|::clear(@mutable tables);
     tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
     tables.type_references.count = 1;
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(1), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::ZeroValue { type_reference: make_handle(0) };
     tables.expressions.count = 3;
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
@@ -850,12 +865,15 @@ public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
     resolved.expr_syms[0] = parameter;
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(0, 4), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0, 4), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Member {
-        value: |exprs|::TableMemberExpression { receiver: make_handle(0), member: make_ident(5, 21), .. }
+        slot: |exprs|::store_member(@mutable tables.expressions, |exprs|::TableMemberExpression { receiver: make_handle(0), member: make_ident(5, 21),.. })
     };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(1), receiver: make_handle(0), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(1), receiver: make_handle(0),.. })
     };
     tables.expressions.count = 3;
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
@@ -892,7 +910,7 @@ public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
     require_ok(|tside|::is_ok(@typed) && exchange != |tside|::TYPE_NONE && typed.expr_types[2] == exchange);
 
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Member {
-        value: |exprs|::TableMemberExpression { receiver: make_handle(0), member: make_ident(5, 9), .. }
+        slot: |exprs|::store_member(@mutable tables.expressions, |exprs|::TableMemberExpression { receiver: make_handle(0), member: make_ident(5, 9),.. })
     };
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     let wide_load: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0, 128, 0);
@@ -966,7 +984,7 @@ public machine test_call_arguments_use_their_parameter_destinations()
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::String { byte_start: 14, byte_end: 17 };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { target: make_ident(0, 6), arguments: make_span(1, 2), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { target: make_ident(0, 6), arguments: make_span(1, 2),.. })
     };
     tables.expressions.count = 3;
     tables.expressions.expression_handles[1] = make_handle(0);
@@ -1010,11 +1028,14 @@ public machine test_call_arguments_use_their_parameter_destinations()
     typed.refusal = |tside|::TypeRefusal { .. };
     tables.expressions.handle_count = 3;
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            target: make_ident(0, 6),
-            arguments: |rel|::PageHandleSpan { count: 2, .. },
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                target: make_ident(0, 6),
+                arguments: |rel|::PageHandleSpan { count: 2, .. },
+                ..
+            }
+        )
     };
     |fixtures|::prepare(@mutable tables.spellings, "accept(true, \"abc\")");
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
@@ -1045,11 +1066,7 @@ public machine test_runtime_index_field_uses_the_receiver_declaration()
     tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::EvidenceProjection { term: make_ident(7, 11), member: make_ident(12, 17) };
     tables.expressions.static_count = 1;
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            target: make_ident(0, 4),
-            machine_arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { target: make_ident(0, 4), machine_arguments: make_span(0, 1),.. })
     };
     tables.expressions.count = 1;
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0) };
@@ -1093,8 +1110,12 @@ public machine test_exact_extent_sum()
     crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2), .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(3), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(2), |rel|::SyntaxSpan { .. }, 0)
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(3), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(0),
@@ -1113,12 +1134,16 @@ public machine test_exact_extent_sum()
         }
     );
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
-        value: |numbers|::IntegerLiteral {
-            magnitude: 18446744073709551615u64,
-            radix: |numbers|::RADIX_DECIMAL,
-            ..
-        },
-        ..
+        slot: |exprs|::store_integer(
+            @mutable tables.expressions,
+            |numbers|::IntegerLiteral {
+                magnitude: 18446744073709551615u64,
+                radix: |numbers|::RADIX_DECIMAL,
+                ..
+            },
+            |rel|::SyntaxSpan { .. },
+            0
+        )
     };
     require_ok(|type_declarations|::closed_extent(@tables.expressions, make_handle(2)) in |tside|::IndexValue::Unknown);
 }
@@ -1139,9 +1164,16 @@ public machine test_captured_input_index()
     let limit: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, callee, limit_name, false, 0, 0, 0);
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(7), .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(0, 5), .. };
-    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(16), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(7), |rel|::SyntaxSpan { .. }, 0)
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0, 5), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(16), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.count = 3;
     tables.expressions.expression_handles[0] = make_handle(0);
     tables.expressions.expression_handles[1] = make_handle(1);
@@ -1230,8 +1262,13 @@ public machine test_mixed_policy_comparison_requires_the_declared_operand_order(
     resolved.expr_syms[0] = parameter;
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(8, 9), .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(200), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(8, 9), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(200), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(0),
@@ -1294,8 +1331,14 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
     resolved.expr_syms[1] = b_sym;
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(8, 9), .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(10, 11), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(8, 9), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(10, 11), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.count = 3;
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
     tables.statements.count = 1;
@@ -1336,12 +1379,19 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
         domain: |numeric|::ARITH_EXACT
     };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
-        value: |numbers|::int_lit_with_landing(|numbers|::int_lit_from_value(100), landing),
-        ..
+        slot: |exprs|::store_integer(
+            @mutable tables.expressions,
+            |numbers|::int_lit_with_landing(|numbers|::int_lit_from_value(100), landing),
+            |rel|::SyntaxSpan { .. },
+            0
+        )
     };
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Less, |tside|::TYPE_U8, |tside|::TYPE_U64, true);
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Add, |tside|::TYPE_U64, |tside|::TYPE_U64, false);
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(10, 11), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(10, 11), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     parameters.items[0].type_reference = make_handle(0);
     resolved.expr_syms[2] = owner;
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, |tside|::TYPE_U8, |tside|::TYPE_U64, false);
@@ -1412,7 +1462,10 @@ public machine test_recast_preserves_the_shared_scalar_view()
     |trees|::clear(@mutable tables);
     tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
     tables.type_references.count = 1;
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(5, 6), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(5, 6), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.count = 2;
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1) };
     tables.statements.count = 1;
@@ -1435,13 +1488,16 @@ public machine test_recast_preserves_the_shared_scalar_view()
     )
         crashes? Trap {
         tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
-            expression: |exprs|::TableCastExpression {
-                value: make_handle(0),
-                target_type: make_handle(0),
-                domain: |numeric|::ARITH_EXACT,
-                form: form,
-                ..
-            }
+            slot: |exprs|::store_cast(
+                @mutable tables.expressions,
+                |exprs|::TableCastExpression {
+                    value: make_handle(0),
+                    target_type: make_handle(0),
+                    domain: |numeric|::ARITH_EXACT,
+                    form: form,
+                    ..
+                }
+            )
         };
         mutable typed: |tside|::TypedSyntaxSideTable;
         |type_declarations|::init_typed_side_table(resolved, @mutable typed);
@@ -1483,7 +1539,10 @@ public machine test_cyclic_reference_has_no_ranking_default()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(5, 6), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(5, 6), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.count = 1;
     tables.expressions.expression_handles[0] = make_handle(0);
     tables.expressions.handle_count = 1;
@@ -1677,7 +1736,7 @@ public machine test_membership_takes_the_destination_width()
     tables.expressions.count = 2;
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Membership {
-        expression: |exprs|::TableMembershipExpression { value: make_handle(0), .. }
+        slot: |exprs|::store_membership(@mutable tables.expressions, |exprs|::TableMembershipExpression { value: make_handle(0),.. })
     };
     typed.expr_types[0] = |tside|::TYPE_BOOL;
     typed.expr_types[1] = |tside|::TYPE_BOOL;
@@ -1731,7 +1790,15 @@ public machine test_local_borrow_types_and_typing_queries_twins()
     tables.type_references.count = 1u64;
     resolved.type_syms[0] = u64_sym;
 
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(5u64, 8u64), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(5u64, 8u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Borrow {
         expression: |exprs|::TableBorrowExpression {
             target: make_handle(0u64),
@@ -2492,13 +2559,19 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
     tables.expressions.count = 5;
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(0, 4), .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Membership {
-        expression: |exprs|::TableMembershipExpression { value: make_handle(0), .. }
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0, 4), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
     };
-    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { name: make_ident(24, 28), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Membership {
+        slot: |exprs|::store_membership(@mutable tables.expressions, |exprs|::TableMembershipExpression { value: make_handle(0),.. })
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(24, 28), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Member {
-        value: |exprs|::TableMemberExpression { receiver: make_handle(2), member: make_ident(29, 34), .. }
+        slot: |exprs|::store_member(@mutable tables.expressions, |exprs|::TableMemberExpression { receiver: make_handle(2), member: make_ident(29, 34),.. })
     };
     mutable clauses: |machines|::ClausePage;
     clauses.fact_count = 1;
@@ -2536,7 +2609,7 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
     tables.expressions.handle_count = 1;
     tables.expressions.expression_handles[0] = make_handle(3);
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 1),.. })
     };
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
@@ -2661,23 +2734,31 @@ public machine test_policy_cast_uses_argument_carrier_without_adding_a_domain()
     |trees|::clear(@mutable tables);
     tables.type_references.nodes[0] = |types|::TypeReferenceNode::Unit;
     tables.type_references.count = 1;
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(255), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(255), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(0),
-            target_type: make_handle(0),
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { first: true, kind: |semantics|::CAST_ENTRY_ADD,.. }),
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(0),
+                target_type: make_handle(0),
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { first: true, kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                ..
+            }
+        )
     };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { .. };
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(2),
-            target: make_ident(0, 6),
-            arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(2),
+                target: make_ident(0, 6),
+                arguments: make_span(0, 1),
+                ..
+            }
+        )
     };
     tables.expressions.count = 4;
     tables.expressions.expression_handles[0] = make_handle(1);
@@ -2713,7 +2794,9 @@ public machine test_policy_cast_uses_argument_carrier_without_adding_a_domain()
     require_ok(|tside|::is_ok(@typed) && typed.expr_types[0] == |tside|::TYPE_U8 && typed.expr_types[1] == qualified);
     require_ok(typed.membership_domains[1] == policy && typed.type_ref_types[0] == |tside|::TYPE_U8);
 
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(256), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(256), |rel|::SyntaxSpan { .. }, 0)
+    };
     |fixtures|::prepare(@mutable tables.spellings, "accept(256 as + |policies|::Wrapping)");
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CARRIER);
@@ -2984,7 +3067,7 @@ public machine test_build_prelude_variant_constructor_typing_twins()
         };
         tables.expressions.field_count = 1u32;
         tables.expressions.nodes[1] = |exprs|::ExpressionNode::StructLiteral {
-            value: |exprs|::TableStructLiteral { fields: make_span(0, 1), .. }
+            slot: |exprs|::store_struct_literal(@mutable tables.expressions, |exprs|::TableStructLiteral { fields: make_span(0, 1),.. })
         };
         tables.expressions.count = 2u64;
         resolved.expr_syms[1] = app_variant;
@@ -3043,15 +3126,29 @@ public machine test_build_prelude_build_bind_typing_twins()
         tables.expressions.path_members[0] = make_ident(25, 53);
         tables.expressions.path_members[1] = make_ident(54, 65);
         tables.expressions.path_count = 2u32;
-        tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(17, 24), .. };
-        tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(25, 53), members: make_span(0, 1), .. };
-        tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { name: make_ident(54, 65), members: make_span(1, 1), .. };
+        tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+            members: |rel|::PageHandleSpan { .. },
+            extra: |exprs|::store_name_extra(
+                @mutable tables.expressions,
+                make_ident(17, 24),
+                |rel|::PageHandleSpan { .. },
+                |exprs|::StaticSymbolApplication { .. }
+            )
+        };
+        tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+            members: make_span(0, 1),
+            extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(25, 53), make_span(0, 1), |exprs|::StaticSymbolApplication { .. })
+        };
+        tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+            members: make_span(1, 1),
+            extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(54, 65), make_span(1, 1), |exprs|::StaticSymbolApplication { .. })
+        };
         tables.expressions.expression_handles[0] = make_handle(0);
         tables.expressions.expression_handles[1] = make_handle(1);
         tables.expressions.expression_handles[2] = make_handle(2);
         tables.expressions.handle_count = 3u32;
         tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-            value: |exprs|::TableCallExpression { arguments: make_span(0, 3), .. }
+            slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 3),.. })
         };
         tables.expressions.count = 4u64;
         tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(3) };
@@ -3265,8 +3362,12 @@ public machine test_scalar_domains_and_unbounded_integers_twins()
     };
     let lit_two: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral { magnitude: 2u64, .. };
 
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: lit_i, .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: lit_i, .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_i, |rel|::SyntaxSpan { .. }, 0)
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_i, |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             operator: |exprs|::BinaryOperator::Add,
@@ -3277,39 +3378,55 @@ public machine test_scalar_domains_and_unbounded_integers_twins()
     };
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { .. };
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(3),
-            target_type: make_handle(2),
-            form: |semantics|::cast_form_value(),
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(3),
+                target_type: make_handle(2),
+                form: |semantics|::cast_form_value(),
+                ..
+            }
+        )
     };
-    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Integer { value: lit_u64, .. };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_u64, |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(5),
-            target_type: make_handle(4),
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
-            semantic_domain: tables.type_references.constraints[0],
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(5),
+                target_type: make_handle(4),
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+                semantic_domain: tables.type_references.constraints[0],
+                ..
+            }
+        )
     };
     tables.expressions.nodes[7] = |exprs|::ExpressionNode::Name { .. };
     tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(7), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(7),.. })
     };
-    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Integer { value: lit_two, .. };
-    tables.expressions.nodes[11] = |exprs|::ExpressionNode::Integer { value: lit_i32, .. };
+    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_two, |rel|::SyntaxSpan { .. }, 0)
+    };
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_i32, |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.expression_handles[0] = make_handle(11);
     tables.expressions.expression_handles[1] = make_handle(11);
     tables.expressions.handle_count = 2u32;
     tables.expressions.nodes[12] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 2) };
     tables.expressions.nodes[13] = |exprs|::ExpressionNode::Name { .. };
-    tables.expressions.nodes[14] = |exprs|::ExpressionNode::Integer { value: lit_u64, .. };
+    tables.expressions.nodes[14] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_u64, |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[15] = |exprs|::ExpressionNode::Indexed {
         expression: |exprs|::TableIndexedExpression { collection: make_handle(13), index: make_handle(14) }
     };
-    tables.expressions.nodes[16] = |exprs|::ExpressionNode::Integer { value: lit_u, .. };
+    tables.expressions.nodes[16] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_u, |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.count = 17u64;
 
     resolved.expr_syms[3] = c_sum_sym;
@@ -3497,11 +3614,14 @@ public machine test_record_destination_admits_bounded_type_parameter_data_case()
     };
     tables.expressions.path_members[0] = value_ident;
     tables.expressions.path_count = 1u32;
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: value_ident, members: make_span(0, 1), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: make_span(0, 1),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, value_ident, make_span(0, 1), |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.fields[0] = |exprs|::TableStructLiteralField { name: value_ident, value: make_handle(0), .. };
     tables.expressions.field_count = 1u32;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::StructLiteral {
-        value: |exprs|::TableStructLiteral { fields: make_span(0, 1), .. }
+        slot: |exprs|::store_struct_literal(@mutable tables.expressions, |exprs|::TableStructLiteral { fields: make_span(0, 1),.. })
     };
     tables.expressions.count = 2u64;
     resolved.expr_syms[0] = param_sym;
@@ -3651,7 +3771,10 @@ public machine test_builtin_function_call_return_types_code_layout_and_address_o
     tables.expressions.path_count = 1u32;
 
     // Expr 0: flag (bool)
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: flag_ident, members: make_span(0, 1), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: make_span(0, 1),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, flag_ident, make_span(0, 1), |exprs|::StaticSymbolApplication { .. })
+    };
     resolved.expr_syms[0] = flag_sym;
 
     tables.expressions.expression_handles[0] = make_handle(0);
@@ -3659,31 +3782,31 @@ public machine test_builtin_function_call_return_types_code_layout_and_address_o
 
     // Expr 1: code_layout(flag) -> CodeLayout
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 1),.. })
     };
     resolved.expr_syms[1] = code_layout_fn_sym;
 
     // Expr 2: address_of(flag) -> address
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 1),.. })
     };
     resolved.expr_syms[2] = address_of_fn_sym;
 
     // Expr 3: old(flag) -> bool (first argument type)
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 1),.. })
     };
     resolved.expr_syms[3] = old_fn_sym;
 
     // Expr 4: holds(flag) -> bool
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 1),.. })
     };
     resolved.expr_syms[4] = holds_fn_sym;
 
     // Expr 5: embed(flag) -> untyped int
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 1),.. })
     };
     resolved.expr_syms[5] = embed_fn_sym;
     tables.expressions.count = 6u64;
@@ -3856,26 +3979,41 @@ public machine test_layout_storage_projection_carrier_init_and_accessor_coercion
     // Expr 6: read_shared(ref_u8) -> u8 (@u8 -> @Accessor<u8>)
     // Expr 7: read_shared(mut_u8) -> u8 (@mutable u8 -> @Accessor<u8>)
     // Expr 8: write_mut(mut_u8) -> () (@mutable u8 -> @mutable Accessor<u8>)
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: env_ident, .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: env_ident, .. };
-    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Member {
-        value: |exprs|::TableMemberExpression { receiver: make_handle(1), member: payload_ident, .. }
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, env_ident, |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
     };
-    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { name: env_ident, .. };
-    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name { name: env_ident, .. };
-    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Name { name: env_ident, .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, env_ident, |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Member {
+        slot: |exprs|::store_member(@mutable tables.expressions, |exprs|::TableMemberExpression { receiver: make_handle(1), member: payload_ident,.. })
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, env_ident, |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, env_ident, |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, env_ident, |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.expression_handles[0] = make_handle(3);
     tables.expressions.expression_handles[1] = make_handle(4);
     tables.expressions.expression_handles[2] = make_handle(5);
     tables.expressions.handle_count = 3u32;
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 1),.. })
     };
     tables.expressions.nodes[7] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(1, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(1, 1),.. })
     };
     tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(1, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(1, 1),.. })
     };
     tables.expressions.count = 9u64;
 
@@ -3925,7 +4063,7 @@ public machine test_layout_storage_projection_carrier_init_and_accessor_coercion
 
     // Negative twin 1: passing `@u64` to `@Accessor<u8>` must refuse with TYPE_REFUSAL_TYPE_MISMATCH.
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(2, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(2, 1),.. })
     };
     typed.refusal = |tside|::TypeRefusal { .. };
     |fixtures|::prepare(@mutable tables.spellings, source);
@@ -3934,10 +4072,10 @@ public machine test_layout_storage_projection_carrier_init_and_accessor_coercion
 
     // Negative twin 2: passing shared `@u8` to `@mutable Accessor<u8>` must refuse with TYPE_REFUSAL_TYPE_MISMATCH.
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 1),.. })
     };
     tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(0, 1),.. })
     };
     typed.refusal = |tside|::TypeRefusal { .. };
     |fixtures|::prepare(@mutable tables.spellings, source);
@@ -3946,7 +4084,7 @@ public machine test_layout_storage_projection_carrier_init_and_accessor_coercion
 
     // Negative twin 3: initializing `LayoutStorage<Envelope, MyLayout>` from `u64` must refuse with TYPE_REFUSAL_TYPE_MISMATCH.
     tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { arguments: make_span(1, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { arguments: make_span(1, 1),.. })
     };
     |type_declarations|::set_sym_type(@mutable typed, env_param_sym, |tside|::TYPE_U64);
     typed.refusal = |tside|::TypeRefusal { .. };
@@ -3985,12 +4123,14 @@ public machine test_quotient_lift_and_define_call_typing_twins()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { machine_arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { machine_arguments: make_span(0, 1),.. })
     };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { machine_arguments: make_span(0, 1), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { machine_arguments: make_span(0, 1),.. })
     };
-    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call { value: |exprs|::TableCallExpression { .. } };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { .. })
+    };
     tables.expressions.count = 3u64;
 
     resolved.expr_syms[0] = lift_sym;
@@ -4439,22 +4579,28 @@ public machine test_record_cast_set_is_checked_before_publishing_symbols()
     // Expr[0] = base StructLiteral, Expr[1] = first Cast (+DomA), Expr[2] = outer Cast (+DomB)
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::StructLiteral { .. };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(0u64),
-            target_type: make_handle(0u64),
-            semantic_domain: cons_a,
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(0u64),
+                target_type: make_handle(0u64),
+                semantic_domain: cons_a,
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+                ..
+            }
+        )
     };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(1u64),
-            target_type: make_handle(0u64),
-            semantic_domain: cons_b,
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: false,.. }),
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(1u64),
+                target_type: make_handle(0u64),
+                semantic_domain: cons_b,
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: false,.. }),
+                ..
+            }
+        )
     };
     tables.expressions.count = 3u64;
     typed.expr_types[0] = carrier;
@@ -4576,7 +4722,7 @@ public machine test_nested_unspecialized_const_generic_constructor_infers_string
         value: make_handle(0)
     };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::StructLiteral {
-        value: |exprs|::TableStructLiteral { fields: make_span(0, 1), .. }
+        slot: |exprs|::store_struct_literal(@mutable tables.expressions, |exprs|::TableStructLiteral { fields: make_span(0, 1),.. })
     };
     tables.expressions.fields[1] = |exprs|::TableStructLiteralField {
         name: inner_ident,
@@ -4584,7 +4730,7 @@ public machine test_nested_unspecialized_const_generic_constructor_infers_string
         value: make_handle(1)
     };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::StructLiteral {
-        value: |exprs|::TableStructLiteral { fields: make_span(1, 1), .. }
+        slot: |exprs|::store_struct_literal(@mutable tables.expressions, |exprs|::TableStructLiteral { fields: make_span(1, 1),.. })
     };
     tables.expressions.field_count = 2u32;
     tables.expressions.count = 3u64;
@@ -4771,8 +4917,18 @@ public machine test_policy_embed_and_const_param_predicate_twins()
     );
     require_ok(limit_sym > 0u32 && (limit_sym as u64) <= typed.sym_types.length);
     typed.sym_types[(limit_sym - 1u32) as u64] = |tside|::TYPE_U32;
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: |ids|::ident_missing(), .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::IntegerLiteral { magnitude: 7u64,.. }, .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            |ids|::ident_missing(),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::IntegerLiteral { magnitude: 7u64,.. }, |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(0),
@@ -4869,12 +5025,15 @@ public machine test_byte_field_accepts_matching_typed_domain_entry_cast_and_refu
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Borrow { .. };
     // Node 1: `@"" [..] as + Utf8` (already typed with matching membership domain).
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(0),
-            target_type: make_handle(0),
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(0),
+                target_type: make_handle(0),
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+                ..
+            }
+        )
     };
     tables.expressions.count = 2u64;
     typed.membership_domains[1] = utf8_domain;
@@ -4892,12 +5051,15 @@ public machine test_byte_field_accepts_matching_typed_domain_entry_cast_and_refu
 
     // Negative twin 3: domain removal cast (`as - Utf8`) fails closed.
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(0),
-            target_type: make_handle(0),
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE, first: true,.. }),
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(0),
+                target_type: make_handle(0),
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE, first: true,.. }),
+                ..
+            }
+        )
     };
     require_ok(!|rec_casts|::byte_field(@tables, @resolved, field_sym, view_ty, make_handle(1), @mutable typed));
 }
@@ -4949,26 +5111,38 @@ public machine test_array_literal_propagates_policy_element_expected_type()
     tables.expressions.handle_count = 2;
     tables.expressions.expression_handles[0] = make_handle(1);
     tables.expressions.expression_handles[1] = make_handle(3);
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1), .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(0),
-            target_type: make_handle(4),
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
-            ..
-        }
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(1), |rel|::SyntaxSpan { .. }, 0)
     };
-    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(0),
+                target_type: make_handle(4),
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+                ..
+            }
+        )
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(2), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(2),
-            target_type: make_handle(4),
-            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
-            ..
-        }
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(2),
+                target_type: make_handle(4),
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+                ..
+            }
+        )
     };
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 2) };
-    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2), .. };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(2), |rel|::SyntaxSpan { .. }, 0)
+    };
     resolved.expr_syms[1] = dom_sym;
     resolved.expr_syms[3] = dom_sym;
 
@@ -4992,7 +5166,9 @@ public machine test_array_literal_propagates_policy_element_expected_type()
         && |tside|::type_data_a(@typed.pool, elem_ty) == |tside|::TYPE_I32 && typed.expr_types[0] == |tside|::TYPE_I32);
 
     // Negative twin: integer literal out of i32 range fails closed with DOMAIN_CARRIER.
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2147483648), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(2147483648), |rel|::SyntaxSpan { .. }, 0)
+    };
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     typed.numeric_policy_modules[mod_sym - 1] = true;
     |fixtures|::prepare(@mutable tables.spellings, "const Items: [i32 in Wrapping; 2] = [2147483648 as + Wrapping, 2 as + Wrapping];");
@@ -5252,7 +5428,7 @@ public machine test_policy_binary_supplied_domain_twins()
                 ..
             });
             tables.expressions.nodes[4] = |exprs|::ExpressionNode::Cast {
-                expression: |exprs|::TableCastExpression { value: make_handle(0), form: remove_form, .. }
+                slot: |exprs|::store_cast(@mutable tables.expressions, |exprs|::TableCastExpression { value: make_handle(0), form: remove_form,.. })
             };
             tables.expressions.nodes[5] = |exprs|::ExpressionNode::Boolean { value: true };
             typed.call_targets[0] = add_sym;
@@ -5319,8 +5495,12 @@ public machine test_policy_untyped_expr_operand_twins()
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
     tables.expressions.count = 4;
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(0), .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(0), |rel|::SyntaxSpan { .. }, 0)
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(1), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             operator: |exprs|::BinaryOperator::Subtract,
@@ -5329,7 +5509,9 @@ public machine test_policy_untyped_expr_operand_twins()
             ..
         }
     };
-    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2147483648), .. };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(2147483648), |rel|::SyntaxSpan { .. }, 0)
+    };
     typed.expr_types[0] = |tside|::TYPE_UNTYPED_INT;
     typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
     typed.expr_types[2] = |tside|::TYPE_UNTYPED_INT;
@@ -6715,7 +6897,7 @@ public machine test_borrow_propagates_expected_generic_struct_destination_twins(
     };
     tables.expressions.field_count = 1u32;
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::StructLiteral {
-        value: |exprs|::TableStructLiteral { fields: make_span(0u64, 1u64), .. }
+        slot: |exprs|::store_struct_literal(@mutable tables.expressions, |exprs|::TableStructLiteral { fields: make_span(0u64, 1u64),.. })
     };
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Borrow {
         expression: |exprs|::TableBorrowExpression {

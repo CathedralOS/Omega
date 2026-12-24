@@ -138,7 +138,8 @@ public machine target_node(
         !stream.finished || cursor.pos >= cursor.end || cursor.end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS -> value,
         _ -> {
             transition table.nodes[id - 1] {
-                |values|::ExpressionNode::Call { value as call } -> {
+                |values|::ExpressionNode::Call { slot } -> {
+                    let call: |values|::TableCallExpression = |values|::call_at(table, slot);
                     let kind: u8 = classify_transition_arm_target(
                         @stream.kinds[cursor.pos..cursor.end],
                         |unary|::starts_named_transition_target(source, stream, cursor),
@@ -166,7 +167,7 @@ machine empty_receiver(
         index > table.count || index > table.nodes.length -> false,
         _ -> {
             transition table.nodes[index - 1] {
-                |values|::ExpressionNode::Name { members, application,.. } -> members.count == 0 && !|values|::has_application(application),
+                |values|::ExpressionNode::Name { members, extra } -> members.count == 0 && !|values|::has_application(|values|::name_application(table, extra)),
                 _ -> false
             }
         }

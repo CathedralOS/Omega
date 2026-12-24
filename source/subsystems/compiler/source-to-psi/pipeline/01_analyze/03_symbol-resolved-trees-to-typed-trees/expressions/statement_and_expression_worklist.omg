@@ -99,10 +99,17 @@ machine expand_expression(
             // Resolve a constructor once before its children. Both the
             // field destinations and the final check need this receiver.
             let expected: u32 = match tables.expressions.nodes[slot] {
-                |exprs|::ExpressionNode::StructLiteral { value } ->
+                |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
                     match {
-                        value.application_type.arena_index == 0 -> |records|::record_destination(resolved, typed, symbol, destination),
-                        _ -> |type_declarations|::lower_type_reference(tables, resolved, value.application_type, typed)
+                        (lit_slot as u64) >= tables.expressions.struct_literals.length || tables.expressions.struct_literals[lit_slot as u64].application_type.arena_index == 0 ->
+                            |records|::record_destination(resolved, typed, symbol, destination),
+                        _ ->
+                            |type_declarations|::lower_type_reference(
+                                tables,
+                                resolved,
+                                tables.expressions.struct_literals[lit_slot as u64].application_type,
+                                typed
+                            )
                     },
                 _ -> destination
             };
@@ -164,27 +171,58 @@ machine expand_expression(
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.left, 0u32, item.index, typed);
                 },
                 // Domain entries preserve the carrier through the entire cast run.
-                |exprs|::ExpressionNode::Cast { expression } -> {
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                    let expression: @|exprs|::TableCastExpression = @tables.expressions.cast_expressions[cast_slot as u64];
                     let carrier: u32 = match |semantics|::cast_form_has_entry(expression.form) {
                         true -> expected,
                         false -> |tside|::TYPE_NONE
                     };
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.value, carrier, 0u32, typed);
                 },
-                |exprs|::ExpressionNode::Call { value } -> schedule_call(tables, resolved, value, resolved.call_routes[slot], symbol, item.index, stack, typed),
-                |exprs|::ExpressionNode::Member { value } -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed),
-                |exprs|::ExpressionNode::StructLiteral { value } ->
-                    |work|::push_struct_field_exprs(
-                        source,
-                        tables,
-                        resolved,
-                        |records|::literal_owner(typed, symbol, expected),
-                        expected,
-                        value.fields,
-                        value.fields.count,
-                        stack,
-                        typed
-                    ),
+                |exprs|::ExpressionNode::Call { slot as call_slot } ->
+                    match (call_slot as u64) < tables.expressions.call_expressions.length {
+                        true ->
+                            schedule_call(
+                                tables,
+                                resolved,
+                                tables.expressions.call_expressions[call_slot as u64],
+                                resolved.call_routes[slot],
+                                symbol,
+                                item.index,
+                                stack,
+                                typed
+                            ),
+                        false -> {}
+                    },
+                |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                    match (member_slot as u64) < tables.expressions.member_expressions.length {
+                        true ->
+                            |work|::push_expr_work(
+                                stack,
+                                |work|::WORK_EXPR_EXPAND,
+                                tables.expressions.member_expressions[member_slot as u64].receiver,
+                                0u32,
+                                0u32,
+                                typed
+                            ),
+                        false -> {}
+                    },
+                |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
+                    match (lit_slot as u64) < tables.expressions.struct_literals.length {
+                        true ->
+                            |work|::push_struct_field_exprs(
+                                source,
+                                tables,
+                                resolved,
+                                |records|::literal_owner(typed, symbol, expected),
+                                expected,
+                                tables.expressions.struct_literals[lit_slot as u64].fields,
+                                tables.expressions.struct_literals[lit_slot as u64].fields.count,
+                                stack,
+                                typed
+                            ),
+                        false -> {}
+                    },
                 |exprs|::ExpressionNode::Indexed { expression } -> {
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.index, 0u32, 0u32, typed);
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.collection, 0u32, 0u32, typed);
@@ -203,7 +241,8 @@ machine expand_expression(
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.end, 0u32, 0u32, typed);
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.start, 0u32, 0u32, typed);
                 },
-                |exprs|::ExpressionNode::Membership { expression } -> {
+                |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
+                    let expression: @|exprs|::TableMembershipExpression = @tables.expressions.membership_expressions[mem_slot as u64];
                     |work|::push_index_values(@tables.type_references, expression.domain_arguments, expression.domain_arguments.count, stack, typed);
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed);
                 },

@@ -93,49 +93,66 @@ public machine test_type_zero_identity_definition_twins()
     tables.expressions.expression_handles[1] = handle(5);
     tables.expressions.expression_handles[2] = handle(6);
     tables.expressions.expression_handles[3] = handle(7);
-    tables.expressions.nodes[0] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(0), .. };
+    tables.expressions.nodes[0] = |expressions|::ExpressionNode::Integer {
+        slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(0), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[1] = |expressions|::ExpressionNode::Name { .. };
     tables.expressions.nodes[2] = |expressions|::ExpressionNode::Name { .. };
     tables.expressions.nodes[3] = |expressions|::ExpressionNode::Member {
-        value: |expressions|::TableMemberExpression {
-            receiver: handle(2),
-            member: |ids|::Identifier {
-                kind: |ids|::IDENT_KIND_SOURCE_BACKED,
-                source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: 3 }, .. },
+        slot: |expressions|::store_member(
+            @mutable tables.expressions,
+            |expressions|::TableMemberExpression {
+                receiver: handle(2),
+                member: |ids|::Identifier {
+                    kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+                    source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: 3 }, .. },
+                    ..
+                },
                 ..
-            },
-            ..
-        }
+            }
+        )
     };
     tables.expressions.nodes[4] = |expressions|::ExpressionNode::Member {
-        value: |expressions|::TableMemberExpression {
-            receiver: handle(3),
-            member: |ids|::Identifier {
-                kind: |ids|::IDENT_KIND_SOURCE_BACKED,
-                source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 3, end: 6 }, .. },
+        slot: |expressions|::store_member(
+            @mutable tables.expressions,
+            |expressions|::TableMemberExpression {
+                receiver: handle(3),
+                member: |ids|::Identifier {
+                    kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+                    source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 3, end: 6 }, .. },
+                    ..
+                },
                 ..
-            },
-            ..
-        }
+            }
+        )
     };
     tables.expressions.nodes[5] = |expressions|::ExpressionNode::Call {
-        value: |expressions|::TableCallExpression {
-            arguments: |rel|::PageHandleSpan { start: handle(1), count: 2 },
-            ..
-        }
+        slot: |expressions|::store_call(
+            @mutable tables.expressions,
+            |expressions|::TableCallExpression {
+                arguments: |rel|::PageHandleSpan { start: handle(1), count: 2 },
+                ..
+            }
+        )
     };
     tables.expressions.nodes[6] = |expressions|::ExpressionNode::Call {
-        value: |expressions|::TableCallExpression {
-            arguments: |rel|::PageHandleSpan { start: handle(1), count: 2 },
-            ..
-        }
+        slot: |expressions|::store_call(
+            @mutable tables.expressions,
+            |expressions|::TableCallExpression {
+                arguments: |rel|::PageHandleSpan { start: handle(1), count: 2 },
+                ..
+            }
+        )
     };
     tables.expressions.nodes[7] = |expressions|::ExpressionNode::Call {
-        value: |expressions|::TableCallExpression {
-            machine_arguments: one(1),
-            arguments: |rel|::PageHandleSpan { start: handle(3), count: 2 },
-            ..
-        }
+        slot: |expressions|::store_call(
+            @mutable tables.expressions,
+            |expressions|::TableCallExpression {
+                machine_arguments: one(1),
+                arguments: |rel|::PageHandleSpan { start: handle(3), count: 2 },
+                ..
+            }
+        )
     };
     resolved.expr_syms[1] = left_param;
     resolved.expr_syms[2] = right_param;
@@ -363,7 +380,7 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
         value: |expressions|::TableSavedSubject { capture: handle(2), pattern_head: handle(2), .. }
     };
     tables.expressions.nodes[4] = |expressions|::ExpressionNode::Member {
-        value: |expressions|::TableMemberExpression { receiver: handle(3), .. }
+        slot: |expressions|::store_member(@mutable tables.expressions, |expressions|::TableMemberExpression { receiver: handle(3),.. })
     };
     mutable typed: |types|::TypedSyntaxSideTable;
     |declarations|::init_typed_side_table(@resolved, @mutable typed);
@@ -400,7 +417,9 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
     // expression handle has the same numeric index as the first match capture.
     let record: |expressions|::TableMemberExpression = |expressions|::TableMemberExpression { receiver: handle(1), record_projection: true, .. };
     let second: |expressions|::TableMemberExpression = |expressions|::TableMemberExpression { receiver: handle(2), record_projection: true, .. };
-    tables.expressions.nodes[4] = |expressions|::ExpressionNode::Member { value: record };
+    tables.expressions.nodes[4] = |expressions|::ExpressionNode::Member {
+        slot: |expressions|::store_member(@mutable tables.expressions, record)
+    };
     typed.member_fields[4] = left;
     let size: |types|::IndexValue = |input_indices|::snapshot(@tables.expressions, @resolved, handle(5), @typed);
     let local: u32 = |declarations|::index_argument(@mutable typed, size);
@@ -499,7 +518,7 @@ public machine test_data_predicate_embeds_only_integer_values()
     tables.expressions.nodes[0] = |expressions|::ExpressionNode::Name { .. };
     tables.expressions.nodes[1] = |expressions|::ExpressionNode::Name { .. };
     tables.expressions.nodes[2] = |expressions|::ExpressionNode::Call {
-        value: |expressions|::TableCallExpression { callee: handle(2), arguments: one(1), .. }
+        slot: |expressions|::store_call(@mutable tables.expressions, |expressions|::TableCallExpression { callee: handle(2), arguments: one(1),.. })
     };
     tables.expressions.nodes[3] = |expressions|::ExpressionNode::Binary {
         expression: |expressions|::TableBinaryExpression {
@@ -549,8 +568,12 @@ public machine test_open_values_distinguish_operands_and_operators()
     tables.expressions.nodes[1] = |expressions|::ExpressionNode::Name { .. };
     resolved.expr_syms[0] = base;
     resolved.expr_syms[1] = base;
-    tables.expressions.nodes[2] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(4), .. };
-    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(4), .. };
+    tables.expressions.nodes[2] = |expressions|::ExpressionNode::Integer {
+        slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
+    };
+    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer {
+        slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[4] = |expressions|::ExpressionNode::Binary {
         expression: |expressions|::TableBinaryExpression {
             left: handle(1),
@@ -572,9 +595,13 @@ public machine test_open_values_distinguish_operands_and_operators()
     resolved.expr_syms[1] = other;
     check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
     resolved.expr_syms[1] = base;
-    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(3), .. };
+    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer {
+        slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(3), |rel|::SyntaxSpan { .. }, 0)
+    };
     check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
-    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(4), .. };
+    tables.expressions.nodes[3] = |expressions|::ExpressionNode::Integer {
+        slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
+    };
     supplied.operator = |expressions|::BinaryOperator::Subtract;
     tables.expressions.nodes[5] = |expressions|::ExpressionNode::Binary { expression: supplied };
     check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
@@ -606,14 +633,22 @@ machine check_depth(
     tables.text.sources[0].generation = 1;
     // Every pair costs one step, and shared leaves are compared repeatedly.
     tables.expressions.count = 2 * depth + 5;
-    tables.expressions.nodes[0] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(4), .. };
-    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(4), .. };
+    tables.expressions.nodes[0] = |expressions|::ExpressionNode::Integer {
+        slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
+    };
+    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Integer {
+        slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
+    };
     tables.expressions.nodes[2] = sum(1, 5);
     tables.expressions.nodes[3] = sum(2, 5);
-    tables.expressions.nodes[depth + 4] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(4), .. };
+    tables.expressions.nodes[depth + 4] = |expressions|::ExpressionNode::Integer {
+        slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(4), |rel|::SyntaxSpan { .. }, 0)
+    };
     nest(@mutable tables.expressions.nodes[..], depth);
     check(|static_values|::same_value(@tables.spellings, tables, resolved, handle(3), handle(4), |types|::TYPE_U64, typed));
-    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(3), .. };
+    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Integer {
+        slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(3), |rel|::SyntaxSpan { .. }, 0)
+    };
     check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(3), handle(4), |types|::TYPE_U64, typed));
 
     // Nodes 5 through depth + 4 are sums, and the node after them is a literal.

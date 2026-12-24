@@ -180,7 +180,8 @@ machine is_block_label(
     node: |expressions|::ExpressionNode
 ) -> bool8 {
     transition node {
-        |expressions|::ExpressionNode::Name { members, application,.. } -> {
+        |expressions|::ExpressionNode::Name { members, extra } -> {
+            let application: |expressions|::StaticSymbolApplication = |expressions|::name_application(@tables.expressions, extra);
             let index: u64 = members.start.arena_index as u64;
             transition {
                 |expressions|::has_application(application) || application.member.arena_index != 0 -> false,

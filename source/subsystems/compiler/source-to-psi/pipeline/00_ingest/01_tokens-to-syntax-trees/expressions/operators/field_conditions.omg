@@ -58,7 +58,7 @@ machine append(
         selector: field.selector,
         ..
     };
-    let left: |rel|::PageHandle = |values|::insert(table, saved.generation, span, |values|::ExpressionNode::Member { value: projection });
+    let left: |rel|::PageHandle = |values|::insert_member(table, saved.generation, span, projection);
     let equality: |rel|::PageHandle = binary(table, span, left, |values|::BinaryOperator::Equal, expected);
     let prior: |rel|::PageHandle = |rel|::PageHandle {
         arena_index: result.arena_index,

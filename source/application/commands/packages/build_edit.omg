@@ -309,7 +309,9 @@ machine translate_all_exprs_loop(
             target.expr_source_spans[expr_index] = |views|::FieldSpan { offset: expr_span.start, length: span_length };
             mutable node: |projection|::ExprNode = |projection|::empty_expr();
             match expr {
-                |values|::ExpressionNode::Name { name, members, application } -> {
+                |values|::ExpressionNode::Name { members, extra } -> {
+                    let name: |ids|::Identifier = |values|::name_identifier(@parsed.roots.tables.expressions, members, extra);
+                    let application: |values|::StaticSymbolApplication = |values|::name_application(@parsed.roots.tables.expressions, extra);
                     let seg_count: u64 = match members.count > 0u32 {
                         true -> members.count as u64,
                         false -> 1u64
@@ -333,7 +335,8 @@ machine translate_all_exprs_loop(
                     node.str_val = pool_append(target, raw_slice);
                     node.str_valid_utf8 = valid_range && |utf8|::is_valid_utf8(raw_slice);
                 },
-                |values|::ExpressionNode::StructLiteral { value } -> {
+                |values|::ExpressionNode::StructLiteral { slot as lit_slot } if (lit_slot as u64) < parsed.roots.tables.expressions.struct_literals.length -> {
+                    let value: @|values|::TableStructLiteral = @parsed.roots.tables.expressions.struct_literals[lit_slot as u64];
                     node.kind = |projection|::EXPR_STRUCT;
                     node.ctor_name = append_identifier(target, source, @parsed.roots.tables.expressions.path_text, value.constructor_name);
                     let src_first: u64 = value.fields.start.arena_index as u64;
@@ -359,7 +362,8 @@ machine translate_all_exprs_loop(
                             }
                     };
                 },
-                |values|::ExpressionNode::Call { value } -> {
+                |values|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < parsed.roots.tables.expressions.call_expressions.length -> {
+                    let value: @|values|::TableCallExpression = @parsed.roots.tables.expressions.call_expressions[call_slot as u64];
                     node.kind = |projection|::EXPR_CALL;
                     let has_recv: bool8 = value.receiver.arena_index != 0u32;
                     node.receiver_valid = has_recv;

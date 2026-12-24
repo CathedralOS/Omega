@@ -54,12 +54,14 @@ machine supplied_domain(
                                     false -> 0
                                 }
                             },
-                            |exprs|::ExpressionNode::Cast { expression } ->
-                                match |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD {
+                            |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
+                                match (cast_slot as u64) < expressions.cast_expressions.length && |semantics|::cast_form_has_entry(expressions.cast_expressions[cast_slot as u64].form)
+                                        && expressions.cast_expressions[cast_slot as u64].form.entry.kind == |semantics|::CAST_ENTRY_ADD {
                                     true -> typed.membership_domains[slot],
                                     false -> 0
                                 },
-                            |exprs|::ExpressionNode::Call { value } -> {
+                            |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < expressions.call_expressions.length -> {
+                                let value: @|exprs|::TableCallExpression = @expressions.call_expressions[call_slot as u64];
                                 let selected: u32 = typed.call_targets[slot];
                                 let callee_idx: u64 = value.callee.arena_index as u64;
                                 let callee_direct: u32 = match callee_idx > 0 && callee_idx <= resolved.expr_syms.length {
@@ -176,7 +178,7 @@ machine resident_result(
         _ -> {
             let local: u64 = local_reference(tables, resolved.symbol_decl_index[binding - 1] as u64);
             let member: |rel|::PageHandle = match tables.expressions.nodes[id - 1] {
-                |exprs|::ExpressionNode::Call { value } -> value.callee,
+                |exprs|::ExpressionNode::Call { slot as call_slot } -> |exprs|::call_at(@tables.expressions, call_slot).callee,
                 _ -> |rel|::PageHandle { .. }
             };
             transition local != 0 && |members|::atomic_call_return_type(source, tables, member, typed) == carrier {
@@ -219,7 +221,7 @@ machine resident_result(
             false -> 0,
             true -> {
                 let receiver: u64 = match tables.expressions.nodes[member - 1] {
-                    |exprs|::ExpressionNode::Member { value } -> value.receiver.arena_index as u64,
+                    |exprs|::ExpressionNode::Member { slot as member_slot } -> |exprs|::member_at(@tables.expressions, member_slot).receiver.arena_index as u64,
                     _ -> 0
                 };
                 transition receiver > 0 && receiver <= typed.member_fields.length {
@@ -718,11 +720,13 @@ machine policy_operand(
                     typed.expr_types[id - 1u64] != |tside|::TYPE_UNTYPED_INT -> false,
                     _ ->
                         match tables.expressions.nodes[id - 1u64] {
-                            |exprs|::ExpressionNode::Integer { value,.. } ->
-                                match !value.has_landing && |destinations|::integer_fits(value, integer) {
+                            |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < tables.expressions.integer_expressions.length -> {
+                                let entry: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[int_slot as u64];
+                                match !entry.value.has_landing && |destinations|::integer_fits(entry.value, integer) {
                                     true -> untyped_tree_fits(tables, integer, typed, work, top - 1u64, fuel - 1u64),
                                     false -> false
-                                },
+                                }
+                            },
                             |exprs|::ExpressionNode::Binary { expression } ->
                                 match is_arithmetic_binary(expression.operator) && top < work.length {
                                     true -> {

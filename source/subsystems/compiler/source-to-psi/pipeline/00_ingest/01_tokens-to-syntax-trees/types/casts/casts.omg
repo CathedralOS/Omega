@@ -177,8 +177,7 @@ public machine publish(
                 ) {
                 false -> Action::Full,
                 true -> {
-                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Cast { expression: site.node };
-                    let value: |spans|::PageHandle = |values|::insert(@mutable tables.expressions, generation, site.span, node);
+                    let value: |spans|::PageHandle = |values|::insert_cast(@mutable tables.expressions, generation, site.span, site.node);
                     transition {
                         value.arena_index == 0 -> Action::Full,
                         next.found -> {

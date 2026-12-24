@@ -251,7 +251,9 @@ machine check_widths(
                                         && bound > 0 && bound <= tables.expressions.nodes.length {
                                     true -> {
                                         match tables.expressions.nodes[bound - 1] {
-                                            |exprs|::ExpressionNode::Integer { value,.. } -> !value.negative && !value.is_large && value.magnitude == 0,
+                                            |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                                                (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.negative
+                                                    && !tables.expressions.integer_expressions[int_slot as u64].value.is_large && tables.expressions.integer_expressions[int_slot as u64].value.magnitude == 0,
                                             _ -> false
                                         }
                                     },

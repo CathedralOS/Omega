@@ -113,7 +113,7 @@ public machine record_predicate_summary(
             resolved.expr_syms[slot] != parameter || !|tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) -> missing,
             _ ->
                 match tables.expressions.nodes[slot] {
-                    |exprs|::ExpressionNode::Name { members, application,.. } if members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 ->
+                    |exprs|::ExpressionNode::Name { members, extra } if members.count <= 1 && extra == 0u32 ->
                         |ir|::PredicateSummary {
                             machine_symbol: machine_symbol,
                             kind: |ir|::PRED_KIND_BOOL_PARAM,

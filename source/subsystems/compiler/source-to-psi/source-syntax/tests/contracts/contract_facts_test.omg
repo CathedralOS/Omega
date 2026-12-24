@@ -67,7 +67,8 @@ public machine test_postfix_proof_predicates_keep_their_receiver()
         }
     };
     match file.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Call { value } -> {
+        |values|::ExpressionNode::Call { slot as call_slot } -> {
+            let value: |values|::TableCallExpression = |values|::call_at(@file.roots.tables.expressions, call_slot);
             check(value.receiver.arena_index == 1 && value.receiver.generation == 1);
             check(file.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::Name);
             check(value.callee.arena_index == 0 && !value.target_is_static && value.arguments.count == 0);
@@ -338,7 +339,8 @@ public machine test_default_domains_share_facts_without_claiming_machine_clauses
     check(file.roots.clauses.fact_spans[1].span.start == 43 && file.roots.clauses.fact_spans[2].span.end == 56);
     check(file.roots.clauses.fact_spans[3].span.start == 58 && file.roots.clauses.fact_spans[4].span.start == 78);
     match file.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Name { name, members,.. } -> {
+        |values|::ExpressionNode::Name { members, extra } -> {
+            let name: |ids|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
             check(name.source_span.span.start == 43 && name.source_span.span.end == 47);
             check(members.count == 1 && members.start.arena_index == 1);
         },

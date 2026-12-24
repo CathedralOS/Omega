@@ -142,27 +142,42 @@ public machine has_application(
 // The digit span excludes the radix prefix and suffix. Large values
 // retain their magnitude in the source without a second text allocation.
 // spelling_end includes the suffix even if the operator site replaces the node span.
+public data TableIntegerExpression [copy] {
+    value: |numbers|::IntegerLiteral;
+    digits: |rel|::SyntaxSpan;
+    spelling_end: u64;
+}
+
+public data TableNameExtra [copy] {
+    name: |identifiers|::Identifier;
+    application: StaticSymbolApplication;
+}
+
+// Keep every hot ExpressionNode within 32 bytes (power-of-two stride).
+// Variable/wide variants live in cold homogeneous side-arrays indexed by `slot`.
+// For `Name`, `extra == 0` means the single identifier sits at `path_members[members.start]`
+// with an empty `StaticSymbolApplication`; `extra > 0` indexes `name_extras[extra - 1]`.
 public data ExpressionNode [copy] {
     case ZeroValue(type_reference: |rel|::PageHandle);
     case TypeExpression(type_reference: |rel|::PageHandle);
     case Match(value: TableMatchExpression);
     case SavedSubject(value: TableSavedSubject);
     case Block(value: TableBlockExpression);
-    case Float(spelling: |float_spelling|::FloatSpelling);
-    case Integer(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan, spelling_end: u64);
+    case Float(slot: u32);
+    case Integer(slot: u32);
     // Half-open range in this parsed file's decoded bytes. The source span
     // separately includes the quotes and any escape sequences.
     case String(byte_start: u32, byte_end: u32);
-    case Name(name: |identifiers|::Identifier, members: |rel|::PageHandleSpan, application: StaticSymbolApplication);
-    case Call(value: TableCallExpression);
-    case StructLiteral(value: TableStructLiteral);
-    case Member(value: TableMemberExpression);
+    case Name(members: |rel|::PageHandleSpan, extra: u32);
+    case Call(slot: u32);
+    case StructLiteral(slot: u32);
+    case Member(slot: u32);
     case Boolean(value: bool8);
     case ArrayLiteral(elements: |rel|::PageHandleSpan);
     case Indexed(expression: TableIndexedExpression);
     case Range(expression: TableRangeExpression);
-    case Membership(expression: TableMembershipExpression);
-    case Cast(expression: TableCastExpression);
+    case Membership(slot: u32);
+    case Cast(slot: u32);
     case Borrow(expression: TableBorrowExpression);
     case Unary(expression: TableUnaryExpression);
     case Binary(expression: TableBinaryExpression);
@@ -198,6 +213,14 @@ public const STRUCT_FIELD_CAPACITY: u64 = 5632u64;
 public const MATCH_ARM_CAPACITY: u64 = 2560u64;
 
 public const MARK_CALL_CAPACITY: u64 = 256u64;
+public const MEMBER_EXPRESSION_CAPACITY: u64 = 10240u64;
+public const CALL_EXPRESSION_CAPACITY: u64 = 8192u64;
+public const INTEGER_EXPRESSION_CAPACITY: u64 = 24576u64;
+public const CAST_EXPRESSION_CAPACITY: u64 = 2048u64;
+public const STRUCT_LITERAL_CAPACITY: u64 = 2048u64;
+public const FLOAT_SPELLING_CAPACITY: u64 = 512u64;
+public const MEMBERSHIP_EXPRESSION_CAPACITY: u64 = 1024u64;
+public const NAME_EXTRA_CAPACITY: u64 = 4096u64;
 
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; SUBJECT_CAPTURE_CAPACITY];
@@ -238,6 +261,22 @@ public data ExpressionTable {
     // `mark_call_count > MARK_CALL_CAPACITY` signals overflow so callers fall back to full scan.
     mark_call_slots: [u32; MARK_CALL_CAPACITY];
     mark_call_count: u32;
+    member_expressions: [TableMemberExpression; MEMBER_EXPRESSION_CAPACITY];
+    member_count: u32;
+    call_expressions: [TableCallExpression; CALL_EXPRESSION_CAPACITY];
+    call_count: u32;
+    integer_expressions: [TableIntegerExpression; INTEGER_EXPRESSION_CAPACITY];
+    integer_count: u32;
+    cast_expressions: [TableCastExpression; CAST_EXPRESSION_CAPACITY];
+    cast_count: u32;
+    struct_literals: [TableStructLiteral; STRUCT_LITERAL_CAPACITY];
+    struct_literal_count: u32;
+    float_spellings: [|float_spelling|::FloatSpelling; FLOAT_SPELLING_CAPACITY];
+    float_count: u32;
+    membership_expressions: [TableMembershipExpression; MEMBERSHIP_EXPRESSION_CAPACITY];
+    membership_count: u32;
+    name_extras: [TableNameExtra; NAME_EXTRA_CAPACITY];
+    name_extra_count: u32;
 }
 
 public machine record_qualifier(
@@ -274,6 +313,14 @@ public data ExpressionCheckpoint [copy] {
     owned_len: u64;
     has_description_call: bool8;
     mark_call_count: u32;
+    member_count: u32;
+    call_count: u32;
+    integer_count: u32;
+    cast_count: u32;
+    struct_literal_count: u32;
+    float_count: u32;
+    membership_count: u32;
+    name_extra_count: u32;
 }
 
 public machine checkpoint(
@@ -295,7 +342,15 @@ public machine checkpoint(
         lifetime_count: table.lifetime_count,
         owned_len: table.path_text.owned_len,
         has_description_call: table.has_description_call,
-        mark_call_count: table.mark_call_count
+        mark_call_count: table.mark_call_count,
+        member_count: table.member_count,
+        call_count: table.call_count,
+        integer_count: table.integer_count,
+        cast_count: table.cast_count,
+        struct_literal_count: table.struct_literal_count,
+        float_count: table.float_count,
+        membership_count: table.membership_count,
+        name_extra_count: table.name_extra_count
     }
 }
 
@@ -319,6 +374,14 @@ public machine rewind(
     table.path_text.owned_len = saved.owned_len;
     table.has_description_call = saved.has_description_call;
     table.mark_call_count = saved.mark_call_count;
+    table.member_count = saved.member_count;
+    table.call_count = saved.call_count;
+    table.integer_count = saved.integer_count;
+    table.cast_count = saved.cast_count;
+    table.struct_literal_count = saved.struct_literal_count;
+    table.float_count = saved.float_count;
+    table.membership_count = saved.membership_count;
+    table.name_extra_count = saved.name_extra_count;
 }
 
 // Keep the expression and its span in the same slot. A full page returns
@@ -340,19 +403,443 @@ public machine note_mark_call_slot(
     }
 }
 
+public machine is_mark_call(
+    value: @TableCallExpression
+) -> bool8 {
+    value.machine_arguments.count > 0u32 || (value.receiver.arena_index == 0u32 && value.target_is_static && value.arguments.count == 1u32)
+}
+
 public machine note_mark_call_node(
     table: @mutable ExpressionTable,
     slot: u64,
     node: ExpressionNode
 ) {
     match node {
-        ExpressionNode::Call { value } ->
-            match value.machine_arguments.count > 0u32 || (value.receiver.arena_index == 0u32 && value.target_is_static && value.arguments.count == 1u32) {
-                true -> note_mark_call_slot(table, slot),
+        ExpressionNode::Call { slot as call_slot } ->
+            match (call_slot as u64) < table.call_expressions.length {
+                true -> {
+                    match is_mark_call(@table.call_expressions[call_slot as u64]) {
+                        true -> note_mark_call_slot(table, slot),
+                        false -> {}
+                    }
+                },
                 false -> {}
             },
         _ -> {}
     };
+}
+
+public machine same_identifier(
+    left: @|identifiers|::Identifier,
+    right: @|identifiers|::Identifier
+) -> bool8 {
+    left.kind == right.kind && left.source_gen == right.source_gen && left.owned_start == right.owned_start && left.owned_len == right.owned_len
+        && left.source_span.source_id == right.source_span.source_id && left.source_span.span.start == right.source_span.span.start && left.source_span.span.end == right.source_span.span.end
+}
+
+public machine member_at(
+    table: @ExpressionTable,
+    slot: u32
+) -> TableMemberExpression {
+    match (slot as u64) < table.member_expressions.length {
+        true -> table.member_expressions[slot as u64],
+        false -> TableMemberExpression { .. }
+    }
+}
+
+public machine call_at(
+    table: @ExpressionTable,
+    slot: u32
+) -> TableCallExpression {
+    match (slot as u64) < table.call_expressions.length {
+        true -> table.call_expressions[slot as u64],
+        false -> TableCallExpression { .. }
+    }
+}
+
+public machine integer_at(
+    table: @ExpressionTable,
+    slot: u32
+) -> TableIntegerExpression {
+    match (slot as u64) < table.integer_expressions.length {
+        true -> table.integer_expressions[slot as u64],
+        false -> TableIntegerExpression { .. }
+    }
+}
+
+public machine cast_at(
+    table: @ExpressionTable,
+    slot: u32
+) -> TableCastExpression {
+    match (slot as u64) < table.cast_expressions.length {
+        true -> table.cast_expressions[slot as u64],
+        false -> TableCastExpression { .. }
+    }
+}
+
+public machine struct_literal_at(
+    table: @ExpressionTable,
+    slot: u32
+) -> TableStructLiteral {
+    match (slot as u64) < table.struct_literals.length {
+        true -> table.struct_literals[slot as u64],
+        false -> TableStructLiteral { .. }
+    }
+}
+
+public machine float_at(
+    table: @ExpressionTable,
+    slot: u32
+) -> |float_spelling|::FloatSpelling {
+    match (slot as u64) < table.float_spellings.length {
+        true -> table.float_spellings[slot as u64],
+        false -> |float_spelling|::FloatSpelling { .. }
+    }
+}
+
+public machine membership_at(
+    table: @ExpressionTable,
+    slot: u32
+) -> TableMembershipExpression {
+    match (slot as u64) < table.membership_expressions.length {
+        true -> table.membership_expressions[slot as u64],
+        false -> TableMembershipExpression { .. }
+    }
+}
+
+public machine name_identifier(
+    table: @ExpressionTable,
+    members: |rel|::PageHandleSpan,
+    extra: u32
+) -> |identifiers|::Identifier {
+    transition {
+        extra > 0u32 && ((extra - 1u32) as u64) < table.name_extras.length -> table.name_extras[(extra - 1u32) as u64].name,
+        members.count > 0u32 && members.start.arena_index > 0u32 && ((members.start.arena_index - 1u32) as u64) < table.path_members.length ->
+            table.path_members[(members.start.arena_index - 1u32) as u64],
+        _ -> |identifiers|::ident_missing()
+    }
+}
+
+public machine name_application(
+    table: @ExpressionTable,
+    extra: u32
+) -> StaticSymbolApplication {
+    match extra > 0u32 && ((extra - 1u32) as u64) < table.name_extras.length {
+        true -> table.name_extras[(extra - 1u32) as u64].application,
+        false -> StaticSymbolApplication { .. }
+    }
+}
+
+public machine store_member(
+    table: @mutable ExpressionTable,
+    value: TableMemberExpression
+) -> u32 {
+    let slot: u32 = table.member_count;
+    transition (slot as u64) < table.member_expressions.length && slot < 4294967295u32 {
+        true -> {
+            table.member_expressions[slot as u64] = value;
+            table.member_count = slot + 1u32;
+            slot
+        },
+        false -> 4294967295u32
+    }
+}
+
+public machine store_call(
+    table: @mutable ExpressionTable,
+    value: TableCallExpression
+) -> u32 {
+    let slot: u32 = table.call_count;
+    transition (slot as u64) < table.call_expressions.length && slot < 4294967295u32 {
+        true -> {
+            table.call_expressions[slot as u64] = value;
+            table.call_count = slot + 1u32;
+            slot
+        },
+        false -> 4294967295u32
+    }
+}
+
+public machine store_integer(
+    table: @mutable ExpressionTable,
+    value: |numbers|::IntegerLiteral,
+    digits: |rel|::SyntaxSpan,
+    spelling_end: u64
+) -> u32 {
+    let slot: u32 = table.integer_count;
+    transition (slot as u64) < table.integer_expressions.length && slot < 4294967295u32 {
+        true -> {
+            table.integer_expressions[slot as u64] = TableIntegerExpression { value: value, digits: digits, spelling_end: spelling_end };
+            table.integer_count = slot + 1u32;
+            slot
+        },
+        false -> 4294967295u32
+    }
+}
+
+public machine store_cast(
+    table: @mutable ExpressionTable,
+    expression: TableCastExpression
+) -> u32 {
+    let slot: u32 = table.cast_count;
+    transition (slot as u64) < table.cast_expressions.length && slot < 4294967295u32 {
+        true -> {
+            table.cast_expressions[slot as u64] = expression;
+            table.cast_count = slot + 1u32;
+            slot
+        },
+        false -> 4294967295u32
+    }
+}
+
+public machine store_struct_literal(
+    table: @mutable ExpressionTable,
+    value: TableStructLiteral
+) -> u32 {
+    let slot: u32 = table.struct_literal_count;
+    transition (slot as u64) < table.struct_literals.length && slot < 4294967295u32 {
+        true -> {
+            table.struct_literals[slot as u64] = value;
+            table.struct_literal_count = slot + 1u32;
+            slot
+        },
+        false -> 4294967295u32
+    }
+}
+
+public machine store_float(
+    table: @mutable ExpressionTable,
+    spelling: |float_spelling|::FloatSpelling
+) -> u32 {
+    let slot: u32 = table.float_count;
+    transition (slot as u64) < table.float_spellings.length && slot < 4294967295u32 {
+        true -> {
+            table.float_spellings[slot as u64] = spelling;
+            table.float_count = slot + 1u32;
+            slot
+        },
+        false -> 4294967295u32
+    }
+}
+
+public machine store_membership(
+    table: @mutable ExpressionTable,
+    expression: TableMembershipExpression
+) -> u32 {
+    let slot: u32 = table.membership_count;
+    transition (slot as u64) < table.membership_expressions.length && slot < 4294967295u32 {
+        true -> {
+            table.membership_expressions[slot as u64] = expression;
+            table.membership_count = slot + 1u32;
+            slot
+        },
+        false -> 4294967295u32
+    }
+}
+
+public machine store_name_extra(
+    table: @mutable ExpressionTable,
+    name: |identifiers|::Identifier,
+    members: |rel|::PageHandleSpan,
+    application: StaticSymbolApplication
+) -> u32 {
+    let direct: bool8 = members.count == 1u32 && !has_application(application) && application.member.arena_index == 0u32 && members.start.arena_index > 0u32
+        && ((members.start.arena_index - 1u32) as u64) < (table.path_count as u64) && ((members.start.arena_index - 1u32) as u64) < table.path_members.length
+        && same_identifier(@name, @table.path_members[(members.start.arena_index - 1u32) as u64]);
+    transition direct {
+        true -> 0u32,
+        false -> {
+            let slot: u32 = table.name_extra_count;
+            transition (slot as u64) < table.name_extras.length && slot < 4294967294u32 {
+                true -> {
+                    table.name_extras[slot as u64] = TableNameExtra { name: name, application: application };
+                    table.name_extra_count = slot + 1u32;
+                    slot + 1u32
+                },
+                false -> 4294967295u32
+            }
+        }
+    }
+}
+
+public machine insert_member(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    value: TableMemberExpression
+) -> |rel|::PageHandle {
+    let expr_slot: u64 = table.count;
+    let payload_slot: u32 = table.member_count;
+    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && (payload_slot as u64) < table.member_expressions.length && payload_slot < 4294967295u32 {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            table.member_expressions[payload_slot as u64] = value;
+            table.member_count = payload_slot + 1u32;
+            table.nodes[expr_slot] = ExpressionNode::Member { slot: payload_slot };
+            table.spans[expr_slot] = location;
+            table.count = expr_slot + 1;
+            |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+public machine insert_call(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    value: TableCallExpression
+) -> |rel|::PageHandle {
+    let expr_slot: u64 = table.count;
+    let payload_slot: u32 = table.call_count;
+    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && (payload_slot as u64) < table.call_expressions.length && payload_slot < 4294967295u32 {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            table.call_expressions[payload_slot as u64] = value;
+            table.call_count = payload_slot + 1u32;
+            match is_mark_call(@table.call_expressions[payload_slot as u64]) {
+                true -> note_mark_call_slot(table, expr_slot),
+                false -> {}
+            };
+            table.nodes[expr_slot] = ExpressionNode::Call { slot: payload_slot };
+            table.spans[expr_slot] = location;
+            table.count = expr_slot + 1;
+            |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+public machine insert_integer(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    value: |numbers|::IntegerLiteral,
+    digits: |rel|::SyntaxSpan,
+    spelling_end: u64
+) -> |rel|::PageHandle {
+    let expr_slot: u64 = table.count;
+    let payload_slot: u32 = table.integer_count;
+    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && (payload_slot as u64) < table.integer_expressions.length && payload_slot < 4294967295u32 {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            table.integer_expressions[payload_slot as u64] = TableIntegerExpression { value: value, digits: digits, spelling_end: spelling_end };
+            table.integer_count = payload_slot + 1u32;
+            table.nodes[expr_slot] = ExpressionNode::Integer { slot: payload_slot };
+            table.spans[expr_slot] = location;
+            table.count = expr_slot + 1;
+            |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+public machine insert_cast(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    expression: TableCastExpression
+) -> |rel|::PageHandle {
+    let expr_slot: u64 = table.count;
+    let payload_slot: u32 = table.cast_count;
+    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && (payload_slot as u64) < table.cast_expressions.length && payload_slot < 4294967295u32 {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            table.cast_expressions[payload_slot as u64] = expression;
+            table.cast_count = payload_slot + 1u32;
+            table.nodes[expr_slot] = ExpressionNode::Cast { slot: payload_slot };
+            table.spans[expr_slot] = location;
+            table.count = expr_slot + 1;
+            |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+public machine insert_struct_literal(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    value: TableStructLiteral
+) -> |rel|::PageHandle {
+    let expr_slot: u64 = table.count;
+    let payload_slot: u32 = table.struct_literal_count;
+    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && (payload_slot as u64) < table.struct_literals.length && payload_slot < 4294967295u32 {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            table.struct_literals[payload_slot as u64] = value;
+            table.struct_literal_count = payload_slot + 1u32;
+            table.nodes[expr_slot] = ExpressionNode::StructLiteral { slot: payload_slot };
+            table.spans[expr_slot] = location;
+            table.count = expr_slot + 1;
+            |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+public machine insert_float(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    spelling: |float_spelling|::FloatSpelling
+) -> |rel|::PageHandle {
+    let expr_slot: u64 = table.count;
+    let payload_slot: u32 = table.float_count;
+    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && (payload_slot as u64) < table.float_spellings.length && payload_slot < 4294967295u32 {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            table.float_spellings[payload_slot as u64] = spelling;
+            table.float_count = payload_slot + 1u32;
+            table.nodes[expr_slot] = ExpressionNode::Float { slot: payload_slot };
+            table.spans[expr_slot] = location;
+            table.count = expr_slot + 1;
+            |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+public machine insert_membership(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    expression: TableMembershipExpression
+) -> |rel|::PageHandle {
+    let expr_slot: u64 = table.count;
+    let payload_slot: u32 = table.membership_count;
+    transition expr_slot < table.nodes.length && expr_slot < table.spans.length && (payload_slot as u64) < table.membership_expressions.length
+            && payload_slot < 4294967295u32 {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            table.membership_expressions[payload_slot as u64] = expression;
+            table.membership_count = payload_slot + 1u32;
+            table.nodes[expr_slot] = ExpressionNode::Membership { slot: payload_slot };
+            table.spans[expr_slot] = location;
+            table.count = expr_slot + 1;
+            |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
+        }
+    }
+}
+
+public machine insert_name(
+    table: @mutable ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    name: |identifiers|::Identifier,
+    members: |rel|::PageHandleSpan,
+    application: StaticSymbolApplication
+) -> |rel|::PageHandle {
+    let expr_slot: u64 = table.count;
+    transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            let extra: u32 = store_name_extra(table, name, members, application);
+            transition extra == 4294967295u32 {
+                true -> |rel|::PageHandle { .. },
+                false -> {
+                    table.nodes[expr_slot] = ExpressionNode::Name { members: members, extra: extra };
+                    table.spans[expr_slot] = location;
+                    table.count = expr_slot + 1;
+                    |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
+                }
+            }
+        }
+    }
 }
 
 public machine insert(
@@ -384,12 +871,14 @@ public machine append_integer_element(
     transition (index as u64) < table.expression_handles.length {
         false -> false,
         true -> {
-            let node: ExpressionNode = ExpressionNode::Integer {
-                value: |numbers|::int_lit_from_value(unit as i64),
-                digits: |rel|::SyntaxSpan { .. },
-                spelling_end: 0
-            };
-            let handle: |rel|::PageHandle = insert(table, generation, |rel|::SyntaxSourceSpan { .. }, node);
+            let handle: |rel|::PageHandle = insert_integer(
+                table,
+                generation,
+                |rel|::SyntaxSourceSpan { .. },
+                |numbers|::int_lit_from_value(unit as i64),
+                |rel|::SyntaxSpan { .. },
+                0
+            );
             transition handle.arena_index != 0u32 {
                 false -> false,
                 true -> {

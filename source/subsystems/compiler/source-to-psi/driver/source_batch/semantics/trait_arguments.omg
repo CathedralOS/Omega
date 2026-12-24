@@ -386,11 +386,17 @@ machine literal_bound(
         true -> {
             let node: |expressions|::ExpressionNode = page.nodes[slot];
             transition node {
-                |expressions|::ExpressionNode::Integer { value,.. } ->
-                    ResultBound {
-                        valid: !value.is_large && !value.negative && !value.has_landing,
-                        comparison: comparison,
-                        magnitude: value.magnitude
+                |expressions|::ExpressionNode::Integer { slot as int_slot } ->
+                    match (int_slot as u64) < page.integer_expressions.length {
+                        true -> {
+                            let entry: @|expressions|::TableIntegerExpression = @page.integer_expressions[int_slot as u64];
+                            ResultBound {
+                                valid: !entry.value.is_large && !entry.value.negative && !entry.value.has_landing,
+                                comparison: comparison,
+                                magnitude: entry.value.magnitude
+                            }
+                        },
+                        false -> ResultBound { .. }
                     },
                 _ -> ResultBound { .. }
             }

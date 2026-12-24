@@ -59,7 +59,7 @@ public machine is_head(
         false -> false,
         true -> {
             transition table.nodes[slot - 1] {
-                |values|::ExpressionNode::Name { name,.. } -> name.source_span.span.start == start,
+                |values|::ExpressionNode::Name { members, extra } -> |values|::name_identifier(table, members, extra).source_span.span.start == start,
                 _ -> false
             }
         }
@@ -77,7 +77,8 @@ public machine retain_pattern(
         false -> |values|::TableDestructurePattern { .. },
         true -> {
             transition table.nodes[slot - 1] {
-                |values|::ExpressionNode::Name { members, application,.. } -> {
+                |values|::ExpressionNode::Name { members, extra } -> {
+                    let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                     transition |values|::has_application(application) {
                         false -> |values|::TableDestructurePattern { head: head, .. },
                         true -> {
@@ -87,8 +88,14 @@ public machine retain_pattern(
                             transition applied.application_type.arena_index != 0 && path.count != 0 {
                                 false -> |values|::TableDestructurePattern { .. },
                                 true -> {
-                                    table.nodes[slot - 1] = |values|::ExpressionNode::Name { name: applied.name, members: path, .. };
-                                    |values|::TableDestructurePattern { head: head, application_type: applied.application_type, .. }
+                                    let next_extra: u32 = |values|::store_name_extra(table, applied.name, path, |values|::StaticSymbolApplication { .. });
+                                    transition next_extra == 4294967295u32 {
+                                        true -> |values|::TableDestructurePattern { .. },
+                                        false -> {
+                                            table.nodes[slot - 1] = |values|::ExpressionNode::Name { members: path, extra: next_extra };
+                                            |values|::TableDestructurePattern { head: head, application_type: applied.application_type, .. }
+                                        }
+                                    }
                                 }
                             }
                         }

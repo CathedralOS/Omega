@@ -306,13 +306,18 @@ machine literal(
         _ -> {
             let node: |exprs|::ExpressionNode = expressions.nodes[at - 1];
             transition node {
-                |exprs|::ExpressionNode::Integer { value, digits, spelling_end } ->
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < expressions.integer_expressions.length -> {
+                    let entry: @|exprs|::TableIntegerExpression = @expressions.integer_expressions[int_slot as u64];
+                    let value: |numbers|::IntegerLiteral = entry.value;
+                    let digits: |rel|::SyntaxSpan = entry.digits;
+                    let spelling_end: u64 = entry.spelling_end;
                     integer(pool, value) && (!value.has_landing || (value.landing.domain == |arithmetic|::ARITH_EXACT && suffix(
                         source,
                         digits.end,
                         spelling_end,
                         pool
-                    ))),
+                    )))
+                },
                 _ -> false
             }
         }

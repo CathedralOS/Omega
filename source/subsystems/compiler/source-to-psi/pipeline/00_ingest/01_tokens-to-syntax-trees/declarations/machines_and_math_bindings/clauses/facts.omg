@@ -821,8 +821,7 @@ machine expression_fact(
                         operational_acknowledgement: |semantics|::ack_default(),
                         ..
                     };
-                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Call { value: call };
-                    let value: |spans|::PageHandle = |values|::insert(table, handle.generation, |spans|::SyntaxSourceSpan { .. }, node);
+                    let value: |spans|::PageHandle = |values|::insert_call(table, handle.generation, |spans|::SyntaxSourceSpan { .. }, call);
                     transition value.arena_index == 0 {
                         true -> Result::Incomplete,
                         false -> append(page, |syntax|::ProofFact::Expression { value: value }, next)

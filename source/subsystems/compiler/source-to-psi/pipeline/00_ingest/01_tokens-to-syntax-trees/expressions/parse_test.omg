@@ -204,14 +204,28 @@ machine test_uninvoked_arguments_need_a_live_name_after_rewind()
     let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 0, end: 6 } };
     let name: |identifiers|::Identifier = |identifiers|::ident_source_backed(7u32, location);
-    let callee: |rel|::PageHandle = |values|::insert(@mutable table, 7u32, location, |values|::ExpressionNode::Name { name: name,.. });
+    let callee: |rel|::PageHandle = |values|::insert_name(
+        @mutable table,
+        7u32,
+        location,
+        name,
+        |rel|::PageHandleSpan { .. },
+        |values|::StaticSymbolApplication { .. }
+    );
     check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 7u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Uninvoked);
     check(table.static_count == 1 && table.path_count == 1);
 
     |values|::rewind(@mutable table, saved);
     check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 7u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Invalid);
     check(table.count == 0 && table.static_count == 0 && table.path_count == 0);
-    let replacement: |rel|::PageHandle = |values|::insert(@mutable table, 8u32, location, |values|::ExpressionNode::Name { name: name,.. });
+    let replacement: |rel|::PageHandle = |values|::insert_name(
+        @mutable table,
+        8u32,
+        location,
+        name,
+        |rel|::PageHandleSpan { .. },
+        |values|::StaticSymbolApplication { .. }
+    );
     check(replacement.arena_index == callee.arena_index && replacement.generation != callee.generation);
     check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 8u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Invalid);
     check(table.count == 1 && table.static_count == 0 && table.path_count == 0);
@@ -963,7 +977,8 @@ machine test_fast_unary_prefix_operators()
         },
         true -> {
             match table.nodes[(h_neg.arena_index - 1u32) as u64] {
-                |values|::ExpressionNode::Integer { value,.. } -> check(value.negative && value.magnitude == 149u64),
+                |values|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < table.integer_expressions.length ->
+                    check(table.integer_expressions[int_slot as u64].value.negative && table.integer_expressions[int_slot as u64].value.magnitude == 149u64),
                 _ -> check(false)
             };
         }

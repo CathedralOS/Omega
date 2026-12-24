@@ -29,7 +29,8 @@ public machine test_preserve_float_spelling_and_reset_owner()
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.text.count == 1 && file.roots.tables.expressions.count == 1);
     match file.roots.tables.expressions.nodes[0] {
-        |values|::ExpressionNode::Float { spelling } -> {
+        |values|::ExpressionNode::Float { slot as float_slot } -> {
+            let spelling: |floats|::FloatSpelling = |values|::float_at(@file.roots.tables.expressions, float_slot);
             check(spelling.kind == |floats|::FLOAT_KIND_SOURCE_BACKED && spelling.source_id == 0u32);
             let span: |spans|::SyntaxSpan = |floats|::source_range(@spelling, @file.roots.tables.text, source.length);
             check(|keywords|::lexeme_equals(@source[span.start..span.end], ".1234567890_1234567890_1234567890E-1_2_f32"));
@@ -64,7 +65,8 @@ public machine test_float_statements_and_return_values()
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.statements.count == 2);
     check(file.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::Float);
     match file.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Float { spelling } -> {
+        |values|::ExpressionNode::Float { slot as float_slot } -> {
+            let spelling: |floats|::FloatSpelling = |values|::float_at(@file.roots.tables.expressions, float_slot);
             let span: |spans|::SyntaxSpan = |floats|::source_range(@spelling, @file.roots.tables.text, source.length);
             check(|keywords|::lexeme_equals(@source[span.start..span.end], ".5E+2_f64"));
         },

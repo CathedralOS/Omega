@@ -321,7 +321,8 @@ machine detect_layout_query(
                 true -> absent,
                 false ->
                     match tables.expressions.nodes[slot] {
-                        |exprs|::ExpressionNode::Call { value } ->
+                        |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                            let value: @|exprs|::TableCallExpression = @tables.expressions.call_expressions[call_slot as u64];
                             match value.receiver.arena_index == 0 && value.arguments.count == 0 && value.machine_arguments.count == 1 {
                                 true ->
                                     resolve_layout_type(
@@ -335,7 +336,8 @@ machine detect_layout_query(
                                         program
                                     ),
                                 false -> absent
-                            },
+                            }
+                        },
                         _ -> absent
                     }
             }
@@ -486,7 +488,8 @@ machine parse_embed_arg_atom(
             true -> empty,
             false ->
                 match tables.expressions.nodes[arg_slot] {
-                    |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                         let local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[arg_slot]);
                         let id: u64 = local as u64;
                         match members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 && id > 0u64
@@ -531,7 +534,8 @@ machine result_member_field_one_based(
                 true -> 0u32,
                 false ->
                     match tables.expressions.nodes[slot] {
-                        |exprs|::ExpressionNode::Member { value } -> {
+                        |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                            let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                             let recv: u64 = value.receiver.arena_index as u64;
                             match value.receiver.generation == generation && recv > 0u64 && recv <= slot && recv <= resolved.result_owner.length
                                     && resolved.result_owner[recv - 1u64] == machine_sym && prepared.sym_field_offset[field_id - 1u64] < 4294967295u32 {
@@ -569,7 +573,8 @@ machine parse_embed_call_atom(
         |tside|::type_kind(@typed.pool, typed.expr_types[slot]) != |tside|::TY_KIND_MATHEMATICAL_INTEGER -> empty,
         _ ->
             match tables.expressions.nodes[slot] {
-                |exprs|::ExpressionNode::Call { value } -> {
+                |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                    let value: @|exprs|::TableCallExpression = @tables.expressions.call_expressions[call_slot as u64];
                     let first: u64 = value.arguments.start.arena_index as u64;
                     transition value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0 && value.evidence_arguments.count == 0
                             && !|semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) && value.arguments.count == 1

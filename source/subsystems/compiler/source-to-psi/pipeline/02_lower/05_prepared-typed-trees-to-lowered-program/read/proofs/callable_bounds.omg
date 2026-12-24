@@ -164,7 +164,9 @@ public machine bound(
                     let subject_node: |expressions|::ExpressionNode = tables.expressions.nodes[subject];
                     let endpoint_node: |expressions|::ExpressionNode = tables.expressions.nodes[endpoint];
                     transition subject_node {
-                        |expressions|::ExpressionNode::Name { name, members, application } -> {
+                        |expressions|::ExpressionNode::Name { members, extra } -> {
+                            let name: |names|::Identifier = |expressions|::name_identifier(@tables.expressions, members, extra);
+                            let application: |expressions|::StaticSymbolApplication = |expressions|::name_application(@tables.expressions, extra);
                             let expected: @[u8] = match output {
                                 true -> "result",
                                 false -> |spelling_pool|::spelling(source, start, end)
@@ -172,7 +174,8 @@ public machine bound(
                             let valid: bool8 = members.count == 1 && !|expressions|::has_application(application) && application.member.arena_index == 0
                                 && name.source_gen == generation && matches(source, name, expected);
                             transition endpoint_node {
-                                |expressions|::ExpressionNode::Integer { value,.. } -> {
+                                |expressions|::ExpressionNode::Integer { slot as int_slot } -> {
+                                    let value: |literals|::IntegerLiteral = |expressions|::integer_at(@tables.expressions, int_slot).value;
                                     let landing: |literals|::LandedIntegerType = value.landing.landed_type;
                                     transition {
                                         !valid -> |ir|::CallableBound::Absent,

@@ -117,9 +117,10 @@ machine operand(
         false -> 3,
         true ->
             match table.nodes[at - 1] {
-                |expressions|::ExpressionNode::Name { members, application,.. } ->
+                |expressions|::ExpressionNode::Name { members, extra } ->
                     match {
-                        |expressions|::has_application(application) || application.member.arena_index != 0 -> 3,
+                        extra > 0u32 && (|expressions|::has_application(|expressions|::name_application(table, extra)) || |expressions|::name_application(table, extra).member.arena_index != 0) ->
+                            3,
                         members.count == 1 -> 0,
                         _ -> 2
                     },

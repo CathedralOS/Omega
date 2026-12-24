@@ -2661,7 +2661,9 @@ machine resolve_callback_relation(
         },
         _ ->
             match tables.expressions.nodes[receiver - 1] {
-                |exprs|::ExpressionNode::Name { name, members, application } -> {
+                |exprs|::ExpressionNode::Name { members, extra } -> {
+                    let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
+                    let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                     let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
                     let binder: u32 = candidate(resolved, scope, name.source_span.source_id, id).symbol;
                     transition {
@@ -2840,7 +2842,9 @@ machine resolve_description(
             operand.generation != generation || pos == 0 || pos > tables.expressions.count || pos > tables.expressions.nodes.length -> false,
             _ ->
                 match tables.expressions.nodes[pos - 1] {
-                    |exprs|::ExpressionNode::Name { name, members, application } -> {
+                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                        let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
+                        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                         let first: u64 = members.start.arena_index as u64;
                         let offset: u64 = first -| 1;
                         let last: u64 = offset + (members.count as u64);
@@ -2912,12 +2916,17 @@ machine resolve_tests_facet(
         at == 0 || at > tables.expressions.count || at > tables.expressions.nodes.length || span.start >= span.end || span.end > source.length -> {},
         _ ->
             match tables.expressions.nodes[at - 1] {
-                |exprs|::ExpressionNode::Member { value } -> {
+                |exprs|::ExpressionNode::Member { slot as member_slot } -> {
                     let op: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[span.start..span.end]);
-                    match op.found && |build_ops|::build_op_uses_tests_facet(op.op) {
+                    match (member_slot as u64) < tables.expressions.member_expressions.length && op.found && |build_ops|::build_op_uses_tests_facet(op.op) {
                         false -> {},
                         true -> {
-                            let field: u32 = intern_identifier(source, @tables.expressions.path_text, value.member, resolved);
+                            let field: u32 = intern_identifier(
+                                source,
+                                @tables.expressions.path_text,
+                                tables.expressions.member_expressions[member_slot as u64].member,
+                                resolved
+                            );
                             match |rside|::name_equals(@resolved.names, field, "tests") {
                                 true -> {
                                     resolved.call_routes[slot] = |rside|::CallRoute { kind: |rside|::CALL_PRODUCT, operation: op.op };
@@ -2951,7 +2960,8 @@ machine resolve_namespace_call(
         callee == 0 || callee > tables.expressions.count || callee > MAX_EXPR_SYMS -> false,
         _ ->
             match tables.expressions.nodes[receiver - 1] {
-                |exprs|::ExpressionNode::Name { name,.. } -> {
+                |exprs|::ExpressionNode::Name { members, extra } -> {
+                    let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
                     let owner: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
                     let module: u32 = |rside|::find_child_by_name_and_kind(resolved, ROOT_SYMBOL, owner, |rside|::KIND_MODULE);
                     transition module != SYMBOL_NONE {
@@ -3034,7 +3044,9 @@ machine resolve_requirement_call(
         callee > tables.expressions.count || callee > MAX_EXPR_SYMS || call.callee.generation != generation -> false,
         _ ->
             match tables.expressions.nodes[receiver - 1] {
-                |exprs|::ExpressionNode::Name { name, members, application } -> {
+                |exprs|::ExpressionNode::Name { members, extra } -> {
+                    let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
+                    let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                     let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
                     let selected_val: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
                     let conf_sym: u32 = match selected_val.symbol == SYMBOL_NONE {
@@ -3346,7 +3358,9 @@ machine direct_call_group(
             Candidate { .. },
         _ ->
             match tables.expressions.nodes[index - 1] {
-                |exprs|::ExpressionNode::Name { name, members, application } -> {
+                |exprs|::ExpressionNode::Name { members, extra } -> {
+                    let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
+                    let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                     let start: u64 = name.source_span.span.start;
                     let end: u64 = name.source_span.span.end;
                     match application.member.arena_index == 0 && !|exprs|::has_application(application) && start < end && end <= source.length {
@@ -4121,8 +4135,16 @@ machine bind_pattern_subject(
         id > expressions.count || id > expressions.nodes.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
             transition expressions.nodes[id - 1u64] {
-                |exprs|::ExpressionNode::Name { name,.. } ->
-                    bind_runtime_name(source, @expressions.path_text, name, |rside|::KIND_PATTERN_BINDING, scope, subject.arena_index - 1u32, resolved),
+                |exprs|::ExpressionNode::Name { members, extra } ->
+                    bind_runtime_name(
+                        source,
+                        @expressions.path_text,
+                        |exprs|::name_identifier(expressions, members, extra),
+                        |rside|::KIND_PATTERN_BINDING,
+                        scope,
+                        subject.arena_index - 1u32,
+                        resolved
+                    ),
                 _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
             }
         }
@@ -4615,7 +4637,20 @@ machine resolve_statement_call(
         false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         true -> {
             let binding: |root_bindings|::Binding = match tables.expressions.nodes[at - 1] {
-                |exprs|::ExpressionNode::Call { value } -> select(source, tables, value, statement.discards_result, scope, block_value, resolved),
+                |exprs|::ExpressionNode::Call { slot as call_slot } ->
+                    match (call_slot as u64) < tables.expressions.call_expressions.length {
+                        true ->
+                            select(
+                                source,
+                                tables,
+                                tables.expressions.call_expressions[call_slot as u64],
+                                statement.discards_result,
+                                scope,
+                                block_value,
+                                resolved
+                            ),
+                        false -> |root_bindings|::Binding::Ordinary
+                    },
                 _ -> |root_bindings|::Binding::Ordinary
             };
             transition binding {
@@ -4655,7 +4690,9 @@ machine resolve_statement_call(
             !call.target_is_static || at == 0 || at > tables.expressions.count || at > tables.expressions.nodes.length -> |root_bindings|::Binding::Ordinary,
             _ ->
                 match tables.expressions.nodes[at - 1] {
-                    |exprs|::ExpressionNode::Name { name, members, application } -> {
+                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                        let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
+                        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                         let owner: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
                         let plain: bool8 = members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
                             && |rside|::name_equals(@resolved.names, owner, "Build");
@@ -4686,7 +4723,8 @@ machine resolve_statement_call(
             false -> false,
             true ->
                 match tables.expressions.nodes[at - 1] {
-                    |exprs|::ExpressionNode::Name { name,.. } -> {
+                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                        let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
                         let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
                         let value: u32 = lookup_lexical(resolved, scope, id, NS_VALUE);
                         transition value > 0 && (value as u64) <= MAX_SYMBOLS && !|rside|::name_equals(@resolved.names, id, "self") {
@@ -4736,7 +4774,8 @@ machine resolve_named_width(
                                 false -> false,
                                 true ->
                                     match tables.expressions.nodes[slot - 1] {
-                                        |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
+                                        |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                                            (int_slot as u64) < tables.expressions.integer_expressions.length && tables.expressions.integer_expressions[int_slot as u64].value.has_landing,
                                         |exprs|::ExpressionNode::Binary { .. } -> true,
                                         _ -> false
                                     }
@@ -5117,17 +5156,32 @@ machine drain_worklist(
             false -> false,
             true ->
                 match tables.expressions.nodes[index - 1] {
-                    |exprs|::ExpressionNode::Name { members, application,.. } ->
-                        (members.count <= 1 || is_address_bound_name(source, tables, members, resolved)) && !|exprs|::has_application(application)
-                            && application.member.arena_index == 0,
+                    |exprs|::ExpressionNode::Name { members, extra } ->
+                        (members.count <= 1 || is_address_bound_name(source, tables, members, resolved)) && (extra == 0u32 || (!|exprs|::has_application(|exprs|::name_application(
+                            @tables.expressions,
+                            extra
+                        )) && |exprs|::name_application(@tables.expressions, extra).member.arena_index == 0)),
                     |exprs|::ExpressionNode::Member { .. } -> true,
                     |exprs|::ExpressionNode::Indexed { .. } -> true,
                     |exprs|::ExpressionNode::Borrow { expression } -> expression.access == 0u8,
-                    |exprs|::ExpressionNode::Call { value } ->
-                        value.arguments.count == 1 && value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0
-                            && value.evidence_arguments.count == 0 && direct_call_group(source, tables, value, scope, resolved).symbol != SYMBOL_NONE,
-                    |exprs|::ExpressionNode::Cast { expression } ->
-                        |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE,
+                    |exprs|::ExpressionNode::Call { slot as call_slot } ->
+                        match (call_slot as u64) < tables.expressions.call_expressions.length {
+                            true -> {
+                                let value: @|exprs|::TableCallExpression = @tables.expressions.call_expressions[call_slot as u64];
+                                value.arguments.count == 1 && value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0
+                                    && value.evidence_arguments.count == 0 && direct_call_group(
+                                    source,
+                                    tables,
+                                    tables.expressions.call_expressions[call_slot as u64],
+                                    scope,
+                                    resolved
+                                ).symbol != SYMBOL_NONE
+                            },
+                            false -> false
+                        },
+                    |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
+                        (cast_slot as u64) < tables.expressions.cast_expressions.length && |semantics|::cast_form_has_entry(tables.expressions.cast_expressions[cast_slot as u64].form)
+                            && tables.expressions.cast_expressions[cast_slot as u64].form.entry.kind == |semantics|::CAST_ENTRY_REMOVE,
                     |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
                     |exprs|::ExpressionNode::Binary { .. } -> true,
                     |exprs|::ExpressionNode::Integer { .. } -> true,
@@ -5154,9 +5208,12 @@ machine drain_worklist(
                     false -> push_work(stack, WORK_EXPR, handle, scope_symbol, resolved),
                     true ->
                         match tables.expressions.nodes[slot] {
-                            |exprs|::ExpressionNode::Integer { value, digits, spelling_end } ->
-                                match value.has_landing {
-                                    true -> |spelled_integers|::ensure_integer_suffix(source, value, digits, spelling_end, resolved),
+                            |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                                match (int_slot as u64) < tables.expressions.integer_expressions.length && tables.expressions.integer_expressions[int_slot as u64].value.has_landing {
+                                    true -> {
+                                        let entry: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[int_slot as u64];
+                                        |spelled_integers|::ensure_integer_suffix(source, entry.value, entry.digits, entry.spelling_end, resolved)
+                                    },
                                     false -> {}
                                 },
                             |exprs|::ExpressionNode::Float { .. } -> {},
@@ -5187,12 +5244,15 @@ machine drain_worklist(
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     true -> {
                         match tables.expressions.nodes[slot] {
-                            |exprs|::ExpressionNode::Integer { value, digits, spelling_end } ->
-                                match value.has_landing {
-                                    true -> |spelled_integers|::ensure_integer_suffix(source, value, digits, spelling_end, resolved),
+                            |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                                match (int_slot as u64) < tables.expressions.integer_expressions.length && tables.expressions.integer_expressions[int_slot as u64].value.has_landing {
+                                    true -> {
+                                        let entry: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[int_slot as u64];
+                                        |spelled_integers|::ensure_integer_suffix(source, entry.value, entry.digits, entry.spelling_end, resolved)
+                                    },
                                     false -> {}
                                 },
-                            |exprs|::ExpressionNode::Float { spelling } -> {},
+                            |exprs|::ExpressionNode::Float { .. } -> {},
                             |exprs|::ExpressionNode::String { byte_start, byte_end } -> {},
                             |exprs|::ExpressionNode::Boolean { value } -> {},
                             |exprs|::ExpressionNode::SavedSubject { value } -> {},
@@ -5202,7 +5262,9 @@ machine drain_worklist(
                             |exprs|::ExpressionNode::ZeroValue { type_reference } -> {
                                 push_work(stack, WORK_TYPE, type_reference, scope_symbol, resolved);
                             },
-                            |exprs|::ExpressionNode::Name { name, members, application } -> {
+                            |exprs|::ExpressionNode::Name { members, extra } -> {
+                                let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
+                                let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                                 // An imported value pattern can name a constant or a case.
                                 // Destructuring always requires a constructor.
                                 let start: u64 = name.source_span.span.start;
@@ -5293,7 +5355,8 @@ machine drain_worklist(
                                     false -> {}
                                 };
                             },
-                            |exprs|::ExpressionNode::Call { value } -> {
+                            |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                                let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
                                 let description: bool8 = resolve_description(source, tables, value, slot, handle.generation, scope_symbol, resolved);
                                 match description {
                                     true -> {},
@@ -5367,7 +5430,8 @@ machine drain_worklist(
                             |exprs|::ExpressionNode::Borrow { expression } -> {
                                 push_expr_fast(source, tables, expression.target, scope_symbol, stack, resolved);
                             },
-                            |exprs|::ExpressionNode::Cast { expression } -> {
+                            |exprs|::ExpressionNode::Cast { slot as cast_slot } -> {
+                                let expression: |exprs|::TableCastExpression = |exprs|::cast_at(@tables.expressions, cast_slot);
                                 let base: u64 = expression.value.arena_index as u64;
                                 match |semantics|::cast_form_has_entry(expression.form) {
                                     true -> {
@@ -5399,8 +5463,19 @@ machine drain_worklist(
                                 push_expr_fast(source, tables, expression.end, scope_symbol, stack, resolved);
                                 push_expr_fast(source, tables, expression.start, scope_symbol, stack, resolved);
                             },
-                            |exprs|::ExpressionNode::Member { value } -> {
-                                push_expr_fast(source, tables, value.receiver, scope_symbol, stack, resolved);
+                            |exprs|::ExpressionNode::Member { slot as member_slot } -> {
+                                match (member_slot as u64) < tables.expressions.member_expressions.length {
+                                    true ->
+                                        push_expr_fast(
+                                            source,
+                                            tables,
+                                            tables.expressions.member_expressions[member_slot as u64].receiver,
+                                            scope_symbol,
+                                            stack,
+                                            resolved
+                                        ),
+                                    false -> {}
+                                };
                             },
                             |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
                                 enqueue_expressions(
@@ -5413,7 +5488,8 @@ machine drain_worklist(
                                     resolved
                                 );
                             },
-                            |exprs|::ExpressionNode::StructLiteral { value } -> {
+                            |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
+                                let value: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, lit_slot);
                                 enqueue_struct_fields(tables, value.fields, scope_symbol, stack, resolved);
                                 match value.application_type.arena_index != 0u32 {
                                     true -> push_work(stack, WORK_TYPE, value.application_type, scope_symbol, resolved),
@@ -5454,7 +5530,8 @@ machine drain_worklist(
                             |exprs|::ExpressionNode::Match { value } -> {
                                 enqueue_match_subjects_and_arms(tables, value.subjects, value.arms, scope_symbol, stack, resolved);
                             },
-                            |exprs|::ExpressionNode::Membership { expression } -> {
+                            |exprs|::ExpressionNode::Membership { slot as mem_slot } -> {
+                                let expression: |exprs|::TableMembershipExpression = |exprs|::membership_at(@tables.expressions, mem_slot);
                                 resolved.expr_syms[slot] = |declarations|::select_membership(source, tables, expression.domain, resolved);
                                 enqueue_handle_slice(
                                     @tables.type_references.arguments[..],

@@ -389,11 +389,13 @@ machine parent_membership(
                 true -> |spans|::PageHandleSpan { .. },
                 false -> {
                     let members: |spans|::PageHandleSpan = |facts|::row_span(subject, subject + 1u32, generation);
-                    let value: |spans|::PageHandle = |values|::insert(
+                    let value: |spans|::PageHandle = |values|::insert_name(
                         table,
                         generation,
                         generated,
-                        |values|::ExpressionNode::Name { name: name, members: members, .. }
+                        name,
+                        members,
+                        |values|::StaticSymbolApplication { .. }
                     );
                     transition value.arena_index == 0u32 {
                         true -> |spans|::PageHandleSpan { .. },

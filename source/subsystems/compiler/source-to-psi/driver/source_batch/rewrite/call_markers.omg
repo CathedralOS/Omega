@@ -47,7 +47,8 @@ machine scan(
         true -> count,
         false -> {
             let next: u64 = match roots.tables.expressions.nodes[offset] {
-                |values|::ExpressionNode::Call { value } -> {
+                |values|::ExpressionNode::Call { slot as call_slot } -> {
+                    let value: |values|::TableCallExpression = |values|::call_at(@roots.tables.expressions, call_slot);
                     let decision: |analysis|::CallMarkerStripDecision = select_markers(roots, resolved, table, nodes, resolved.expr_syms[offset], value);
                     match decision.emit {
                         false -> count,

@@ -617,7 +617,9 @@ public machine test_utf16_arrays_use_disjoint_handle_spans()
             false -> check(false),
             true -> {
                 transition table.nodes[slot - 1] {
-                    |values|::ExpressionNode::Integer { value, digits,.. } -> check(value.magnitude == expected && !value.has_landing && !value.negative),
+                    |values|::ExpressionNode::Integer { slot as int_slot } ->
+                        check((int_slot as u64) < table.integer_expressions.length && table.integer_expressions[int_slot as u64].value.magnitude == expected
+                            && !table.integer_expressions[int_slot as u64].value.has_landing && !table.integer_expressions[int_slot as u64].value.negative),
                     _ -> check(false)
                 }
             }
@@ -633,7 +635,8 @@ public machine test_member_assignment_and_target_spans()
     check(text.roots.tables.expressions.count == 7);
     check(text.roots.tables.statements.count == 2 && text.roots.tables.statements.target_count == 1);
     match text.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Member { value } -> {
+        |values|::ExpressionNode::Member { slot as member_slot } -> {
+            let value: |values|::TableMemberExpression = |values|::member_at(@text.roots.tables.expressions, member_slot);
             check(value.receiver.arena_index == 1 && value.receiver.generation == 1);
             check(value.qualifier.start == value.qualifier.end && value.file_qualifier.start == value.file_qualifier.end);
             check(value.access_source_span.span.start == 16 && value.access_source_span.span.end == 27);
@@ -644,7 +647,8 @@ public machine test_member_assignment_and_target_spans()
         }
     };
     match text.roots.tables.expressions.nodes[2] {
-        |values|::ExpressionNode::Member { value } -> {
+        |values|::ExpressionNode::Member { slot as member_slot } -> {
+            let value: |values|::TableMemberExpression = |values|::member_at(@text.roots.tables.expressions, member_slot);
             check(value.receiver.arena_index == 2 && value.receiver.generation == 1);
             check(value.qualifier.start == 28 && value.qualifier.end == 29);
             check(value.access_source_span.span.start == 27 && value.access_source_span.span.end == 32);
@@ -673,7 +677,8 @@ public machine test_member_assignment_and_target_spans()
     };
     check(|syntax|::parse_text("data D = [u8; a.|lib|::T::size];", @mutable text) in |syntax|::ParseResult::Complete);
     match text.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Member { value } -> {
+        |values|::ExpressionNode::Member { slot as member_slot } -> {
+            let value: |values|::TableMemberExpression = |values|::member_at(@text.roots.tables.expressions, member_slot);
             check(value.file_qualifier.start == 17 && value.file_qualifier.end == 20);
             check(value.qualifier.start == 23 && value.qualifier.end == 24);
             check(value.member.source_span.span.start == 26);
@@ -685,7 +690,8 @@ public machine test_member_assignment_and_target_spans()
     check(|syntax|::parse_text("data D = [u8; a.| lib | /*gap*/ :: T :: size];", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.tables.expressions.path_text.owned_len == 0 && text.roots.tables.expressions.path_count == 1);
     match text.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Member { value } -> {
+        |values|::ExpressionNode::Member { slot as member_slot } -> {
+            let value: |values|::TableMemberExpression = |values|::member_at(@text.roots.tables.expressions, member_slot);
             check(value.file_qualifier.start == 18 && value.file_qualifier.end == 21);
             check(value.qualifier.start == 35 && value.qualifier.end == 36);
             check(value.member.source_span.span.start == 40 && value.access_source_span.span.end == 44);
@@ -720,7 +726,8 @@ public machine test_expression_paths_keep_joined_text_and_members()
     check(|syntax|::parse_text("machine f() { | lib | :: T /*x*/ :: value.other }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.path_count == 2);
     match file.roots.tables.expressions.nodes[0] {
-        |values|::ExpressionNode::Name { name, members,.. } -> {
+        |values|::ExpressionNode::Name { members, extra } -> {
+            let name: |ids|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
             check(members.start.arena_index == 1 && members.start.generation == 1 && members.count == 2);
             check(name.source_span.span.start == 14 && name.source_span.span.end == 41);
             check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_start == 0 && name.owned_len == 15);
@@ -742,7 +749,8 @@ public machine test_expression_paths_keep_joined_text_and_members()
     check(|syntax|::parse_text("machine f() { x = A::B::C; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.path_count == 4 && file.roots.tables.expressions.path_text.owned_len == 0);
     match file.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Name { name, members,.. } -> {
+        |values|::ExpressionNode::Name { members, extra } -> {
+            let name: |ids|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
             check(members.start.arena_index == 2 && members.count == 3);
             check(name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_span.span.start == 18 && name.source_span.span.end == 25);
         },

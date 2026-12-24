@@ -726,7 +726,8 @@ machine operand(
             // even when another operand uses a different table index.
             let node: |values|::ExpressionNode = table.nodes[index];
             transition node {
-                |values|::ExpressionNode::Call { value } -> {
+                |values|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < table.call_expressions.length -> {
+                    let value: @|values|::TableCallExpression = @table.call_expressions[call_slot as u64];
                     let site: |rel|::SyntaxSourceSpan = value.target.source_span;
                     let start: u64 = value.arguments.start.arena_index as u64;
                     transition {

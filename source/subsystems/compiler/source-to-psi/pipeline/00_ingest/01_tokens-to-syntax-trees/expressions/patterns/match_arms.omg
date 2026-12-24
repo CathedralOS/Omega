@@ -113,8 +113,9 @@ public machine rewrite_name(
         false -> {},
         true -> {
             transition table.nodes[index - 1] {
-                |values|::ExpressionNode::Name { name, members, application } -> {
-                    let word: |tokens|::TokenSpan = token_span(name.source_span.span);
+                |values|::ExpressionNode::Name { members, extra } -> {
+                    let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
+                    let word: |tokens|::TokenSpan = token_span(|values|::name_identifier(table, members, extra).source_span.span);
                     let base: u64 = pending.bindings.length - count;
                     let read: |bindings|::FieldRewriteResult = |bindings|::resolve_name_rewrite(
                         source,
@@ -139,7 +140,13 @@ public machine rewrite_name(
                                 selector: member.selector,
                                 ..
                             };
-                            table.nodes[index - 1] = |values|::ExpressionNode::Member { value: projection };
+                            let member_slot: u32 = |values|::store_member(table, projection);
+                            match member_slot != 4294967295u32 {
+                                true -> {
+                                    table.nodes[index - 1] = |values|::ExpressionNode::Member { slot: member_slot };
+                                },
+                                false -> {}
+                            };
                         },
                         _ -> {}
                     }

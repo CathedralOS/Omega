@@ -181,14 +181,16 @@ machine acknowledge(
         false -> Applied::Incomplete,
         true ->
             match table.nodes[index - 1] {
-                |values|::ExpressionNode::Call { value } -> {
-                    mutable call: |values|::TableCallExpression = value;
-                    call.operational_acknowledgement = |semantics|::ack_default();
-                    call.operational_acknowledgement.suspend_modality = suspend;
-                    call.operational_acknowledgement.block_modality = block;
-                    table.nodes[index - 1] = |values|::ExpressionNode::Call { value: call };
-                    Applied::Value { handle: operand }
-                },
+                |values|::ExpressionNode::Call { slot } ->
+                    match (slot as u64) < table.call_expressions.length {
+                        true -> {
+                            table.call_expressions[slot as u64].operational_acknowledgement = |semantics|::ack_default();
+                            table.call_expressions[slot as u64].operational_acknowledgement.suspend_modality = suspend;
+                            table.call_expressions[slot as u64].operational_acknowledgement.block_modality = block;
+                            Applied::Value { handle: operand }
+                        },
+                        false -> Applied::Refused { issue: Issue::ExpectedSuspendCall, site: site }
+                    },
                 _ -> {
                     let issue: Issue = match |semantics|::modality_is_possible(suspend) {
                         true -> Issue::ExpectedSuspendCall,
@@ -236,24 +238,27 @@ machine negate(
         true -> {
             let node: |values|::ExpressionNode = table.nodes[index - 1];
             transition node {
-                |values|::ExpressionNode::Integer { value, digits, spelling_end } -> {
-                    let negative: |values|::ExpressionNode = |values|::ExpressionNode::Integer {
-                        value: |numbers|::int_lit_negated(value),
-                        digits: digits,
-                        spelling_end: spelling_end
-                    };
-                    |values|::insert(table, generation, location, negative)
+                |values|::ExpressionNode::Integer { slot } -> {
+                    let entry: |values|::TableIntegerExpression = |values|::integer_at(table, slot);
+                    |values|::insert_integer(table, generation, location, |numbers|::int_lit_negated(entry.value), entry.digits, entry.spelling_end)
                 },
-                |values|::ExpressionNode::Float { spelling } -> {
+                |values|::ExpressionNode::Float { slot } -> {
+                    let spelling: |floats|::FloatSpelling = |values|::float_at(table, slot);
                     let negative: |floats|::FloatSpelling = |floats|::negated_in_file(source, @spelling, location);
                     transition negative.kind == |floats|::FLOAT_KIND_OWNED && negative.owned_len == 0 {
                         true -> |spans|::PageHandle { .. },
-                        false -> |values|::insert(table, generation, location, |values|::ExpressionNode::Float { spelling: negative })
+                        false -> |values|::insert_float(table, generation, location, negative)
                     }
                 },
                 _ -> {
-                    let zero: |values|::ExpressionNode = |values|::ExpressionNode::Integer { value: |numbers|::int_lit_zero(), .. };
-                    let left: |spans|::PageHandle = |values|::insert(table, generation, |spans|::SyntaxSourceSpan { .. }, zero);
+                    let left: |spans|::PageHandle = |values|::insert_integer(
+                        table,
+                        generation,
+                        |spans|::SyntaxSourceSpan { .. },
+                        |numbers|::int_lit_zero(),
+                        |spans|::SyntaxSpan { .. },
+                        0
+                    );
                     let binary: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
                         left: left,
                         operator: |values|::BinaryOperator::Subtract,

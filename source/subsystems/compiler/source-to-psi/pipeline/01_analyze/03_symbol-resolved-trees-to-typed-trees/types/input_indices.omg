@@ -18,12 +18,15 @@ public machine snapshot(
         false -> |types|::IndexValue::Unknown,
         true ->
             match expressions.nodes[id - 1] {
-                |exprs|::ExpressionNode::Integer { value,.. } ->
-                    match !value.negative && !value.is_large {
-                        true -> |types|::IndexValue::Literal { value: value.magnitude },
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < expressions.integer_expressions.length -> {
+                    let entry: @|exprs|::TableIntegerExpression = @expressions.integer_expressions[int_slot as u64];
+                    match !entry.value.negative && !entry.value.is_large {
+                        true -> |types|::IndexValue::Literal { value: entry.value.magnitude },
                         false -> |types|::IndexValue::Unknown
-                    },
-                |exprs|::ExpressionNode::Member { value } -> {
+                    }
+                },
+                |exprs|::ExpressionNode::Member { slot as member_slot } -> {
+                    let value: |exprs|::TableMemberExpression = |exprs|::member_at(expressions, member_slot);
                     let capture: u32 = capture_index(expressions, resolved, value, typed);
                     match capture != 0 && id <= typed.member_fields.length && typed.member_fields[id - 1] != 0 && |types|::is_int_type(
                             @typed.pool,
@@ -488,7 +491,7 @@ public machine invalidate_place(
     transition row > 0 && row <= expressions.count && row <= expressions.nodes.length {
         true ->
             match expressions.nodes[row - 1] {
-                |exprs|::ExpressionNode::Member { value } -> invalidate(resolved, value.receiver, typed),
+                |exprs|::ExpressionNode::Member { slot as member_slot } -> invalidate(resolved, |exprs|::member_at(expressions, member_slot).receiver, typed),
                 _ -> invalidate(resolved, target, typed)
             },
         false -> {}

@@ -86,7 +86,7 @@ public machine is_applied_name(
         false -> false,
         true -> {
             match table.nodes[index - 1] {
-                |values|::ExpressionNode::Name { application,.. } -> |values|::has_application(application),
+                |values|::ExpressionNode::Name { extra,.. } -> extra > 0u32 && |values|::has_application(|values|::name_application(table, extra)),
                 _ -> false
             }
         }
@@ -115,7 +115,7 @@ public machine build_applied_requirement(
         operational_acknowledgement: |semantics|::ack_default(),
         ..
     };
-    |values|::insert(table, receiver.generation, location, |values|::ExpressionNode::Call { value: call })
+    |values|::insert_call(table, receiver.generation, location, call)
 }
 
 public machine build_call_expression_handle(
@@ -142,12 +142,19 @@ public machine build_call_expression_handle(
             };
             let node: |values|::ExpressionNode = table.nodes[index - 1];
             let valid: bool8 = match node {
-                |values|::ExpressionNode::Name { name, members, application } ->
-                    !|values|::has_application(application) && static_target(source, table, name, members, @mutable call),
-                |values|::ExpressionNode::Member { value } -> {
+                |values|::ExpressionNode::Name { members, extra } ->
+                    !|values|::has_application(|values|::name_application(table, extra)) && static_target(
+                        source,
+                        table,
+                        |values|::name_identifier(table, members, extra),
+                        members,
+                        @mutable call
+                    ),
+                |values|::ExpressionNode::Member { slot as member_slot } -> {
+                    let value: |values|::TableMemberExpression = |values|::member_at(table, member_slot);
                     call.receiver = value.receiver;
                     call.target = value.member;
-                    member_receiver(source, table, @mutable call)
+                    (member_slot as u64) < table.member_expressions.length && member_receiver(source, table, @mutable call)
                 },
                 _ -> {
                     let span: |rel|::SyntaxSourceSpan = table.spans[index - 1];
@@ -172,7 +179,7 @@ public machine build_call_expression_handle(
                         },
                         false -> {}
                     };
-                    |values|::insert(table, callee.generation, location, |values|::ExpressionNode::Call { value: call })
+                    |values|::insert_call(table, callee.generation, location, call)
                 }
             }
         }
@@ -221,7 +228,9 @@ machine member_receiver(
         _ -> {
             let node: |values|::ExpressionNode = table.nodes[index - 1];
             transition node {
-                |values|::ExpressionNode::Name { name, members, application } -> {
+                |values|::ExpressionNode::Name { members, extra } -> {
+                    let name: |ids|::Identifier = |values|::name_identifier(table, members, extra);
+                    let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                     let path: |postfix|::CallPath = |postfix|::CallPath { target: call.target, receiver: members };
                     |values|::has_application(application) || name_receiver(source, table, name, path, call)
                 },
@@ -274,8 +283,7 @@ machine insert_receiver(
     transition owner.kind == |ids|::IDENT_KIND_MISSING {
         true -> false,
         false -> {
-            let node: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: owner, members: members, .. };
-            call.receiver = |values|::insert(table, generation, |rel|::SyntaxSourceSpan { .. }, node);
+            call.receiver = |values|::insert_name(table, generation, |rel|::SyntaxSourceSpan { .. }, owner, members, |values|::StaticSymbolApplication { .. });
             transition {
                 call.receiver.arena_index == 0 -> false,
                 facet.kind == |ids|::IDENT_KIND_MISSING -> true,
@@ -287,7 +295,7 @@ machine insert_receiver(
                         ..
                     };
                     call.target_is_static = false;
-                    call.receiver = |values|::insert(table, generation, facet.source_span, |values|::ExpressionNode::Member { value: value });
+                    call.receiver = |values|::insert_member(table, generation, facet.source_span, value);
                     call.receiver.arena_index != 0
                 }
             }

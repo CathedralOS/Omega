@@ -209,7 +209,15 @@ public machine test_imported_constant_value_pattern()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(0, source.length), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(0, source.length),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Match {
         value: |exprs|::TableMatchExpression { arms: make_span(0, 1), .. }
     };
@@ -278,11 +286,18 @@ public machine test_qualified_types_and_applied_cases_use_the_importers_file()
     tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
     tables.expressions.static_count = 1;
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
-        name: make_ident(0, 10),
-        application: |exprs|::StaticSymbolApplication { member: make_handle(0), .. },
-        ..
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(0, 10),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { member: make_handle(0), .. }
+        )
     };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(23, 35), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(23, 35), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.count = 2;
     mutable parameters: |machines|::ParameterPage;
     mutable signatures: |machines|::MachinePage;
@@ -339,9 +354,18 @@ public machine test_case_path_and_parameter_share_a_spelling()
     tables.expressions.path_members[2] = make_ident(13, 17);
     tables.expressions.path_members[3] = make_ident(19, 26);
     tables.expressions.path_count = 4;
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(0, 12), members: make_span(0, 2), .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(0, 4), .. };
-    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { name: make_ident(13, 26), members: make_span(2, 2), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: make_span(0, 2),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0, 12), make_span(0, 2), |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0, 4), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        members: make_span(2, 2),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(13, 26), make_span(2, 2), |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.count = 3;
     mutable parameters: |machines|::ParameterPage;
     mutable signatures: |machines|::MachinePage;
@@ -730,14 +754,22 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
 
     // Expr 0: Name("lhs"), Expr 1: Name("sum")
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
-        name: make_ident(4u64, 7u64),
         members: |rel|::PageHandleSpan { .. },
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(4u64, 7u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
     };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
-        name: make_ident(12u64, 15u64),
         members: |rel|::PageHandleSpan { .. },
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(12u64, 15u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
     };
     tables.expressions.count = 2u64;
 
@@ -805,9 +837,13 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
 
     // Negative twin: undeclared identifier fails closed with exact span.
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
-        name: make_ident(16u64, 23u64),
         members: |rel|::PageHandleSpan { .. },
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(16u64, 23u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
     };
     tables.expressions.count = 3u64;
     let missing_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2u64), add_sym, @mutable resolved);
@@ -926,23 +962,24 @@ machine reflection(
     tables.expressions.expression_handles[0] = make_handle(1);
     tables.expressions.handle_count = 1;
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
-        name: make_ident(0, 10),
         members: make_span(0, 1),
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0, 10), make_span(0, 1), |exprs|::StaticSymbolApplication { .. })
     };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
-        name: make_ident(11, 28),
         members: make_span(1, 2),
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(11, 28), make_span(1, 2), |exprs|::StaticSymbolApplication { .. })
     };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            callee: make_handle(0),
-            target: make_ident(0, 10),
-            target_is_static: true,
-            arguments: make_span(0, 1),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(0),
+                target: make_ident(0, 10),
+                target_is_static: true,
+                arguments: make_span(0, 1),
+                ..
+            }
+        )
     };
     tables.expressions.count = 3;
     let symbol: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2), |rside|::ROOT_SYMBOL, @mutable resolved);
@@ -1078,14 +1115,12 @@ public machine test_standard_builtins_and_conformance_member_lookup()
     tables.expressions.path_members[2] = make_ident(21, 32);
     tables.expressions.path_members[3] = make_ident(34, 41);
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
-        name: make_ident(0, 20),
         members: make_span(0, 2),
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0, 20), make_span(0, 2), |exprs|::StaticSymbolApplication { .. })
     };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
-        name: make_ident(21, 41),
         members: make_span(2, 2),
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(21, 41), make_span(2, 2), |exprs|::StaticSymbolApplication { .. })
     };
     tables.expressions.count = 2;
 
@@ -1149,23 +1184,33 @@ public machine test_const_generic_call_arguments_and_unimported_nat_rankings()
                 application: |exprs|::StaticSymbolApplication { .. }
             };
             tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
-                name: make_ident(0, 5),
                 members: |rel|::PageHandleSpan { .. },
-                application: |exprs|::StaticSymbolApplication { .. }
+                extra: |exprs|::store_name_extra(
+                    @mutable tables.expressions,
+                    make_ident(0, 5),
+                    |rel|::PageHandleSpan { .. },
+                    |exprs|::StaticSymbolApplication { .. }
+                )
             };
             tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
-                value: |exprs|::TableCallExpression {
-                    callee: make_handle(0),
-                    machine_arguments: make_span(0, 1),
-                    ..
-                }
+                slot: |exprs|::store_call(
+                    @mutable tables.expressions,
+                    |exprs|::TableCallExpression {
+                        callee: make_handle(0),
+                        machine_arguments: make_span(0, 1),
+                        ..
+                    }
+                )
             };
             tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
-                value: |exprs|::TableCallExpression {
-                    callee: make_handle(0),
-                    machine_arguments: make_span(1, 1),
-                    ..
-                }
+                slot: |exprs|::store_call(
+                    @mutable tables.expressions,
+                    |exprs|::TableCallExpression {
+                        callee: make_handle(0),
+                        machine_arguments: make_span(1, 1),
+                        ..
+                    }
+                )
             };
             tables.expressions.count = 3;
 
@@ -1205,21 +1250,23 @@ public machine test_scalar_contract_node_admits_domain_removal_cast_and_negation
 
     // Expr 0: result
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
-        name: make_ident(8, 14),
         members: |rel|::PageHandleSpan { .. },
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(8, 14), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
     };
     // Expr 1: result as - Policy (domain removal -> admitted in scalar_contract_node)
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(0),
-            form: |semantics|::CastForm {
-                tag: |semantics|::CAST_FORM_ENTRY,
-                entry: |semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE, .. },
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(0),
+                form: |semantics|::CastForm {
+                    tag: |semantics|::CAST_FORM_ENTRY,
+                    entry: |semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_REMOVE, .. },
+                    ..
+                },
                 ..
-            },
-            ..
-        }
+            }
+        )
     };
     // Expr 2: !result (LogicalNot -> admitted in scalar_contract_node)
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Unary {
@@ -1231,15 +1278,18 @@ public machine test_scalar_contract_node_admits_domain_removal_cast_and_negation
     };
     // Expr 3: result as + Policy (domain addition -> stays deferred/residual!)
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Cast {
-        expression: |exprs|::TableCastExpression {
-            value: make_handle(0),
-            form: |semantics|::CastForm {
-                tag: |semantics|::CAST_FORM_ENTRY,
-                entry: |semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, .. },
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(0),
+                form: |semantics|::CastForm {
+                    tag: |semantics|::CAST_FORM_ENTRY,
+                    entry: |semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, .. },
+                    ..
+                },
                 ..
-            },
-            ..
-        }
+            }
+        )
     };
     tables.expressions.count = 4u64;
 
@@ -1507,8 +1557,14 @@ public machine test_single_file_conformance_head_and_builtin_unbounded_ints()
     tables.expressions.path_members[2] = make_ident(16, 27);
     tables.expressions.path_members[3] = make_ident(36, 43);
     tables.expressions.path_count = 4;
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(16, 27), members: make_span(0, 2), .. };
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(16, 27), members: make_span(2, 2), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: make_span(0, 2),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(16, 27), make_span(0, 2), |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: make_span(2, 2),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(16, 27), make_span(2, 2), |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.count = 2;
 
     mutable signatures: |machines|::MachinePage;
@@ -1600,35 +1656,55 @@ public machine test_single_file_data_embed_applied_conformance_and_inherited_dom
 
     // Expr 0: Header::<'bytes>::window
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
-        name: make_ident(27, 33),
-        application: |exprs|::StaticSymbolApplication { member: make_handle(0), .. },
-        ..
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(27, 33),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { member: make_handle(0), .. }
+        )
     };
     // Expr 1: Header receiver for static call
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(27, 33), members: make_span(3, 1), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: make_span(3, 1),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(27, 33), make_span(3, 1), |exprs|::StaticSymbolApplication { .. })
+    };
     // Expr 2: callee placeholder
-    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { name: make_ident(34, 40), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(34, 40), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     // Expr 3: Header::window::<quiet>()
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            receiver: make_handle(1),
-            callee: make_handle(2),
-            target: make_ident(34, 40),
-            target_is_static: true,
-            machine_arguments: make_span(2, 1),
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                receiver: make_handle(1),
+                callee: make_handle(2),
+                target: make_ident(34, 40),
+                target_is_static: true,
+                machine_arguments: make_span(2, 1),
+                ..
+            }
+        )
     };
     // Expr 4: embed() inside KIND_DATA requires
-    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name { name: make_ident(49, 54), .. };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(49, 54), |rel|::PageHandleSpan { .. }, |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression { callee: make_handle(4), .. }
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(4),.. })
     };
     // Expr 6: negative twin Header::<'bytes>::missing
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Name {
-        name: make_ident(27, 33),
-        application: |exprs|::StaticSymbolApplication { member: make_handle(1), .. },
-        ..
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(27, 33),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { member: make_handle(1), .. }
+        )
     };
     tables.expressions.count = 7;
 
@@ -1815,19 +1891,16 @@ public machine test_inline_data_field_and_qualified_variant_resolution()
     tables.expressions.path_count = 9u32;
 
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
-        name: make_ident(0u64, 7u64),
         members: make_span(0u64, 3u64),
-        ..
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0u64, 7u64), make_span(0u64, 3u64), |exprs|::StaticSymbolApplication { .. })
     };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
-        name: make_ident(0u64, 7u64),
         members: make_span(3u64, 3u64),
-        ..
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0u64, 7u64), make_span(3u64, 3u64), |exprs|::StaticSymbolApplication { .. })
     };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
-        name: make_ident(0u64, 7u64),
         members: make_span(6u64, 3u64),
-        ..
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0u64, 7u64), make_span(6u64, 3u64), |exprs|::StaticSymbolApplication { .. })
     };
     tables.expressions.count = 3u64;
 
@@ -2030,51 +2103,62 @@ public machine test_const_generic_conformance_receiver_requirement_calls()
     tables.expressions.path_members[1] = make_ident(27u64, 32u64);
     // Node 0: receiver `Operations`
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
-        name: make_ident(0u64, 10u64),
         members: make_span(0u64, 1u64),
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0u64, 10u64), make_span(0u64, 1u64), |exprs|::StaticSymbolApplication { .. })
     };
     // Node 1: callee `combine`
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
-        name: make_ident(11u64, 18u64),
         members: |rel|::PageHandleSpan { .. },
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(11u64, 18u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
     };
     // Node 2: positive call `Operations::combine()`
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            receiver: make_handle(0u64),
-            callee: make_handle(1u64),
-            target: make_ident(11u64, 18u64),
-            target_is_static: true,
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                receiver: make_handle(0u64),
+                callee: make_handle(1u64),
+                target: make_ident(11u64, 18u64),
+                target_is_static: true,
+                ..
+            }
+        )
     };
     // Node 3: negative twin 1 `Operations::missing()`
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            receiver: make_handle(0u64),
-            callee: make_handle(1u64),
-            target: make_ident(19u64, 26u64),
-            target_is_static: true,
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                receiver: make_handle(0u64),
+                callee: make_handle(1u64),
+                target: make_ident(19u64, 26u64),
+                target_is_static: true,
+                ..
+            }
+        )
     };
     // Node 4: receiver `Count` (const u64, not a trait!)
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name {
-        name: make_ident(27u64, 32u64),
         members: make_span(1u64, 1u64),
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(27u64, 32u64), make_span(1u64, 1u64), |exprs|::StaticSymbolApplication { .. })
     };
     // Node 5: negative twin 2 `Count::combine()`
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            receiver: make_handle(4u64),
-            callee: make_handle(1u64),
-            target: make_ident(11u64, 18u64),
-            target_is_static: true,
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                receiver: make_handle(4u64),
+                callee: make_handle(1u64),
+                target: make_ident(11u64, 18u64),
+                target_is_static: true,
+                ..
+            }
+        )
     };
     tables.expressions.count = 6u64;
 
@@ -2256,11 +2340,20 @@ public machine test_quotient_builtins_lift_and_define_twins()
     tables.expressions.path_count = 6u32;
 
     // Expression 0: Quotient::lift
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(0, 8), members: make_span(0, 2), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: make_span(0, 2),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0, 8), make_span(0, 2), |exprs|::StaticSymbolApplication { .. })
+    };
     // Expression 1: Quotient::define
-    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(0, 8), members: make_span(2, 2), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: make_span(2, 2),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0, 8), make_span(2, 2), |exprs|::StaticSymbolApplication { .. })
+    };
     // Expression 2: Quotient::bogus (negative twin)
-    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { name: make_ident(0, 8), members: make_span(4, 2), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        members: make_span(4, 2),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(0, 8), make_span(4, 2), |exprs|::StaticSymbolApplication { .. })
+    };
     tables.expressions.count = 3u64;
 
     let lift_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0), |resolver|::ROOT_SYMBOL, @mutable resolved);
@@ -2309,7 +2402,15 @@ public machine test_nested_machine_cannot_inherit_data_value_parameters()
         ..
     };
 
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(4u64, 5u64), .. };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(4u64, 5u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
     tables.expressions.count = 1u64;
 
     mutable resolved: |resolver|::ResolvedSyntaxSideTable;
@@ -2677,37 +2778,45 @@ public machine test_qualified_const_implementation_binder_retains_selected_trait
     tables.expressions.path_members[1] = make_ident(19u64, 24u64);
     tables.expressions.path_count = 2u32;
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
-        name: make_ident(14u64, 18u64),
         members: make_span(0u64, 1u64),
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(14u64, 18u64), make_span(0u64, 1u64), |exprs|::StaticSymbolApplication { .. })
     };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
-        name: make_ident(55u64, 59u64),
         members: |rel|::PageHandleSpan { .. },
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(55u64, 59u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
     };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            receiver: make_handle(0u64),
-            callee: make_handle(1u64),
-            target: make_ident(55u64, 59u64),
-            target_is_static: true,
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                receiver: make_handle(0u64),
+                callee: make_handle(1u64),
+                target: make_ident(55u64, 59u64),
+                target_is_static: true,
+                ..
+            }
+        )
     };
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name {
-        name: make_ident(19u64, 24u64),
         members: make_span(1u64, 1u64),
-        application: |exprs|::StaticSymbolApplication { .. }
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, make_ident(19u64, 24u64), make_span(1u64, 1u64), |exprs|::StaticSymbolApplication { .. })
     };
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
-        value: |exprs|::TableCallExpression {
-            receiver: make_handle(3u64),
-            callee: make_handle(1u64),
-            target: make_ident(55u64, 59u64),
-            target_is_static: true,
-            ..
-        }
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                receiver: make_handle(3u64),
+                callee: make_handle(1u64),
+                target: make_ident(55u64, 59u64),
+                target_is_static: true,
+                ..
+            }
+        )
     };
     tables.expressions.count = 5u64;
 

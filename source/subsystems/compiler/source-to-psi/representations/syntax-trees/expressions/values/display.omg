@@ -34,7 +34,8 @@ public machine display_identifier(
         false -> |ids|::ident_missing(),
         true -> {
             transition table.nodes[slot - 1] {
-                |values|::ExpressionNode::Name { members, application,.. } -> {
+                |values|::ExpressionNode::Name { members, extra } -> {
+                    let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                     let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: application };
                     let location: |spans|::SyntaxSourceSpan = table.spans[slot - 1];
                     mutable spelling: Spelling = Spelling { location: location, matched: location.span.start, .. };
