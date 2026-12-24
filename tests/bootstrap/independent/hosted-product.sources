@@ -1072,6 +1072,7 @@ edge	psi_layouts_geometry	psi_semantics_module_analyses	psi_semantics_module_ana
 edge	psi_layouts_geometry	wire	wire
 edge	psi_optimization_selections	wire	wire
 edge	psi_program_identity	wire	wire
+edge	psi_publication_records	omega_arena	omega_arena
 edge	psi_publication_records	omega_record_storage	omega_record_storage
 edge	psi_publication_records	omega_source_text	omega_source_text
 edge	psi_publication_records	wire	wire
