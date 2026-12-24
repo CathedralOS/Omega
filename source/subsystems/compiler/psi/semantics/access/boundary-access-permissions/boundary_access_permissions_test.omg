@@ -86,10 +86,11 @@ public machine test_non_address_scalar_and_inline_data()
         child_b: 0u64
     };
 
-    assert_true(|bar|::inline_data_is_pure(@decls[..], 1u64));
-    assert_true(|bar|::inline_data_is_pure(@decls[..], 3u64));
-    assert_true(!|bar|::inline_data_is_pure(@decls[..], 4u64));
-    assert_true(!|bar|::inline_data_is_pure(@decls[..], 5u64));
+    mutable scheduled: [u64; 8];
+    assert_true(|bar|::inline_data_with_scratch(@decls[..], 1u64, @mutable scheduled[..]));
+    assert_true(|bar|::inline_data_with_scratch(@decls[..], 3u64, @mutable scheduled[..]));
+    assert_true(!|bar|::inline_data_with_scratch(@decls[..], 4u64, @mutable scheduled[..]));
+    assert_true(!|bar|::inline_data_with_scratch(@decls[..], 5u64, @mutable scheduled[..]));
 }
 
 public machine test_missing_inline_identity_cannot_alias_catalog_slot_999()
@@ -98,8 +99,9 @@ public machine test_missing_inline_identity_cannot_alias_catalog_slot_999()
     mutable declarations: [|bar|::InlineTypeDecl; 1000];
     declarations[999].type_id = 1000003;
     declarations[999].shape_kind = 2;
-    assert_true(|bar|::inline_data_is_pure(@declarations[..], 1000003));
-    assert_true(!|bar|::inline_data_is_pure(@declarations[..], 1));
+    mutable scheduled: [u64; 8];
+    assert_true(|bar|::inline_data_with_scratch(@declarations[..], 1000003, @mutable scheduled[..]));
+    assert_true(!|bar|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..]));
 }
 
 public machine test_repeated_inline_children_fit_at_capacity()
@@ -107,10 +109,10 @@ public machine test_repeated_inline_children_fit_at_capacity()
     crashes? Trap {
     mutable declarations: [|bar|::InlineTypeDecl; 33];
     fill(@mutable declarations[..], 0);
-    declarations[31].shape_kind = 2;
-    assert_true(|bar|::inline_data_is_pure(@declarations[..], 1));
-    declarations[31].shape_kind = 4;
     mutable scheduled: [u64; 33];
+    declarations[31].shape_kind = 2;
+    assert_true(|bar|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..32]));
+    declarations[31].shape_kind = 4;
     declarations[32].shape_kind = 2;
     assert_true(!|bar|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..32]));
     assert_true(|bar|::inline_data_with_scratch(@declarations[..], 1, @mutable scheduled[..]));
@@ -258,14 +260,15 @@ public machine test_repeated_seeds_cannot_hide_exposure()
     candidates[0].position = 2;
     candidates[1].position = 9;
     candidates[1].payload = 90;
-    let kept: u64 = |iet|::propagate_exposure_and_filter_candidates(@seeds[..], @edges[..0], @mutable candidates[..], 2);
+    mutable positions64: [u64; 64];
+    let kept: u64 = |iet|::filter_isolated_with_scratch(@seeds[..], @edges[..0], @mutable candidates[..], 2, @mutable positions64[..]);
     assert_true(kept == 1 && candidates[0].position == 9 && candidates[0].payload == 90);
     // Repeated self edges leave room for a late successor and its backedge.
     edges[64].target = 2;
     edges[65].from = 2;
     edges[65].target = 0;
     candidates[0].position = 2;
-    assert_true(|iet|::propagate_exposure_and_filter_candidates(@seeds[..1], @edges[..], @mutable candidates[..], 2) == 1);
+    assert_true(|iet|::filter_isolated_with_scratch(@seeds[..1], @edges[..], @mutable candidates[..], 2, @mutable positions64[..]) == 1);
     assert_true(candidates[0].position == 9 && candidates[0].payload == 90);
     mutable positions: [u64; 2];
     assert_true(|iet|::filter_isolated_with_scratch(@seeds[..], @edges[..], @mutable candidates[..], 1, @mutable positions[..1]) == 0);
@@ -292,24 +295,26 @@ public machine test_isolated_exposure_visit_table_and_private_helpers()
     candidates[2u64] = |iet|::CandidateRow { position: 4u64, payload: 40u64 };
 
     // Positive + negative twins: exposed positions 2 and 4 are pruned; isolated position 3 survives.
-    let kept: u64 = |iet|::propagate_exposure_and_filter_candidates(@seeds[..], @edges[..], @mutable candidates[..], 3u64);
+    mutable positions: [u64; 8];
+    let kept: u64 = |iet|::filter_isolated_with_scratch(@seeds[..], @edges[..], @mutable candidates[..], 3u64, @mutable positions[..]);
     assert_true(kept == 1u64 && candidates[0u64].position == 3u64 && candidates[0u64].payload == 30u64);
 
-    // SubjectVisitTable: active entry detects cycle (VISIT_CYCLE); completed entry returns VISIT_DONE.
-    mutable visits: |iet|::SubjectVisitTable;
-    |iet|::visit_table_reset(@mutable visits);
-    assert_true(|iet|::visit_enter(@mutable visits, 50u64, false) == |iet|::VISIT_NEW);
-    assert_true(|iet|::visit_enter(@mutable visits, 10u64, true) == |iet|::VISIT_NEW);
-    assert_true(visits.len == 2u64 && visits.rows[0u64].subject_id == 10u64 && visits.rows[1u64].subject_id == 50u64);
+    // SubjectVisitRow slice: active entry detects cycle (VISIT_CYCLE); completed entry returns VISIT_DONE.
+    mutable visit_rows: [|iet|::SubjectVisitRow; 8];
+    let e1: |iet|::VisitEnterSliceResult = |iet|::visit_enter_slice(@mutable visit_rows[..], 0u64, 50u64, false);
+    assert_true(e1.status == |iet|::VISIT_NEW);
+    let e2: |iet|::VisitEnterSliceResult = |iet|::visit_enter_slice(@mutable visit_rows[..], e1.next_len, 10u64, true);
+    assert_true(e2.status == |iet|::VISIT_NEW);
+    assert_true(e2.next_len == 2u64 && visit_rows[0u64].subject_id == 10u64 && visit_rows[1u64].subject_id == 50u64);
 
     // Negative twin: re-entering active (uncompleted) subject 50 reports VISIT_CYCLE.
-    assert_true(|iet|::visit_enter(@mutable visits, 50u64, false) == |iet|::VISIT_CYCLE);
+    assert_true(|iet|::visit_enter_slice(@mutable visit_rows[..], e2.next_len, 50u64, false).status == |iet|::VISIT_CYCLE);
     // Completing subject 50 transitions it to VISIT_DONE on subsequent visits.
-    assert_true(|iet|::visit_complete(@mutable visits, 50u64));
-    assert_true(|iet|::visit_enter(@mutable visits, 50u64, false) == |iet|::VISIT_DONE);
-    assert_true(|iet|::visit_enter(@mutable visits, 10u64, false) == |iet|::VISIT_DONE);
+    assert_true(|iet|::visit_complete_slice(@mutable visit_rows[..], e2.next_len, 50u64));
+    assert_true(|iet|::visit_enter_slice(@mutable visit_rows[..], e2.next_len, 50u64, false).status == |iet|::VISIT_DONE);
+    assert_true(|iet|::visit_enter_slice(@mutable visit_rows[..], e2.next_len, 10u64, false).status == |iet|::VISIT_DONE);
     // Negative twin: completing an unknown subject returns false.
-    assert_true(!|iet|::visit_complete(@mutable visits, 999u64));
+    assert_true(!|iet|::visit_complete_slice(@mutable visit_rows[..], e2.next_len, 999u64));
 
     // filter_private_helpers strips separately callable IDs using sorted binary search.
     mutable helpers: [u64; 4];
