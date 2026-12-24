@@ -49,8 +49,23 @@ public machine test_find_conditional_cold_call_blocks_loop_fast_vs_cold_path()
     ];
     let dom: [u64; 5] = [31u64, 30u64, 4u64, 24u64, 16u64];
     let has_call: [bool8; 5] = [false, true, true, true, true];
+    mutable is_latch: [bool8; 5];
+    mutable in_loop: [bool8; 5];
+    mutable seen: [bool8; 5];
+    mutable stack: [u32; 5];
     mutable cold: [bool8; 5] = [false, false, false, false, false];
-    |ccs|::find_conditional_cold_call_blocks(5u64, @edges[..], @dom[..], @has_call[..], @mutable cold[..]);
+    require_ok(|ccs|::find_conditional_cold_call_blocks_with_scratch(
+        5u64,
+        1u64,
+        @edges[..],
+        @dom[..],
+        @has_call[..],
+        @mutable is_latch[..],
+        @mutable in_loop[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        @mutable cold[..]
+    ) == |ccs|::INTERVAL_OK);
     // Only block 2 is inside the natural loop, has a clobbering call, and does NOT dominate latch 3.
     require_ok(!cold[0u64] && !cold[1u64] && cold[2u64] && !cold[3u64] && !cold[4u64]);
 }
@@ -176,8 +191,23 @@ public machine test_fail_closed_malformed_cfg_unsorted_calls_and_inconsistent_ho
     ];
     let dom: [u64; 5] = [31u64, 30u64, 4u64, 24u64, 16u64];
     let has_call: [bool8; 5] = [false, true, true, true, true];
+    mutable is_latch: [bool8; 5];
+    mutable in_loop: [bool8; 5];
+    mutable seen: [bool8; 5];
+    mutable stack: [u32; 5];
     mutable cold: [bool8; 5] = [true, true, true, true, true];
-    |ccs|::find_conditional_cold_call_blocks(5u64, @bad_edges[..], @dom[..], @has_call[..], @mutable cold[..]);
+    require_ok(|ccs|::find_conditional_cold_call_blocks_with_scratch(
+        5u64,
+        1u64,
+        @bad_edges[..],
+        @dom[..],
+        @has_call[..],
+        @mutable is_latch[..],
+        @mutable in_loop[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        @mutable cold[..]
+    ) == |ccs|::INTERVAL_REJECTED);
     require_ok(!cold[0u64] && !cold[1u64] && !cold[2u64] && !cold[3u64] && !cold[4u64]);
 
     let ok_edges: [|ccs|::CfgEdge; 6] = [
@@ -190,7 +220,18 @@ public machine test_fail_closed_malformed_cfg_unsorted_calls_and_inconsistent_ho
     ];
     let bad_dom: [u64; 5] = [31u64, 30u64, 0u64, 24u64, 16u64];
     mutable cold2: [bool8; 5] = [true, true, true, true, true];
-    |ccs|::find_conditional_cold_call_blocks(5u64, @ok_edges[..], @bad_dom[..], @has_call[..], @mutable cold2[..]);
+    require_ok(|ccs|::find_conditional_cold_call_blocks_with_scratch(
+        5u64,
+        1u64,
+        @ok_edges[..],
+        @bad_dom[..],
+        @has_call[..],
+        @mutable is_latch[..],
+        @mutable in_loop[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        @mutable cold2[..]
+    ) == |ccs|::INTERVAL_REJECTED);
     require_ok(!cold2[0u64] && !cold2[1u64] && !cold2[2u64] && !cold2[3u64] && !cold2[4u64]);
 
     // 2. Unsorted and duplicate call_indices must return INTERVAL_REJECTED instead of overlapping intervals.

@@ -308,11 +308,6 @@ public data GroupRun [copy] {
     run_end: u64;
 }
 
-data GroupScanResult [copy] {
-    member_count: u64;
-    shares_exit: bool8;
-}
-
 data SortedRunScan [copy] {
     run_end: u64;
     shares_exit: bool8;
@@ -388,57 +383,6 @@ machine member_matches_exit(
     first: AuthenticatedBoundary
 ) -> bool8 {
     member.has_incoming && member.connector_source == first.connector_source && member.connector_terminator == first.connector_terminator
-}
-
-machine group_seen_earlier(
-    boundaries: @[AuthenticatedBoundary],
-    first: AuthenticatedBoundary,
-    limit: u64,
-    scan: u64
-) -> bool8
-    requires limit <= boundaries.length && scan <= limit
-    terminates by limit - scan {
-    transition scan < limit {
-        true -> {
-            match same_group(boundaries[scan], first) {
-                true -> true,
-                false -> group_seen_earlier(boundaries, first, limit, scan + 1u64)
-            }
-        },
-        false -> false
-    }
-}
-
-// Single fused scan computing both group membership count and shared-exit
-// agreement for `first` over `boundaries[idx..]`.
-machine scan_group_members_and_exit(
-    boundaries: @[AuthenticatedBoundary],
-    first: AuthenticatedBoundary,
-    idx: u64,
-    state: GroupScanResult
-) -> GroupScanResult
-    requires idx <= boundaries.length && state.member_count <= boundaries.length
-    ensures result.member_count <= boundaries.length
-    terminates by boundaries.length - idx {
-    transition idx < boundaries.length {
-        true -> {
-            let member: AuthenticatedBoundary = boundaries[idx];
-            let next_state: GroupScanResult = match same_group(member, first) {
-                true -> {
-                    let next_count: u64 = match
-                    state.member_count < boundaries.length {
-                        true -> state.member_count + 1u64, false -> state.member_count
-                    }
-                    ;
-                    let next_shared: bool8 = state.shares_exit && member_matches_exit(member, first);
-                    GroupScanResult { member_count: next_count, shares_exit: next_shared }
-                },
-                false -> state
-            };
-            scan_group_members_and_exit(boundaries, first, idx + 1u64, next_state)
-        },
-        false -> state
-    }
 }
 
 machine fill_individual_copies(
@@ -934,8 +878,9 @@ machine emit_ordered_group_runs_loop(
     }
 }
 
-// Exact 1:1 Omega mirror of Rust `copy_emissions`: O(N log N) index sort,
-// contiguous run collection, first-appearance order restoration, and single-pass emission.
+// Exact 1:1 Omega mirror of Rust `copy_emissions`: O(N) fast path when already sorted by
+// group key, else O(N log N) index sort, contiguous run collection, first-appearance order
+// restoration, and single-pass emission.
 public machine plan_copy_emissions_with_scratch(
     boundaries: @[AuthenticatedBoundary],
     scratch_indices: @mutable [u64],
@@ -943,55 +888,6 @@ public machine plan_copy_emissions_with_scratch(
     out: @mutable [CopyEmissionSummary]
 ) -> u64
     requires boundaries.length <= scratch_indices.length && boundaries.length <= scratch_runs.length
-    ensures result <= out.length {
-    let count: u64 = boundaries.length;
-    init_iota_indices(scratch_indices, count, 0u64);
-    heapsort_boundary_indices(boundaries, scratch_indices, count);
-    let run_count: u64 = collect_sorted_runs_loop(boundaries, @scratch_indices[..], count, 0u64, count, scratch_runs, 0u64);
-    heapsort_group_runs(scratch_runs, run_count);
-    emit_ordered_group_runs_loop(boundaries, @scratch_indices[..], count, @scratch_runs[..], run_count, 0u64, out, 0u64)
-}
-
-machine copy_emissions_loop(
-    boundaries: @[AuthenticatedBoundary],
-    idx: u64,
-    out: @mutable [CopyEmissionSummary],
-    written: u64
-) -> u64
-    requires idx <= boundaries.length && written <= out.length
-    ensures result <= out.length
-    terminates by boundaries.length - idx {
-    transition idx < boundaries.length {
-        true -> {
-            let first: AuthenticatedBoundary = boundaries[idx];
-            let seen_before: bool8 = match idx > 0u64 && same_group(boundaries[idx - 1u64], first) {
-                true -> true,
-                false -> group_seen_earlier(boundaries, first, idx, 0u64)
-            };
-            match seen_before {
-                true -> copy_emissions_loop(boundaries, idx + 1u64, out, written),
-                false -> {
-                    let scan_init: GroupScanResult = GroupScanResult { member_count: 1u64, shares_exit: first.has_incoming };
-                    let scanned: GroupScanResult = scan_group_members_and_exit(boundaries, first, idx + 1u64, scan_init);
-                    let step: EmitStepResult = emit_group_summary(first, scanned.member_count, scanned.shares_exit, out, written);
-                    match step.ok {
-                        true -> copy_emissions_loop(boundaries, idx + 1u64, out, step.written),
-                        false -> {
-                            clear_copy_summaries_loop(out, written, 0u64);
-                            0u64
-                        }
-                    }
-                }
-            }
-        },
-        false -> written
-    }
-}
-
-public machine plan_copy_emissions(
-    boundaries: @[AuthenticatedBoundary],
-    out: @mutable [CopyEmissionSummary]
-) -> u64
     ensures result <= out.length {
     match boundaries.length == 0u64 {
         true -> 0u64,
@@ -1013,86 +909,14 @@ public machine plan_copy_emissions(
                 false ->
                     match is_sorted_by_group_key_loop(boundaries, 1u64) {
                         true -> plan_contiguous_runs_loop(boundaries, 0u64, boundaries.length, out, 0u64),
-                        false ->
-                            match boundaries.length <= 64u64 {
-                                true -> {
-                                    mutable scratch_indices: [u64; 64] = [
-                                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                                        0u64, 0u64, 0u64, 0u64
-                                    ];
-                                    let zero_run: GroupRun = GroupRun { first_boundary_index: 0u64, run_start: 0u64, run_end: 0u64 };
-                                    mutable scratch_runs: [GroupRun; 64] = [
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run,
-                                        zero_run
-                                    ];
-                                    plan_copy_emissions_with_scratch(boundaries, @mutable scratch_indices[..], @mutable scratch_runs[..], out)
-                                },
-                                false -> copy_emissions_loop(boundaries, 0u64, out, 0u64)
-                            }
+                        false -> {
+                            let count: u64 = boundaries.length;
+                            init_iota_indices(scratch_indices, count, 0u64);
+                            heapsort_boundary_indices(boundaries, scratch_indices, count);
+                            let run_count: u64 = collect_sorted_runs_loop(boundaries, @scratch_indices[..], count, 0u64, count, scratch_runs, 0u64);
+                            heapsort_group_runs(scratch_runs, run_count);
+                            emit_ordered_group_runs_loop(boundaries, @scratch_indices[..], count, @scratch_runs[..], run_count, 0u64, out, 0u64)
+                        }
                     }
             }
     }
@@ -1333,45 +1157,6 @@ machine sorted_u64_has_no_duplicates(
     }
 }
 
-machine dest_seen_earlier(
-    boundaries: @[AuthenticatedBoundary],
-    inst: u32,
-    operand: u16,
-    limit: u64,
-    scan: u64
-) -> bool8
-    requires limit <= boundaries.length && scan <= limit
-    terminates by limit - scan {
-    transition scan < limit {
-        true -> {
-            let b: AuthenticatedBoundary = boundaries[scan];
-            match b.site_instruction == inst && b.site_operand == operand {
-                true -> true,
-                false -> dest_seen_earlier(boundaries, inst, operand, limit, scan + 1u64)
-            }
-        },
-        false -> false
-    }
-}
-
-machine check_unique_destinations_loop(
-    boundaries: @[AuthenticatedBoundary],
-    idx: u64
-) -> bool8
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
-    transition idx < boundaries.length {
-        true -> {
-            let b: AuthenticatedBoundary = boundaries[idx];
-            match dest_seen_earlier(boundaries, b.site_instruction, b.site_operand, idx, 0u64) {
-                true -> false,
-                false -> check_unique_destinations_loop(boundaries, idx + 1u64)
-            }
-        },
-        false -> true
-    }
-}
-
 public machine destinations_are_canonical_with_scratch(
     boundaries: @[AuthenticatedBoundary],
     dest_keys: @mutable [u64]
@@ -1397,32 +1182,9 @@ public machine destinations_are_canonical_with_scratch(
     }
 }
 
-public machine destinations_are_canonical(
-    boundaries: @[AuthenticatedBoundary]
-) -> bool8 {
-    match boundaries.length <= 1u64 {
-        true -> true,
-        false ->
-            match is_strictly_increasing_destinations(boundaries, 1u64) {
-                true -> true,
-                false ->
-                    match boundaries.length <= 64u64 {
-                        true -> {
-                            mutable dest_keys: [u64; 64];
-                            destinations_are_canonical_with_scratch(boundaries, @mutable dest_keys[..])
-                        },
-                        false -> check_unique_destinations_loop(boundaries, 0u64)
-                    }
-            }
-    }
-}
-
 // 1:1 mirror of `fixed_view_copy/evidence/compute.rs::BlockClosingHomeTable`:
-// reusable inline-16-to-open-addressed table keyed by `block_id`.
+// reusable caller-slice inline-16-to-open-addressed table keyed by `block_id`.
 public const CLOSING_HOME_INLINE_LIMIT: u64 = 16u64;
-public const CLOSING_HOME_MAX_ENTRIES: u64 = 64u64;
-public const CLOSING_HOME_SLOT_COUNT: u64 = 128u64;
-const CLOSING_HOME_SLOT_MASK: u64 = 127u64;
 const CLOSING_HOME_ABSENT: u64 = 18446744073709551615u64;
 
 public data ClosingHomeEntry [copy] {
@@ -1437,50 +1199,6 @@ public data ClosingHomeLookup [copy] {
     view_id: u16;
 }
 
-public data BlockClosingHomeTable [copy] {
-    entries: [ClosingHomeEntry; 64];
-    entry_count: u64;
-    use_slots: bool8;
-    slots: [u16; 128];
-}
-
-public machine block_closing_home_table_empty(
-) -> BlockClosingHomeTable
-    reaches none {
-    zero_value::<BlockClosingHomeTable>()
-}
-
-machine closing_home_clear_slots_loop(
-    table: @mutable BlockClosingHomeTable,
-    slot_index: u64,
-    limit: u64
-)
-    requires limit <= CLOSING_HOME_SLOT_COUNT
-    requires slot_index <= limit
-    reaches none
-    terminates by limit - slot_index {
-    match slot_index == limit {
-        true -> {},
-        false -> {
-            table.slots[slot_index] = 0u16;
-            closing_home_clear_slots_loop(table, slot_index + 1u64, limit)
-        }
-    }
-}
-
-public machine block_closing_home_table_clear(
-    table: @mutable BlockClosingHomeTable
-)
-    reaches none {
-    table.entry_count = 0u64;
-    match table.use_slots {
-        true -> {
-            closing_home_clear_slots_loop(table, 0u64, CLOSING_HOME_SLOT_COUNT);
-        },
-        false -> {}
-    };
-}
-
 machine closing_home_hash(
     block_id: u32
 ) -> u64
@@ -1490,201 +1208,6 @@ machine closing_home_hash(
     mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
 }
 
-machine closing_home_linear_find(
-    table: @BlockClosingHomeTable,
-    block_id: u32,
-    entry_index: u64,
-    limit: u64
-) -> u64
-    requires limit <= CLOSING_HOME_MAX_ENTRIES
-    requires entry_index <= limit
-    reaches none
-    terminates by limit - entry_index {
-    match entry_index == limit {
-        true -> CLOSING_HOME_ABSENT,
-        false ->
-            match table.entries[entry_index].block_id == block_id {
-                true -> entry_index,
-                false -> closing_home_linear_find(table, block_id, entry_index + 1u64, limit)
-            }
-    }
-}
-
-machine closing_home_probe_find(
-    table: @BlockClosingHomeTable,
-    block_id: u32,
-    slot_position: u64,
-    probes_left: u64
-) -> u64
-    requires slot_position < CLOSING_HOME_SLOT_COUNT
-    reaches none
-    terminates by probes_left {
-    match probes_left == 0u64 {
-        true -> CLOSING_HOME_ABSENT,
-        false -> {
-            let encoded: u64 = table.slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> CLOSING_HOME_ABSENT,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index >= table.entry_count || entry_index >= CLOSING_HOME_MAX_ENTRIES {
-                        true -> CLOSING_HOME_ABSENT,
-                        false ->
-                            match table.entries[entry_index].block_id == block_id {
-                                true -> entry_index,
-                                false -> closing_home_probe_find(table, block_id, (slot_position + 1u64) & CLOSING_HOME_SLOT_MASK, probes_left - 1u64)
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine closing_home_find_entry(
-    table: @BlockClosingHomeTable,
-    block_id: u32
-) -> u64
-    reaches none {
-    match table.entry_count > CLOSING_HOME_MAX_ENTRIES {
-        true -> CLOSING_HOME_ABSENT,
-        false ->
-            match table.use_slots {
-                false -> closing_home_linear_find(table, block_id, 0u64, table.entry_count),
-                true -> {
-                    let start_slot: u64 = closing_home_hash(block_id) & CLOSING_HOME_SLOT_MASK;
-                    closing_home_probe_find(table, block_id, start_slot, CLOSING_HOME_SLOT_COUNT)
-                }
-            }
-    }
-}
-
-public machine block_closing_home_table_get(
-    table: @BlockClosingHomeTable,
-    block_id: u32
-) -> ClosingHomeLookup
-    reaches none {
-    let entry_index: u64 = closing_home_find_entry(table, block_id);
-    match entry_index == CLOSING_HOME_ABSENT || entry_index >= table.entry_count || entry_index >= CLOSING_HOME_MAX_ENTRIES {
-        true -> ClosingHomeLookup { found: false, allocation_domain: 0u32, view_id: 0u16 },
-        false -> {
-            let entry: ClosingHomeEntry = table.entries[entry_index];
-            ClosingHomeLookup {
-                found: true,
-                allocation_domain: entry.allocation_domain,
-                view_id: entry.view_id
-            }
-        }
-    }
-}
-
-machine closing_home_place_slot(
-    table: @mutable BlockClosingHomeTable,
-    entry_index: u64,
-    slot_position: u64,
-    probes_left: u64
-) -> bool8
-    requires entry_index < CLOSING_HOME_MAX_ENTRIES
-    requires slot_position < CLOSING_HOME_SLOT_COUNT
-    reaches none
-    terminates by probes_left {
-    match probes_left == 0u64 {
-        true -> false,
-        false ->
-            match table.slots[slot_position] == 0u16 {
-                true -> {
-                    table.slots[slot_position] = (entry_index + 1u64) as u16;
-                    true
-                },
-                false -> closing_home_place_slot(table, entry_index, (slot_position + 1u64) & CLOSING_HOME_SLOT_MASK, probes_left - 1u64)
-            }
-    }
-}
-
-machine closing_home_rehash_loop(
-    table: @mutable BlockClosingHomeTable,
-    entry_index: u64,
-    limit: u64
-) -> bool8
-    requires limit <= CLOSING_HOME_MAX_ENTRIES
-    requires entry_index <= limit
-    reaches none
-    terminates by limit - entry_index {
-    match entry_index == limit {
-        true -> true,
-        false -> {
-            let entry_block: u32 = table.entries[entry_index].block_id;
-            let start_slot: u64 = closing_home_hash(entry_block) & CLOSING_HOME_SLOT_MASK;
-            match closing_home_place_slot(table, entry_index, start_slot, CLOSING_HOME_SLOT_COUNT) {
-                false -> false,
-                true -> closing_home_rehash_loop(table, entry_index + 1u64, limit)
-            }
-        }
-    }
-}
-
-public machine block_closing_home_table_upsert(
-    table: @mutable BlockClosingHomeTable,
-    block_id: u32,
-    allocation_domain: u32,
-    view_id: u16
-) -> bool8
-    reaches none {
-    let existing_index: u64 = closing_home_find_entry(table, block_id);
-    match existing_index != CLOSING_HOME_ABSENT && existing_index < table.entry_count && existing_index < CLOSING_HOME_MAX_ENTRIES {
-        true -> {
-            table.entries[existing_index].allocation_domain = allocation_domain;
-            table.entries[existing_index].view_id = view_id;
-            true
-        },
-        false ->
-            match table.entry_count >= CLOSING_HOME_MAX_ENTRIES {
-                true -> false,
-                false -> {
-                    let entry_index: u64 = table.entry_count;
-                    let next_count: u64 = entry_index + 1u64;
-                    table.entries[entry_index] = ClosingHomeEntry {
-                        block_id: block_id,
-                        allocation_domain: allocation_domain,
-                        view_id: view_id
-                    };
-                    match table.use_slots {
-                        true -> {
-                            let start_slot: u64 = closing_home_hash(block_id) & CLOSING_HOME_SLOT_MASK;
-                            match closing_home_place_slot(table, entry_index, start_slot, CLOSING_HOME_SLOT_COUNT) {
-                                true -> {
-                                    table.entry_count = next_count;
-                                    true
-                                },
-                                false -> false
-                            }
-                        },
-                        false ->
-                            match next_count > CLOSING_HOME_INLINE_LIMIT {
-                                true -> {
-                                    closing_home_clear_slots_loop(table, 0u64, CLOSING_HOME_SLOT_COUNT);
-                                    match closing_home_rehash_loop(table, 0u64, next_count) {
-                                        true -> {
-                                            table.use_slots = true;
-                                            table.entry_count = next_count;
-                                            true
-                                        },
-                                        false -> false
-                                    }
-                                },
-                                false -> {
-                                    table.entry_count = next_count;
-                                    true
-                                }
-                            }
-                    }
-                }
-            }
-    }
-}
-
-// Unbounded caller-slice counterpart to `BlockClosingHomeTable`, lifting the
-// 64-entry / 128-slot stack array ceiling for functions with > 64 blocks.
 public data BlockClosingHomeTableState [copy] {
     entry_count: u64;
     use_slots: bool8;

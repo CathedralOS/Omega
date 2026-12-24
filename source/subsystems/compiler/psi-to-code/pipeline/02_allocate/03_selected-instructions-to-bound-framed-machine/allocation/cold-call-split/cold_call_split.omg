@@ -34,18 +34,6 @@ public machine unit_mask_intersects(
     (a.lo & b.lo) != 0u64 || (a.hi & b.hi) != 0u64
 }
 
-machine bit_dominates(
-    dominates_mask: @[u64],
-    a: u64,
-    b: u64
-) -> bool8
-    requires a < dominates_mask.length {
-    match b < 64u64 {
-        true -> (dominates_mask[a] & (1u64 << b)) != 0u64,
-        false -> false
-    }
-}
-
 // Multi-word dominance lookup supporting arbitrary block counts (`dom_stride_words == (block_count + 63) / 64`),
 // with a fast path when `dom_stride_words == 1` (`<= 64` blocks).
 machine bit_dominates_words(
@@ -70,37 +58,6 @@ machine bit_dominates_words(
                 false -> false
             }
         }
-    }
-}
-
-machine mark_latches_loop(
-    block_count: u64,
-    edges: @[CfgEdge],
-    dominates_mask: @[u64],
-    idx: u64,
-    is_latch: @mutable [bool8]
-)
-    requires idx <= edges.length && block_count <= dominates_mask.length && block_count <= is_latch.length
-    terminates by edges.length - idx {
-    transition idx < edges.length {
-        true -> {
-            let e: CfgEdge = edges[idx];
-            let latch: u64 = e.src as u64;
-            let header: u64 = e.dst as u64;
-            match latch < block_count && header < block_count {
-                true -> {
-                    match bit_dominates(dominates_mask, header, latch) {
-                        true -> {
-                            is_latch[latch] = true;
-                        },
-                        false -> {}
-                    }
-                },
-                false -> {}
-            };
-            mark_latches_loop(block_count, edges, dominates_mask, idx + 1u64, is_latch)
-        },
-        false -> {}
     }
 }
 
@@ -178,96 +135,6 @@ machine clear_bools(
     }
 }
 
-machine mark_loops_from_back_edges(
-    block_count: u64,
-    edges: @[CfgEdge],
-    dominates_mask: @[u64],
-    idx: u64,
-    seen: @mutable [bool8],
-    in_loop: @mutable [bool8],
-    stack: @mutable [u32]
-)
-    requires idx <= edges.length && block_count <= dominates_mask.length && block_count <= seen.length && block_count <= in_loop.length && stack.length > 0u64
-    terminates by edges.length - idx {
-    transition idx < edges.length {
-        true -> {
-            let e: CfgEdge = edges[idx];
-            let latch: u64 = e.src as u64;
-            let header: u64 = e.dst as u64;
-            match latch < block_count && header < block_count {
-                true -> {
-                    match bit_dominates(dominates_mask, header, latch) {
-                        true -> {
-                            clear_bools(seen, block_count, 0u64);
-                            seen[header] = true;
-                            in_loop[header] = true;
-                            match !seen[latch] {
-                                true -> {
-                                    seen[latch] = true;
-                                    in_loop[latch] = true;
-                                    stack[0u64] = e.src;
-                                    walk_loop_preds(block_count, edges, seen, in_loop, stack, 1u64, 64u64);
-                                },
-                                false -> {}
-                            }
-                        },
-                        false -> {}
-                    }
-                },
-                false -> {}
-            };
-            mark_loops_from_back_edges(block_count, edges, dominates_mask, idx + 1u64, seen, in_loop, stack)
-        },
-        false -> {}
-    }
-}
-
-machine dominates_any_latch_loop(
-    block_count: u64,
-    block_idx: u64,
-    dominates_mask: @[u64],
-    is_latch: @[bool8],
-    scan: u64
-) -> bool8
-    requires block_idx < dominates_mask.length && block_count <= is_latch.length && scan <= block_count
-    terminates by block_count - scan {
-    transition scan < block_count {
-        true -> {
-            match is_latch[scan] && bit_dominates(dominates_mask, block_idx, scan) {
-                true -> true,
-                false -> dominates_any_latch_loop(block_count, block_idx, dominates_mask, is_latch, scan + 1u64)
-            }
-        },
-        false -> false
-    }
-}
-
-machine classify_cold_blocks_loop(
-    block_count: u64,
-    dominates_mask: @[u64],
-    in_loop: @[bool8],
-    is_latch: @[bool8],
-    has_clobber_call: @[bool8],
-    cold_out: @mutable [bool8],
-    idx: u64
-)
-    requires idx <= block_count
-        && block_count <= dominates_mask.length
-        && block_count <= in_loop.length
-        && block_count <= is_latch.length
-        && block_count <= has_clobber_call.length
-        && block_count <= cold_out.length
-    terminates by block_count - idx {
-    transition idx < block_count {
-        true -> {
-            let is_cold: bool8 = in_loop[idx] && has_clobber_call[idx] && !dominates_any_latch_loop(block_count, idx, dominates_mask, is_latch, 0u64);
-            cold_out[idx] = is_cold;
-            classify_cold_blocks_loop(block_count, dominates_mask, in_loop, is_latch, has_clobber_call, cold_out, idx + 1u64)
-        },
-        false -> {}
-    }
-}
-
 machine edges_in_bounds(
     block_count: u64,
     edges: @[CfgEdge],
@@ -284,56 +151,6 @@ machine edges_in_bounds(
             }
         },
         false -> true
-    }
-}
-
-machine dominance_reflexive(
-    block_count: u64,
-    dominates_mask: @[u64],
-    idx: u64
-) -> bool8
-    requires block_count <= dominates_mask.length && idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
-        true -> {
-            match bit_dominates(dominates_mask, idx, idx) {
-                false -> false,
-                true -> dominance_reflexive(block_count, dominates_mask, idx + 1u64)
-            }
-        },
-        false -> true
-    }
-}
-
-public machine find_conditional_cold_call_blocks(
-    block_count: u64,
-    edges: @[CfgEdge],
-    dominates_mask: @[u64],
-    has_clobber_call: @[bool8],
-    cold_out: @mutable [bool8]
-)
-    requires block_count <= 16u64 && block_count <= dominates_mask.length && block_count <= has_clobber_call.length && block_count <= cold_out.length {
-    match !edges_in_bounds(block_count, edges, 0u64) || !dominance_reflexive(block_count, dominates_mask, 0u64) {
-        true -> {
-            clear_bools(cold_out, block_count, 0u64);
-        },
-        false -> {
-            mutable is_latch: [bool8; 16] = [
-                false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
-            ];
-            mutable in_loop: [bool8; 16] = [
-                false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
-            ];
-            mutable seen: [bool8; 16] = [
-                false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
-            ];
-            mutable stack: [u32; 16] = [
-                0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
-            ];
-            mark_latches_loop(block_count, edges, dominates_mask, 0u64, @mutable is_latch[..]);
-            mark_loops_from_back_edges(block_count, edges, dominates_mask, 0u64, @mutable seen[..], @mutable in_loop[..], @mutable stack[..]);
-            classify_cold_blocks_loop(block_count, dominates_mask, @in_loop[..], @is_latch[..], has_clobber_call, cold_out, 0u64);
-        }
     }
 }
 

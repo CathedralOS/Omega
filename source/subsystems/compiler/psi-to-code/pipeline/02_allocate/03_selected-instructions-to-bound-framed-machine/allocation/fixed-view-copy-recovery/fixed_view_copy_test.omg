@@ -215,8 +215,10 @@ public machine test_copy_emissions_shared_exit_vs_individual_fallback()
         exit_source_block: 0u32,
         exit_terminator: 0u32
     };
+    mutable scratch_indices: [u64; 4];
+    mutable scratch_runs: [|fvc|::GroupRun; 4];
     mutable out: [|fvc|::CopyEmissionSummary; 4] = [zero_e, zero_e, zero_e, zero_e];
-    let n: u64 = |fvc|::plan_copy_emissions(@boundaries[..], @mutable out[..]);
+    let n: u64 = |fvc|::plan_copy_emissions_with_scratch(@boundaries[..], @mutable scratch_indices[..], @mutable scratch_runs[..], @mutable out[..]);
     require_ok(n == 3u64 && out[0u64].has_shared_exit && out[0u64].member_count == 2u64 && out[0u64].exit_source_block == 1u32 && out[0u64].exit_terminator == 50u32
         && !out[1u64].has_shared_exit && out[1u64].member_count == 1u64 && !out[2u64].has_shared_exit && out[2u64].member_count == 1u64);
 }
@@ -256,7 +258,11 @@ public machine test_destination_uniqueness_accepts_distinct_and_rejects_duplicat
     };
     let distinct: [|fvc|::AuthenticatedBoundary; 2] = [b1, b2];
     let duplicate: [|fvc|::AuthenticatedBoundary; 2] = [b1, b1];
-    require_ok(|fvc|::destinations_are_canonical(@distinct[..]) && !|fvc|::destinations_are_canonical(@duplicate[..]));
+    mutable dest_keys: [u64; 2];
+    require_ok(|fvc|::destinations_are_canonical_with_scratch(@distinct[..], @mutable dest_keys[..]) && !|fvc|::destinations_are_canonical_with_scratch(
+        @duplicate[..],
+        @mutable dest_keys[..]
+    ));
 }
 
 public machine test_flat_sorted_runs_and_single_boundary_fast_path()
@@ -316,8 +322,15 @@ public machine test_flat_sorted_runs_and_single_boundary_fast_path()
 
     // Single-boundary fast path.
     let single_boundary: [|fvc|::AuthenticatedBoundary; 1] = [b_group_b_0];
+    mutable single_indices: [u64; 1];
+    mutable single_runs: [|fvc|::GroupRun; 1];
     mutable single_out: [|fvc|::CopyEmissionSummary; 1] = [zero_summary];
-    let single_count: u64 = |fvc|::plan_copy_emissions(@single_boundary[..], @mutable single_out[..]);
+    let single_count: u64 = |fvc|::plan_copy_emissions_with_scratch(
+        @single_boundary[..],
+        @mutable single_indices[..],
+        @mutable single_runs[..],
+        @mutable single_out[..]
+    );
     require_ok(single_count == 1u64 && single_out[0u64].member_count == 1u64 && !single_out[0u64].has_shared_exit);
 
     // Interleaved boundaries grouped via sorted indices [0, 2, 1].
@@ -418,6 +431,8 @@ public machine test_unsorted_interleaved_copy_emissions_and_canonical_destinatio
         exit_source_block: 0u32,
         exit_terminator: 0u32
     };
+    mutable scratch_indices: [u64; 5];
+    mutable scratch_runs: [|fvc|::GroupRun; 5];
     mutable out: [|fvc|::CopyEmissionSummary; 5] = [
         zero_summary,
         zero_summary,
@@ -425,7 +440,7 @@ public machine test_unsorted_interleaved_copy_emissions_and_canonical_destinatio
         zero_summary,
         zero_summary
     ];
-    let emitted: u64 = |fvc|::plan_copy_emissions(@interleaved[..], @mutable out[..]);
+    let emitted: u64 = |fvc|::plan_copy_emissions_with_scratch(@interleaved[..], @mutable scratch_indices[..], @mutable scratch_runs[..], @mutable out[..]);
     require_ok(emitted == 4u64);
     require_ok(out[0u64].has_shared_exit && out[0u64].member_count == 2u64 && out[0u64].exit_source_block == 7u32 && out[0u64].exit_terminator == 70u32);
     require_ok(!out[1u64].has_shared_exit && out[1u64].member_count == 1u64);
@@ -433,13 +448,16 @@ public machine test_unsorted_interleaved_copy_emissions_and_canonical_destinatio
     require_ok(!out[3u64].has_shared_exit && out[3u64].member_count == 1u64);
 
     // Unsorted distinct destinations must pass; unsorted duplicate must fail.
-    require_ok(|fvc|::destinations_are_canonical(@interleaved[..]));
+    mutable dest_keys: [u64; 5];
+    require_ok(|fvc|::destinations_are_canonical_with_scratch(@interleaved[..], @mutable dest_keys[..]));
     let with_dup: [|fvc|::AuthenticatedBoundary; 4] = [c0, a0, b0, a0];
-    require_ok(!|fvc|::destinations_are_canonical(@with_dup[..]));
+    require_ok(!|fvc|::destinations_are_canonical_with_scratch(@with_dup[..], @mutable dest_keys[..]));
 }
 
 machine fill_closing_homes_loop(
-    table: @mutable |fvc|::BlockClosingHomeTable,
+    state: @mutable |fvc|::BlockClosingHomeTableState,
+    entries: @mutable [|fvc|::ClosingHomeEntry],
+    slots: @mutable [u32],
     step: u64,
     limit: u64
 )
@@ -450,15 +468,17 @@ machine fill_closing_homes_loop(
         true -> {},
         false -> {
             let block_id: u32 = ((48u64 - step) * 7u64) as u32;
-            require_ok(|fvc|::block_closing_home_table_upsert(table, block_id, step as u32, step as u16));
-            require_ok(|fvc|::block_closing_home_table_upsert(table, block_id, (step + 100u64) as u32, (step + 10u64) as u16));
-            fill_closing_homes_loop(table, step + 1u64, limit)
+            require_ok(|fvc|::block_closing_home_slice_upsert(state, entries, slots, block_id, step as u32, step as u16));
+            require_ok(|fvc|::block_closing_home_slice_upsert(state, entries, slots, block_id, (step + 100u64) as u32, (step + 10u64) as u16));
+            fill_closing_homes_loop(state, entries, slots, step + 1u64, limit)
         }
     }
 }
 
 machine verify_closing_homes_loop(
-    table: @|fvc|::BlockClosingHomeTable,
+    state: @|fvc|::BlockClosingHomeTableState,
+    entries: @[|fvc|::ClosingHomeEntry],
+    slots: @[u32],
     step: u64,
     limit: u64
 )
@@ -469,9 +489,9 @@ machine verify_closing_homes_loop(
         true -> {},
         false -> {
             let block_id: u32 = ((48u64 - step) * 7u64) as u32;
-            let hit: |fvc|::ClosingHomeLookup = |fvc|::block_closing_home_table_get(table, block_id);
+            let hit: |fvc|::ClosingHomeLookup = |fvc|::block_closing_home_slice_get(state, entries, slots, block_id);
             require_ok(hit.found && hit.allocation_domain == (step + 100u64) as u32 && hit.view_id == (step + 10u64) as u16);
-            verify_closing_homes_loop(table, step + 1u64, limit)
+            verify_closing_homes_loop(state, entries, slots, step + 1u64, limit)
         }
     }
 }
@@ -479,28 +499,30 @@ machine verify_closing_homes_loop(
 public machine test_block_closing_home_table_rehash_and_clear()
     satisfies FixedViewCopyRecoveryTests::run
     crashes? Trap {
-    mutable homes: |fvc|::BlockClosingHomeTable = |fvc|::block_closing_home_table_empty();
-    fill_closing_homes_loop(@mutable homes, 0u64, 30u64);
+    mutable homes: |fvc|::BlockClosingHomeTableState = |fvc|::block_closing_home_slice_empty();
+    mutable entries: [|fvc|::ClosingHomeEntry; 64];
+    mutable slots: [u32; 128];
+    fill_closing_homes_loop(@mutable homes, @mutable entries[..], @mutable slots[..], 0u64, 30u64);
     require_ok(homes.use_slots && homes.entry_count == 30u64);
-    verify_closing_homes_loop(@homes, 0u64, 30u64);
-    require_ok(!|fvc|::block_closing_home_table_get(@homes, 9999u32).found);
-    |fvc|::block_closing_home_table_clear(@mutable homes);
-    require_ok(homes.entry_count == 0u64 && !|fvc|::block_closing_home_table_get(@homes, 7u32).found);
-    require_ok(|fvc|::block_closing_home_table_upsert(@mutable homes, 7u32, 42u32, 3u16));
-    let reused: |fvc|::ClosingHomeLookup = |fvc|::block_closing_home_table_get(@homes, 7u32);
+    verify_closing_homes_loop(@homes, @entries[..], @slots[..], 0u64, 30u64);
+    require_ok(!|fvc|::block_closing_home_slice_get(@homes, @entries[..], @slots[..], 9999u32).found);
+    |fvc|::block_closing_home_slice_clear(@mutable homes, @mutable slots[..]);
+    require_ok(homes.entry_count == 0u64 && !|fvc|::block_closing_home_slice_get(@homes, @entries[..], @slots[..], 7u32).found);
+    require_ok(|fvc|::block_closing_home_slice_upsert(@mutable homes, @mutable entries[..], @mutable slots[..], 7u32, 42u32, 3u16));
+    let reused: |fvc|::ClosingHomeLookup = |fvc|::block_closing_home_slice_get(@homes, @entries[..], @slots[..], 7u32);
     require_ok(reused.found && reused.allocation_domain == 42u32 && reused.view_id == 3u16);
 }
 
 machine fill_slots_nonzero_loop(
-    table: @mutable |fvc|::BlockClosingHomeTable,
+    slots: @mutable [u32],
     idx: u64
 )
-    requires idx <= |fvc|::CLOSING_HOME_SLOT_COUNT
-    terminates by |fvc|::CLOSING_HOME_SLOT_COUNT - idx {
-    transition idx < |fvc|::CLOSING_HOME_SLOT_COUNT {
+    requires idx <= slots.length
+    terminates by slots.length - idx {
+    transition idx < slots.length {
         true -> {
-            table.slots[idx] = 60u16;
-            fill_slots_nonzero_loop(table, idx + 1u64)
+            slots[idx] = 60u32;
+            fill_slots_nonzero_loop(slots, idx + 1u64)
         },
         false -> {}
     }
@@ -525,20 +547,24 @@ public machine test_fail_closed_sorted_indices_and_closing_home_table_bounds()
     require_ok(|fvc|::plan_copy_emissions_from_sorted_indices(@one_boundary[..], @good_indices[..], @mutable out_bad[..]) == 1u64);
 
     // 2. Stale slot pointing to entry_index >= entry_count is ignored by lookup, and failed placement leaves entry_count unchanged.
-    mutable saturated: |fvc|::BlockClosingHomeTable = |fvc|::block_closing_home_table_empty();
+    mutable saturated: |fvc|::BlockClosingHomeTableState = |fvc|::block_closing_home_slice_empty();
+    mutable sat_entries: [|fvc|::ClosingHomeEntry; 64];
+    mutable sat_slots: [u32; 128];
     saturated.use_slots = true;
-    saturated.entries[59u64] = |fvc|::ClosingHomeEntry { block_id: 777u32, allocation_domain: 5u32, view_id: 2u16 };
-    fill_slots_nonzero_loop(@mutable saturated, 0u64);
-    require_ok(!|fvc|::block_closing_home_table_get(@saturated, 777u32).found);
-    require_ok(!|fvc|::block_closing_home_table_upsert(@mutable saturated, 888u32, 9u32, 1u16));
+    sat_entries[59u64] = |fvc|::ClosingHomeEntry { block_id: 777u32, allocation_domain: 5u32, view_id: 2u16 };
+    fill_slots_nonzero_loop(@mutable sat_slots[..], 0u64);
+    require_ok(!|fvc|::block_closing_home_slice_get(@saturated, @sat_entries[..], @sat_slots[..], 777u32).found);
+    require_ok(!|fvc|::block_closing_home_slice_upsert(@mutable saturated, @mutable sat_entries[..], @mutable sat_slots[..], 888u32, 9u32, 1u16));
     require_ok(saturated.entry_count == 0u64);
 
     // 3. Rehash from inline to open-addressed clears pre-existing stale slots before inserting entries.
-    mutable dirty_inline: |fvc|::BlockClosingHomeTable = |fvc|::block_closing_home_table_empty();
-    fill_slots_nonzero_loop(@mutable dirty_inline, 0u64);
-    fill_closing_homes_loop(@mutable dirty_inline, 0u64, 20u64);
+    mutable dirty_inline: |fvc|::BlockClosingHomeTableState = |fvc|::block_closing_home_slice_empty();
+    mutable dirty_entries: [|fvc|::ClosingHomeEntry; 64];
+    mutable dirty_slots: [u32; 128];
+    fill_slots_nonzero_loop(@mutable dirty_slots[..], 0u64);
+    fill_closing_homes_loop(@mutable dirty_inline, @mutable dirty_entries[..], @mutable dirty_slots[..], 0u64, 20u64);
     require_ok(dirty_inline.use_slots && dirty_inline.entry_count == 20u64);
-    verify_closing_homes_loop(@dirty_inline, 0u64, 20u64);
+    verify_closing_homes_loop(@dirty_inline, @dirty_entries[..], @dirty_slots[..], 0u64, 20u64);
 
     // 4. Unsorted and duplicate ordered_indices must fail closed instead of splitting groups or fabricating shared exits.
     let b_a0: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
@@ -594,9 +620,11 @@ public machine test_fail_closed_sorted_indices_and_closing_home_table_bounds()
     require_ok(|fvc|::plan_copy_emissions_from_sorted_indices(@three_b[..], @dup_idx[..], @mutable out_three[..]) == 0u64);
 
     // 5. Undersized output buffer fails closed and clears partial summaries instead of silently truncating.
+    mutable tiny_indices: [u64; 3];
+    mutable tiny_runs: [|fvc|::GroupRun; 3];
     mutable tiny_out: [|fvc|::CopyEmissionSummary; 1] = [zero_summary];
     let valid_sorted_idx: [u64; 3] = [0u64, 2u64, 1u64];
-    require_ok(|fvc|::plan_copy_emissions(@three_b[..], @mutable tiny_out[..]) == 0u64);
+    require_ok(|fvc|::plan_copy_emissions_with_scratch(@three_b[..], @mutable tiny_indices[..], @mutable tiny_runs[..], @mutable tiny_out[..]) == 0u64);
     require_ok(tiny_out[0u64].member_count == 0u64);
     require_ok(|fvc|::plan_copy_emissions_from_sorted_indices(@three_b[..], @valid_sorted_idx[..], @mutable tiny_out[..]) == 0u64);
     require_ok(tiny_out[0u64].member_count == 0u64);
