@@ -142,6 +142,12 @@ fn instruction(word: u32, offset: u32) -> Result<(Effects, Control), String> {
         effects.read(source, true, false);
         effects.read(((word >> 16) & 31) as u8, false, false);
         effects.write(destination, true, false);
+    } else if word & 0xffff_ffe0 == 0xd53b_4400 && destination != 31 {
+        // `mrs x<rd>, fpcr` saves FPCR into GPR `rd` (`xzr` is rejected).
+        effects.write(destination, false, false);
+    } else if word & 0xffff_ffe0 == 0xd51b_4400 {
+        // `msr fpcr, x<rt>` installs FPCR from GPR `rt` (or `xzr` for canonical 0).
+        effects.read(destination, false, false);
     } else {
         return Err(format!(
             "unsupported generated AArch64 instruction {word:08x}"
@@ -299,5 +305,36 @@ mod tests {
                 .contains_all(MachineStateSet::new([State::Flags]))
         );
         assert!(decode_aarch64_generated_entry(&[0, 0, 0], None).is_err());
+    }
+
+    #[test]
+    fn floating_control_fpcr_decodes_mrs_msr_and_rejects_xzr_read_or_other_sysregs() {
+        // `mrs x9, fpcr` (`0xd53b_4409`), `msr fpcr, xzr` (`0xd51b_441f`), `msr fpcr, x9` (`0xd51b_4409`).
+        let save = decode_aarch64_generated_entry(&0xd53b_4409u32.to_le_bytes(), None).unwrap();
+        assert_eq!(
+            save.effects.registers().as_slice(),
+            &[Register::Aarch64X(9)]
+        );
+        assert!(save.effects.registers_read().as_slice().is_empty());
+
+        let canonical =
+            decode_aarch64_generated_entry(&0xd51b_441fu32.to_le_bytes(), None).unwrap();
+        assert!(canonical.effects.registers().as_slice().is_empty());
+        assert!(canonical.effects.registers_read().as_slice().is_empty());
+
+        let restore = decode_aarch64_generated_entry(&0xd51b_4409u32.to_le_bytes(), None).unwrap();
+        assert!(restore.effects.registers().as_slice().is_empty());
+        assert_eq!(
+            restore.effects.registers_read().as_slice(),
+            &[Register::Aarch64X(9)]
+        );
+
+        // `mrs xzr, fpcr` and non-FPCR system registers (`fpsr` = `0xd53b_4429`) must be rejected.
+        for rejected in [0xd53b_441fu32, 0xd53b_4429, 0xd51b_4429] {
+            assert!(
+                decode_aarch64_generated_entry(&rejected.to_le_bytes(), None).is_err(),
+                "{rejected:08x}"
+            );
+        }
     }
 }

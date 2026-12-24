@@ -149,3 +149,38 @@ fn indexed_sib_with_rex_x_records_r12_read_and_locked_mov_is_rejected() {
         decode_x86_64_generated_entry(&[0xf0, 0x48, 0x8b, 0x80, 0, 0, 0, 0, 0xc3], None).is_err()
     );
 }
+
+#[test]
+fn floating_control_mxcsr_decodes_stack_memory_forms_and_rejects_prefixed_or_register_forms() {
+    // `stmxcsr dword ptr [rsp + 8]` (`0F AE /3`) and `ldmxcsr dword ptr [rsp + 8]` (`0F AE /2`).
+    for bytes in [
+        &[0x0f, 0xae, 0x9c, 0x24, 8, 0, 0, 0, 0xc3][..],
+        &[0x0f, 0xae, 0x94, 0x24, 8, 0, 0, 0, 0xc3][..],
+    ] {
+        let evidence = decode_x86_64_generated_entry(bytes, None).unwrap();
+        assert_eq!(evidence.instructions[0].byte_count, 8);
+        assert!(
+            evidence
+                .effects
+                .registers_read()
+                .as_slice()
+                .contains(&Register::X86Rsp)
+        );
+        assert!(
+            evidence
+                .effects
+                .machine_state()
+                .contains_all(MachineStateSet::new([State::StackPointer]))
+        );
+    }
+    // Prefixed `66/F3 0F AE`, REX.W `0F AE`, register-operand `0F AE`, and other `/reg` groups must be rejected.
+    for rejected in [
+        &[0x66, 0x0f, 0xae, 0x9c, 0x24, 8, 0, 0, 0, 0xc3][..],
+        &[0xf3, 0x0f, 0xae, 0x9c, 0x24, 8, 0, 0, 0, 0xc3][..],
+        &[0x48, 0x0f, 0xae, 0x9c, 0x24, 8, 0, 0, 0, 0xc3][..],
+        &[0x0f, 0xae, 0xd8, 0xc3][..],
+        &[0x0f, 0xae, 0xa4, 0x24, 8, 0, 0, 0, 0xc3][..],
+    ] {
+        assert!(decode_x86_64_generated_entry(rejected, None).is_err());
+    }
+}
