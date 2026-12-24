@@ -46,7 +46,7 @@ machine span_valid(
 ) -> bool8 {
     match span.offset <= pool_len {
         true -> span.len <= pool_len - span.offset,
-        _ -> false
+        false -> false
     }
 }
 
@@ -59,7 +59,7 @@ machine write_u8(
     ensures result.next_pos <= buf.length {
     transition pos == buf.length {
         true -> WriteStep { ok: false, next_pos: pos },
-        _ -> {
+        false -> {
             buf[pos] = val;
             WriteStep { ok: true, next_pos: pos + 1u64 }
         }
@@ -78,11 +78,11 @@ machine write_slice(
     terminates by src.length - idx {
     transition idx == src.length {
         true -> WriteStep { ok: true, next_pos: pos },
-        _ -> {
+        false -> {
             let s: WriteStep = write_u8(buf, pos, src[idx]);
             transition !s.ok {
                 true -> s,
-                _ -> write_slice(buf, s.next_pos, src, idx + 1u64)
+                false -> write_slice(buf, s.next_pos, src, idx + 1u64)
             }
         }
     }
@@ -98,31 +98,31 @@ machine write_u64_le(
     let r0: WriteStep = write_u8(buf, pos, (val & 255u64) as u8);
     let r1: WriteStep = match r0.ok {
         true -> write_u8(buf, r0.next_pos, ((val >> 8) & 255u64) as u8),
-        _ -> r0
+        false -> r0
     };
     let r2: WriteStep = match r1.ok {
         true -> write_u8(buf, r1.next_pos, ((val >> 16) & 255u64) as u8),
-        _ -> r1
+        false -> r1
     };
     let r3: WriteStep = match r2.ok {
         true -> write_u8(buf, r2.next_pos, ((val >> 24) & 255u64) as u8),
-        _ -> r2
+        false -> r2
     };
     let r4: WriteStep = match r3.ok {
         true -> write_u8(buf, r3.next_pos, ((val >> 32) & 255u64) as u8),
-        _ -> r3
+        false -> r3
     };
     let r5: WriteStep = match r4.ok {
         true -> write_u8(buf, r4.next_pos, ((val >> 40) & 255u64) as u8),
-        _ -> r4
+        false -> r4
     };
     let r6: WriteStep = match r5.ok {
         true -> write_u8(buf, r5.next_pos, ((val >> 48) & 255u64) as u8),
-        _ -> r5
+        false -> r5
     };
     match r6.ok {
         true -> write_u8(buf, r6.next_pos, ((val >> 56) & 255u64) as u8),
-        _ -> r6
+        false -> r6
     }
 }
 
@@ -162,7 +162,7 @@ machine validate_and_measure_rows(
             let row: StagedOutputRow = rows[idx];
             transition row.kind == ENTRY_SYMLINK {
                 true -> FileScanResult { status: MANIFEST_ERR_SYMLINK, file_count: count, fits: false },
-                _ -> {
+                false -> {
                     transition row.kind == ENTRY_DIR {
                         true -> {
                             transition !span_valid(row.rel_name, pool_len) {
@@ -171,10 +171,10 @@ machine validate_and_measure_rows(
                                         file_count: count,
                                         fits: false
                                     },
-                                _ -> validate_and_measure_rows(pool_len, rows, row_len, idx + 1u64, count, fits, rem_bytes)
+                                false -> validate_and_measure_rows(pool_len, rows, row_len, idx + 1u64, count, fits, rem_bytes)
                             }
                         },
-                        _ -> {
+                        false -> {
                             transition row.kind == ENTRY_FILE {
                                 false -> FileScanResult {
                                         status: MANIFEST_ERR_INVALID_INPUT,
@@ -188,17 +188,17 @@ machine validate_and_measure_rows(
                                                 file_count: count,
                                                 fits: false
                                             },
-                                        _ -> {
+                                        false -> {
                                             // Per-file framing: 8B name_len + rel_name.len + 8B content_len + 32B digest = 48 + rel_name.len
                                             let fits_fixed: bool8 = fits && rem_bytes >= 48u64;
                                             let rem_after_fixed: u64 = match fits_fixed {
                                                 true -> rem_bytes - 48u64,
-                                                _ -> 0u64
+                                                false -> 0u64
                                             };
                                             let next_fits: bool8 = fits_fixed && row.rel_name.len <= rem_after_fixed;
                                             let next_rem: u64 = match next_fits {
                                                 true -> rem_after_fixed - row.rel_name.len,
-                                                _ -> 0u64
+                                                false -> 0u64
                                             };
                                             validate_and_measure_rows(pool_len, rows, row_len, idx + 1u64, count + 1u64, next_fits, next_rem)
                                         }
@@ -256,11 +256,11 @@ machine write_file_entries(
     terminates by row_len - idx {
     transition idx == row_len {
         true -> WriteStep { ok: true, next_pos: pos },
-        _ -> {
+        false -> {
             let row: StagedOutputRow = rows[idx];
             transition row.kind != ENTRY_FILE {
                 true -> write_file_entries(pool, rows, row_len, idx + 1u64, buf, pos),
-                _ -> {
+                false -> {
                     transition row.content.offset <= pool.length {
                         false -> WriteStep { ok: false, next_pos: pos },
                         true -> {
@@ -270,20 +270,20 @@ machine write_file_entries(
                                     let r1: WriteStep = write_u64_le(buf, pos, row.rel_name.len);
                                     let r2: WriteStep = match r1.ok {
                                         true -> write_pool_span(buf, r1.next_pos, pool, row.rel_name),
-                                        _ -> r1
+                                        false -> r1
                                     };
                                     let r3: WriteStep = match r2.ok {
                                         true -> write_u64_le(buf, r2.next_pos, row.content.len),
-                                        _ -> r2
+                                        false -> r2
                                     };
                                     let digest: [u8; 32] = hash_pool_span(pool, row.content);
                                     let r4: WriteStep = match r3.ok {
                                         true -> write_slice(buf, r3.next_pos, @digest[..], 0u64),
-                                        _ -> r3
+                                        false -> r3
                                     };
                                     transition !r4.ok {
                                         true -> r4,
-                                        _ -> write_file_entries(pool, rows, row_len, idx + 1u64, buf, r4.next_pos)
+                                        false -> write_file_entries(pool, rows, row_len, idx + 1u64, buf, r4.next_pos)
                                     }
                                 }
                             }
@@ -311,7 +311,7 @@ public machine build_completed_outputs_manifest(
     let header_fits: bool8 = out_manifest.length >= 105u64;
     let body_rem: u64 = match header_fits {
         true -> out_manifest.length - 105u64,
-        _ -> 0u64
+        false -> 0u64
     };
     let scan: FileScanResult = validate_and_measure_rows(pool.length, rows, row_len, 0u64, 0u64, header_fits, body_rem);
     transition scan.status != MANIFEST_OK {
@@ -319,47 +319,47 @@ public machine build_completed_outputs_manifest(
             out.status = scan.status;
             out
         },
-        _ -> {
+        false -> {
             transition scan.file_count == 0u64 {
                 true -> {
                     out.status = MANIFEST_EMPTY;
                     out
                 },
-                _ -> {
+                false -> {
                     transition !scan.fits {
                         true -> {
                             out.status = MANIFEST_ERR_BUFFER_TOO_SMALL;
                             out
                         },
-                        _ -> {
+                        false -> {
                             // 32-byte ASCII magic + NUL byte = 33 bytes
                             let r0: WriteStep = write_slice(out_manifest, 0u64, "OMEGA-COMPLETED-BUILD-OUTPUTS-V1", 0u64);
                             let r1: WriteStep = match r0.ok {
                                 true -> write_u8(out_manifest, r0.next_pos, 0u8),
-                                _ -> r0
+                                false -> r0
                             };
                             let r2: WriteStep = match r1.ok {
                                 true -> write_slice(out_manifest, r1.next_pos, @observation_id[..], 0u64),
-                                _ -> r1
+                                false -> r1
                             };
                             let r3: WriteStep = match r2.ok {
                                 true -> write_slice(out_manifest, r2.next_pos, @tree_digest[..], 0u64),
-                                _ -> r2
+                                false -> r2
                             };
                             let r4: WriteStep = match r3.ok {
                                 true -> write_u64_le(out_manifest, r3.next_pos, scan.file_count),
-                                _ -> r3
+                                false -> r3
                             };
                             let r5: WriteStep = match r4.ok {
                                 true -> write_file_entries(pool, rows, row_len, 0u64, out_manifest, r4.next_pos),
-                                _ -> r4
+                                false -> r4
                             };
                             transition !r5.ok {
                                 true -> {
                                     out.status = MANIFEST_ERR_BUFFER_TOO_SMALL;
                                     out
                                 },
-                                _ -> {
+                                false -> {
                                     out.status = MANIFEST_OK;
                                     out.manifest_len = r5.next_pos;
                                     out.file_count = scan.file_count;
@@ -381,6 +381,6 @@ public machine check_publish_once(
 ) -> u8 {
     transition already_published {
         true -> MANIFEST_ERR_ALREADY_PUBLISHED,
-        _ -> MANIFEST_OK
+        false -> MANIFEST_OK
     }
 }

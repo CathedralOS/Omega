@@ -28,10 +28,10 @@ public machine validate_binding_inventory_receipt(
 ) -> u8 {
     match !has_runtime {
         true -> INVENTORY_NO_RUNTIME_RECEIPT,
-        _ ->
+        false ->
             match !has_artifact {
                 true -> INVENTORY_LOST_PSI_INVENTORY,
-                _ -> INVENTORY_OK
+                false -> INVENTORY_OK
             }
     }
 }
@@ -56,28 +56,28 @@ machine binding_less(
 ) -> bool8 {
     match a.program_fingerprint < b.program_fingerprint {
         true -> true,
-        _ ->
+        false ->
             match a.program_fingerprint > b.program_fingerprint {
                 true -> false,
-                _ ->
+                false ->
                     match a.boundary_id < b.boundary_id {
                         true -> true,
-                        _ ->
+                        false ->
                             match a.boundary_id > b.boundary_id {
                                 true -> false,
-                                _ ->
+                                false ->
                                     match a.mechanism < b.mechanism {
                                         true -> true,
-                                        _ ->
+                                        false ->
                                             match a.mechanism > b.mechanism {
                                                 true -> false,
-                                                _ ->
+                                                false ->
                                                     match a.target_id < b.target_id {
                                                         true -> true,
-                                                        _ ->
+                                                        false ->
                                                             match a.target_id > b.target_id {
                                                                 true -> false,
-                                                                _ -> a.secondary_id < b.secondary_id
+                                                                false -> a.secondary_id < b.secondary_id
                                                             }
                                                     }
                                             }
@@ -212,10 +212,10 @@ public machine collect_binding_inventory(
     let st: u8 = validate_binding_inventory_receipt(has_runtime, has_artifact);
     match st != INVENTORY_OK {
         true -> CollectBindingsOutcome { status: st, count: 0u64, is_none: true },
-        _ ->
+        false ->
             match raw_bindings.length > out.length {
                 true -> CollectBindingsOutcome { status: INVENTORY_ERR_CAPACITY, count: 0u64, is_none: true },
-                _ -> {
+                false -> {
                     copy_rows(raw_bindings, out, 0u64);
                     sort_bindings(out, raw_bindings.length, 0u64);
                     CollectBindingsOutcome {
@@ -239,7 +239,7 @@ public machine collect_binding_inventory(
                 dst[idx] = src[idx];
                 copy_rows(src, dst, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

@@ -70,38 +70,8 @@ public machine zero_commitment(
 ) -> BuildStagedOutputTreeCommitment {
     BuildStagedOutputTreeCommitment {
         digest: [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8
         ],
         entry_count: 0,
         file_bytes: 0
@@ -111,37 +81,8 @@ public machine zero_commitment(
 public machine commitment_domain(
 ) -> [u8; 31] {
     [
-        79u8,
-        77u8,
-        69u8,
-        71u8,
-        65u8,
-        45u8,
-        66u8,
-        85u8,
-        73u8,
-        76u8,
-        68u8,
-        45u8,
-        83u8,
-        84u8,
-        65u8,
-        71u8,
-        69u8,
-        68u8,
-        45u8,
-        79u8,
-        85u8,
-        84u8,
-        80u8,
-        85u8,
-        84u8,
-        45u8,
-        84u8,
-        82u8,
-        69u8,
-        69u8,
-        0u8
+        79u8, 77u8, 69u8, 71u8, 65u8, 45u8, 66u8, 85u8, 73u8, 76u8, 68u8, 45u8, 83u8, 84u8, 65u8, 71u8, 69u8, 68u8, 45u8, 79u8, 85u8, 84u8, 80u8, 85u8, 84u8,
+        45u8, 84u8, 82u8, 69u8, 69u8, 0u8
     ]
 }
 
@@ -164,19 +105,19 @@ public machine cmp_bytes(
             true ->
                 match x[byte_index] < y[byte_index] {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match x[byte_index] > y[byte_index] {
                             true -> 1i8,
-                            _ -> scan(x, y, byte_index + 1)
+                            false -> scan(x, y, byte_index + 1)
                         }
                 },
-            _ ->
+            false ->
                 match x.length < y.length {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match x.length > y.length {
                             true -> 1i8,
-                            _ -> 0i8
+                            false -> 0i8
                         }
                 }
         }
@@ -200,9 +141,9 @@ machine digest_eq(
             true ->
                 match x[byte_index] == y[byte_index] {
                     true -> scan(x, y, byte_index + 1),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -224,11 +165,11 @@ machine rfind_slash(
             true -> {
                 let next_last: u64 = match bytes[byte_index] == 47u8 {
                     true -> byte_index,
-                    _ -> last
+                    false -> last
                 };
                 scan(bytes, byte_index + 1, next_last)
             },
-            _ -> last
+            false -> last
         }
     }
 }
@@ -239,7 +180,7 @@ machine entries_are_strictly_sorted(
 ) -> bool8 {
     transition entries.length == 0 {
         true -> true,
-        _ -> {
+        false -> {
             let e0: TreeEntryRef = entries[0];
             transition e0.path_start <= paths.length && e0.path_len <= paths.length - e0.path_start {
                 false -> false,
@@ -279,7 +220,7 @@ machine entries_are_strictly_sorted(
                                             true ->
                                                 match cmp_bytes(@ps[aps..aps + apl], @ps[bps..bps + bpl]) < 0i8 {
                                                     true -> scan(es, ps, idx + 1),
-                                                    _ -> false
+                                                    false -> false
                                                 }
                                         }
                                     }
@@ -302,39 +243,39 @@ machine lookup_sorted_prefix(
 ) -> LookupResult {
     match entries.length == 0 {
         true -> LookupResult { found: false, index: 0 },
-        _ -> {
+        false -> {
             let first: TreeEntryRef = entries[0];
             match first.path_start <= paths.length && first.path_len <= paths.length - first.path_start && first.path_start <= U64_MAX - first.path_len {
                 true -> {
                     let first_cmp: i8 = cmp_bytes(@paths[first.path_start..first.path_start + first.path_len], relative_path);
                     match first_cmp == 0i8 {
                         true -> LookupResult { found: true, index: 0 },
-                        _ ->
+                        false ->
                             match first_cmp > 0i8 {
                                 true -> LookupResult { found: false, index: 0 },
-                                _ -> {
+                                false -> {
                                     let last_index: u64 = entries.length - 1;
                                     match last_index == 0 {
                                         true -> LookupResult { found: false, index: 1 },
-                                        _ -> {
+                                        false -> {
                                             let last: TreeEntryRef = entries[last_index];
                                             match last.path_start <= paths.length && last.path_len <= paths.length - last.path_start && last.path_start <= U64_MAX - last.path_len {
                                                 true -> {
                                                     let last_cmp: i8 = cmp_bytes(@paths[last.path_start..last.path_start + last.path_len], relative_path);
                                                     match last_cmp == 0i8 {
                                                         true -> LookupResult { found: true, index: last_index },
-                                                        _ ->
+                                                        false ->
                                                             match last_cmp < 0i8 {
                                                                 true -> LookupResult { found: false, index: entries.length },
-                                                                _ ->
+                                                                false ->
                                                                     match last_index > 1 {
                                                                         true -> bsearch(entries, paths, relative_path, 1, last_index),
-                                                                        _ -> LookupResult { found: false, index: 1 }
+                                                                        false -> LookupResult { found: false, index: 1 }
                                                                     }
                                                             }
                                                     }
                                                 },
-                                                _ -> LookupResult { found: false, index: 0 }
+                                                false -> LookupResult { found: false, index: 0 }
                                             }
                                         }
                                     }
@@ -342,7 +283,7 @@ machine lookup_sorted_prefix(
                             }
                     }
                 },
-                _ -> LookupResult { found: false, index: 0 }
+                false -> LookupResult { found: false, index: 0 }
             }
         }
     }
@@ -366,28 +307,28 @@ machine lookup_sorted_prefix(
                         let cmp: i8 = cmp_bytes(@ps[e.path_start..e.path_start + e.path_len], target);
                         match cmp == 0i8 {
                             true -> LookupResult { found: true, index: mid },
-                            _ ->
+                            false ->
                                 match cmp < 0i8 {
                                     true -> {
                                         let next_lo: u64 = mid + 1;
                                         transition hi - next_lo < hi - lo {
                                             true -> bsearch(es, ps, target, next_lo, hi),
-                                            _ -> LookupResult { found: false, index: lo }
+                                            false -> LookupResult { found: false, index: lo }
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         transition mid - lo < hi - lo {
                                             true -> bsearch(es, ps, target, lo, mid),
-                                            _ -> LookupResult { found: false, index: lo }
+                                            false -> LookupResult { found: false, index: lo }
                                         }
                                     }
                                 }
                         }
                     },
-                    _ -> LookupResult { found: false, index: 0 }
+                    false -> LookupResult { found: false, index: 0 }
                 }
             },
-            _ -> LookupResult { found: false, index: lo }
+            false -> LookupResult { found: false, index: lo }
         }
     }
 }
@@ -400,7 +341,7 @@ public machine lookup_entry(
 ) -> LookupResult {
     match entries.length == 0 || !entries_are_strictly_sorted(entries, paths) {
         true -> LookupResult { found: false, index: 0 },
-        _ -> lookup_sorted_prefix(entries, paths, relative_path)
+        false -> lookup_sorted_prefix(entries, paths, relative_path)
     }
 }
 
@@ -431,9 +372,9 @@ machine distinct_contains(
             true ->
                 match ls[entry_index] == len && digest_eq(@ds[entry_index], d) {
                     true -> true,
-                    _ -> scan(ds, ls, n, d, len, entry_index + 1)
+                    false -> scan(ds, ls, n, d, len, entry_index + 1)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -539,13 +480,13 @@ machine checked_retained_commitment_core(
 ) -> CommitmentResult {
     match entries.length > MAX_STAGED_OUTPUT_ENTRIES {
         true -> fail_commitment(TREE_TOO_MANY_ENTRIES),
-        _ ->
+        false ->
             match scratch_digests.length < entries.length || scratch_lens.length < entries.length || (use_slots && scratch_slots.length < entries.length) {
                 true -> fail_commitment(TREE_SCRATCH_TOO_SMALL),
-                _ -> {
+                false -> {
                     match use_slots {
                         true -> clear_slots(scratch_slots, 0u64),
-                        _ -> {}
+                        false -> {}
                     };
                     mutable enc: |de|::DomainDigestEncoder;
                     let domain: [u8; 31] = commitment_domain();
@@ -594,10 +535,10 @@ machine checked_retained_commitment_core(
                                 let prev: TreeEntryRef = es[entry_index - 1];
                                 match prev.path_start <= ps.length && prev.path_len <= ps.length - prev.path_start && prev.path_start <= U64_MAX - prev.path_len {
                                     true -> cmp_bytes(@ps[prev.path_start..prev.path_start + prev.path_len], path) < 0i8,
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> true
+                            false -> true
                         };
                         match ordered {
                             true ->
@@ -615,10 +556,10 @@ machine checked_retained_commitment_core(
                                                                 parent
                                                             ) == 0i8 {
                                                             true -> true,
-                                                            _ -> parent_is_directory(es, ps, entry_index, parent)
+                                                            false -> parent_is_directory(es, ps, entry_index, parent)
                                                         }
                                                     },
-                                                    _ -> true
+                                                    false -> true
                                                 };
                                                 match parent_ok {
                                                     true -> {
@@ -657,7 +598,7 @@ machine checked_retained_commitment_core(
                                                                             e.path_start,
                                                                             e.path_len
                                                                         ),
-                                                                    _ ->
+                                                                    false ->
                                                                         match sep < e.path_len && sep <= ps.length - e.path_start && e.path_start <= U64_MAX - sep {
                                                                             true ->
                                                                                 step(
@@ -676,7 +617,7 @@ machine checked_retained_commitment_core(
                                                                                     e.path_start,
                                                                                     sep
                                                                                 ),
-                                                                            _ ->
+                                                                            false ->
                                                                                 step(
                                                                                     es,
                                                                                     ps,
@@ -695,24 +636,24 @@ machine checked_retained_commitment_core(
                                                                                 )
                                                                         }
                                                                 },
-                                                            _ -> fail_commitment(hashed.status)
+                                                            false -> fail_commitment(hashed.status)
                                                         }
                                                     },
-                                                    _ -> fail_commitment(TREE_MISSING_DIRECTORY_PARENT)
+                                                    false -> fail_commitment(TREE_MISSING_DIRECTORY_PARENT)
                                                 }
                                             },
-                                            _ -> fail_commitment(TREE_PATH_CEILING_EXCEEDED)
+                                            false -> fail_commitment(TREE_PATH_CEILING_EXCEEDED)
                                         }
                                     },
-                                    _ -> fail_commitment(TREE_INVALID_PATH)
+                                    false -> fail_commitment(TREE_INVALID_PATH)
                                 },
-                            _ -> fail_commitment(TREE_NOT_STRICTLY_ORDERED)
+                            false -> fail_commitment(TREE_NOT_STRICTLY_ORDERED)
                         }
                     },
-                    _ -> fail_commitment(TREE_INVALID_ENTRY_RANGE)
+                    false -> fail_commitment(TREE_INVALID_ENTRY_RANGE)
                 }
             },
-            _ ->
+            false ->
                 CommitmentResult {
                     ok: true,
                     status: TREE_OK,
@@ -735,7 +676,7 @@ machine checked_retained_commitment_core(
         let res: LookupResult = lookup_sorted_prefix(@es[0..entry_index], ps, parent);
         match res.found && res.index < entry_index {
             true -> es[res.index].kind == ENTRY_DIRECTORY,
-            _ -> false
+            false -> false
         }
     }
 
@@ -807,7 +748,7 @@ machine checked_retained_commitment_core(
                                 };
                                 let mode: u32 = match e.executable {
                                     true -> EXECUTABLE_FILE_MODE,
-                                    _ -> FILE_MODE
+                                    false -> FILE_MODE
                                 };
                                 |de|::dde_byte(enc, 1u8);
                                 |de|::dde_u32(enc, mode);
@@ -822,7 +763,7 @@ machine checked_retained_commitment_core(
                                             distinct_count: distinct_count,
                                             file_bytes: file_bytes
                                         },
-                                    _ ->
+                                    false ->
                                         match file_bytes <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES && e.payload_len <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES - file_bytes {
                                             true -> {
                                                 match use_idx {
@@ -840,7 +781,7 @@ machine checked_retained_commitment_core(
                                                                     file_bytes: file_bytes + e.payload_len
                                                                 }
                                                             },
-                                                            _ -> fail_hash_step(TREE_SCRATCH_TOO_SMALL, distinct_count)
+                                                            false -> fail_hash_step(TREE_SCRATCH_TOO_SMALL, distinct_count)
                                                         },
                                                     false -> {
                                                         s_digests[distinct_count] = content_digest;
@@ -855,13 +796,13 @@ machine checked_retained_commitment_core(
                                                     }
                                                 }
                                             },
-                                            _ -> fail_hash_step(TREE_FILE_CEILING_EXCEEDED, distinct_count)
+                                            false -> fail_hash_step(TREE_FILE_CEILING_EXCEEDED, distinct_count)
                                         }
                                 }
                             },
-                            _ -> fail_hash_step(TREE_FILE_CEILING_EXCEEDED, distinct_count)
+                            false -> fail_hash_step(TREE_FILE_CEILING_EXCEEDED, distinct_count)
                         },
-                    _ -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
+                    false -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
                 },
             2u8 ->
                 match e.payload_start <= pl.length && e.payload_len <= pl.length - e.payload_start && e.payload_start <= U64_MAX - e.payload_len {
@@ -883,13 +824,13 @@ machine checked_retained_commitment_core(
                                             file_bytes: file_bytes
                                         }
                                     },
-                                    _ -> fail_hash_step(TREE_PATH_CEILING_EXCEEDED, distinct_count)
+                                    false -> fail_hash_step(TREE_PATH_CEILING_EXCEEDED, distinct_count)
                                 }
                             },
-                            _ -> fail_hash_step(TREE_INVALID_SYMLINK, distinct_count)
+                            false -> fail_hash_step(TREE_INVALID_SYMLINK, distinct_count)
                         }
                     },
-                    _ -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
+                    false -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
                 },
             _ -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
         }

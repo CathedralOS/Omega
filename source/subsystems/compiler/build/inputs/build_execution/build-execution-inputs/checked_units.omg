@@ -91,7 +91,7 @@ machine project(
                         pos < rows.count && |sc|::same_source_coordinate(unit, units[pos], pool, @segments[..]) ->
                             match |sc|::compare_consumed_units(unit, units[pos], pool, @segments[..]) == 0i8 {
                                 true -> project(enc, root, files, pool, units, segments, starts, lengths, index + 1, rows),
-                                _ -> Projected { status: |sc|::CONSUMPTION_ERR_DUPLICATE_COORDINATE, .. }
+                                false -> Projected { status: |sc|::CONSUMPTION_ERR_DUPLICATE_COORDINATE, .. }
                             },
                         rows.count == units.length -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
                         _ -> {
@@ -180,7 +180,7 @@ machine from_file(
             let synthetic: bool8 = !user && |custody|::is_virtual_toolchain_path(path);
             let strip: |custody|::StripResult = match synthetic {
                 true -> |custody|::StripResult { ok: true, offset: 0 },
-                _ -> |custody|::strip_path_prefix(path, base)
+                false -> |custody|::strip_path_prefix(path, base)
             };
             let ns: |custody|::TextSpan = |custody|::path_file_name(base);
             transition {
@@ -198,20 +198,20 @@ machine from_file(
                             mutable row: |sp|::ConsumedSourceUnitRow;
                             row.kind = match user {
                                 true -> |sp|::UNIT_KIND_PACKAGE_AUTHORED,
-                                _ ->
+                                false ->
                                     match synthetic {
                                         true -> |sp|::UNIT_KIND_TOOLCHAIN_VIRTUAL,
-                                        _ ->
+                                        false ->
                                             match file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT {
                                                 true -> |sp|::UNIT_KIND_TOOLCHAIN_CONTRACT,
-                                                _ -> |sp|::UNIT_KIND_TOOLCHAIN_OWNED
+                                                false -> |sp|::UNIT_KIND_TOOLCHAIN_OWNED
                                             }
                                     }
                             };
                             row.has_package = user;
                             row.package_digest = match user {
                                 true -> root.digest,
-                                _ -> |provenance|::package_key_zero().digest
+                                false -> |provenance|::package_key_zero().digest
                             };
                             row.has_namespace = !user && !synthetic;
                             row.ns_start = r.start +| ns.start;
@@ -245,6 +245,6 @@ machine retain_segments(
             segments[used + index] = |sp|::SegmentSpan { start: base +| starts[index], len: lengths[index] };
             retain_segments(segments, used, base, starts, lengths, index + 1)
         },
-        _ -> {}
+        false -> {}
     }
 }

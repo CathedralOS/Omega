@@ -30,9 +30,6 @@
 4 bootstrap/omega/compiler/resolution/services/service_parents.epsilon
 57 bootstrap/omega/compiler/scalar_compilation.epsilon
 1 bootstrap/omega/compiler/source-to-tokens/scan.epsilon
-1 source/subsystems/compiler/build/inputs/source/source-consumption/checked_sources.omg
-1 source/subsystems/compiler/build/inputs/source/source-snapshot/source_snapshot_core.omg
-1 source/subsystems/compiler/build/inputs/trees/captured_source.omg
 1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/canonical_native_pipeline.omg
 16 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/selection/preparation/source_publication.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/atomic_access.omg

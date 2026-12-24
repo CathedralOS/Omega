@@ -89,27 +89,31 @@ machine copy(
         requires source.length <= destination.length, offset <= source.length
         reaches none
         terminates by source.length - offset {
-        transition {
-            offset <= MAX_BLOCK_START && offset + 64 <= source.length -> {
-                |words|::store_u64_le(destination, offset, |words|::load_u64_le(source, offset));
-                |words|::store_u64_le(destination, offset + 8, |words|::load_u64_le(source, offset + 8));
-                |words|::store_u64_le(destination, offset + 16, |words|::load_u64_le(source, offset + 16));
-                |words|::store_u64_le(destination, offset + 24, |words|::load_u64_le(source, offset + 24));
-                |words|::store_u64_le(destination, offset + 32, |words|::load_u64_le(source, offset + 32));
-                |words|::store_u64_le(destination, offset + 40, |words|::load_u64_le(source, offset + 40));
-                |words|::store_u64_le(destination, offset + 48, |words|::load_u64_le(source, offset + 48));
-                |words|::store_u64_le(destination, offset + 56, |words|::load_u64_le(source, offset + 56));
-                copy_from(destination, source, offset + 64)
-            },
-            offset <= MAX_WORD_START && offset + 8 <= source.length -> {
-                |words|::store_u64_le(destination, offset, |words|::load_u64_le(source, offset));
-                copy_from(destination, source, offset + 8)
-            },
-            offset < source.length -> {
-                destination[offset] = source[offset];
-                copy_from(destination, source, offset + 1)
-            },
-            _ -> {}
+        transition offset < source.length {
+            false -> {},
+            true -> {
+                transition {
+                    offset <= MAX_BLOCK_START && offset + 64 <= source.length -> {
+                        |words|::store_u64_le(destination, offset, |words|::load_u64_le(source, offset));
+                        |words|::store_u64_le(destination, offset + 8, |words|::load_u64_le(source, offset + 8));
+                        |words|::store_u64_le(destination, offset + 16, |words|::load_u64_le(source, offset + 16));
+                        |words|::store_u64_le(destination, offset + 24, |words|::load_u64_le(source, offset + 24));
+                        |words|::store_u64_le(destination, offset + 32, |words|::load_u64_le(source, offset + 32));
+                        |words|::store_u64_le(destination, offset + 40, |words|::load_u64_le(source, offset + 40));
+                        |words|::store_u64_le(destination, offset + 48, |words|::load_u64_le(source, offset + 48));
+                        |words|::store_u64_le(destination, offset + 56, |words|::load_u64_le(source, offset + 56));
+                        copy_from(destination, source, offset + 64)
+                    },
+                    offset <= MAX_WORD_START && offset + 8 <= source.length -> {
+                        |words|::store_u64_le(destination, offset, |words|::load_u64_le(source, offset));
+                        copy_from(destination, source, offset + 8)
+                    },
+                    _ -> {
+                        destination[offset] = source[offset];
+                        copy_from(destination, source, offset + 1)
+                    }
+                }
+            }
         }
     }
 }

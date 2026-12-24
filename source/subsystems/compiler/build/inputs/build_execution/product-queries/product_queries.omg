@@ -76,10 +76,10 @@ machine bytes_equal(
 ) -> bool8 {
     transition a_len != b_len {
         true -> false,
-        _ -> {
+        false -> {
             transition a_start <= pool.length && a_len <= pool.length - a_start && b_start <= pool.length && b_len <= pool.length - b_start {
                 true -> walk(pool, a_start, b_start, a_len, 0u64),
-                _ -> false
+                false -> false
             }
         }
     }
@@ -99,10 +99,10 @@ machine bytes_equal(
         terminates by len - idx {
         transition idx == len {
             true -> true,
-            _ -> {
+            false -> {
                 transition pool[a_start + idx] != pool[b_start + idx] {
                     true -> false,
-                    _ -> walk(pool, a_start, b_start, len, idx + 1u64)
+                    false -> walk(pool, a_start, b_start, len, idx + 1u64)
                 }
             }
         }
@@ -132,11 +132,11 @@ machine has_duplicate_alias_before(
         terminates by pos - idx {
         transition idx == pos {
             true -> false,
-            _ -> {
+            false -> {
                 let prev: QueryDependencyRow = deps[idx];
                 transition bytes_equal(pool, prev.alias_start, prev.alias_len, alias_start, alias_len) {
                     true -> true,
-                    _ -> walk(pool, deps, pos, alias_start, alias_len, idx + 1u64)
+                    false -> walk(pool, deps, pos, alias_start, alias_len, idx + 1u64)
                 }
             }
         }
@@ -167,16 +167,16 @@ machine original_target_matches(
         terminates by grants.length - idx {
         transition idx == grants.length {
             true -> matched,
-            _ -> {
+            false -> {
                 let g: OriginalAliasGrant = grants[idx];
                 transition g.purpose == purpose && bytes_equal(pool, g.alias_start, g.alias_len, alias_start, alias_len) {
                     true -> {
                         transition !matched && g.target_package == expected_package {
                             true -> walk(pool, grants, purpose, alias_start, alias_len, expected_package, idx + 1u64, true),
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> walk(pool, grants, purpose, alias_start, alias_len, expected_package, idx + 1u64, matched)
+                    false -> walk(pool, grants, purpose, alias_start, alias_len, expected_package, idx + 1u64, matched)
                 }
             }
         }
@@ -194,7 +194,7 @@ public machine validate_query_dependencies(
 ) -> u8 {
     transition purpose > PURPOSE_BUILD {
         true -> QUERY_ERR_ADMITTED_ALIAS_MISMATCH,
-        _ -> walk(pool, has_original, original_grants, purpose, deps, 0u64)
+        false -> walk(pool, has_original, original_grants, purpose, deps, 0u64)
     }
 
     machine walk(
@@ -209,20 +209,20 @@ public machine validate_query_dependencies(
         terminates by deps.length - idx {
         transition idx == deps.length {
             true -> QUERY_OK,
-            _ -> {
+            false -> {
                 let dep: QueryDependencyRow = deps[idx];
                 let a_start: u64 = dep.alias_start;
                 let a_len: u64 = dep.alias_len;
                 let span_ok: bool8 = a_len > 0u64 && a_start <= pool.length && a_len <= pool.length - a_start;
                 transition !span_ok || has_duplicate_alias_before(pool, deps, idx, a_start, a_len) {
                     true -> QUERY_ERR_ALIAS_EMPTY_OR_DUP,
-                    _ -> {
+                    false -> {
                         transition dep.root_role != ROLE_PACKAGE {
                             true -> QUERY_ERR_NOT_PACKAGE,
-                            _ -> {
+                            false -> {
                                 transition has_original && !original_target_matches(pool, original_grants, purpose, a_start, a_len, dep.root_package) {
                                     true -> QUERY_ERR_ADMITTED_ALIAS_MISMATCH,
-                                    _ -> walk(pool, has_original, original_grants, purpose, deps, idx + 1u64)
+                                    false -> walk(pool, has_original, original_grants, purpose, deps, idx + 1u64)
                                 }
                             }
                         }
@@ -240,7 +240,7 @@ machine custody_rows_agree(
     let shared: bool8 = a.package_id == b.package_id || a.root_dir_id == b.root_dir_id;
     transition !shared {
         true -> true,
-        _ -> {
+        false -> {
             a.package_id == b.package_id && a.root_dir_id == b.root_dir_id && a.content_digest == b.content_digest && a.has_resolution == b.has_resolution
                 && (!a.has_resolution || (a.resolution_commit == b.resolution_commit && a.resolution_tree == b.resolution_tree))
         }
@@ -257,12 +257,12 @@ machine check_row_against_rest(
     terminates by rows.length - j {
     transition j == rows.length {
         true -> QUERY_OK,
-        _ -> {
+        false -> {
             let a: GraphPackageCustodyRow = rows[i];
             let b: GraphPackageCustodyRow = rows[j];
             transition !custody_rows_agree(a, b) {
                 true -> QUERY_ERR_SHARED_SOURCE_DISAGREE,
-                _ -> check_row_against_rest(rows, i, j + 1u64)
+                false -> check_row_against_rest(rows, i, j + 1u64)
             }
         }
     }
@@ -284,11 +284,11 @@ public machine check_shared_source_consistency(
         terminates by rows.length - i {
         transition i == rows.length {
             true -> QUERY_OK,
-            _ -> {
+            false -> {
                 let res: u8 = check_row_against_rest(rows, i, i + 1u64);
                 transition res != QUERY_OK {
                     true -> res,
-                    _ -> outer(rows, i + 1u64)
+                    false -> outer(rows, i + 1u64)
                 }
             }
         }
@@ -307,7 +307,7 @@ public machine validate_named_query_source(
     let roles_valid: bool8 = named_role <= ROLE_SHARED_LIBRARY && (!has_original || original_role <= ROLE_SHARED_LIBRARY);
     transition !roles_valid || (has_original && (original_root != named_root || original_role != named_role)) {
         true -> QUERY_ERR_NAMED_OWNER_OR_ROLE_MISMATCH,
-        _ -> check_shared_source_consistency(custody_rows)
+        false -> check_shared_source_consistency(custody_rows)
     }
 }
 
@@ -323,13 +323,13 @@ public machine lookup_mounted_dependency(
     let span_ok: bool8 = alias_len > 0u64 && alias_start <= pool.length && alias_len <= pool.length - alias_start;
     transition !span_ok {
         true -> MountedLookup { found: false, index: 0u64, root_package: 0u64 },
-        _ -> {
+        false -> {
             transition scope == SCOPE_BUILD {
                 true -> scan(pool, build_deps, alias_start, alias_len, 0u64, false, 0u64, 0u64),
-                _ -> {
+                false -> {
                     transition scope == SCOPE_PRODUCT {
                         true -> scan(pool, product_deps, alias_start, alias_len, 0u64, false, 0u64, 0u64),
-                        _ -> MountedLookup { found: false, index: 0u64, root_package: 0u64 }
+                        false -> MountedLookup { found: false, index: 0u64, root_package: 0u64 }
                     }
                 }
             }
@@ -354,16 +354,16 @@ public machine lookup_mounted_dependency(
                     index: matched_index,
                     root_package: matched_package
                 },
-            _ -> {
+            false -> {
                 let dep: QueryDependencyRow = deps[idx];
                 transition bytes_equal(pool, dep.alias_start, dep.alias_len, alias_start, alias_len) {
                     true -> {
                         transition matched {
                             true -> MountedLookup { found: false, index: 0u64, root_package: 0u64 },
-                            _ -> scan(pool, deps, alias_start, alias_len, idx + 1u64, true, idx, dep.root_package)
+                            false -> scan(pool, deps, alias_start, alias_len, idx + 1u64, true, idx, dep.root_package)
                         }
                     },
-                    _ -> scan(pool, deps, alias_start, alias_len, idx + 1u64, matched, matched_index, matched_package)
+                    false -> scan(pool, deps, alias_start, alias_len, idx + 1u64, matched, matched_index, matched_package)
                 }
             }
         }
@@ -379,10 +379,10 @@ public machine validate_resolved_edges(
         true -> {
             transition all_resolved(product_deps, 0u64) {
                 true -> QUERY_OK,
-                _ -> QUERY_ERR_MISSING_IMMUTABLE_RESOLUTION
+                false -> QUERY_ERR_MISSING_IMMUTABLE_RESOLUTION
             }
         },
-        _ -> QUERY_ERR_MISSING_IMMUTABLE_RESOLUTION
+        false -> QUERY_ERR_MISSING_IMMUTABLE_RESOLUTION
     }
 
     machine all_resolved(
@@ -393,10 +393,10 @@ public machine validate_resolved_edges(
         terminates by deps.length - idx {
         transition idx == deps.length {
             true -> true,
-            _ -> {
+            false -> {
                 transition !deps[idx].has_immutable_resolution {
                     true -> false,
-                    _ -> all_resolved(deps, idx + 1u64)
+                    false -> all_resolved(deps, idx + 1u64)
                 }
             }
         }
@@ -410,10 +410,10 @@ public machine validate_query_frontier_entry(
     let allowed: bool8 = entry.is_under_default_root || entry.is_in_query_graph || entry.is_under_core_root || entry.is_installed_source;
     transition !allowed {
         true -> QUERY_ERR_FRONTIER_ESCAPES,
-        _ -> {
+        false -> {
             transition entry.is_foreign_dep_build_file {
                 true -> QUERY_ERR_DEPENDENCY_BUILD_ENTRY,
-                _ -> QUERY_OK
+                false -> QUERY_OK
             }
         }
     }

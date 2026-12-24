@@ -152,7 +152,7 @@ public machine compare_spans(
                 true -> {
                     let limit: u64 = match a.len < b.len {
                         true -> a.len,
-                        _ -> b.len
+                        false -> b.len
                     };
                     transition limit <= a_avail && limit <= b_avail {
                         true -> compare_spans_loop(pool, a.offset, b.offset, a.len, b.len, limit, 0u64),
@@ -467,7 +467,7 @@ public machine scope_ensure_canonical_source_metadata(
 ) -> u8 {
     match state.canonical_metadata_required && !state.has_canonical_metadata {
         true -> SCOPE_ERR_MISSING_CANONICAL_METADATA,
-        _ -> SCOPE_OK
+        false -> SCOPE_OK
     }
 }
 
@@ -477,7 +477,7 @@ public machine scope_validate_captured_source_metadata(
 ) -> u8 {
     match state.has_canonical_metadata && state.canonical_metadata_commitment != input_metadata_commitment {
         true -> SCOPE_ERR_METADATA_MISMATCH,
-        _ -> SCOPE_OK
+        false -> SCOPE_OK
     }
 }
 
@@ -488,7 +488,7 @@ public machine scope_validate_scoped_package_input(
 ) -> u8 {
     match !state.has_canonical_metadata || state.canonical_metadata_commitment != complete_metadata_commitment || !is_subset_of_complete {
         true -> SCOPE_ERR_SCOPED_SUBSET_MISMATCH,
-        _ -> SCOPE_OK
+        false -> SCOPE_OK
     }
 }
 
@@ -576,7 +576,7 @@ public machine scope_admit_program_files(
                 true -> {
                     match read_count > 0u64 && !all_reads_present_in_source {
                         true -> SCOPE_ERR_PROGRAM_READ_OUTSIDE_SOURCE,
-                        _ -> SCOPE_OK
+                        false -> SCOPE_OK
                     }
                 }
             }
@@ -593,7 +593,7 @@ public machine scope_staged_output_tree_mode(
         false -> {
             match state.has_sponsor {
                 true -> STAGED_TREE_CAPTURE_SPONSORED,
-                _ -> STAGED_TREE_NONE_UNSPONSORED
+                false -> STAGED_TREE_NONE_UNSPONSORED
             }
         }
     }
@@ -622,7 +622,7 @@ public machine admit_write_root_keys(
                         true -> {
                             match span_covers_or_equals_dir(pool, source_root_key, materialized_write_root) {
                                 true -> SCOPE_ERR_WRITE_COVERS_SOURCE,
-                                _ -> SCOPE_OK
+                                false -> SCOPE_OK
                             }
                         }
                     }
@@ -1042,13 +1042,13 @@ machine binary_search_span_loop(
                                     let next_lo: u64 = mid + 1u64;
                                     transition hi - next_lo < hi - lo {
                                         true -> binary_search_span_loop(pool, items, next_lo, hi, not_found, target),
-                                        _ -> not_found
+                                        false -> not_found
                                     }
                                 },
                                 false -> {
                                     transition mid - lo < hi - lo {
                                         true -> binary_search_span_loop(pool, items, lo, mid, not_found, target),
-                                        _ -> not_found
+                                        false -> not_found
                                     }
                                 }
                             }

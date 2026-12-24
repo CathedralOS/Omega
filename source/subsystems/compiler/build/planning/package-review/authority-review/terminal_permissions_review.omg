@@ -30,10 +30,10 @@ public machine validate_terminal_permissions_context(
 ) -> u8 {
     match !has_package || !package_matches || !has_target || !target_matches {
         true -> TP_ERR_CONTEXT_MISMATCH,
-        _ ->
+        false ->
             match !has_nonempty_grants {
                 true -> TP_OK_EMPTY,
-                _ -> TP_OK
+                false -> TP_OK
             }
     }
 }
@@ -74,7 +74,7 @@ public machine validate_service_method_progress(
     let bad: bool8 = sig_promises_termination != method_terminates_guarantee || method_premise_count != 0u32 || sig_premise_count != 0u32;
     match bad {
         true -> TP_ERR_PROGRESS_CONTRACT,
-        _ -> TP_OK
+        false -> TP_OK
     }
 }
 
@@ -98,20 +98,20 @@ machine search_sorted_sig(
                             let cur: u64 = sigs[mid].callable_id_key;
                             match cur == key {
                                 true -> mid,
-                                _ ->
+                                false ->
                                     match cur < key {
                                         true -> search_sorted_sig(sigs, key, mid + 1u64, rem - 1u64),
-                                        _ -> search_sorted_sig(sigs, key, lo, half)
+                                        false -> search_sorted_sig(sigs, key, lo, half)
                                     }
                             }
                         },
-                        _ -> sigs.length
+                        false -> sigs.length
                     }
                 },
-                _ -> sigs.length
+                false -> sigs.length
             }
         },
-        _ -> sigs.length
+        false -> sigs.length
     }
 }
 
@@ -165,9 +165,9 @@ machine has_duplicate_sig_key(
         true ->
             match sigs[idx].callable_id_key >= sigs[idx + 1u64].callable_id_key {
                 true -> true,
-                _ -> has_duplicate_sig_key(sigs, idx + 1u64)
+                false -> has_duplicate_sig_key(sigs, idx + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -183,7 +183,7 @@ machine clear_used_flags(
             used[idx] = false;
             clear_used_flags(used, n, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -197,13 +197,13 @@ public machine validate_service_method_inventory(
 ) -> u8 {
     match has_duplicate_sig_key(sorted_signatures, 0u64) {
         true -> TP_ERR_DUPLICATE_CALLABLE_ID,
-        _ ->
+        false ->
             match sorted_signatures.length != schema_methods.length {
                 true -> TP_ERR_METHOD_COUNT_MISMATCH,
-                _ ->
+                false ->
                     match sorted_signatures.length > used_scratch.length {
                         true -> TP_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             clear_used_flags(used_scratch, sorted_signatures.length, 0u64);
                             walk_methods(sorted_signatures, schema_methods, used_scratch, 0u64)
                         }
@@ -227,14 +227,14 @@ public machine validate_service_method_inventory(
                     true ->
                         match used[slot] {
                             true -> TP_ERR_MISSING_OR_DUP_METHOD_SIG,
-                            _ -> {
+                            false -> {
                                 used[slot] = true;
                                 let s: ServiceSignatureRow = sigs[slot];
                                 let sig_mismatch: bool8 = s.formal_param_count != m.parameter_count || s.has_result != m.has_result || s.suspends != m.may_suspend
                                     || s.blocks != m.may_block || s.admitted_same_stack_bytes != m.admitted_same_stack_bytes;
                                 match sig_mismatch {
                                     true -> TP_ERR_SIGNATURE_MISMATCH,
-                                    _ -> {
+                                    false -> {
                                         let prog: u8 = validate_service_method_progress(
                                             s.promises_termination,
                                             s.termination_premise_count,
@@ -243,16 +243,16 @@ public machine validate_service_method_inventory(
                                         );
                                         match prog != TP_OK {
                                             true -> prog,
-                                            _ -> walk_methods(sigs, methods, used, idx + 1u64)
+                                            false -> walk_methods(sigs, methods, used, idx + 1u64)
                                         }
                                     }
                                 }
                             }
                         },
-                    _ -> TP_ERR_MISSING_OR_DUP_METHOD_SIG
+                    false -> TP_ERR_MISSING_OR_DUP_METHOD_SIG
                 }
             },
-            _ -> TP_OK
+            false -> TP_OK
         }
     }
 }
@@ -299,18 +299,18 @@ public machine match_unique_calling_application(
                     true ->
                         match found_count == 0u64 {
                             true -> scan(apps, q, idx + 1u64, 1u64, idx),
-                            _ -> CallingAppMatchResult {
+                            false -> CallingAppMatchResult {
                                     status: TP_ERR_AMBIGUOUS_CALLING_APP,
                                     matched_index: first_idx
                                 }
                         },
-                    _ -> scan(apps, q, idx + 1u64, found_count, first_idx)
+                    false -> scan(apps, q, idx + 1u64, found_count, first_idx)
                 }
             },
-            _ ->
+            false ->
                 match found_count == 1u64 {
                     true -> CallingAppMatchResult { status: TP_OK, matched_index: first_idx },
-                    _ -> CallingAppMatchResult { status: TP_ERR_MISSING_CALLING_APP, matched_index: 0u64 }
+                    false -> CallingAppMatchResult { status: TP_ERR_MISSING_CALLING_APP, matched_index: 0u64 }
                 }
         }
     }
@@ -444,9 +444,9 @@ machine has_dup_permission(
         true ->
             match rows[idx].requirement_key == rows[idx + 1u64].requirement_key {
                 true -> true,
-                _ -> has_dup_permission(rows, n, idx + 1u64)
+                false -> has_dup_permission(rows, n, idx + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -460,6 +460,6 @@ public machine sort_and_check_distinct_permissions(
     sort_permissions(perms, count, 0u64);
     match has_dup_permission(@perms[..], count, 0u64) {
         true -> TP_ERR_DUPLICATE_PERMISSION,
-        _ -> TP_OK
+        false -> TP_OK
     }
 }

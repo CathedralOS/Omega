@@ -692,7 +692,7 @@ machine clear_bool_slice(
             dst[index] = false;
             clear_bool_slice(dst, index + 1u64, count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -906,7 +906,8 @@ public machine closure_slices(
                             }
                         }
                     },
-                    _ -> true
+                    Target::Local { slot as _ } -> true,
+                    Target::Entry -> true
                 }
             }
         }

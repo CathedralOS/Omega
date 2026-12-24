@@ -24,7 +24,7 @@ public machine extract_qualified_alias(
 ) -> AliasSpanResult {
     transition name.length < 4u64 || name[0u64] != 124u8 {
         true -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 },
-        _ -> scan_delim(name, 1u64, 0u8)
+        false -> scan_delim(name, 1u64, 0u8)
     }
 
     // 3-state matcher for `"|::"` (124, 58, 58) scanning 1 byte at a time.
@@ -43,15 +43,15 @@ public machine extract_qualified_alias(
                     0u8 ->
                         match b == 124u8 {
                             true -> scan_delim(bytes, next_idx, 1u8),
-                            _ -> scan_delim(bytes, next_idx, 0u8)
+                            false -> scan_delim(bytes, next_idx, 0u8)
                         },
                     1u8 ->
                         match b == 58u8 {
                             true -> scan_delim(bytes, next_idx, 2u8),
-                            _ ->
+                            false ->
                                 match b == 124u8 {
                                     true -> scan_delim(bytes, next_idx, 1u8),
-                                    _ -> scan_delim(bytes, next_idx, 0u8)
+                                    false -> scan_delim(bytes, next_idx, 0u8)
                                 }
                         },
                     _ ->
@@ -59,18 +59,18 @@ public machine extract_qualified_alias(
                             true -> {
                                 transition idx >= 3u64 {
                                     true -> AliasSpanResult { has_alias: true, start: 1u64, len: idx - 3u64 },
-                                    _ -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 }
+                                    false -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 }
                                 }
                             },
-                            _ ->
+                            false ->
                                 match b == 124u8 {
                                     true -> scan_delim(bytes, next_idx, 1u8),
-                                    _ -> scan_delim(bytes, next_idx, 0u8)
+                                    false -> scan_delim(bytes, next_idx, 0u8)
                                 }
                         }
                 }
             },
-            _ -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 }
+            false -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 }
         }
     }
 }
@@ -81,7 +81,7 @@ machine slice_eq(
 ) -> bool8 {
     transition a.length != b.length {
         true -> false,
-        _ -> walk(a, b, 0u64)
+        false -> walk(a, b, 0u64)
     }
 
     machine walk(
@@ -95,9 +95,9 @@ machine slice_eq(
             true ->
                 match x[idx] == y[idx] {
                     true -> walk(x, y, idx + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -111,10 +111,10 @@ public machine declaration_lookup_eq(
 ) -> bool8 {
     transition left.author_source_id != right.author_source_id || left.has_alias != right.has_alias {
         true -> false,
-        _ -> {
+        false -> {
             transition !left.has_alias {
                 true -> true,
-                _ -> {
+                false -> {
                     let ls: u64 = left.alias_start;
                     let ll: u64 = left.alias_len;
                     let rs: u64 = right.alias_start;
@@ -123,10 +123,10 @@ public machine declaration_lookup_eq(
                         true -> {
                             transition rs <= pool.length && rl <= pool.length - rs {
                                 true -> slice_eq(@pool[ls..(ls + ll)], @pool[rs..(rs + rl)]),
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
@@ -158,11 +158,11 @@ public machine insert_unique_declaration_lookup(
     ensures result <= out.length {
     transition !declaration_alias_span_valid(row, pool) {
         true -> count,
-        _ -> {
+        false -> {
             let dup: bool8 = contains_row(@out[0u64..count], row, pool, 0u64);
             transition dup || count >= out.length {
                 true -> count,
-                _ -> {
+                false -> {
                     out[count] = row;
                     count + 1u64
                 }
@@ -182,9 +182,9 @@ public machine insert_unique_declaration_lookup(
             true ->
                 match declaration_lookup_eq(rows[idx], target, pool) {
                     true -> true,
-                    _ -> contains_row(rows, target, pool, idx + 1u64)
+                    false -> contains_row(rows, target, pool, idx + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -199,14 +199,14 @@ public machine try_insert_unique_declaration_lookup(
     requires count <= out.length {
     transition !declaration_alias_span_valid(row, pool) || !all_spans_valid(@out[0u64..count], pool, 0u64) {
         true -> CountResult { ok: false, count: count },
-        _ -> {
+        false -> {
             let dup: bool8 = contains_row(@out[0u64..count], row, pool, 0u64);
             transition dup {
                 true -> CountResult { ok: true, count: count },
-                _ -> {
+                false -> {
                     transition count >= out.length {
                         true -> CountResult { ok: false, count: count },
-                        _ -> {
+                        false -> {
                             out[count] = row;
                             CountResult { ok: true, count: count + 1u64 }
                         }
@@ -228,7 +228,7 @@ public machine try_insert_unique_declaration_lookup(
             true ->
                 match declaration_alias_span_valid(rows[idx], pool) {
                     true -> all_spans_valid(rows, pool, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -245,9 +245,9 @@ public machine try_insert_unique_declaration_lookup(
             true ->
                 match declaration_lookup_eq(rows[idx], target, pool) {
                     true -> true,
-                    _ -> contains_row(rows, target, pool, idx + 1u64)
+                    false -> contains_row(rows, target, pool, idx + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -271,9 +271,9 @@ public machine dedup_source_target_profiles(
             true ->
                 match xs[idx] == target {
                     true -> true,
-                    _ -> contains_u8(xs, target, idx + 1u64)
+                    false -> contains_u8(xs, target, idx + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -292,13 +292,13 @@ public machine dedup_source_target_profiles(
                 let seen: bool8 = contains_u8(@dst[0u64..count], p, 0u64);
                 transition seen || count >= dst.length {
                     true -> walk(src, dst, idx + 1u64, count),
-                    _ -> {
+                    false -> {
                         dst[count] = p;
                         walk(src, dst, idx + 1u64, count + 1u64)
                     }
                 }
             },
-            _ -> count
+            false -> count
         }
     }
 }
@@ -329,7 +329,7 @@ public machine try_dedup_source_target_profiles(
             true ->
                 match src[idx] == target {
                     true -> true,
-                    _ -> seen_before(src, limit, target, idx + 1u64)
+                    false -> seen_before(src, limit, target, idx + 1u64)
                 }
         }
     }
@@ -347,7 +347,7 @@ public machine try_dedup_source_target_profiles(
             true ->
                 match seen_before(src, idx, src[idx], 0u64) {
                     true -> fits_unique(src, cap, idx + 1u64, acc),
-                    _ ->
+                    false ->
                         match acc < cap {
                             false -> false,
                             true -> fits_unique(src, cap, idx + 1u64, acc + 1u64)

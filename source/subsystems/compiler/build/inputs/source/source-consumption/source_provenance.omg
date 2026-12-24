@@ -47,39 +47,8 @@ public data UnitLenResult [copy] {
 machine source_content_domain(
 ) -> [u8; 33] {
     [
-        79u8,
-        77u8,
-        69u8,
-        71u8,
-        65u8,
-        45u8,
-        67u8,
-        79u8,
-        78u8,
-        83u8,
-        85u8,
-        77u8,
-        69u8,
-        68u8,
-        45u8,
-        83u8,
-        79u8,
-        85u8,
-        82u8,
-        67u8,
-        69u8,
-        45u8,
-        67u8,
-        79u8,
-        78u8,
-        84u8,
-        69u8,
-        78u8,
-        84u8,
-        45u8,
-        86u8,
-        49u8,
-        0u8
+        79u8, 77u8, 69u8, 71u8, 65u8, 45u8, 67u8, 79u8, 78u8, 83u8, 85u8, 77u8, 69u8, 68u8, 45u8, 83u8, 79u8, 85u8, 82u8, 67u8, 69u8, 45u8, 67u8, 79u8, 78u8,
+        84u8, 69u8, 78u8, 84u8, 45u8, 86u8, 49u8, 0u8
     ]
 }
 
@@ -87,44 +56,8 @@ machine source_content_domain(
 machine toolchain_source_domain(
 ) -> [u8; 38] {
     [
-        79u8,
-        77u8,
-        69u8,
-        71u8,
-        65u8,
-        45u8,
-        80u8,
-        65u8,
-        67u8,
-        75u8,
-        65u8,
-        71u8,
-        69u8,
-        45u8,
-        82u8,
-        69u8,
-        86u8,
-        73u8,
-        69u8,
-        87u8,
-        45u8,
-        84u8,
-        79u8,
-        79u8,
-        76u8,
-        67u8,
-        72u8,
-        65u8,
-        73u8,
-        78u8,
-        45u8,
-        83u8,
-        79u8,
-        85u8,
-        82u8,
-        67u8,
-        69u8,
-        0u8
+        79u8, 77u8, 69u8, 71u8, 65u8, 45u8, 80u8, 65u8, 67u8, 75u8, 65u8, 71u8, 69u8, 45u8, 82u8, 69u8, 86u8, 73u8, 69u8, 87u8, 45u8, 84u8, 79u8, 79u8, 76u8,
+        67u8, 72u8, 65u8, 73u8, 78u8, 45u8, 83u8, 79u8, 85u8, 82u8, 67u8, 69u8, 0u8
     ]
 }
 
@@ -154,13 +87,13 @@ public machine is_canonical_component(
 ) -> bool8 {
     transition bytes.length == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             transition bytes.length == 1u64 && bytes[0u64] == 46u8 {
                 true -> false,
-                _ -> {
+                false -> {
                     transition bytes.length == 2u64 && bytes[0u64] == 46u8 && bytes[1u64] == 46u8 {
                         true -> false,
-                        _ -> scan_seps(bytes, 0u64)
+                        false -> scan_seps(bytes, 0u64)
                     }
                 }
             }
@@ -178,10 +111,10 @@ public machine is_canonical_component(
                 let b: u8 = src[idx];
                 match b == 47u8 || b == 92u8 {
                     true -> false,
-                    _ -> scan_seps(src, idx + 1u64)
+                    false -> scan_seps(src, idx + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -194,7 +127,7 @@ public machine validate_consumed_source_unit(
 ) -> bool8 {
     transition !is_valid_unit_kind(unit.kind) {
         true -> false,
-        _ -> {
+        false -> {
             let coords_ok: bool8 = match unit.kind {
                 0u8 -> unit.has_package && !unit.has_namespace,
                 1u8 -> unit.has_package && !unit.has_namespace,
@@ -205,13 +138,13 @@ public machine validate_consumed_source_unit(
             };
             transition !coords_ok {
                 true -> false,
-                _ -> {
+                false -> {
                     transition unit.has_namespace && !(unit.ns_start <= pool.length && unit.ns_len <= pool.length - unit.ns_start) {
                         true -> false,
-                        _ -> {
+                        false -> {
                             transition unit.seg_len > 0u64 && unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
                                 true -> check_segments(pool, segments, unit.seg_start, unit.seg_start + unit.seg_len),
-                                _ -> false
+                                false -> false
                             }
                         }
                     }
@@ -233,10 +166,10 @@ public machine validate_consumed_source_unit(
                 let seg: SegmentSpan = segs[idx];
                 transition seg.len > 0u64 && seg.start <= pool.length && seg.len <= pool.length - seg.start {
                     true -> check_segments(pool, segs, idx + 1u64, end),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -267,23 +200,23 @@ public machine canonical_consumed_unit_len(
 ) -> UnitLenResult {
     transition !validate_consumed_source_unit(unit, pool, segments) {
         true -> UnitLenResult { ok: false, byte_len: 0u64 },
-        _ -> {
+        false -> {
             let pkg_bytes: u64 = match unit.has_package {
                 true -> 40u64,
-                _ -> 0u64
+                false -> 0u64
             };
             transition unit.has_namespace && unit.ns_len > 1000000000u64 {
                 true -> UnitLenResult { ok: false, byte_len: 0u64 },
-                _ -> {
+                false -> {
                     let ns_bytes: u64 = match unit.has_namespace {
                         true -> 8u64 + unit.ns_len,
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     // 1 (kind) + 1 (pkg tag) + pkg + 1 (ns tag) + ns + 8 (seg count) + 8 (byte_count) + 8 + 32 (digest)
                     let base: u64 = 59u64 + pkg_bytes + ns_bytes;
                     transition unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
                         true -> sum_segs(segments, unit.seg_start, unit.seg_start + unit.seg_len, base),
-                        _ -> UnitLenResult { ok: false, byte_len: 0u64 }
+                        false -> UnitLenResult { ok: false, byte_len: 0u64 }
                     }
                 }
             }
@@ -303,10 +236,10 @@ public machine canonical_consumed_unit_len(
                 let slen: u64 = segs[idx].len;
                 transition slen <= 1000000000u64 && acc <= 1000000000000u64 {
                     true -> sum_segs(segs, idx + 1u64, end, acc + 8u64 + slen),
-                    _ -> UnitLenResult { ok: false, byte_len: 0u64 }
+                    false -> UnitLenResult { ok: false, byte_len: 0u64 }
                 }
             },
-            _ -> UnitLenResult { ok: true, byte_len: acc }
+            false -> UnitLenResult { ok: true, byte_len: acc }
         }
     }
 }
@@ -320,14 +253,14 @@ public machine stream_canonical_consumed_unit(
 ) -> bool8 {
     transition !validate_consumed_source_unit(unit, pool, segments) {
         true -> false,
-        _ -> {
+        false -> {
             |dde|::dde_byte(enc, unit.kind);
             match unit.has_package {
                 true -> {
                     |dde|::dde_byte(enc, 1u8);
                     |dde|::dde_bytes(enc, @unit.package_digest[..]);
                 },
-                _ -> |dde|::dde_byte(enc, 0u8)
+                false -> |dde|::dde_byte(enc, 0u8)
             };
             transition unit.has_namespace {
                 true -> {
@@ -338,10 +271,10 @@ public machine stream_canonical_consumed_unit(
                             |dde|::dde_bytes(enc, @pool[unit.ns_start..ns_end]);
                             stream_rest(enc, unit, pool, segments)
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> {
+                false -> {
                     |dde|::dde_byte(enc, 0u8);
                     stream_rest(enc, unit, pool, segments)
                 }
@@ -365,10 +298,10 @@ public machine stream_canonical_consumed_unit(
                         |dde|::dde_bytes(enc, @unit.content_digest[..]);
                         true
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -390,10 +323,10 @@ public machine stream_canonical_consumed_unit(
                         |dde|::dde_bytes(enc, @pool[seg.start..seg_end]);
                         stream_segs(enc, pool, segs, idx + 1u64, end)
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -407,29 +340,29 @@ public machine encode_canonical_consumed_unit(
 ) -> |cb|::WriteResult {
     transition !validate_consumed_source_unit(unit, pool, segments) {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-        _ -> {
+        false -> {
             let w0: |cb|::WriteResult = |cb|::write_byte(out, 0u64, unit.kind);
             transition !w0.ok {
                 true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                _ -> {
+                false -> {
                     let w1: |cb|::WriteResult = match unit.has_package {
                         true -> write_opt_field(out, w0.next_pos, @unit.package_digest[..]),
-                        _ -> |cb|::write_byte(out, w0.next_pos, 0u8)
+                        false -> |cb|::write_byte(out, w0.next_pos, 0u8)
                     };
                     transition !w1.ok {
                         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                        _ -> {
+                        false -> {
                             let w2: |cb|::WriteResult = match unit.has_namespace {
                                 true ->
                                     match unit.ns_start <= pool.length && unit.ns_len <= pool.length - unit.ns_start {
                                         true -> write_opt_field(out, w1.next_pos, @pool[unit.ns_start..(unit.ns_start + unit.ns_len)]),
-                                        _ -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
+                                        false -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
                                     },
-                                _ -> |cb|::write_byte(out, w1.next_pos, 0u8)
+                                false -> |cb|::write_byte(out, w1.next_pos, 0u8)
                             };
                             transition !w2.ok {
                                 true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                                _ -> {
+                                false -> {
                                     let cnt_le: [u8; 8] = |cb|::u64_to_le_bytes(unit.seg_len);
                                     let w3: |cb|::WriteResult = |cb|::write_bytes(out, w2.next_pos, @cnt_le[..]);
                                     transition w3.ok && unit.seg_start <= segments.length && unit.seg_len <= segments.length - unit.seg_start {
@@ -444,17 +377,17 @@ public machine encode_canonical_consumed_unit(
                                             );
                                             transition !w4.ok {
                                                 true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                                                _ -> {
+                                                false -> {
                                                     let bc_le: [u8; 8] = |cb|::u64_to_le_bytes(unit.byte_count);
                                                     let w5: |cb|::WriteResult = |cb|::write_bytes(out, w4.next_pos, @bc_le[..]);
                                                     transition !w5.ok {
                                                         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                                                        _ -> write_len_prefixed(out, w5.next_pos, @unit.content_digest[..])
+                                                        false -> write_len_prefixed(out, w5.next_pos, @unit.content_digest[..])
                                                     }
                                                 }
                                             }
                                         },
-                                        _ -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
+                                        false -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
                                     }
                                 }
                             }
@@ -474,7 +407,7 @@ public machine encode_canonical_consumed_unit(
         let p1: |cb|::WriteResult = |cb|::write_bytes(dst, pos, @len_le[..]);
         match p1.ok {
             true -> |cb|::write_bytes(dst, p1.next_pos, src),
-            _ -> p1
+            false -> p1
         }
     }
 
@@ -486,7 +419,7 @@ public machine encode_canonical_consumed_unit(
         let p0: |cb|::WriteResult = |cb|::write_byte(dst, pos, 1u8);
         match p0.ok {
             true -> write_len_prefixed(dst, p0.next_pos, src),
-            _ -> p0
+            false -> p0
         }
     }
 
@@ -508,13 +441,13 @@ public machine encode_canonical_consumed_unit(
                         let w: |cb|::WriteResult = write_len_prefixed(dst, pos, @pool[seg.start..(seg.start + seg.len)]);
                         match w.ok {
                             true -> write_segs(dst, w.next_pos, pool, segs, idx + 1u64, end),
-                            _ -> w
+                            false -> w
                         }
                     },
-                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                    false -> |cb|::WriteResult { ok: false, next_pos: pos }
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: pos }
         }
     }
 }
@@ -530,21 +463,21 @@ public machine toolchain_owned_identity_digest(
     mutable fail: DigestResult;
     transition !is_canonical_component(namespace) || segments.length == 0u64 {
         true -> fail,
-        _ -> {
+        false -> {
             let check_ok: bool8 = check_canonical_segs(pool, segments, 0u64);
             transition !check_ok {
                 true -> fail,
-                _ -> {
+                false -> {
                     let content_dig: [u8; 32] = source_content_digest(enc, source);
                     transition namespace.length > 1000000000u64 {
                         true -> fail,
-                        _ -> {
+                        false -> {
                             // 1 (kind=3) + 1 (pkg=0) + 1 (ns=1) + 8 + ns.len + 8 (seg_count) + 8 (byte_count) + 8 + 32 (digest)
                             let base_len: u64 = 67u64 + namespace.length;
                             let total_len: UnitLenResult = sum_seg_lens(segments, 0u64, base_len);
                             transition !total_len.ok {
                                 true -> fail,
-                                _ -> {
+                                false -> {
                                     let dom: [u8; 38] = toolchain_source_domain();
                                     |dde|::dde_init(enc, @dom[..]);
                                     |dde|::dde_u64(enc, total_len.byte_len);
@@ -560,7 +493,7 @@ public machine toolchain_owned_identity_digest(
                                             |dde|::dde_bytes(enc, @content_dig[..]);
                                             DigestResult { ok: true, digest: |dde|::dde_finish(enc) }
                                         },
-                                        _ -> fail
+                                        false -> fail
                                     }
                                 }
                             }
@@ -585,12 +518,12 @@ public machine toolchain_owned_identity_digest(
                     true ->
                         match is_canonical_component(@pool[seg.start..(seg.start + seg.len)]) {
                             true -> check_canonical_segs(pool, segs, idx + 1u64),
-                            _ -> false
+                            false -> false
                         },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -606,10 +539,10 @@ public machine toolchain_owned_identity_digest(
                 let slen: u64 = segs[idx].len;
                 transition slen <= 1000000000u64 && acc <= 1000000000000u64 {
                     true -> sum_seg_lens(segs, idx + 1u64, acc + 8u64 + slen),
-                    _ -> UnitLenResult { ok: false, byte_len: 0u64 }
+                    false -> UnitLenResult { ok: false, byte_len: 0u64 }
                 }
             },
-            _ -> UnitLenResult { ok: true, byte_len: acc }
+            false -> UnitLenResult { ok: true, byte_len: acc }
         }
     }
 
@@ -629,10 +562,10 @@ public machine toolchain_owned_identity_digest(
                         |dde|::dde_bytes(enc, @pool[seg.start..(seg.start + seg.len)]);
                         emit_segs(enc, pool, segs, idx + 1u64)
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

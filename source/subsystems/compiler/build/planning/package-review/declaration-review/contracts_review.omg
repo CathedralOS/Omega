@@ -58,9 +58,9 @@ machine find_static_binder(
         true ->
             match statics[idx].symbol_id == symbol_id {
                 true -> idx,
-                _ -> find_static_binder(statics, symbol_id, idx + 1u64)
+                false -> find_static_binder(statics, symbol_id, idx + 1u64)
             },
-        _ -> statics.length
+        false -> statics.length
     }
 }
 
@@ -75,9 +75,9 @@ machine find_param_binder(
         true ->
             match params[idx].symbol_id == symbol_id {
                 true -> idx,
-                _ -> find_param_binder(params, symbol_id, idx + 1u64)
+                false -> find_param_binder(params, symbol_id, idx + 1u64)
             },
-        _ -> params.length
+        false -> params.length
     }
 }
 
@@ -107,7 +107,7 @@ public machine resolve_contract_name_binding(
                 position: 0u32,
                 type_ref_id: subject_type_ref
             },
-        _ ->
+        false ->
             match has_subject && has_subject_field {
                 true -> NameResolutionResult {
                         status: CONTRACT_OK,
@@ -115,7 +115,7 @@ public machine resolve_contract_name_binding(
                         position: 0u32,
                         type_ref_id: subject_field_type_ref
                     },
-                _ -> {
+                false -> {
                     let sidx: u64 = find_static_binder(statics, name_symbol, 0u64);
                     match sidx < statics.length {
                         true ->
@@ -129,7 +129,7 @@ public machine resolve_contract_name_binding(
                                                 position: sidx as u32,
                                                 type_ref_id: statics[sidx].type_ref_id
                                             },
-                                        _ ->
+                                        false ->
                                             NameResolutionResult {
                                                 status: CONTRACT_ERR_INDEX_OVERFLOW,
                                                 binding_kind: NAME_BIND_NONE,
@@ -137,7 +137,7 @@ public machine resolve_contract_name_binding(
                                                 type_ref_id: 0u32
                                             }
                                     },
-                                _ ->
+                                false ->
                                     NameResolutionResult {
                                         status: CONTRACT_ERR_NON_VALUE_BINDER,
                                         binding_kind: NAME_BIND_NONE,
@@ -145,7 +145,7 @@ public machine resolve_contract_name_binding(
                                         type_ref_id: 0u32
                                     }
                             },
-                        _ -> {
+                        false -> {
                             let pidx: u64 = find_param_binder(params, name_symbol, 0u64);
                             match pidx < params.length {
                                 true ->
@@ -157,7 +157,7 @@ public machine resolve_contract_name_binding(
                                                 position: pidx as u32,
                                                 type_ref_id: params[pidx].type_ref_id
                                             },
-                                        _ ->
+                                        false ->
                                             NameResolutionResult {
                                                 status: CONTRACT_ERR_INDEX_OVERFLOW,
                                                 binding_kind: NAME_BIND_NONE,
@@ -165,7 +165,7 @@ public machine resolve_contract_name_binding(
                                                 type_ref_id: 0u32
                                             }
                                     },
-                                _ ->
+                                false ->
                                     match owner_symbol != 0u32 && reserved_result_of == owner_symbol && has_result {
                                         true ->
                                             NameResolutionResult {
@@ -174,7 +174,7 @@ public machine resolve_contract_name_binding(
                                                 position: 0u32,
                                                 type_ref_id: result_type_ref
                                             },
-                                        _ ->
+                                        false ->
                                             match name_symbol != 0u32 && has_const_decl {
                                                 true ->
                                                     NameResolutionResult {
@@ -183,7 +183,7 @@ public machine resolve_contract_name_binding(
                                                         position: 0u32,
                                                         type_ref_id: const_decl_type_ref
                                                     },
-                                                _ ->
+                                                false ->
                                                     NameResolutionResult {
                                                         status: CONTRACT_ERR_NAME_OUT_OF_SCOPE,
                                                         binding_kind: NAME_BIND_NONE,
@@ -215,21 +215,21 @@ public machine validate_builtin_contract_operator(
 ) -> u8 {
     match is_logical_and_or {
         true -> CONTRACT_OK,
-        _ ->
+        false ->
             match has_operator_spelling {
                 true ->
                     match has_builtin_spelled_meaning {
                         true -> CONTRACT_OK,
-                        _ -> CONTRACT_ERR_OPERATOR_UNRESOLVED
+                        false -> CONTRACT_ERR_OPERATOR_UNRESOLVED
                     },
-                _ ->
+                false ->
                     match is_arithmetic {
                         true ->
                             match has_core_integer_result || has_anonymous_numeric_results {
                                 true -> CONTRACT_OK,
-                                _ -> CONTRACT_ERR_OPERATOR_UNRESOLVED
+                                false -> CONTRACT_ERR_OPERATOR_UNRESOLVED
                             },
-                        _ -> CONTRACT_ERR_OPERATOR_FAMILY
+                        false -> CONTRACT_ERR_OPERATOR_FAMILY
                     }
             }
     }
@@ -244,13 +244,13 @@ public machine validate_contract_match_arm(
 ) -> u8 {
     match pattern_component_count != 0u64 && pattern_component_count != capture_count {
         true -> CONTRACT_ERR_MATCH_ARM_ARITY,
-        _ ->
+        false ->
             match proof_selector_count != 0u64 {
                 true -> CONTRACT_ERR_MATCH_PROOF_SELECTORS,
-                _ ->
+                false ->
                     match !all_field_symbols_valid {
                         true -> CONTRACT_ERR_INVALID_MATCH_FIELD,
-                        _ -> CONTRACT_OK
+                        false -> CONTRACT_OK
                     }
             }
     }
@@ -274,10 +274,10 @@ machine rev_find_capture(
             let idx: u64 = rem - 1u64;
             match stack[idx] == capture_id {
                 true -> stack.length - rem,
-                _ -> rev_find_capture(stack, capture_id, idx)
+                false -> rev_find_capture(stack, capture_id, idx)
             }
         },
-        _ -> stack.length
+        false -> stack.length
     }
 }
 
@@ -291,15 +291,15 @@ public machine resolve_saved_match_subject(
 ) -> SavedSubjectResolution {
     match !capture_is_valid {
         true -> SavedSubjectResolution { status: CONTRACT_ERR_INVALID_CAPTURE, subject_depth: 0u32 },
-        _ -> {
+        false -> {
             let depth: u64 = rev_find_capture(match_subjects, capture_id, match_subjects.length);
             match depth < match_subjects.length && depth <= 4294967295u64 {
                 true ->
                     match is_case_component && !has_pattern_head {
                         true -> SavedSubjectResolution { status: CONTRACT_ERR_CASE_WITHOUT_HEAD, subject_depth: 0u32 },
-                        _ -> SavedSubjectResolution { status: CONTRACT_OK, subject_depth: depth as u32 }
+                        false -> SavedSubjectResolution { status: CONTRACT_OK, subject_depth: depth as u32 }
                     },
-                _ -> SavedSubjectResolution {
+                false -> SavedSubjectResolution {
                         status: CONTRACT_ERR_CAPTURE_OUT_OF_SCOPE,
                         subject_depth: 0u32
                     }
