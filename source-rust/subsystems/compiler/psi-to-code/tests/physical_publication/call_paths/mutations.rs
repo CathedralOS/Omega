@@ -119,13 +119,15 @@ impl Expected {
             Err("invocation path")
         );
         wrong[first] = rows[first].clone();
-        wrong[first].call.arguments.swap(0, 1);
+        std::sync::Arc::make_mut(&mut wrong[first].call)
+            .arguments
+            .swap(0, 1);
         assert_eq!(
             self.verify_object(selected, sites, &wrong),
             Err("local arguments")
         );
         wrong[first] = rows[first].clone();
-        wrong[first].call.requirement_obligations =
+        std::sync::Arc::make_mut(&mut wrong[first].call).requirement_obligations =
             rows[second].call.requirement_obligations.clone();
         assert_eq!(
             self.verify_object(selected, sites, &wrong),
@@ -138,7 +140,10 @@ impl Expected {
             Err("local evidence")
         );
         wrong[first] = rows[first].clone();
-        wrong[first].call.call_plan.parameters.swap(0, 1);
+        std::sync::Arc::make_mut(&mut wrong[first].call)
+            .call_plan
+            .parameters
+            .swap(0, 1);
         assert_eq!(
             self.verify_object(selected, sites, &wrong),
             Err("call placement")

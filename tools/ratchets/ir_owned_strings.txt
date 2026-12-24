@@ -185,7 +185,7 @@
 5 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wasi_p2.rs
 7 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
 2 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/emit.rs
-3 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/imports_exports.rs
+3 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/functions/imports_exports.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/validate/component_validator.rs
 3 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/validate/validator.rs
 2 source-rust/subsystems/compiler/psi-to-code/verification/behavior-exclusions/closure.rs

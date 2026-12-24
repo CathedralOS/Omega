@@ -444,13 +444,7 @@
 2 source/subsystems/compiler/psi-to-code/targets/target_abi_driver/stages/arch_lowering_and_isa.omg
 1 source/subsystems/compiler/psi-to-code/targets/target_abi_driver/stages/register_and_call_abi.omg
 1 source/subsystems/compiler/psi-to-code/targets/target_abi_driver/target_abi_driver.omg
-1 source/subsystems/compiler/psi-to-code/targets/wasm/binary/memory_arena_and_validator.omg
-2 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_binary.omg
-1 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_body.omg
-1 source/subsystems/compiler/psi-to-code/targets/wasm/components/component_validator.omg
 1 source/subsystems/compiler/psi-to-code/targets/wasm/emit.omg
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/memory_layout.omg
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/scalar/rotate.omg
 1 source/subsystems/compiler/psi/access/extents/extents.omg
 1 source/subsystems/compiler/psi/artifact/authorization/authorization.omg
 15 source/subsystems/compiler/psi/artifact/authorization/selection_questions.omg

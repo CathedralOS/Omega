@@ -34,9 +34,11 @@ use crate::wasm::lower::storage::{
 };
 use crate::wasm::memory::{MemoryArena, WasmLayouts, WasmTypeLayoutKind, align_up};
 
-use super::function::{CompiledFunctionMeta, CoroCtx, FnLowerCtx, try_lower_terminator_op};
+use crate::wasm::lower::function::{
+    CompiledFunctionMeta, CoroCtx, FnLowerCtx, try_lower_terminator_op,
+};
 
-pub(super) fn lower_worker_coroutine(
+pub(in crate::wasm::lower) fn lower_worker_coroutine(
     func: &AbstractFunction,
     meta: &CompiledFunctionMeta,
     step_func_idx: u32,
@@ -162,9 +164,9 @@ pub(super) fn lower_worker_coroutine(
     let mut extra_cfg_blocks: Vec<CfgBlock<Instruction>> = Vec::new();
     let mut next_cfg_id = func.blocks.len();
     let mut block_param_locals =
-        super::function::BlockParamLocals::with_block_capacity(func.blocks.len());
+        crate::wasm::lower::function::BlockParamLocals::with_block_capacity(func.blocks.len());
     let mut block_borrowed_places =
-        super::function::BlockBorrowedPlaces::with_block_capacity(func.blocks.len());
+        crate::wasm::lower::function::BlockBorrowedPlaces::with_block_capacity(func.blocks.len());
     for blk in &func.blocks {
         for bp in &blk.parameters {
             let vt = scalar_to_val_type(bp.scalar_type, is_memory64);
@@ -212,7 +214,7 @@ pub(super) fn lower_worker_coroutine(
                     ..
                 } = fc.action
             {
-                let (pub_ptr, _) = super::ops_ext::resolve_sa_ptr(
+                let (pub_ptr, _) = crate::wasm::lower::ops_ext::resolve_sa_ptr(
                     &mut ctx,
                     &structural_arguments[0],
                     &mut cur_insns,
@@ -235,7 +237,7 @@ pub(super) fn lower_worker_coroutine(
                         mode, payload_type, ..
                     } = fc.action
                     {
-                        let payload_ptr = super::ops_ext::resolve_borrowed_target_ptr(
+                        let payload_ptr = crate::wasm::lower::ops_ext::resolve_borrowed_target_ptr(
                             &mut ctx,
                             &structural_arguments[1],
                             &mut cur_insns,
@@ -391,7 +393,7 @@ pub(super) fn lower_worker_coroutine(
                     result,
                     suspension_crossing: Some(_),
                     ..
-                } => super::ops_ext::lookup_installed_call(
+                } => crate::wasm::lower::ops_ext::lookup_installed_call(
                     installed_calls,
                     func.machine,
                     InvocationSite::Operation(*psi_operation),
@@ -556,8 +558,11 @@ pub(super) fn lower_worker_coroutine(
                 }
                 for (i, &(arg_off, sz)) in sub.struct_arg_offsets.iter().enumerate() {
                     if let Some(sa) = sargs.get(i) {
-                        let (src_ptr, _) =
-                            super::ops_ext::resolve_sa_ptr(&mut ctx, sa, &mut cur_insns);
+                        let (src_ptr, _) = crate::wasm::lower::ops_ext::resolve_sa_ptr(
+                            &mut ctx,
+                            sa,
+                            &mut cur_insns,
+                        );
                         emit_copy_bytes(
                             sub_ctrl,
                             arg_off,
@@ -727,7 +732,7 @@ pub(super) fn lower_worker_coroutine(
             )? {
                 term_opt = Some(term);
             } else {
-                super::ops::lower_operation(op, &mut ctx, &mut cur_insns)?;
+                crate::wasm::lower::ops::lower_operation(op, &mut ctx, &mut cur_insns)?;
             }
         }
         let terminator =
@@ -1021,7 +1026,7 @@ fn build_local_restore_insns(
     insns
 }
 
-pub(super) fn lower_fixed_activation_boundary_call(
+pub(in crate::wasm::lower) fn lower_fixed_activation_boundary_call(
     fixed_call: &FixedActivationCall,
     boundary: BoundaryMachineId,
     arguments: &[ValueId],
@@ -1088,9 +1093,13 @@ pub(super) fn lower_fixed_activation_boundary_call(
                     "FixedActivation::Prepare missing retained backing slice",
                 )]
             })?;
-            let (buf_ptr, buf_len) = super::ops_ext::resolve_slice_ptr_len(ctx, retained_sa, out);
+            let (buf_ptr, buf_len) =
+                crate::wasm::lower::ops_ext::resolve_slice_ptr_len(ctx, retained_sa, out);
             let arg_sa_ptr = if decl_scalar_params.is_empty() && structural_arguments.len() >= 2 {
-                Some(super::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[0], out).0)
+                Some(
+                    crate::wasm::lower::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[0], out)
+                        .0,
+                )
             } else {
                 None
             };
@@ -1210,8 +1219,11 @@ pub(super) fn lower_fixed_activation_boundary_call(
                 ))]
             })?;
             let ctrl_ptr = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
-            let (exec_ptr, exec_len) =
-                super::ops_ext::resolve_slice_ptr_len(ctx, &structural_arguments[1], out);
+            let (exec_ptr, exec_len) = crate::wasm::lower::ops_ext::resolve_slice_ptr_len(
+                ctx,
+                &structural_arguments[1],
+                out,
+            );
             let (sret_ptr, sret_tid_opt, _) = alloc_zeroed_sret(ctx, out);
             let sret_tid = sret_tid_opt.ok_or_else(|| {
                 vec![Diagnostic::error(
@@ -1285,7 +1297,7 @@ pub(super) fn lower_fixed_activation_boundary_call(
         } => {
             let ctrl_ptr = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
             let (permit_ptr, _) =
-                super::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[1], out);
+                crate::wasm::lower::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[1], out);
             let permit_anchor = ctx.alloc_local(ValType::I64);
             emit_load_uint_to_i64(permit_ptr, u64::from(anchor.offset), anchor.bytes, out);
             out.push(Instruction::LocalSet(permit_anchor));
@@ -1342,8 +1354,11 @@ pub(super) fn lower_fixed_activation_boundary_call(
             out.push(Instruction::End);
         }
         FixedActivationAction::LeaseGet { .. } => {
-            let lease_holder_ptr =
-                super::ops_ext::resolve_borrowed_target_ptr(ctx, &structural_arguments[0], out);
+            let lease_holder_ptr = crate::wasm::lower::ops_ext::resolve_borrowed_target_ptr(
+                ctx,
+                &structural_arguments[0],
+                out,
+            );
             let (sret_ptr, _, _) = alloc_zeroed_sret(ctx, out);
             out.push(Instruction::LocalGet(sret_ptr));
             out.push(Instruction::LocalGet(lease_holder_ptr));
@@ -1371,12 +1386,15 @@ pub(super) fn lower_fixed_activation_boundary_call(
         } => {
             let ctrl_ptr = load_owner_ctrl_ptr(ctx, &structural_arguments[0], out);
             let (permit_ptr, _) =
-                super::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[1], out);
+                crate::wasm::lower::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[1], out);
             let permit_anchor = ctx.alloc_local(ValType::I64);
             emit_load_uint_to_i64(permit_ptr, u64::from(anchor.offset), anchor.bytes, out);
             out.push(Instruction::LocalSet(permit_anchor));
             let val_sa_ptr = if decl_scalar_params.is_empty() && structural_arguments.len() >= 3 {
-                Some(super::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[2], out).0)
+                Some(
+                    crate::wasm::lower::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[2], out)
+                        .0,
+                )
             } else {
                 None
             };
@@ -1503,7 +1521,8 @@ pub(super) fn lower_fixed_activation_boundary_call(
                 let vloc = ctx.ensure_value_as_type(arg_v, vt, out);
                 emit_store_scalar_to_mem(reply_dst, 0, vloc, arg_sc, is_memory64, out);
             } else if structural_arguments.len() >= 2 {
-                let (sa1, _) = super::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[1], out);
+                let (sa1, _) =
+                    crate::wasm::lower::ops_ext::resolve_sa_ptr(ctx, &structural_arguments[1], out);
                 emit_copy_bytes(
                     reply_dst,
                     0,

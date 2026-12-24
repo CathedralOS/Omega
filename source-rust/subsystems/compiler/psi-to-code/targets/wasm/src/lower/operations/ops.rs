@@ -29,8 +29,8 @@ use crate::wasm::lower::storage::{
     emit_scalar_load, emit_scalar_store, emit_write_sum_tag, resolve_field_in_layout,
 };
 
-use super::function::{FnLowerCtx, machine_for_descriptor};
-use super::integer_arithmetic::Arithmetic;
+use crate::wasm::lower::function::{FnLowerCtx, machine_for_descriptor};
+use crate::wasm::lower::integer_arithmetic::Arithmetic;
 
 fn integer_local(
     ctx: &mut FnLowerCtx<'_>,
@@ -45,7 +45,7 @@ fn integer_local(
     }
 }
 
-pub(super) fn lower_operation(
+pub(in crate::wasm::lower) fn lower_operation(
     op: &AbstractOperation,
     ctx: &mut FnLowerCtx<'_>,
     out: &mut Vec<Instruction>,
@@ -589,7 +589,7 @@ pub(super) fn lower_operation(
                 ctx.tmp_addr_a,
                 out,
             );
-            super::ops_ext::emit_record_field_inits(
+            crate::wasm::lower::ops_ext::emit_record_field_inits(
                 result.place,
                 result.structural_type,
                 Some(*result_case),
@@ -606,7 +606,7 @@ pub(super) fn lower_operation(
                 .map_or(0, |l| l.size);
             ctx.record_place_ptr(result.place, out);
             emit_memory_zero_const_len(sz, ctx.is_memory64, out);
-            super::ops_ext::emit_record_field_inits(
+            crate::wasm::lower::ops_ext::emit_record_field_inits(
                 result.place,
                 result.structural_type,
                 None,
@@ -1532,7 +1532,7 @@ pub(super) fn lower_operation(
             result,
             ..
         } => {
-            super::ops_ext::lower_boundary_call_inner(
+            crate::wasm::lower::ops_ext::lower_boundary_call_inner(
                 *boundary,
                 Some((*psi_operation).into()),
                 arguments,
@@ -1740,7 +1740,7 @@ pub(super) fn lower_operation(
             );
         }
         AbstractOperation::AtomicEvent { event, .. } => {
-            super::ops_ext::lower_atomic_event(event, ctx, out)?;
+            crate::wasm::lower::ops_ext::lower_atomic_event(event, ctx, out)?;
         }
         AbstractOperation::EstablishActivationClaim {
             result,
@@ -1806,7 +1806,7 @@ pub(super) fn lower_operation(
                         sret_ptr,
                         out,
                     );
-                    let claim_off = super::ops_ext::sum_case_field_offset(
+                    let claim_off = crate::wasm::lower::ops_ext::sum_case_field_offset(
                         ctx.layouts,
                         result.structural_type,
                         *established_case,
@@ -1894,14 +1894,14 @@ pub(super) fn lower_operation(
                     sret_ptr,
                     out,
                 );
-                let f0 = super::ops_ext::sum_case_field_offset(
+                let f0 = crate::wasm::lower::ops_ext::sum_case_field_offset(
                     ctx.layouts,
                     result.structural_type,
                     *covered_case,
                     0,
                 )
                 .unwrap_or(ctx.layouts.pointer_align);
-                let f1 = super::ops_ext::sum_case_field_offset(
+                let f1 = crate::wasm::lower::ops_ext::sum_case_field_offset(
                     ctx.layouts,
                     result.structural_type,
                     *covered_case,
@@ -1928,7 +1928,7 @@ pub(super) fn lower_operation(
                     sret_ptr,
                     out,
                 );
-                let f0 = super::ops_ext::sum_case_field_offset(
+                let f0 = crate::wasm::lower::ops_ext::sum_case_field_offset(
                     ctx.layouts,
                     result.structural_type,
                     *rejected_case,
@@ -2001,7 +2001,7 @@ pub(super) fn lower_operation(
                     sret_ptr,
                     out,
                 );
-                let f0 = super::ops_ext::sum_case_field_offset(
+                let f0 = crate::wasm::lower::ops_ext::sum_case_field_offset(
                     ctx.layouts,
                     result.structural_type,
                     *covered_case,
@@ -2019,14 +2019,14 @@ pub(super) fn lower_operation(
                     sret_ptr,
                     out,
                 );
-                let f0 = super::ops_ext::sum_case_field_offset(
+                let f0 = crate::wasm::lower::ops_ext::sum_case_field_offset(
                     ctx.layouts,
                     result.structural_type,
                     *rejected_case,
                     0,
                 )
                 .unwrap_or(ctx.layouts.pointer_align);
-                let f1 = super::ops_ext::sum_case_field_offset(
+                let f1 = crate::wasm::lower::ops_ext::sum_case_field_offset(
                     ctx.layouts,
                     result.structural_type,
                     *rejected_case,
@@ -2138,7 +2138,11 @@ fn emit_store_merged_claim_slice(
     emit_addr_store(f0 + ptr_sz, is_memory64, out);
 }
 
-pub(super) fn emit_stride_mul(stride: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+pub(in crate::wasm::lower) fn emit_stride_mul(
+    stride: u64,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
     if stride <= 1 {
         return;
     }

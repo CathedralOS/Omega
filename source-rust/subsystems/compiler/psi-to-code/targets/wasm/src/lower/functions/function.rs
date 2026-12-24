@@ -123,8 +123,11 @@ pub(crate) fn lower_plan_functions(
     }
     // Collect & topologically sort `suspends?` / `FixedActivation` worker coroutines so inner
     // workers are lowered before callers, producing exact `WorkerCoroutineLayout` sizes.
-    let worker_order =
-        super::ops_ext::collect_sorted_worker_machines(plan, &fixed_activations, &installed_calls);
+    let worker_order = crate::wasm::lower::ops_ext::collect_sorted_worker_machines(
+        plan,
+        &fixed_activations,
+        &installed_calls,
+    );
     let step_type_idx = if worker_order.is_empty() {
         0
     } else {
@@ -151,7 +154,7 @@ pub(crate) fn lower_plan_functions(
     for (mid, step_idx) in worker_step_idx_list {
         let func = func_by_machine[&mid];
         let meta = &fn_metas[&mid];
-        let (step_def, layout) = super::coroutine::lower_worker_coroutine(
+        let (step_def, layout) = crate::wasm::lower::coroutine::lower_worker_coroutine(
             func,
             meta,
             step_idx,
@@ -215,15 +218,23 @@ pub(crate) fn lower_plan_functions(
     }
     defined_funcs.extend(worker_step_defs);
     if selections.contains(optimization_core::Optimization::WasmPostLoweringOptimizations) {
-        super::rotate::select_rotates(&mut defined_funcs, types, imported_count);
-        super::arithmetic::expose_arithmetic(&mut defined_funcs, types, imported_count);
-        super::reductions::lower_reductions(&mut defined_funcs, types, arena.is_shared);
+        crate::wasm::lower::rotate::select_rotates(&mut defined_funcs, types, imported_count);
+        crate::wasm::lower::arithmetic::expose_arithmetic(
+            &mut defined_funcs,
+            types,
+            imported_count,
+        );
+        crate::wasm::lower::reductions::lower_reductions(
+            &mut defined_funcs,
+            types,
+            arena.is_shared,
+        );
     }
 
     Ok((defined_funcs, fn_metas, table_entries))
 }
 
-pub(super) fn machine_for_descriptor(
+pub(in crate::wasm::lower) fn machine_for_descriptor(
     body_plan: &target_lowering::stack::StackBodyPlan<'_>,
     descriptor: semantic_vocabulary::MachineDescriptorId,
 ) -> Option<MachineId> {
@@ -235,7 +246,7 @@ pub(super) fn machine_for_descriptor(
         .map(|d| d.machine)
 }
 
-pub(super) fn compute_function_meta(
+pub(in crate::wasm::lower) fn compute_function_meta(
     func: &AbstractFunction,
     layouts: &WasmLayouts,
     uninhabited: bool,
@@ -294,57 +305,57 @@ pub(super) fn compute_function_meta(
     }
 }
 
-pub(super) struct FnLowerCtx<'a> {
+pub(in crate::wasm::lower) struct FnLowerCtx<'a> {
     // Module-level inputs shared across the function being lowered.
-    pub(super) meta: &'a CompiledFunctionMeta,
-    pub(super) body_plan: &'a target_lowering::stack::StackBodyPlan<'a>,
-    pub(super) import_plan: &'a WasmImportPlan,
-    pub(super) fixed_activations:
+    pub(in crate::wasm::lower) meta: &'a CompiledFunctionMeta,
+    pub(in crate::wasm::lower) body_plan: &'a target_lowering::stack::StackBodyPlan<'a>,
+    pub(in crate::wasm::lower) import_plan: &'a WasmImportPlan,
+    pub(in crate::wasm::lower) fixed_activations:
         &'a FlatIdMap<BoundaryMachineId, target_vocabulary::FixedActivationCall>,
-    pub(super) compiler_builtins:
+    pub(in crate::wasm::lower) compiler_builtins:
         &'a FlatIdMap<BoundaryMachineId, target_vocabulary::CompilerBuiltinExecution>,
-    pub(super) installed_calls:
+    pub(in crate::wasm::lower) installed_calls:
         &'a FlatIdMap<MachineId, Vec<(InvocationSite, BoundaryMachineId, MachineId)>>,
-    pub(super) fn_metas: &'a FlatIdMap<MachineId, CompiledFunctionMeta>,
-    pub(super) table_slots: &'a FlatIdMap<MachineId, u32>,
-    pub(super) worker_layouts: &'a FlatIdMap<MachineId, WorkerCoroutineLayout>,
-    pub(super) coro: Option<CoroCtx>, // `Some` only when lowering a `worker_step` coroutine.
-    pub(super) layouts: &'a WasmLayouts,
-    pub(super) arena: &'a mut MemoryArena,
-    pub(super) types: &'a mut Vec<FuncType>,
-    pub(super) is_memory64: bool,
-    pub(super) addr_ty: ValType, // `I64` when `is_memory64`, else `I32`.
-    pub(super) stack_limit: u64, // Static data end; shadow stack traps if SP drops below this.
+    pub(in crate::wasm::lower) fn_metas: &'a FlatIdMap<MachineId, CompiledFunctionMeta>,
+    pub(in crate::wasm::lower) table_slots: &'a FlatIdMap<MachineId, u32>,
+    pub(in crate::wasm::lower) worker_layouts: &'a FlatIdMap<MachineId, WorkerCoroutineLayout>,
+    pub(in crate::wasm::lower) coro: Option<CoroCtx>, // `Some` only when lowering a `worker_step` coroutine.
+    pub(in crate::wasm::lower) layouts: &'a WasmLayouts,
+    pub(in crate::wasm::lower) arena: &'a mut MemoryArena,
+    pub(in crate::wasm::lower) types: &'a mut Vec<FuncType>,
+    pub(in crate::wasm::lower) is_memory64: bool,
+    pub(in crate::wasm::lower) addr_ty: ValType, // `I64` when `is_memory64`, else `I32`.
+    pub(in crate::wasm::lower) stack_limit: u64, // Static data end; shadow stack traps if SP drops below this.
 
     // Per-function local, place, and shadow-frame allocation state.
-    pub(super) param_count: u32, // Local indices `0..param_count` are Wasm params; `extra_locals` start at `param_count`.
-    pub(super) extra_locals: Vec<ValType>,
-    pub(super) value_locals: FlatIdMap<ValueId, (u32, ValType)>,
-    pub(super) value_scalars: FlatIdMap<ValueId, ScalarType>,
-    pub(super) place_types: FlatIdMap<PlaceId, StructuralTypeId>,
-    pub(super) place_scalars: FlatIdMap<PlaceId, ScalarType>,
-    pub(super) place_ptr_locals: FlatIdMap<PlaceId, u32>, // Borrowed/param places backed by an address local instead of a frame slot.
-    pub(super) frame: FrameAllocator,
-    pub(super) frame_ptr_local: u32,
-    pub(super) sret_param_local: Option<u32>,
+    pub(in crate::wasm::lower) param_count: u32, // Local indices `0..param_count` are Wasm params; `extra_locals` start at `param_count`.
+    pub(in crate::wasm::lower) extra_locals: Vec<ValType>,
+    pub(in crate::wasm::lower) value_locals: FlatIdMap<ValueId, (u32, ValType)>,
+    pub(in crate::wasm::lower) value_scalars: FlatIdMap<ValueId, ScalarType>,
+    pub(in crate::wasm::lower) place_types: FlatIdMap<PlaceId, StructuralTypeId>,
+    pub(in crate::wasm::lower) place_scalars: FlatIdMap<PlaceId, ScalarType>,
+    pub(in crate::wasm::lower) place_ptr_locals: FlatIdMap<PlaceId, u32>, // Borrowed/param places backed by an address local instead of a frame slot.
+    pub(in crate::wasm::lower) frame: FrameAllocator,
+    pub(in crate::wasm::lower) frame_ptr_local: u32,
+    pub(in crate::wasm::lower) sret_param_local: Option<u32>,
 
     // Pre-allocated scratch locals reused by short non-overlapping lowering sequences.
-    pub(super) tmp_i32_a: u32,
-    pub(super) tmp_i32_b: u32,
-    pub(super) tmp_i64_a: u32,
-    pub(super) tmp_i64_b: u32,
-    pub(super) tmp_addr_a: u32,
-    pub(super) tmp_addr_b: u32,
+    pub(in crate::wasm::lower) tmp_i32_a: u32,
+    pub(in crate::wasm::lower) tmp_i32_b: u32,
+    pub(in crate::wasm::lower) tmp_i64_a: u32,
+    pub(in crate::wasm::lower) tmp_i64_b: u32,
+    pub(in crate::wasm::lower) tmp_addr_a: u32,
+    pub(in crate::wasm::lower) tmp_addr_b: u32,
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct CoroCtx {
-    pub(super) ctrl_ptr_local: u32,
-    pub(super) res_offset: u64,
-    pub(super) max_reply_bytes: u64,
-    pub(super) next_park_id: i32,
-    pub(super) resume_blocks: Vec<(i32, CfgBlockId)>,
-    pub(super) spill_sites: Vec<CfgBlockId>,
+pub(in crate::wasm::lower) struct CoroCtx {
+    pub(in crate::wasm::lower) ctrl_ptr_local: u32,
+    pub(in crate::wasm::lower) res_offset: u64,
+    pub(in crate::wasm::lower) max_reply_bytes: u64,
+    pub(in crate::wasm::lower) next_park_id: i32,
+    pub(in crate::wasm::lower) resume_blocks: Vec<(i32, CfgBlockId)>,
+    pub(in crate::wasm::lower) spill_sites: Vec<CfgBlockId>,
 }
 
 impl crate::wasm::simd::SimdScratchAlloc for FnLowerCtx<'_> {
@@ -358,20 +369,28 @@ impl crate::wasm::simd::SimdScratchAlloc for FnLowerCtx<'_> {
 }
 
 impl<'a> FnLowerCtx<'a> {
-    pub(super) fn alloc_local(&mut self, vt: ValType) -> u32 {
+    pub(in crate::wasm::lower) fn alloc_local(&mut self, vt: ValType) -> u32 {
         let idx = self.param_count + self.extra_locals.len() as u32;
         self.extra_locals.push(vt);
         idx
     }
 
-    pub(super) fn value_val_type(&self, vid: ValueId, fallback: ValType) -> ValType {
+    pub(in crate::wasm::lower) fn value_val_type(
+        &self,
+        vid: ValueId,
+        fallback: ValType,
+    ) -> ValType {
         self.value_locals
             .get(&vid)
             .map(|&(_, vt)| vt)
             .unwrap_or(fallback)
     }
 
-    pub(super) fn push_value_as_i64(&mut self, vid: ValueId, out: &mut Vec<Instruction>) {
+    pub(in crate::wasm::lower) fn push_value_as_i64(
+        &mut self,
+        vid: ValueId,
+        out: &mut Vec<Instruction>,
+    ) {
         let vt = self.value_val_type(vid, ValType::I64);
         let loc = self.get_value_local(vid, vt);
         out.push(Instruction::LocalGet(loc));
@@ -387,7 +406,11 @@ impl<'a> FnLowerCtx<'a> {
         }
     }
 
-    pub(super) fn push_value_as_addr(&mut self, vid: ValueId, out: &mut Vec<Instruction>) {
+    pub(in crate::wasm::lower) fn push_value_as_addr(
+        &mut self,
+        vid: ValueId,
+        out: &mut Vec<Instruction>,
+    ) {
         let vt = self.value_val_type(vid, self.addr_ty);
         let loc = self.get_value_local(vid, vt);
         out.push(Instruction::LocalGet(loc));
@@ -402,7 +425,7 @@ impl<'a> FnLowerCtx<'a> {
         }
     }
 
-    pub(super) fn push_arg_as_type(
+    pub(in crate::wasm::lower) fn push_arg_as_type(
         &mut self,
         vid: ValueId,
         target_vt: ValType,
@@ -429,7 +452,7 @@ impl<'a> FnLowerCtx<'a> {
         }
     }
 
-    pub(super) fn ensure_value_as_type(
+    pub(in crate::wasm::lower) fn ensure_value_as_type(
         &mut self,
         vid: ValueId,
         target_vt: ValType,
@@ -463,7 +486,7 @@ impl<'a> FnLowerCtx<'a> {
         self.get_value_local(vid, target_vt)
     }
 
-    pub(super) fn resolve_structural_arg_ptr(
+    pub(in crate::wasm::lower) fn resolve_structural_arg_ptr(
         &mut self,
         place: PlaceId,
         path: &[StructuralPathSegment],
@@ -479,7 +502,7 @@ impl<'a> FnLowerCtx<'a> {
         ptr_loc
     }
 
-    pub(super) fn resolve_atomic_scalar(
+    pub(in crate::wasm::lower) fn resolve_atomic_scalar(
         &self,
         tid: Option<StructuralTypeId>,
         scalar_opt: Option<ScalarType>,
@@ -493,7 +516,7 @@ impl<'a> FnLowerCtx<'a> {
         scalar_opt
     }
 
-    pub(super) fn bind_value(&mut self, vid: ValueId, vt: ValType) -> u32 {
+    pub(in crate::wasm::lower) fn bind_value(&mut self, vid: ValueId, vt: ValType) -> u32 {
         if let Some(&(loc, existing_vt)) = self.value_locals.get(&vid)
             && existing_vt == vt
         {
@@ -504,7 +527,11 @@ impl<'a> FnLowerCtx<'a> {
         loc
     }
 
-    pub(super) fn get_value_local(&mut self, vid: ValueId, fallback_ty: ValType) -> u32 {
+    pub(in crate::wasm::lower) fn get_value_local(
+        &mut self,
+        vid: ValueId,
+        fallback_ty: ValType,
+    ) -> u32 {
         if let Some(&(loc, _)) = self.value_locals.get(&vid) {
             loc
         } else {
@@ -512,7 +539,11 @@ impl<'a> FnLowerCtx<'a> {
         }
     }
 
-    pub(super) fn record_place_ptr(&mut self, place: PlaceId, out: &mut Vec<Instruction>) {
+    pub(in crate::wasm::lower) fn record_place_ptr(
+        &mut self,
+        place: PlaceId,
+        out: &mut Vec<Instruction>,
+    ) {
         if let Some(&param_ptr_loc) = self.place_ptr_locals.get(&place) {
             out.push(Instruction::LocalGet(param_ptr_loc));
             return;
@@ -548,7 +579,7 @@ impl<'a> FnLowerCtx<'a> {
         }
     }
 
-    pub(super) fn resolve_projection_addr(
+    pub(in crate::wasm::lower) fn resolve_projection_addr(
         &mut self,
         place: PlaceId,
         path: &[StructuralPathSegment],
@@ -560,7 +591,7 @@ impl<'a> FnLowerCtx<'a> {
         self.resolve_path_from(cur_ty, cur_scalar, path, out)
     }
 
-    pub(super) fn resolve_path_from(
+    pub(in crate::wasm::lower) fn resolve_path_from(
         &mut self,
         mut cur_ty: Option<StructuralTypeId>,
         mut cur_scalar: Option<ScalarType>,
@@ -636,7 +667,7 @@ impl<'a> FnLowerCtx<'a> {
                             offset_acc = 0;
                         }
                         self.push_value_as_addr(*index, out);
-                        super::ops::emit_stride_mul(stride, self.is_memory64, out);
+                        crate::wasm::lower::ops::emit_stride_mul(stride, self.is_memory64, out);
                         emit_addr_add(self.is_memory64, out);
                         cur_ty = elem_ty;
                         cur_scalar = elem_scalar;
@@ -663,7 +694,7 @@ impl<'a> FnLowerCtx<'a> {
         (offset_acc, cur_ty, cur_scalar)
     }
 
-    pub(super) fn resolve_referent_type(
+    pub(in crate::wasm::lower) fn resolve_referent_type(
         &self,
         cur_ty: Option<StructuralTypeId>,
     ) -> (Option<StructuralTypeId>, Option<ScalarType>) {
@@ -690,7 +721,7 @@ impl<'a> FnLowerCtx<'a> {
         }
     }
 
-    pub(super) fn resolve_element_indexing(
+    pub(in crate::wasm::lower) fn resolve_element_indexing(
         &self,
         cur_ty: Option<StructuralTypeId>,
     ) -> Option<(u64, Option<StructuralTypeId>, Option<ScalarType>, bool, u64)> {
@@ -758,7 +789,7 @@ impl<'a> FnLowerCtx<'a> {
         }
     }
 
-    pub(super) fn resolve_canonical_projection_addr(
+    pub(in crate::wasm::lower) fn resolve_canonical_projection_addr(
         &mut self,
         place: PlaceId,
         path: &[CanonicalStructuralPathSegment],
@@ -814,7 +845,7 @@ impl<'a> FnLowerCtx<'a> {
         (offset_acc, cur_ty)
     }
 
-    pub(super) fn field_offset_for_case(
+    pub(in crate::wasm::lower) fn field_offset_for_case(
         &self,
         tid: StructuralTypeId,
         case_hint: StructuralCaseId,
@@ -824,7 +855,7 @@ impl<'a> FnLowerCtx<'a> {
             .map(|(off, sz, _)| (off, sz))
     }
 
-    pub(super) fn emit_cleanup_actions(
+    pub(in crate::wasm::lower) fn emit_cleanup_actions(
         &mut self,
         actions: &[TerminalAffineCleanupAction],
         out: &mut Vec<Instruction>,
@@ -852,7 +883,7 @@ impl<'a> FnLowerCtx<'a> {
     }
 }
 
-pub(super) fn lower_single_function(
+pub(in crate::wasm::lower) fn lower_single_function(
     func: &AbstractFunction,
     vector_plan: Option<&AbstractOperationPlan>,
     meta: &CompiledFunctionMeta,
@@ -966,7 +997,7 @@ pub(super) fn lower_single_function(
     for (blk_idx, blk) in func.blocks.iter().enumerate() {
         let mut blk_insns = Vec::new();
         if let Some(plan) = vector_plan {
-            super::vectorize::prepend(plan, func, blk, &mut ctx, &mut blk_insns);
+            crate::wasm::lower::vectorize::prepend(plan, func, blk, &mut ctx, &mut blk_insns);
         }
         let mut term_opt = None;
         for op in &blk.operations {
@@ -982,7 +1013,7 @@ pub(super) fn lower_single_function(
             )? {
                 term_opt = Some(term);
             } else {
-                super::ops::lower_operation(op, &mut ctx, &mut blk_insns)?;
+                crate::wasm::lower::ops::lower_operation(op, &mut ctx, &mut blk_insns)?;
             }
         }
         let terminator =
@@ -1062,7 +1093,7 @@ pub(super) fn lower_single_function(
     })
 }
 
-pub(super) fn copy_structural_bindings(
+pub(in crate::wasm::lower) fn copy_structural_bindings(
     target_borrowed_places: &[PlaceId],
     bindings: &[abstract_operations::AbstractStructuralBinding],
     ctx: &mut FnLowerCtx<'_>,
@@ -1110,13 +1141,13 @@ pub(super) fn copy_structural_bindings(
 /// Flat CSR of block parameter `(local, ValType)` entries per block index, avoiding
 /// per-block `Vec` allocations during the initial pass (including empty allocations
 /// for blocks with only owned structural parameters).
-pub(super) struct BlockParamLocals {
+pub(in crate::wasm::lower) struct BlockParamLocals {
     offsets: Vec<u32>,
     locals: Vec<(u32, ValType)>,
 }
 
 impl BlockParamLocals {
-    pub(super) fn with_block_capacity(block_count: usize) -> Self {
+    pub(in crate::wasm::lower) fn with_block_capacity(block_count: usize) -> Self {
         let mut offsets = Vec::with_capacity(block_count + 1);
         offsets.push(0);
         Self {
@@ -1126,18 +1157,18 @@ impl BlockParamLocals {
     }
 
     #[inline]
-    pub(super) fn push_local(&mut self, local: u32, ty: ValType) {
+    pub(in crate::wasm::lower) fn push_local(&mut self, local: u32, ty: ValType) {
         self.locals.push((local, ty));
     }
 
     #[inline]
-    pub(super) fn finish_block(&mut self) {
+    pub(in crate::wasm::lower) fn finish_block(&mut self) {
         let end = u32::try_from(self.locals.len()).expect("wasm block param local count fits u32");
         self.offsets.push(end);
     }
 
     #[inline]
-    pub(super) fn for_block_vec(&self, block_idx: usize) -> Vec<(u32, ValType)> {
+    pub(in crate::wasm::lower) fn for_block_vec(&self, block_idx: usize) -> Vec<(u32, ValType)> {
         let start = self.offsets[block_idx] as usize;
         let end = self.offsets[block_idx + 1] as usize;
         if start == end {
@@ -1150,13 +1181,13 @@ impl BlockParamLocals {
 
 /// Flat CSR of non-owned structural parameter places per `CfgBlockId`, avoiding
 /// per-block `Vec<PlaceId>` heap allocations and `FlatIdMap` lookups on edges.
-pub(super) struct BlockBorrowedPlaces {
+pub(in crate::wasm::lower) struct BlockBorrowedPlaces {
     offsets: Vec<u32>,
     places: Vec<PlaceId>,
 }
 
 impl BlockBorrowedPlaces {
-    pub(super) fn with_block_capacity(block_count: usize) -> Self {
+    pub(in crate::wasm::lower) fn with_block_capacity(block_count: usize) -> Self {
         let mut offsets = Vec::with_capacity(block_count + 1);
         offsets.push(0);
         Self {
@@ -1166,18 +1197,18 @@ impl BlockBorrowedPlaces {
     }
 
     #[inline]
-    pub(super) fn push_place(&mut self, place: PlaceId) {
+    pub(in crate::wasm::lower) fn push_place(&mut self, place: PlaceId) {
         self.places.push(place);
     }
 
     #[inline]
-    pub(super) fn finish_block(&mut self) {
+    pub(in crate::wasm::lower) fn finish_block(&mut self) {
         let end = u32::try_from(self.places.len()).expect("wasm borrowed place count fits u32");
         self.offsets.push(end);
     }
 
     #[inline]
-    pub(super) fn for_cfg_block(&self, id: CfgBlockId) -> &[PlaceId] {
+    pub(in crate::wasm::lower) fn for_cfg_block(&self, id: CfgBlockId) -> &[PlaceId] {
         let idx = id.0;
         if idx + 1 >= self.offsets.len() {
             return &[];
@@ -1188,7 +1219,7 @@ impl BlockBorrowedPlaces {
     }
 }
 
-pub(super) fn try_lower_terminator_op(
+pub(in crate::wasm::lower) fn try_lower_terminator_op(
     op: &AbstractOperation,
     blk: &AbstractBlock,
     block_idx_map: &FlatIdMap<BlockId, CfgBlockId>,
@@ -1483,7 +1514,7 @@ pub(super) fn try_lower_terminator_op(
             ..
         } => {
             let mut term_ops = Vec::new();
-            super::ops_ext::lower_boundary_call_inner(
+            crate::wasm::lower::ops_ext::lower_boundary_call_inner(
                 *boundary,
                 Some(InvocationSite::ExternalCompletion(*psi_edge)),
                 arguments,

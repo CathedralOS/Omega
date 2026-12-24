@@ -498,13 +498,17 @@ machine complete_slice(
         depth == 0 -> true,
         _ -> {
             let parent: u64 = frames[depth - 1].block;
-            transition {
-                parent >= n -> false,
-                nodes[parent].low > node.low -> {
-                    nodes[parent].low = node.low;
+            match parent >= n {
+                true -> false,
+                false -> {
+                    match nodes[parent].low > node.low {
+                        true -> {
+                            nodes[parent].low = node.low;
+                        },
+                        false -> {}
+                    };
                     true
-                },
-                _ -> true
+                }
             }
         }
     }

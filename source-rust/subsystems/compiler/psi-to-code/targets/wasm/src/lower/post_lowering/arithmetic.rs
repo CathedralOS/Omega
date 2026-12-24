@@ -387,7 +387,7 @@ fn summarize(
     Some(expression)
 }
 
-pub(super) fn expose_arithmetic(
+pub(in crate::wasm::lower) fn expose_arithmetic(
     functions: &mut [DefinedFunction],
     types: &[FuncType],
     imported: u32,

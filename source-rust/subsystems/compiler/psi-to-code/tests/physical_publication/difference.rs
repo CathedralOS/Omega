@@ -281,10 +281,10 @@ impl Difference {
             || definition.alternative.encoded != effects
             || definition.unit_uses != uses
             || definition.unit_defs != result.units
-            || definition.unit_clobbers != subtract.clobbers
+            || *definition.unit_clobbers != *subtract.clobbers
             || returned.unit_uses != return_uses
-            || returned.unit_defs != instruction.implicit_defs
-            || returned.unit_clobbers != instruction.clobbers
+            || *returned.unit_defs != *instruction.implicit_defs
+            || *returned.unit_clobbers != *instruction.clobbers
         {
             return Err("physical effects");
         }

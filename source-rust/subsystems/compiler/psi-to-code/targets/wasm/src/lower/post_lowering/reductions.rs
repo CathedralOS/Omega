@@ -457,7 +457,7 @@ fn pack(terms: &mut Vec<Term>) -> bool {
     true
 }
 
-pub(super) fn lower_reductions(
+pub(in crate::wasm::lower) fn lower_reductions(
     functions: &mut [DefinedFunction],
     types: &[FuncType],
     shared: bool,

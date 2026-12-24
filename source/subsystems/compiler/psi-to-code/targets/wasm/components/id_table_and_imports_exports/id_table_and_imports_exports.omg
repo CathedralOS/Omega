@@ -481,7 +481,7 @@ public machine import_plan_push_slice(
                                     true
                                 },
                                 IdInsertion::Full -> false,
-                                _ -> true
+                                IdInsertion::Replaced { .. } -> true
                             }
                         }
                     }

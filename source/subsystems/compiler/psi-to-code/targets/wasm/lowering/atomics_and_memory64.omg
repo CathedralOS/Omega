@@ -569,7 +569,7 @@ public machine memory64_addr_val_type(
 ) -> u8 {
     match config.is_memory64 {
         true -> VALTYPE_I64,
-        _ -> VALTYPE_I32
+        false -> VALTYPE_I32
     }
 }
 
@@ -604,7 +604,7 @@ public machine atomic_instruction(
         imm_u64: 0u64,
         imm_len: match is_fence {
             true -> 1u8,
-            _ -> 0u8
+            false -> 0u8
         },
         imm0: 0u8,
         imm1: 0u8,
@@ -648,40 +648,40 @@ machine encode_leb_u32_bytes(
         terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> LebBytes { len: len, b0: b0, b1: b1, b2: b2, b3: b3, b4: b4 },
-            _ -> {
+            false -> {
                 let low_seven: u8 = (remaining_value & 0x7Fu32) as u8;
                 let shifted: u32 = remaining_value >> 7u32;
                 let encoded: u8 = match shifted == 0u32 {
                     true -> low_seven,
-                    _ -> low_seven | 0x80u8
+                    false -> low_seven | 0x80u8
                 };
                 let nb0: u8 = match len == 0u8 {
                     true -> encoded,
-                    _ -> b0
+                    false -> b0
                 };
                 let nb1: u8 = match len == 1u8 {
                     true -> encoded,
-                    _ -> b1
+                    false -> b1
                 };
                 let nb2: u8 = match len == 2u8 {
                     true -> encoded,
-                    _ -> b2
+                    false -> b2
                 };
                 let nb3: u8 = match len == 3u8 {
                     true -> encoded,
-                    _ -> b3
+                    false -> b3
                 };
                 let nb4: u8 = match len == 4u8 {
                     true -> encoded,
-                    _ -> b4
+                    false -> b4
                 };
                 let next_len: u8 = match len < 5u8 {
                     true -> len + 1u8,
-                    _ -> len
+                    false -> len
                 };
                 match shifted == 0u32 {
                     true -> LebBytes { len: next_len, b0: nb0, b1: nb1, b2: nb2, b3: nb3, b4: nb4 },
-                    _ -> step(shifted, next_len, nb0, nb1, nb2, nb3, nb4, remaining_bytes - 1u64)
+                    false -> step(shifted, next_len, nb0, nb1, nb2, nb3, nb4, remaining_bytes - 1u64)
                 }
             }
         }
@@ -694,7 +694,7 @@ public machine memory_init_instruction(
     let leb: LebBytes = encode_leb_u32_bytes(data_index);
     let total_len: u8 = match leb.len <= 5u8 {
         true -> leb.len + 1u8,
-        _ -> 6u8
+        false -> 6u8
     };
     WasmOp {
         kind: OP_PREFIXED,
@@ -710,19 +710,19 @@ public machine memory_init_instruction(
         imm0: leb.b0,
         imm1: match leb.len == 1u8 {
             true -> 0u8,
-            _ -> leb.b1
+            false -> leb.b1
         },
         imm2: match leb.len == 2u8 {
             true -> 0u8,
-            _ -> leb.b2
+            false -> leb.b2
         },
         imm3: match leb.len == 3u8 {
             true -> 0u8,
-            _ -> leb.b3
+            false -> leb.b3
         },
         imm4: match leb.len == 4u8 {
             true -> 0u8,
-            _ -> leb.b4
+            false -> leb.b4
         },
         imm5: 0u8
     }
@@ -761,7 +761,7 @@ machine push_op(
     ensures result.count <= out.length {
     match !state.ok || state.count >= out.length {
         true -> EmitStreamResult { ok: false, count: state.count },
-        _ -> {
+        false -> {
             out[state.count] = op;
             EmitStreamResult { ok: true, count: state.count + 1u64 }
         }
@@ -778,10 +778,10 @@ machine push_addr_const(
     ensures result.count <= out.length {
     match is_memory64 {
         true -> push_op(out, state, wasm_op_i64(OP_I64_CONST, address)),
-        _ ->
+        false ->
             match address <= 0xFFFFFFFFu64 {
                 true -> push_op(out, state, wasm_op_u32(OP_I32_CONST, address as u32)),
-                _ -> EmitStreamResult { ok: false, count: state.count }
+                false -> EmitStreamResult { ok: false, count: state.count }
             }
     }
 }
@@ -800,11 +800,11 @@ public machine emit_trap_if_unaligned(
     let init: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
     match align_bytes <= 1u64 {
         true -> init,
-        _ -> {
+        false -> {
             let mask: u64 = align_bytes - 1u64;
             match (align_bytes & mask) != 0u64 || (!is_memory64 && align_bytes > 0xFFFFFFFFu64) {
                 true -> EmitStreamResult { ok: false, count: start_count },
-                _ -> {
+                false -> {
                     let s1: EmitStreamResult = push_op(out, init, wasm_op_u32(OP_LOCAL_GET, addr_local));
                     let s5: EmitStreamResult = match is_memory64 {
                         true -> {
@@ -813,7 +813,7 @@ public machine emit_trap_if_unaligned(
                             let s4: EmitStreamResult = push_op(out, s3, wasm_op_i64(OP_I64_CONST, 0u64));
                             push_op(out, s4, wasm_op_simple(OP_I64_NE))
                         },
-                        _ -> {
+                        false -> {
                             let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_I32_CONST, mask as u32));
                             let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I32_AND));
                             let s4: EmitStreamResult = push_op(out, s3, wasm_op_u32(OP_I32_CONST, 0u32));
@@ -954,7 +954,7 @@ public machine build_shared_memory_init_body(
                         let a2: EmitStreamResult = push_op(out, a1, wasm_op_u32(OP_I32_CONST, seg.byte_len));
                         push_op(out, a2, memory_init_instruction(seg_id))
                     },
-                    _ -> state
+                    false -> state
                 };
                 let after_drop: EmitStreamResult = push_op(out, after_init, data_drop_instruction(seg_id));
                 emit_passive_segments(segments, segment_index + 1u64, is_memory64, out, after_drop)
@@ -995,7 +995,7 @@ public machine emit_checked_u64_to_addr(
     ensures result.count <= out.length {
     match is_memory64 {
         true -> EmitStreamResult { ok: true, count: start_count },
-        _ -> emit_checked_u64_to_i32(scratch_i64, out, start_count)
+        false -> emit_checked_u64_to_i32(scratch_i64, out, start_count)
     }
 }
 
@@ -1018,7 +1018,7 @@ public machine emit_wasm_memory_grow(
     let s4: EmitStreamResult = push_op(out, s3, memory_size_instruction());
     let s5: EmitStreamResult = match !is_memory64 {
         true -> push_op(out, s4, wasm_op_simple(OP_I64_EXTEND_I32_U)),
-        _ -> s4
+        false -> s4
     };
     let s6: EmitStreamResult = push_op(out, s5, wasm_op_simple(OP_ELSE));
     let after_branch: EmitStreamResult = match !is_memory64 {
@@ -1072,7 +1072,7 @@ public machine emit_wasm_memory_grow(
             let b46: EmitStreamResult = push_op(out, b45, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
             push_op(out, b46, wasm_op_simple(OP_END))
         },
-        _ -> {
+        false -> {
             let m0: EmitStreamResult = push_op(out, s6, wasm_op_u32(OP_LOCAL_GET, delta_local));
             let m1: EmitStreamResult = push_op(out, m0, memory_grow_instruction());
             let m2: EmitStreamResult = push_op(out, m1, wasm_op_u32(OP_LOCAL_TEE, old_pages_i64));

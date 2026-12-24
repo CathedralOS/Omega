@@ -710,11 +710,11 @@
 3 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
 3 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/emit.rs
 3 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/id_table.rs
-2 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/activation.rs
-8 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/arithmetic.rs
-9 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/function.rs
-4 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/imports_exports.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/rotate.rs
+2 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/functions/activation.rs
+9 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/functions/function.rs
+4 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/functions/imports_exports.rs
+8 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/post_lowering/arithmetic.rs
+1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/post_lowering/rotate.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/vectorize.rs
 7 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/vectorize/emit.rs
 2 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/memory/arena.rs

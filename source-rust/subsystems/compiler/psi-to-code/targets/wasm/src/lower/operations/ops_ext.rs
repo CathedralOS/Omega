@@ -23,9 +23,9 @@ use crate::wasm::lower::storage::{
 };
 use crate::wasm::memory::{WasmLayouts, WasmTypeLayoutKind};
 
-use super::function::FnLowerCtx;
+use crate::wasm::lower::function::FnLowerCtx;
 
-pub(super) fn lower_boundary_call_inner(
+pub(in crate::wasm::lower) fn lower_boundary_call_inner(
     boundary: BoundaryMachineId,
     invocation_site: Option<InvocationSite>,
     arguments: &[ValueId],
@@ -221,7 +221,7 @@ pub(super) fn lower_boundary_call_inner(
     let import_plan = ctx.import_plan;
     let fn_metas = ctx.fn_metas;
     if let Some(fixed_call) = fixed_activations.get(&boundary) {
-        super::coroutine::lower_fixed_activation_boundary_call(
+        crate::wasm::lower::coroutine::lower_fixed_activation_boundary_call(
             fixed_call,
             boundary,
             arguments,
@@ -379,7 +379,7 @@ fn emit_resident_slice(
         out.push(Instruction::LocalSet(local));
         local
     };
-    super::activation::emit_store_slice_field(
+    crate::wasm::lower::activation::emit_store_slice_field(
         descriptor,
         0,
         pointer,
@@ -442,7 +442,7 @@ fn adapt_atomic_result_type(
     }
 }
 
-pub(super) fn lower_atomic_event(
+pub(in crate::wasm::lower) fn lower_atomic_event(
     event: &AbstractAtomicEvent,
     ctx: &mut FnLowerCtx<'_>,
     out: &mut Vec<Instruction>,
@@ -705,7 +705,7 @@ pub(super) fn lower_atomic_event(
     Ok(())
 }
 
-pub(super) fn emit_record_field_inits(
+pub(in crate::wasm::lower) fn emit_record_field_inits(
     dst_place: PlaceId,
     struct_ty: StructuralTypeId,
     case_hint: Option<semantic_vocabulary::StructuralCaseId>,
@@ -753,7 +753,7 @@ pub(super) fn emit_record_field_inits(
     }
 }
 
-pub(super) fn emit_nearest_ieee_float_arithmetic(
+pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
     ctx: &mut FnLowerCtx<'_>,
     operation: target_vocabulary::IeeeFloatArithmeticOperation,
     format: IeeeFloatFormat,
@@ -1348,7 +1348,7 @@ pub(super) fn emit_nearest_ieee_float_arithmetic(
     Ok(())
 }
 
-pub(super) fn sum_case_field_offset(
+pub(in crate::wasm::lower) fn sum_case_field_offset(
     layouts: &WasmLayouts,
     struct_id: StructuralTypeId,
     case_id: StructuralCaseId,
@@ -1365,7 +1365,7 @@ pub(super) fn sum_case_field_offset(
         .map(|f| f.offset)
 }
 
-pub(super) fn lookup_installed_call(
+pub(in crate::wasm::lower) fn lookup_installed_call(
     installed_calls: &FlatIdMap<MachineId, Vec<(InvocationSite, BoundaryMachineId, MachineId)>>,
     caller: MachineId,
     site: InvocationSite,
@@ -1378,7 +1378,7 @@ pub(super) fn lookup_installed_call(
         .map(|(_, _, callee)| *callee)
 }
 
-pub(super) fn collect_sorted_worker_machines(
+pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
     plan: &AbstractOperationPlan,
     fixed_activations: &FlatIdMap<BoundaryMachineId, FixedActivationCall>,
     installed_calls: &FlatIdMap<MachineId, Vec<(InvocationSite, BoundaryMachineId, MachineId)>>,
@@ -1768,7 +1768,7 @@ pub(super) fn collect_sorted_worker_machines(
     ordered
 }
 
-pub(super) fn resolve_sa_ptr(
+pub(in crate::wasm::lower) fn resolve_sa_ptr(
     ctx: &mut FnLowerCtx<'_>,
     sa: &StructuralArgument,
     out: &mut Vec<Instruction>,
@@ -1783,7 +1783,7 @@ pub(super) fn resolve_sa_ptr(
     (ptr_loc, tid)
 }
 
-pub(super) fn resolve_borrowed_target_ptr(
+pub(in crate::wasm::lower) fn resolve_borrowed_target_ptr(
     ctx: &mut FnLowerCtx<'_>,
     sa: &StructuralArgument,
     out: &mut Vec<Instruction>,
@@ -1807,7 +1807,7 @@ pub(super) fn resolve_borrowed_target_ptr(
     ptr_loc
 }
 
-pub(super) fn resolve_slice_ptr_len(
+pub(in crate::wasm::lower) fn resolve_slice_ptr_len(
     ctx: &mut FnLowerCtx<'_>,
     sa: &StructuralArgument,
     out: &mut Vec<Instruction>,
