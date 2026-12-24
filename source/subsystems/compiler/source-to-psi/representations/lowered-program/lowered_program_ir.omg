@@ -826,12 +826,75 @@ public data ProgramExtent [copy] {
     case Rows(count: u64);
 }
 
+// Sparse open-addressing tables for lowered-program metadata populated on only
+// a tiny fraction of symbols, machines, or instructions (-49.63 MiB vs dense
+// MAX_RECORD_SYMBOLS / MAX_LOWERED_MACHINES / MAX_LOWERED_INSTS / MAX_LOWERED_LOCALS).
+// Keys store one-based IDs (`slot + 1u64`). Each table tracks `entry_buckets`
+// for O(count) clearing without faulting unused pages, and sets `overflowed`
+// on saturation (checked fail-closed via `record_refusal`).
+public const MAX_RANK_COMPONENTS: u64 = 8192u64;
+public const MAX_SPARSE_CALLABLE_BOUNDS: u64 = 8192u64;
+public const CALLABLE_BOUND_BUCKETS: u64 = 16384u64;
+public const MAX_SPARSE_ATOMIC_DOMAINS: u64 = 4096u64;
+public const ATOMIC_DOMAIN_BUCKETS: u64 = 8192u64;
+public const MAX_SPARSE_ZEROABLE_APPS: u64 = 4096u64;
+public const ZEROABLE_APP_BUCKETS: u64 = 8192u64;
+public const MAX_SPARSE_DEREF_ENSURES: u64 = 4096u64;
+public const DEREF_ENSURE_BUCKETS: u64 = 8192u64;
+public const MAX_SPARSE_RECORD_FLAGS: u64 = 4096u64;
+public const RECORD_FLAG_BUCKETS: u64 = 8192u64;
+
+public data SparseCallableBoundTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; CALLABLE_BOUND_BUCKETS];
+    keys: [u32; MAX_SPARSE_CALLABLE_BOUNDS];
+    entry_buckets: [u16; MAX_SPARSE_CALLABLE_BOUNDS];
+    values: [CallableBound; MAX_SPARSE_CALLABLE_BOUNDS];
+}
+
+public data SparseAtomicDomainTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; ATOMIC_DOMAIN_BUCKETS];
+    keys: [u32; MAX_SPARSE_ATOMIC_DOMAINS];
+    entry_buckets: [u16; MAX_SPARSE_ATOMIC_DOMAINS];
+    values: [u32; MAX_SPARSE_ATOMIC_DOMAINS];
+}
+
+public data SparseZeroableAppTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; ZEROABLE_APP_BUCKETS];
+    keys: [u32; MAX_SPARSE_ZEROABLE_APPS];
+    entry_buckets: [u16; MAX_SPARSE_ZEROABLE_APPS];
+    values: [u32; MAX_SPARSE_ZEROABLE_APPS];
+}
+
+public data SparseDerefEnsureTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; DEREF_ENSURE_BUCKETS];
+    keys: [u32; MAX_SPARSE_DEREF_ENSURES];
+    entry_buckets: [u16; MAX_SPARSE_DEREF_ENSURES];
+    values: [DerefPostcondition; MAX_SPARSE_DEREF_ENSURES];
+}
+
+public data SparseRecordFlagTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; RECORD_FLAG_BUCKETS];
+    keys: [u32; MAX_SPARSE_RECORD_FLAGS];
+    entry_buckets: [u16; MAX_SPARSE_RECORD_FLAGS];
+    values: [bool8; MAX_SPARSE_RECORD_FLAGS];
+}
+
 public data LoweredProgram {
     types: |lowered_types|::LoweredTypes;
     initialized: bool8;
     exposed_record_symbols: ProgramExtent;
     exposed_machines: ProgramExtent;
-    callable_bounds: [CallableBound; MAX_RECORD_SYMBOLS];
+    callable_bounds: SparseCallableBoundTable;
     domain_bounds: DomainBoundsTable;
     service_closures: [ServiceClosure; MAX_SERVICE_CLOSURES];
     service_closure_count: u64;
@@ -848,7 +911,7 @@ public data LoweredProgram {
     // One-based immutable parameter whose mathematical value must be returned.
     result_embeddings: [u32; MAX_LOWERED_MACHINES];
     // The ownership rule survives release of the declaring syntax page.
-    affine_records: [bool8; MAX_RECORD_SYMBOLS];
+    affine_records: SparseRecordFlagTable;
     records: [SourceRecord; MAX_RECORD_SYMBOLS];
     record_plans: |record_layouts|::Plans;
     cases: [SourceCase; MAX_RECORD_CASES];
@@ -966,7 +1029,7 @@ public data LoweredProgram {
     result_bool_guard_count: u64;
     result_lower_bounds: [ResultLowerBound; MAX_RESULT_LOWER_BOUNDS];
     result_lower_bound_count: u64;
-    deref_ensures: [DerefPostcondition; MAX_LOWERED_MACHINES];
+    deref_ensures: SparseDerefEnsureTable;
     boundary_result_ranges: [BoundaryResultRange; MAX_BOUNDARY_RESULT_RANGES];
     boundary_result_range_count: u64;
     // Epoch-stamped LIFO per-member boundary-result-range chain (`(epoch << 16) | (slot + 1)`).
@@ -982,7 +1045,7 @@ public data LoweredProgram {
     residual_ensures: [bool8; MAX_LOWERED_MACHINES];
     residual_requires: [bool8; MAX_LOWERED_MACHINES];
     progress: [MachineProgress; MAX_LOWERED_MACHINES];
-    rank_components: [RankingComponent; MAX_LOWERED_LOCALS];
+    rank_components: [RankingComponent; MAX_RANK_COMPONENTS];
     rank_component_count: u32;
     field_prefixes: [FieldPath; MAX_LOWERED_LOCALS];
     field_prefix_count: u32;
@@ -990,10 +1053,10 @@ public data LoweredProgram {
     // is no longer available when lowering a body from another file.
     record_candidates: [RecordCandidate; MAX_RECORD_CANDIDATES];
     record_candidate_count: u64;
-    empty_records: [bool8; MAX_RECORD_SYMBOLS];
-    zeroable_records: [bool8; MAX_RECORD_SYMBOLS];
+    empty_records: SparseRecordFlagTable;
+    zeroable_records: SparseRecordFlagTable;
     // Exact type ID for a default established by a closed const equality.
-    zeroable_applications: [u32; MAX_RECORD_SYMBOLS];
+    zeroable_applications: SparseZeroableAppTable;
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
     // Epoch-stamped open-addressed spec_id -> machine_id index (upper 32 bits
@@ -1006,7 +1069,7 @@ public data LoweredProgram {
     blocks: [LoweredBlock; MAX_LOWERED_BLOCKS];
     block_count: u32;
     insts: [LoweredInst; MAX_LOWERED_INSTS];
-    atomic_domains: [u32; MAX_LOWERED_INSTS];
+    atomic_domains: SparseAtomicDomainTable;
     origins: [OperationOrigin; MAX_LOWERED_INSTS];
     inst_count: u32;
     args: [u32; MAX_LOWERED_ARGS];
@@ -1452,24 +1515,6 @@ machine clear_result_tables(
 // A wholesale column clear stages its zero value in the frame of the machine
 // that owns it, and that frame is probed on entry whether or not the clear
 // runs. Each helper owns one column, so callers keep small frames.
-machine clear_empty_records(
-    program: @mutable LoweredProgram
-) {
-    program.empty_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
-}
-
-machine clear_zeroable_applications(
-    program: @mutable LoweredProgram
-) {
-    program.zeroable_applications = zero_value::<[u32; MAX_RECORD_SYMBOLS]>();
-}
-
-machine clear_zeroable_records(
-    program: @mutable LoweredProgram
-) {
-    program.zeroable_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
-}
-
 machine clear_reach_authored(
     program: @mutable LoweredProgram
 ) {
@@ -1504,12 +1549,6 @@ machine clear_result_embeddings(
     program: @mutable LoweredProgram
 ) {
     program.result_embeddings = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-}
-
-machine clear_callable_bounds(
-    program: @mutable LoweredProgram
-) {
-    program.callable_bounds = zero_value::<[CallableBound; MAX_RECORD_SYMBOLS]>();
 }
 
 machine clear_guarantees(
@@ -1647,12 +1686,6 @@ public machine append_result_upper_bound_exact(
     }
 }
 
-machine clear_deref_ensures(
-    program: @mutable LoweredProgram
-) {
-    program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
-}
-
 machine clear_callback_symbols(
     program: @mutable LoweredProgram
 ) {
@@ -1669,12 +1702,6 @@ machine clear_residual_ensures(
     program: @mutable LoweredProgram
 ) {
     program.residual_ensures = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
-}
-
-machine clear_affine_records(
-    program: @mutable LoweredProgram
-) {
-    program.affine_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
 }
 
 machine clear_records(
@@ -1812,11 +1839,6 @@ machine clear_machine_spec_buckets(
 machine clear_all_record_symbol_columns(
     program: @mutable LoweredProgram
 ) {
-    clear_empty_records(program);
-    clear_zeroable_applications(program);
-    clear_zeroable_records(program);
-    clear_callable_bounds(program);
-    clear_affine_records(program);
     clear_records(program);
 }
 
@@ -1830,11 +1852,6 @@ machine clear_record_symbol_prefix(
     transition symbol_index < symbol_limit {
         false -> {},
         true -> {
-            program.empty_records[symbol_index] = false;
-            program.zeroable_applications[symbol_index] = 0u32;
-            program.zeroable_records[symbol_index] = false;
-            program.callable_bounds[symbol_index] = CallableBound::Absent;
-            program.affine_records[symbol_index] = false;
             program.records[symbol_index] = SourceRecord::Absent;
             clear_record_symbol_prefix(program, symbol_index + 1u64, symbol_limit)
         }
@@ -1853,7 +1870,6 @@ machine clear_all_machine_columns(
     clear_guarantees(program);
     clear_result_ranges(program);
     clear_result_upper_param(program);
-    clear_deref_ensures(program);
     clear_callback_symbols(program);
     clear_impossible_return(program);
     clear_residual_ensures(program);
@@ -1884,7 +1900,6 @@ machine clear_machine_prefix(
             program.result_ranges[machine_index] = EntryRange::Unrestricted;
             program.result_upper_param[machine_index] = 0u32;
             program.result_upper_param_is_length[machine_index] = false;
-            program.deref_ensures[machine_index] = DerefPostcondition { param_local: 0u32, range: EntryRange::Unrestricted };
             program.callback_symbols[machine_index] = 0u32;
             program.impossible_return[machine_index] = false;
             program.residual_ensures[machine_index] = false;
@@ -2073,6 +2088,7 @@ machine init_lowered_program_with_extents(
     program.crash_route_all_valid_causes = true;
     program.crash_route_all_unconditional = true;
     program.local_count = 0u32;
+    clear_program_sparse_tables(program);
     program.rank_component_count = 0u32;
     program.field_prefix_count = 0;
     program.block_count = 0u32;
@@ -3758,7 +3774,6 @@ public machine append_inst(
         true -> {
             // Storage is reused across compilations.
             program.origins[slot] = OperationOrigin { .. };
-            program.atomic_domains[slot] = 0;
             program.insts[slot] = LoweredInst {
                 selection: 0,
                 implicit_discard: false,
@@ -4040,7 +4055,7 @@ public machine can_zero_record(
     owner: u32
 ) -> bool8 {
     let id: u64 = owner as u64;
-    id > 0 && id <= program.zeroable_records.length && program.zeroable_records[id - 1] && default_fields(program, owner) in SourceRecord::Fields
+    id > 0u64 && id <= MAX_RECORD_SYMBOLS && is_zeroable_record(program, id - 1u64) && default_fields(program, owner) in SourceRecord::Fields
 }
 
 public machine can_zero_application(
@@ -4049,10 +4064,7 @@ public machine can_zero_application(
     application: u32
 ) -> bool8 {
     let id: u64 = owner as u64;
-    application != 0 && id > 0 && id <= program.zeroable_applications.length && program.zeroable_applications[id - 1] == application && default_fields(
-        program,
-        owner
-    ) in SourceRecord::Fields
+    application != 0u32 && id > 0u64 && id <= MAX_RECORD_SYMBOLS && zeroable_application_at(program, id - 1u64) == application && default_fields(program, owner) in SourceRecord::Fields
 }
 
 public machine default_fields(
@@ -4144,5 +4156,613 @@ public machine payload_for(
                 }
             }
         }
+    }
+}
+
+machine ir_sparse_hash(
+    key: u32,
+    bucket_len: u64
+) -> u64
+    requires bucket_len > 0u64 {
+    let mixed: u64 = (key as u64) * 2654435761u64;
+    let folded: u64 = mixed ^ (mixed >> 16u64);
+    let mask: u64 = bucket_len - 1u64;
+    let raw: u64 = folded & mask;
+    match raw < bucket_len {
+        true -> raw,
+        false -> 0u64
+    }
+}
+
+machine ir_sparse_next(
+    pos: u64,
+    bucket_len: u64
+) -> u64
+    requires bucket_len > 0u64 {
+    match pos < bucket_len - 1u64 {
+        true -> pos + 1u64,
+        false -> 0u64
+    }
+}
+
+machine ir_probe_find(
+    buckets: @[u16],
+    keys: @[u32],
+    count: u64,
+    key: u32,
+    pos: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> 0u64,
+        _ -> {
+            let raw: u64 = buckets[pos] as u64;
+            transition {
+                raw == 0u64 -> 0u64,
+                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key -> raw,
+                _ -> ir_probe_find(buckets, keys, count, key, ir_sparse_next(pos, buckets.length), remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine ir_sparse_find(
+    buckets: @[u16],
+    keys: @[u32],
+    count: u64,
+    slot: u64,
+    max_slot: u64
+) -> u64 {
+    transition slot >= max_slot || slot >= 4294967295u64 || count > keys.length || buckets.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let key: u32 = (slot + 1u64) as u32;
+            let start: u64 = ir_sparse_hash(key, buckets.length);
+            ir_probe_find(buckets, keys, count, key, start, buckets.length)
+        }
+    }
+}
+
+data IrSparseInsert [copy] {
+    entry_index: u64;
+    inserted: bool8;
+    ok: bool8;
+}
+
+machine ir_probe_insert(
+    buckets: @mutable [u16],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u16],
+    count: u64,
+    key: u32,
+    pos: u64,
+    remaining: u64
+) -> IrSparseInsert
+    terminates by remaining {
+    transition {
+        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> IrSparseInsert { .. },
+        _ -> {
+            let raw: u64 = buckets[pos] as u64;
+            transition {
+                raw == 0u64 -> {
+                    transition count < keys.length && count < entry_buckets.length && count < 65535u64 && pos <= 65535u64 {
+                        true -> {
+                            keys[count] = key;
+                            entry_buckets[count] = pos as u16;
+                            buckets[pos] = (count + 1u64) as u16;
+                            IrSparseInsert { entry_index: count, inserted: true, ok: true }
+                        },
+                        false -> IrSparseInsert { .. }
+                    }
+                },
+                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key ->
+                    IrSparseInsert { entry_index: raw - 1u64, inserted: false, ok: true },
+                _ -> ir_probe_insert(buckets, keys, entry_buckets, count, key, ir_sparse_next(pos, buckets.length), remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine ir_sparse_insert(
+    buckets: @mutable [u16],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u16],
+    count: u64,
+    slot: u64,
+    max_slot: u64
+) -> IrSparseInsert {
+    transition slot >= max_slot || slot >= 4294967295u64 || count > keys.length || buckets.length == 0u64 {
+        true -> IrSparseInsert { .. },
+        false -> {
+            let key: u32 = (slot + 1u64) as u32;
+            let start: u64 = ir_sparse_hash(key, buckets.length);
+            ir_probe_insert(buckets, keys, entry_buckets, count, key, start, buckets.length)
+        }
+    }
+}
+
+machine ir_clear_sparse_index(
+    buckets: @mutable [u16],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u16],
+    entry: u64,
+    limit: u64
+)
+    requires entry <= limit
+    terminates by limit - entry {
+    transition entry < limit && entry < keys.length && entry < entry_buckets.length {
+        true -> {
+            let bucket: u64 = entry_buckets[entry] as u64;
+            match bucket < buckets.length {
+                true -> {
+                    buckets[bucket] = 0u16;
+                },
+                false -> {}
+            };
+            entry_buckets[entry] = 0u16;
+            keys[entry] = 0u32;
+            ir_clear_sparse_index(buckets, keys, entry_buckets, entry + 1u64, limit)
+        },
+        false -> {}
+    }
+}
+
+machine clear_sparse_record_flag(
+    table: @mutable SparseRecordFlagTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_RECORD_FLAGS {
+                true -> table.count,
+                false -> MAX_SPARSE_RECORD_FLAGS
+            };
+            ir_clear_sparse_index(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_program_sparse_tables(
+    program: @mutable LoweredProgram
+) {
+    match program.callable_bounds.count == 0u64 && !program.callable_bounds.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match program.callable_bounds.count <= MAX_SPARSE_CALLABLE_BOUNDS {
+                true -> program.callable_bounds.count,
+                false -> MAX_SPARSE_CALLABLE_BOUNDS
+            };
+            ir_clear_sparse_index(
+                @mutable program.callable_bounds.buckets[..],
+                @mutable program.callable_bounds.keys[..],
+                @mutable program.callable_bounds.entry_buckets[..],
+                0u64,
+                limit
+            );
+            program.callable_bounds.count = 0u64;
+            program.callable_bounds.overflowed = false;
+        }
+    };
+    match program.atomic_domains.count == 0u64 && !program.atomic_domains.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match program.atomic_domains.count <= MAX_SPARSE_ATOMIC_DOMAINS {
+                true -> program.atomic_domains.count,
+                false -> MAX_SPARSE_ATOMIC_DOMAINS
+            };
+            ir_clear_sparse_index(
+                @mutable program.atomic_domains.buckets[..],
+                @mutable program.atomic_domains.keys[..],
+                @mutable program.atomic_domains.entry_buckets[..],
+                0u64,
+                limit
+            );
+            program.atomic_domains.count = 0u64;
+            program.atomic_domains.overflowed = false;
+        }
+    };
+    match program.zeroable_applications.count == 0u64 && !program.zeroable_applications.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match program.zeroable_applications.count <= MAX_SPARSE_ZEROABLE_APPS {
+                true -> program.zeroable_applications.count,
+                false -> MAX_SPARSE_ZEROABLE_APPS
+            };
+            ir_clear_sparse_index(
+                @mutable program.zeroable_applications.buckets[..],
+                @mutable program.zeroable_applications.keys[..],
+                @mutable program.zeroable_applications.entry_buckets[..],
+                0u64,
+                limit
+            );
+            program.zeroable_applications.count = 0u64;
+            program.zeroable_applications.overflowed = false;
+        }
+    };
+    match program.deref_ensures.count == 0u64 && !program.deref_ensures.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match program.deref_ensures.count <= MAX_SPARSE_DEREF_ENSURES {
+                true -> program.deref_ensures.count,
+                false -> MAX_SPARSE_DEREF_ENSURES
+            };
+            ir_clear_sparse_index(
+                @mutable program.deref_ensures.buckets[..],
+                @mutable program.deref_ensures.keys[..],
+                @mutable program.deref_ensures.entry_buckets[..],
+                0u64,
+                limit
+            );
+            program.deref_ensures.count = 0u64;
+            program.deref_ensures.overflowed = false;
+        }
+    };
+    clear_sparse_record_flag(@mutable program.zeroable_records);
+    clear_sparse_record_flag(@mutable program.empty_records);
+    clear_sparse_record_flag(@mutable program.affine_records);
+}
+
+public machine callable_bound_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> CallableBound {
+    let raw: u64 = ir_sparse_find(
+        @program.callable_bounds.buckets[..],
+        @program.callable_bounds.keys[..],
+        program.callable_bounds.count,
+        slot,
+        MAX_RECORD_SYMBOLS
+    );
+    match raw > 0u64 && raw - 1u64 < program.callable_bounds.values.length {
+        true -> program.callable_bounds.values[raw - 1u64],
+        false -> CallableBound::Absent
+    }
+}
+
+public machine set_callable_bound(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: CallableBound
+) {
+    match value {
+        CallableBound::Absent -> {
+            let raw: u64 = ir_sparse_find(
+                @program.callable_bounds.buckets[..],
+                @program.callable_bounds.keys[..],
+                program.callable_bounds.count,
+                slot,
+                MAX_RECORD_SYMBOLS
+            );
+            match raw > 0u64 && raw - 1u64 < program.callable_bounds.values.length {
+                true -> {
+                    program.callable_bounds.values[raw - 1u64] = CallableBound::Absent;
+                },
+                false -> {}
+            }
+        },
+        _ -> {
+            let res: IrSparseInsert = ir_sparse_insert(
+                @mutable program.callable_bounds.buckets[..],
+                @mutable program.callable_bounds.keys[..],
+                @mutable program.callable_bounds.entry_buckets[..],
+                program.callable_bounds.count,
+                slot,
+                MAX_RECORD_SYMBOLS
+            );
+            match res.ok && res.entry_index < program.callable_bounds.values.length {
+                true -> {
+                    program.callable_bounds.values[res.entry_index] = value;
+                    match res.inserted && program.callable_bounds.count < program.callable_bounds.keys.length {
+                        true -> {
+                            program.callable_bounds.count = program.callable_bounds.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    program.callable_bounds.overflowed = true;
+                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine atomic_domain_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> u32 {
+    let raw: u64 = ir_sparse_find(@program.atomic_domains.buckets[..], @program.atomic_domains.keys[..], program.atomic_domains.count, slot, MAX_LOWERED_INSTS);
+    match raw > 0u64 && raw - 1u64 < program.atomic_domains.values.length {
+        true -> program.atomic_domains.values[raw - 1u64],
+        false -> 0u32
+    }
+}
+
+public machine set_atomic_domain(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: u32
+) {
+    transition value == 0u32 {
+        true -> {
+            let raw: u64 = ir_sparse_find(
+                @program.atomic_domains.buckets[..],
+                @program.atomic_domains.keys[..],
+                program.atomic_domains.count,
+                slot,
+                MAX_LOWERED_INSTS
+            );
+            match raw > 0u64 && raw - 1u64 < program.atomic_domains.values.length {
+                true -> {
+                    program.atomic_domains.values[raw - 1u64] = 0u32;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: IrSparseInsert = ir_sparse_insert(
+                @mutable program.atomic_domains.buckets[..],
+                @mutable program.atomic_domains.keys[..],
+                @mutable program.atomic_domains.entry_buckets[..],
+                program.atomic_domains.count,
+                slot,
+                MAX_LOWERED_INSTS
+            );
+            match res.ok && res.entry_index < program.atomic_domains.values.length {
+                true -> {
+                    program.atomic_domains.values[res.entry_index] = value;
+                    match res.inserted && program.atomic_domains.count < program.atomic_domains.keys.length {
+                        true -> {
+                            program.atomic_domains.count = program.atomic_domains.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    program.atomic_domains.overflowed = true;
+                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine zeroable_application_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> u32 {
+    let raw: u64 = ir_sparse_find(
+        @program.zeroable_applications.buckets[..],
+        @program.zeroable_applications.keys[..],
+        program.zeroable_applications.count,
+        slot,
+        MAX_RECORD_SYMBOLS
+    );
+    match raw > 0u64 && raw - 1u64 < program.zeroable_applications.values.length {
+        true -> program.zeroable_applications.values[raw - 1u64],
+        false -> 0u32
+    }
+}
+
+public machine set_zeroable_application(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: u32
+) {
+    transition value == 0u32 {
+        true -> {
+            let raw: u64 = ir_sparse_find(
+                @program.zeroable_applications.buckets[..],
+                @program.zeroable_applications.keys[..],
+                program.zeroable_applications.count,
+                slot,
+                MAX_RECORD_SYMBOLS
+            );
+            match raw > 0u64 && raw - 1u64 < program.zeroable_applications.values.length {
+                true -> {
+                    program.zeroable_applications.values[raw - 1u64] = 0u32;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: IrSparseInsert = ir_sparse_insert(
+                @mutable program.zeroable_applications.buckets[..],
+                @mutable program.zeroable_applications.keys[..],
+                @mutable program.zeroable_applications.entry_buckets[..],
+                program.zeroable_applications.count,
+                slot,
+                MAX_RECORD_SYMBOLS
+            );
+            match res.ok && res.entry_index < program.zeroable_applications.values.length {
+                true -> {
+                    program.zeroable_applications.values[res.entry_index] = value;
+                    match res.inserted && program.zeroable_applications.count < program.zeroable_applications.keys.length {
+                        true -> {
+                            program.zeroable_applications.count = program.zeroable_applications.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    program.zeroable_applications.overflowed = true;
+                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine deref_ensure_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> DerefPostcondition {
+    let raw: u64 = ir_sparse_find(@program.deref_ensures.buckets[..], @program.deref_ensures.keys[..], program.deref_ensures.count, slot, MAX_LOWERED_MACHINES);
+    match raw > 0u64 && raw - 1u64 < program.deref_ensures.values.length {
+        true -> program.deref_ensures.values[raw - 1u64],
+        false -> DerefPostcondition { param_local: 0u32, range: EntryRange::Unrestricted }
+    }
+}
+
+public machine set_deref_ensure(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: DerefPostcondition
+) {
+    transition value.param_local == 0u32 && (value.range in EntryRange::Unrestricted) {
+        true -> {
+            let raw: u64 = ir_sparse_find(
+                @program.deref_ensures.buckets[..],
+                @program.deref_ensures.keys[..],
+                program.deref_ensures.count,
+                slot,
+                MAX_LOWERED_MACHINES
+            );
+            match raw > 0u64 && raw - 1u64 < program.deref_ensures.values.length {
+                true -> {
+                    program.deref_ensures.values[raw - 1u64] = DerefPostcondition { param_local: 0u32, range: EntryRange::Unrestricted };
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: IrSparseInsert = ir_sparse_insert(
+                @mutable program.deref_ensures.buckets[..],
+                @mutable program.deref_ensures.keys[..],
+                @mutable program.deref_ensures.entry_buckets[..],
+                program.deref_ensures.count,
+                slot,
+                MAX_LOWERED_MACHINES
+            );
+            match res.ok && res.entry_index < program.deref_ensures.values.length {
+                true -> {
+                    program.deref_ensures.values[res.entry_index] = value;
+                    match res.inserted && program.deref_ensures.count < program.deref_ensures.keys.length {
+                        true -> {
+                            program.deref_ensures.count = program.deref_ensures.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    program.deref_ensures.overflowed = true;
+                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                }
+            }
+        }
+    }
+}
+
+machine record_flag_at(
+    table: @SparseRecordFlagTable,
+    slot: u64
+) -> bool8 {
+    let raw: u64 = ir_sparse_find(@table.buckets[..], @table.keys[..], table.count, slot, MAX_RECORD_SYMBOLS);
+    match raw > 0u64 && raw - 1u64 < table.values.length {
+        true -> table.values[raw - 1u64],
+        false -> false
+    }
+}
+
+machine set_record_flag_in(
+    table: @mutable SparseRecordFlagTable,
+    slot: u64,
+    value: bool8
+) -> bool8 {
+    transition !value {
+        true -> {
+            let raw: u64 = ir_sparse_find(@table.buckets[..], @table.keys[..], table.count, slot, MAX_RECORD_SYMBOLS);
+            match raw > 0u64 && raw - 1u64 < table.values.length {
+                true -> {
+                    table.values[raw - 1u64] = false;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            let res: IrSparseInsert = ir_sparse_insert(
+                @mutable table.buckets[..],
+                @mutable table.keys[..],
+                @mutable table.entry_buckets[..],
+                table.count,
+                slot,
+                MAX_RECORD_SYMBOLS
+            );
+            match res.ok && res.entry_index < table.values.length {
+                true -> {
+                    table.values[res.entry_index] = true;
+                    match res.inserted && table.count < table.keys.length {
+                        true -> {
+                            table.count = table.count + 1u64;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                false -> {
+                    table.overflowed = true;
+                    false
+                }
+            }
+        }
+    }
+}
+
+public machine is_zeroable_record(
+    program: @LoweredProgram,
+    slot: u64
+) -> bool8 {
+    record_flag_at(@program.zeroable_records, slot)
+}
+
+public machine set_zeroable_record(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: bool8
+) {
+    match set_record_flag_in(@mutable program.zeroable_records, slot, value) {
+        true -> {},
+        false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
+    }
+}
+
+public machine is_empty_record(
+    program: @LoweredProgram,
+    slot: u64
+) -> bool8 {
+    record_flag_at(@program.empty_records, slot)
+}
+
+public machine set_empty_record(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: bool8
+) {
+    match set_record_flag_in(@mutable program.empty_records, slot, value) {
+        true -> {},
+        false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
+    }
+}
+
+public machine is_affine_record(
+    program: @LoweredProgram,
+    slot: u64
+) -> bool8 {
+    record_flag_at(@program.affine_records, slot)
+}
+
+public machine set_affine_record(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: bool8
+) {
+    match set_record_flag_in(@mutable program.affine_records, slot, value) {
+        true -> {},
+        false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
     }
 }

@@ -2440,7 +2440,7 @@ public machine test_affine_local_binding_consumes_one_live_resident()
         0
     );
     |lpir|::init_lowered_program(@mutable program);
-    program.affine_records[50] = true;
+    |lpir|::set_affine_record(@mutable program, 50u64, true);
     program.records[50] = |lpir|::SourceRecord::Fields { first: 0, count: 0 };
     let input: u32 = |lpir|::append_local(@mutable program, 10, record, true, false);
     let output: u32 = |lpir|::append_local(@mutable program, 11, record, false, true);
@@ -2475,10 +2475,10 @@ public machine test_affine_local_binding_consumes_one_live_resident()
     program.insts[4].arg_a = input;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
-    program.affine_records[50] = false;
+    |lpir|::set_affine_record(@mutable program, 50u64, false);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && |cverdict|::moved_into_local_at(@verdict, 2) == 0);
-    program.affine_records[50] = true;
+    |lpir|::set_affine_record(@mutable program, 50u64, true);
     program.insts[4].arg_a = output;
     program.insts[3].arg_b = prior;
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -2520,7 +2520,7 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     |fixture_types|::seed(@mutable program.types);
     let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 51, 0, 0);
     |lpir|::init_lowered_program(@mutable program);
-    program.affine_records[50] = true;
+    |lpir|::set_affine_record(@mutable program, 50u64, true);
     program.records[50] = |lpir|::SourceRecord::Fields { first: 0, count: 0 };
     let param: u32 = |lpir|::append_local(@mutable program, 10, record, true, false);
     _ = |lpir|::append_local(@mutable program, 11, record, true, false);
@@ -2568,13 +2568,13 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     program.insts[2] = program.insts[1];
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
-    program.affine_records[50] = false;
+    |lpir|::set_affine_record(@mutable program, 50u64, false);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && |cverdict|::moved_into_argument_at(@verdict, 0) == 0);
 
     let outer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 52, 0, 0);
-    program.affine_records[50] = true;
-    program.affine_records[51] = true;
+    |lpir|::set_affine_record(@mutable program, 50u64, true);
+    |lpir|::set_affine_record(@mutable program, 51u64, true);
     program.records[51] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
     program.fields[0] = |lpir|::SourceField { symbol: 53, type_id: record, .. };
     program.types.sym_types[52] = record;
@@ -5821,7 +5821,7 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
             interval: |lpir|::EntryRange::Bounded { minimum: 0, maximum: 100 }
         }
     );
-    program.atomic_domains[2] = 1;
+    |lpir|::set_atomic_domain(@mutable program, 2u64, 1u32);
     program.insts[1].imm_u64 = 128;
     program.insts[2].type_id = |lowered_types|::TYPE_U64;
     program.insts[2].arg_a = |lpir|::ATOMIC_OP_FETCH_OR;
@@ -5831,7 +5831,7 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
     program.insts[2].arg_a = |lpir|::ATOMIC_OP_FETCH_AND;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
-    program.atomic_domains[2] = 0;
+    |lpir|::set_atomic_domain(@mutable program, 2u64, 0u32);
     program.insts[1].imm_u64 = 1;
     program.insts[2].type_id = |lowered_types|::TYPE_UNIT;
     program.insts[2].arg_a = |lpir|::ATOMIC_OP_STORE;
@@ -6157,10 +6157,14 @@ public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
         local_start: 0u32,
         local_count: 1u32
     };
-    program.deref_ensures[0] = |lpir|::DerefPostcondition {
-        param_local: p_slot,
-        range: |lpir|::EntryRange::Bounded { minimum: 9i128, maximum: 9i128 }
-    };
+    |lpir|::set_deref_ensure(
+        @mutable program,
+        0u64,
+        |lpir|::DerefPostcondition {
+            param_local: p_slot,
+            range: |lpir|::EntryRange::Bounded { minimum: 9i128, maximum: 9i128 }
+        }
+    );
 
     // Machine 1: caller() -> u64 ensures result == 9 { mutable x = 7; overwrite(@mutable x); x }
     let l_x: u32 = |lpir|::append_local(@mutable program, 11u32, |lowered_types|::TYPE_U64, false, true);
@@ -6207,7 +6211,7 @@ public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
     // The call owes only the domain, even with a narrower entry requirement.
     program.insts[3].imm_u64 = 7;
-    program.deref_ensures[0] = |lpir|::DerefPostcondition { .. };
+    |lpir|::set_deref_ensure(@mutable program, 0u64, |lpir|::DerefPostcondition { .. });
     program.locals[0].restoration = |lpir|::EntryRange::Bounded { minimum: 7, maximum: 9 };
     program.result_ranges[1] = program.locals[0].restoration;
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -11523,7 +11527,7 @@ machine seed_rvalue_sum_lower_bound_program(
     let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 61u32, 0u32, 0u32);
     let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 62u32, 0u32, 0u32);
     |lpir|::init_lowered_program(program);
-    program.affine_records[60u64] = true;
+    |lpir|::set_affine_record(program, 60u64, true);
     program.records[60u64] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
     program.fields[0u64] = |lpir|::SourceField { symbol: 63u32, type_id: |lowered_types|::TYPE_U64, .. };
     program.fields[1u64] = |lpir|::SourceField { symbol: 66u32, type_id: box_ty, .. };

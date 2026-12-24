@@ -40,19 +40,15 @@ public machine retain(
                     let scope_slot: u64 = scope -| 1;
                     let index: u64 = signature.arena_index as u64;
                     let signature_slot: u64 = index -| 1;
-                    match scope > 0 && scope_slot < program.callable_bounds.length && scope_slot < typed.callable_contracts.length && scope_slot < typed.sym_types.length
+                    match scope > 0 && scope_slot < |ir|::MAX_RECORD_SYMBOLS && scope_slot < typed.callable_contracts.length && scope_slot < typed.sym_types.length
                             && typed.callable_contracts[scope_slot].signature as u64 == scope && signature.generation == generation && index > 0
                             && index <= (signatures.used as u64) && signature_slot < signatures.items.length {
                         true -> {
                             |ir|::expose_record_symbol_count(program, scope);
-                            program.callable_bounds[scope_slot] = contract(
-                                source,
-                                tables,
-                                parameters,
-                                clauses,
-                                typed,
-                                typed.sym_types[scope_slot],
-                                signatures.items[signature_slot]
+                            |ir|::set_callable_bound(
+                                program,
+                                scope_slot,
+                                contract(source, tables, parameters, clauses, typed, typed.sym_types[scope_slot], signatures.items[signature_slot])
                             );
                         },
                         false -> {}

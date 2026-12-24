@@ -236,7 +236,7 @@ machine transfer_value(
     let record: u64 = owner -| 1;
     transition {
         kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {},
-        owner == 0 || record >= |lpir|::MAX_RECORD_SYMBOLS || !program.affine_records[record] -> {},
+        owner == 0 || record >= |lpir|::MAX_RECORD_SYMBOLS || !|lpir|::is_affine_record(program, record) -> {},
         field && root == 0 -> {
             transition {
                 position == 0 || (source.imm_u64 != 0 && |cverdict|::payload_case_at(verdict, slot) == 0u32) || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 ->
