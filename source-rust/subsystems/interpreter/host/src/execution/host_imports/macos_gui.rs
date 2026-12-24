@@ -112,7 +112,7 @@ fn is_shared_byte_view(
         program.structural_type(structural_type).map(|row| &row.shape),
         Some(StructuralTypeShape::ByteSequence(
             ByteSequenceCarrier::BorrowedView { access }
-        )) if access.is_none_or(|ceiling| ceiling == StructuralAccess::SharedBorrow)
+        )) if !access.is_some_and(|ceiling| ceiling != StructuralAccess::SharedBorrow)
     )
 }
 

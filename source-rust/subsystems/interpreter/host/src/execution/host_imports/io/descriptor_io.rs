@@ -246,7 +246,7 @@ fn admit_contract(
                 DescriptorAbi::DarwinLibSystem
                     | DescriptorAbi::LinuxLibc
                     | DescriptorAbi::LinuxKernel
-            ) && access.is_none_or(|access| access == formal.access) =>
+            ) && !access.is_some_and(|access| access != formal.access) =>
         {
             DescriptorBuffer::Bytes
         }
@@ -362,9 +362,10 @@ impl TerminalImportAdapter for DescriptorIoImport<'_> {
     // streams alone answer them with EBADF, and mapped directories reach only
     // descriptors their confined opens issued.
     fn serves_contained_execution(&self) -> bool {
-        self.linux_filesystem
+        !self
+            .linux_filesystem
             .as_ref()
-            .is_none_or(super::super::filesystem::LinuxFilesystemWrite::confined)
+            .is_some_and(|filesystem| !filesystem.confined())
             && self.output.limits.is_some()
     }
 }

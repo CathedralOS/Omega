@@ -911,11 +911,15 @@ fn resolve_mapped_executable_path(
             format!("Product has no ProgramLaunch grant for logical path `{logical_path}`: {error}")
         })
         };
-    match try_resolve(logical_path) {
-        Ok(resolved) => Ok(resolved),
-        Err(first_error) => {
-            #[cfg(windows)]
-            {
+    #[cfg(not(windows))]
+    {
+        try_resolve(logical_path)
+    }
+    #[cfg(windows)]
+    {
+        match try_resolve(logical_path) {
+            Ok(resolved) => Ok(resolved),
+            Err(first_error) => {
                 let has_exe_suffix = logical_path.len() >= 4
                     && logical_path[logical_path.len() - 4..].eq_ignore_ascii_case(".exe");
                 if !has_exe_suffix {
@@ -924,8 +928,8 @@ fn resolve_mapped_executable_path(
                         return Ok(resolved);
                     }
                 }
+                Err(first_error)
             }
-            Err(first_error)
         }
     }
 }

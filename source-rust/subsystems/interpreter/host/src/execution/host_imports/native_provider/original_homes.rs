@@ -862,9 +862,9 @@ impl NativeContext {
             base.ok_or_else(|| rejection("native view has no represented initialized contents"))?;
         if base % view.alignment != 0
             || original.layout.alignment < view.alignment
-            || base
+            || !base
                 .checked_add(view.extent)
-                .is_none_or(|end| end > original.layout.extent)
+                .is_some_and(|end| end <= original.layout.extent)
         {
             return Err(rejection(
                 "native view exceeds the original allocation geometry",
@@ -919,9 +919,9 @@ impl NativeContext {
                 ));
             }
         };
-        if base
+        if !base
             .checked_add(length)
-            .is_none_or(|end| end > original.layout.extent)
+            .is_some_and(|end| end <= original.layout.extent)
         {
             return Err(rejection(
                 "native byte view exceeds its original allocation",
@@ -992,9 +992,9 @@ fn scalar_location(
             continue;
         }
         if selected.is_some()
-            || offset
+            || !offset
                 .checked_add(scalar_extent(field.stored_scalar)?)
-                .is_none_or(|end| end > layout.byte_size as usize)
+                .is_some_and(|end| end <= layout.byte_size as usize)
         {
             return Err(rejection(
                 "native scalar recipe overlaps or exceeds its original allocation",
@@ -1019,9 +1019,9 @@ fn reference_location(
                 if selected.is_some()
                     || recipe.byte_size != 8
                     || !offset.is_multiple_of(8)
-                    || offset
+                    || !offset
                         .checked_add(8)
-                        .is_none_or(|end| end > layout.byte_size as usize)
+                        .is_some_and(|end| end <= layout.byte_size as usize)
                 {
                     return Err(rejection(
                         "native reference slot is ambiguous or outside its original allocation",
@@ -1046,9 +1046,9 @@ fn reference_location(
                         if selected.is_some()
                             || recipe.byte_size != 8
                             || offset % 8 != 0
-                            || offset
+                            || !offset
                                 .checked_add(8)
-                                .is_none_or(|end| end > layout.byte_size as usize)
+                                .is_some_and(|end| end <= layout.byte_size as usize)
                         {
                             return Err(rejection(
                                 "native reference slot is ambiguous or outside its original allocation",
@@ -1126,9 +1126,9 @@ fn reference_location(
             if selected.is_some()
                 || recipe.byte_size != 8
                 || !offset.is_multiple_of(8)
-                || offset
+                || !offset
                     .checked_add(8)
-                    .is_none_or(|end| end > layout.byte_size as usize)
+                    .is_some_and(|end| end <= layout.byte_size as usize)
             {
                 return Err(rejection(
                     "native reference slot is ambiguous or outside its original allocation",

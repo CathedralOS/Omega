@@ -216,9 +216,9 @@ impl SharedBacking {
         alignment: usize,
     ) -> io::Result<*mut u8> {
         if !alignment.is_power_of_two()
-            || offset
+            || !offset
                 .checked_add(extent)
-                .is_none_or(|end| end > self.extent)
+                .is_some_and(|end| end <= self.extent)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

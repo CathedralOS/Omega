@@ -84,9 +84,9 @@ fn validate_provider_reference_read(
 ) -> io::Result<()> {
     if length == 0
         || length > wire::MAXIMUM_PACKET_BYTES
-        || offset
+        || !offset
             .checked_add(length)
-            .is_none_or(|end| end > referent_extent)
+            .is_some_and(|end| end <= referent_extent)
     {
         return Err(invalid(
             "provider reference read exceeds its admitted referent",

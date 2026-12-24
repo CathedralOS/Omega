@@ -846,7 +846,7 @@ impl LinuxCommandLineImport {
                         .map(|row| &row.shape),
                     Some(StructuralTypeShape::ByteSequence(
                         ByteSequenceCarrier::BorrowedView { access }
-                    )) if access.is_none_or(|access| access == StructuralAccess::MutableBorrow)
+                    )) if !access.is_some_and(|access| access != StructuralAccess::MutableBorrow)
                 );
                 if !is_mutable_bytes
                     || signature.scalar_parameters != [i32_scalar]

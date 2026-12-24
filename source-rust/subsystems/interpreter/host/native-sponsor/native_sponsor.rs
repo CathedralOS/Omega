@@ -287,9 +287,9 @@ pub mod test_support {
         }
 
         pub fn exchange(&mut self, operation: &[u8]) -> io::Result<Vec<u8>> {
-            if operation
+            if !operation
                 .first()
-                .is_none_or(|tag| *tag == INSTALL_COMMAND_TAG)
+                .is_some_and(|tag| *tag != INSTALL_COMMAND_TAG)
             {
                 return Err(invalid("worker installation requires a published adapter"));
             }

@@ -522,7 +522,7 @@ fn matches_parameters(
                     }
                     (Some(value), Formal::ByteView(access)) if value.access == *access => {
                         matches!(program.structural_type(value.structural_type).map(|row| &row.shape),
-                            Some(StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView { access: ceiling })) if ceiling.is_none_or(|ceiling| ceiling == *access))
+                            Some(StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView { access: ceiling })) if !ceiling.is_some_and(|ceiling| ceiling != *access))
                     }
                     (Some(value), Formal::IntegerReference(sign, bits, access))
                         if value.access == *access =>
