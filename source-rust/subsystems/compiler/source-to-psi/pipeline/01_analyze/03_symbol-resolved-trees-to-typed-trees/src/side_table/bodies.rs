@@ -951,8 +951,7 @@ impl<'input> SideTableTyper<'input> {
                 let resolved_sym = self
                     .resolved
                     .expression_symbol(self.dense_index, expr)
-                    .map(SymbolId::raw)
-                    .or_else(|| self.lookup_data_symbol_by_name_in(leaf, span.source_id));
+                    .map(SymbolId::raw);
                 let shadowed_by_user = resolved_sym.is_some_and(|sym| {
                     self.find_alias(sym).is_some() || self.data_names.contains_key(sym)
                 });

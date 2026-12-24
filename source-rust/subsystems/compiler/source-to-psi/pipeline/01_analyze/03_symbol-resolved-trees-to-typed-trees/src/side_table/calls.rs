@@ -1320,16 +1320,14 @@ impl<'input> SideTableTyper<'input> {
             }
             // A qualified argument can name a different type with the same leaf
             // as a local declaration. Use only the declaration selected in Stage 02.
-            let data_symbol = match self
+            let data_symbol = self
                 .resolved
                 .static_argument_symbol(self.dense_index, argument)
-            {
-                Some(symbol) => self
-                    .data_names
-                    .contains_key(symbol.raw())
-                    .then_some(symbol.raw()),
-                None => self.lookup_data_symbol_by_name_in(text, span.source_id),
-            };
+                .and_then(|symbol| {
+                    self.data_names
+                        .contains_key(symbol.raw())
+                        .then_some(symbol.raw())
+                });
             if let Some(data_sym) = data_symbol {
                 if let Some(&expected_lt_count) = self.owner_lifetime_counts.get(data_sym)
                     && expected_lt_count > 0
@@ -1456,13 +1454,13 @@ impl<'input> SideTableTyper<'input> {
                     return Some(self.typed.type_pool.intern_data(symbol.raw()));
                 }
             }
-            let selected_machine =
-                if let Some(symbol) = self.resolved.static_machine_argument(ident.source_span()) {
+            let selected_machine = self
+                .resolved
+                .static_machine_argument(ident.source_span())
+                .and_then(|symbol| {
                     self.symbol_type(symbol)
                         .map(|signature| (Some(symbol), signature))
-                } else {
-                    self.lookup_top_level_machine_with_symbol(text, span.source_id)
-                };
+                });
             if let Some((machine_sym, sig)) = selected_machine {
                 if let Some(owner_sym) = machine_sym
                     && let Some(app) = &argument.application

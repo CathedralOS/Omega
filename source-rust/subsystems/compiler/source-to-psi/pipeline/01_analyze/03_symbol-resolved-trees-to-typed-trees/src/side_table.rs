@@ -467,7 +467,6 @@ fn empty_typer<'input>(
         state_domain_constraints: Vec::new(),
         top_level_machines: Vec::new(),
         top_level_machine_by_source_name: DeclarationNames::new(),
-        top_level_machine_by_name: DeclarationNames::new(),
         top_level_machine_by_symbol: FlatFnvMap::new(),
         operator_machines: Vec::new(),
         callback_generic_owners: DeclarationTable::default(),
@@ -1057,7 +1056,6 @@ struct SideTableTyper<'input> {
     // Top-level machine lookup tables and contract-mode flag.
     top_level_machines: Vec<RegisteredMachine<'input>>,
     top_level_machine_by_source_name: DeclarationNames<'input, usize>,
-    top_level_machine_by_name: DeclarationNames<'input, usize>,
     top_level_machine_by_symbol: FlatFnvMap<u32, usize>,
     operator_machines: Vec<OperatorMachine>,
     // (declaring owner, parameter index) -> generic signature of the callback.

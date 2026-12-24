@@ -982,20 +982,6 @@ impl<'input> SideTableTyper<'input> {
             .or_else(|| self.lookup_data_symbol_by_name(path.declaration))
     }
 
-    pub(super) fn lookup_top_level_machine_with_symbol(
-        &self,
-        machine_name: &str,
-        source_id: SourceId,
-    ) -> Option<(Option<SymbolId>, TypeId)> {
-        let index = self
-            .top_level_machine_by_source_name
-            .get(source_id.0 as u32, machine_name)
-            .or_else(|| self.top_level_machine_by_name.get(0, machine_name))
-            .copied()?;
-        let machine = &self.top_level_machines[index];
-        Some((machine.symbol, machine.signature))
-    }
-
     #[inline]
     pub(super) fn lookup_variant_by_owner_and_name(
         &self,
