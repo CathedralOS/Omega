@@ -86,18 +86,56 @@ impl ClaimsState {
         };
         slice.iter().filter_map(Option::as_deref)
     }
+    #[inline]
+    fn has_any(&self) -> bool {
+        !self.place_claims.is_empty() || !self.windows.is_empty()
+    }
+    #[inline]
+    fn find_place_slot(&self, place: PlaceId) -> Option<usize> {
+        if let Ok(slot) = usize::try_from(place.get() - 1)
+            && self.place_ids.get(slot) == Some(&place)
+        {
+            return Some(slot);
+        }
+        self.place_ids.binary_search(&place).ok()
+    }
+    #[inline]
+    fn has_claims_at(&self, place: PlaceId) -> bool {
+        if self.place_claims.is_empty() {
+            return false;
+        }
+        self.find_place_slot(place)
+            .is_some_and(|position| !self.place_claim_range(position).is_empty())
+    }
+    #[inline]
+    fn has_place(&self, place: PlaceId) -> bool {
+        if !self.place_claims.is_empty()
+            && self
+                .find_place_slot(place)
+                .is_some_and(|position| !self.place_claim_range(position).is_empty())
+        {
+            return true;
+        }
+        !self.windows.is_empty() && self.windows.iter().any(|(window, _)| *window == place)
+    }
     fn place_claim_range(&self, place_slot: usize) -> std::ops::Range<usize> {
         if self.place_claims.is_empty() {
             return 0..0;
         }
         let target_place = place_slot as u32;
-        let start_index = self
-            .place_claims
-            .partition_point(|entry| entry.place_slot < target_place);
+        let len = self.place_claims.len();
+        let start_index = if len <= 8 {
+            let mut idx = 0;
+            while idx < len && self.place_claims[idx].place_slot < target_place {
+                idx += 1;
+            }
+            idx
+        } else {
+            self.place_claims
+                .partition_point(|entry| entry.place_slot < target_place)
+        };
         let mut end_index = start_index;
-        while end_index < self.place_claims.len()
-            && self.place_claims[end_index].place_slot == target_place
-        {
+        while end_index < len && self.place_claims[end_index].place_slot == target_place {
             end_index += 1;
         }
         start_index..end_index
@@ -111,12 +149,13 @@ impl ClaimsState {
         })
     }
     fn at(&self, place: PlaceId) -> impl Iterator<Item = &ClaimLocation> {
-        let range = self
-            .place_ids
-            .binary_search(&place)
-            .ok()
-            .map(|position| self.place_claim_range(position))
-            .unwrap_or(0..0);
+        let range = if self.place_claims.is_empty() {
+            0..0
+        } else {
+            self.find_place_slot(place)
+                .map(|position| self.place_claim_range(position))
+                .unwrap_or(0..0)
+        };
         self.place_claims[range].iter().map(|entry| {
             self.claims[entry.claim_slot as usize]
                 .as_deref()
@@ -198,7 +237,7 @@ impl ClaimsState {
         if self.place_claims.is_empty() {
             return Vec::new();
         }
-        let Ok(position) = self.place_ids.binary_search(&place) else {
+        let Some(position) = self.find_place_slot(place) else {
             return Vec::new();
         };
         self.take_at_slot(position, selected)
@@ -209,7 +248,7 @@ impl ClaimsState {
         {
             return Ok(Vec::new());
         }
-        let place_slot = self.place_ids.binary_search(&argument.place).ok();
+        let place_slot = self.find_place_slot(argument.place);
         let has_live_at_place =
             place_slot.is_some_and(|position| !self.place_claim_range(position).is_empty());
         if !has_live_at_place
@@ -336,9 +375,8 @@ impl ClaimsState {
         }
         self.outside_windows(claim.place, &claim.path)?;
         let place = self
-            .place_ids
-            .binary_search(&claim.place)
-            .map_err(|_| Error::malformed("claim transport names an undeclared place"))?;
+            .find_place_slot(claim.place)
+            .ok_or_else(|| Error::malformed("claim transport names an undeclared place"))?;
         if self
             .at_slot(place)
             .any(|held| held.path.starts_with(&claim.path) || claim.path.starts_with(&held.path))
@@ -368,6 +406,238 @@ impl ClaimsState {
                 path: claim.path.clone(),
             })
             .collect()
+    }
+    /// Relocate all claims under `argument` directly into `destination` under
+    /// `prefix` without cloning unrelated claims or running per-claim O(K^2)
+    /// overlap checks and repeated `Vec::insert` shifts.
+    fn relocate_from(
+        &mut self,
+        argument: &StructuralArgument,
+        destination: PlaceId,
+        prefix: &[Path],
+    ) -> Result<(), Error> {
+        if argument.access != StructuralAccess::Owned || !self.has_any() {
+            return Ok(());
+        }
+        let src_slot = self.find_place_slot(argument.place);
+        let src_range = src_slot
+            .map(|slot| self.place_claim_range(slot))
+            .unwrap_or(0..0);
+        let has_window = !self.windows.is_empty()
+            && self
+                .windows
+                .iter()
+                .any(|(window, _)| *window == argument.place);
+        if src_range.is_empty() && !has_window {
+            return Ok(());
+        }
+        if argument
+            .path
+            .iter()
+            .any(|part| !matches!(part, Path::Field(_) | Path::Case(_) | Path::FixedIndex(_)))
+        {
+            return Err(Error::unsupported(
+                "owned claim transport requires an exact inline path",
+            ));
+        }
+        self.outside_windows(argument.place, &argument.path)?;
+        let Some(src_slot) = src_slot else {
+            return Ok(());
+        };
+        if src_range.is_empty() {
+            return Ok(());
+        }
+        if argument.place == destination {
+            let mut moved =
+                self.take_at_slot(src_slot, |claim| claim.path.starts_with(&argument.path));
+            for claim in &mut moved {
+                claim.path.drain(..argument.path.len());
+            }
+            for mut claim in moved {
+                if !prefix.is_empty() {
+                    let mut path = Vec::with_capacity(prefix.len() + claim.path.len());
+                    path.extend_from_slice(prefix);
+                    path.extend(claim.path);
+                    claim.path = path;
+                }
+                claim.place = destination;
+                self.put(claim)?;
+            }
+            return Ok(());
+        }
+        let dst_slot = self
+            .find_place_slot(destination)
+            .ok_or_else(|| Error::malformed("claim transport names an undeclared place"))?;
+        // Validate split-claim violation before mutating state.
+        if !argument.path.is_empty() {
+            for entry in &self.place_claims[src_range.clone()] {
+                let claim = self.claims[entry.claim_slot as usize]
+                    .as_deref()
+                    .expect("place slots name live claims");
+                if argument.path.starts_with(&claim.path) && argument.path != claim.path {
+                    return Err(Error::Violation {
+                        detail: "a projected move would split an intrinsic logical claim",
+                        site: None,
+                    });
+                }
+            }
+        }
+        let dst_range = self.place_claim_range(dst_slot);
+        let arg_path_len = argument.path.len();
+        let whole_move = arg_path_len == 0;
+        let prefix_may_overlap = !dst_range.is_empty()
+            && self.place_claims[dst_range.clone()].iter().any(|entry| {
+                let held = self.claims[entry.claim_slot as usize]
+                    .as_deref()
+                    .expect("place slots name live claims");
+                held.path.starts_with(prefix) || prefix.starts_with(&held.path)
+            });
+        // Check destination windows and overlap before any mutation so errors fail closed.
+        let mut any_moved = false;
+        for entry in &self.place_claims[src_range.clone()] {
+            let claim = self.claims[entry.claim_slot as usize]
+                .as_deref()
+                .expect("place slots name live claims");
+            if !whole_move && !claim.path.starts_with(&argument.path) {
+                continue;
+            }
+            any_moved = true;
+            if !self.windows.is_empty() {
+                if prefix_may_overlap || !prefix.is_empty() || arg_path_len > 0 {
+                    let mut new_path =
+                        Vec::with_capacity(prefix.len() + (claim.path.len() - arg_path_len));
+                    new_path.extend_from_slice(prefix);
+                    new_path.extend_from_slice(&claim.path[arg_path_len..]);
+                    self.outside_windows(destination, &new_path)?;
+                } else {
+                    self.outside_windows(destination, &claim.path)?;
+                }
+            }
+            if prefix_may_overlap {
+                let suffix = &claim.path[arg_path_len..];
+                for dst_entry in &self.place_claims[dst_range.clone()] {
+                    let held = self.claims[dst_entry.claim_slot as usize]
+                        .as_deref()
+                        .expect("place slots name live claims");
+                    // Compare (prefix + suffix) vs held.path without allocating.
+                    let overlaps = if held.path.len() <= prefix.len() {
+                        prefix.starts_with(&held.path)
+                    } else if held.path.starts_with(prefix) {
+                        let rest = &held.path[prefix.len()..];
+                        rest.starts_with(suffix) || suffix.starts_with(rest)
+                    } else {
+                        false
+                    };
+                    if overlaps {
+                        return Err(Error::malformed("claim transport overlaps an owned path"));
+                    }
+                }
+            }
+        }
+        if !any_moved {
+            return Ok(());
+        }
+        let dst_place_u32 = dst_slot as u32;
+        for entry in &mut self.place_claims[src_range] {
+            let claim_slot = entry.claim_slot as usize;
+            let matches = {
+                let claim = self.claims[claim_slot]
+                    .as_deref()
+                    .expect("place slots name live claims");
+                whole_move || claim.path.starts_with(&argument.path)
+            };
+            if !matches {
+                continue;
+            }
+            let claim_arc = self.claims[claim_slot]
+                .as_mut()
+                .expect("selected claim is live");
+            let claim = Arc::make_mut(claim_arc);
+            claim.place = destination;
+            if arg_path_len > 0 {
+                claim.path.drain(..arg_path_len);
+            }
+            if !prefix.is_empty() {
+                let mut new_path = Vec::with_capacity(prefix.len() + claim.path.len());
+                new_path.extend_from_slice(prefix);
+                new_path.append(&mut claim.path);
+                claim.path = new_path;
+            }
+            entry.place_slot = dst_place_u32;
+        }
+        if self.place_claims.len() > 1 && !self.place_claims.is_sorted() {
+            self.place_claims.sort_unstable();
+        }
+        Ok(())
+    }
+    /// Collect every claim transferred by `call_arguments` in `ClaimId` order
+    /// without cloning unrelated live claims in `self.claims`.
+    fn take_call_transfers(
+        &mut self,
+        call_arguments: &[StructuralArgument],
+    ) -> Result<Vec<ClaimTransfer>, Error> {
+        // Validate that no two owned arguments cover the same live claim before mutating.
+        let mut owned_count = 0usize;
+        let mut has_dup_place = false;
+        let mut touched_slots: Vec<usize> = Vec::new();
+        if call_arguments.len() > 1 {
+            for argument in call_arguments {
+                if argument.access != StructuralAccess::Owned {
+                    continue;
+                }
+                owned_count += 1;
+                if let Some(slot) = self.find_place_slot(argument.place)
+                    && !self.place_claim_range(slot).is_empty()
+                {
+                    if touched_slots.contains(&slot) {
+                        has_dup_place = true;
+                    } else {
+                        touched_slots.push(slot);
+                    }
+                }
+            }
+        }
+        if has_dup_place && owned_count > 1 {
+            for &slot in &touched_slots {
+                for entry in &self.place_claims[self.place_claim_range(slot)] {
+                    let claim = self.claims[entry.claim_slot as usize]
+                        .as_deref()
+                        .expect("place slots name live claims");
+                    let mut match_count = 0usize;
+                    for argument in call_arguments {
+                        if argument.access == StructuralAccess::Owned
+                            && argument.place == claim.place
+                            && claim.path.starts_with(&argument.path)
+                        {
+                            match_count += 1;
+                            if match_count > 1 {
+                                return Err(Error::malformed(
+                                    "owned call arguments repeat a current claim",
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut transfers = Vec::new();
+        for (ordinal, argument) in call_arguments.iter().enumerate() {
+            if argument.access != StructuralAccess::Owned {
+                continue;
+            }
+            for claim in self.take(argument)? {
+                transfers.push(ClaimTransfer {
+                    claim: claim.identity,
+                    argument_index: u32::try_from(ordinal)
+                        .map_err(|_| Error::malformed("claim argument ordinal overflows"))?,
+                    path: claim.path,
+                });
+            }
+        }
+        if transfers.len() > 1 && !transfers.is_sorted_by_key(|row| row.claim) {
+            transfers.sort_by_key(|row| row.claim);
+        }
+        Ok(transfers)
     }
 }
 
@@ -1748,6 +2018,12 @@ impl<'shared, 'types> Flow<'shared, 'types> {
     }
     fn record_result(&mut self, operation: &Operation, state: &ClaimsState) -> Result<(), Error> {
         if let Some(result) = operation.result.as_structural() {
+            if self.mode == Mode::Verify
+                && result.claims.is_empty()
+                && !state.has_claims_at(result.place)
+            {
+                return Ok(());
+            }
             let bindings = state.under(result.place);
             if self.mode == Mode::Verify && result.claims != bindings {
                 return Err(Error::malformed(
@@ -1769,14 +2045,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         destination: PlaceId,
         prefix: &[Path],
     ) -> Result<(), Error> {
-        for mut claim in state.take(argument)? {
-            let mut path = prefix.to_vec();
-            path.extend(claim.path);
-            claim.place = destination;
-            claim.path = path;
-            state.put(claim)?;
-        }
-        Ok(())
+        state.relocate_from(argument, destination, prefix)
     }
     fn snapshot(&mut self, site: InvocationSite, state: &ClaimsState, settled: bool) {
         if settled {
@@ -2190,7 +2459,37 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         settled: bool,
         mut fixed_index: impl FnMut(semantic_vocabulary::ValueId) -> Option<u64>,
     ) -> Result<(), Error> {
-        let mut resolve_path = |path: &[Path]| -> Vec<Path> {
+        fn resolve_argument_cow<'arg>(
+            argument: &'arg StructuralArgument,
+            fixed_index: &mut impl FnMut(semantic_vocabulary::ValueId) -> Option<u64>,
+        ) -> std::borrow::Cow<'arg, StructuralArgument> {
+            if !argument
+                .path
+                .iter()
+                .any(|part| matches!(part, Path::RuntimeIndex { .. }))
+            {
+                return std::borrow::Cow::Borrowed(argument);
+            }
+            let path = argument
+                .path
+                .iter()
+                .map(|part| match part {
+                    Path::RuntimeIndex { index, .. } => fixed_index(*index)
+                        .map(Path::FixedIndex)
+                        .unwrap_or_else(|| part.clone()),
+                    other => other.clone(),
+                })
+                .collect();
+            std::borrow::Cow::Owned(StructuralArgument {
+                place: argument.place,
+                path,
+                access: argument.access,
+            })
+        }
+        fn resolve_path_slice(
+            path: &[Path],
+            fixed_index: &mut impl FnMut(semantic_vocabulary::ValueId) -> Option<u64>,
+        ) -> Vec<Path> {
             path.iter()
                 .map(|part| match part {
                     Path::RuntimeIndex { index, .. } => fixed_index(*index)
@@ -2199,21 +2498,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     other => other.clone(),
                 })
                 .collect()
-        };
-        let mut resolve_argument = |argument: &StructuralArgument| -> StructuralArgument {
-            if !argument
-                .path
-                .iter()
-                .any(|part| matches!(part, Path::RuntimeIndex { .. }))
-            {
-                return argument.clone();
-            }
-            StructuralArgument {
-                place: argument.place,
-                path: resolve_path(&argument.path),
-                access: argument.access,
-            }
-        };
+        }
         let root = |place: PlaceId| {
             roots
                 .get(super::index(place.get())?)
@@ -2236,8 +2521,8 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         // Releasing an activation claim consumes exactly the one claim its
         // owned descriptor holds (resources/activation_storage.md, "Custody").
         if let Op::ReleaseActivationClaim { source, claim } = &operation.kind {
-            let source = resolve_argument(source);
-            let taken = state.take(&source)?;
+            let source = resolve_argument_cow(source, &mut fixed_index);
+            let taken = state.take(source.as_ref())?;
             let [released] = taken.as_slice() else {
                 return Err(Error::malformed(
                     "activation release must consume exactly one claim",
@@ -2285,35 +2570,31 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         if is_call {
             self.snapshot(site, state, settled);
             let mut transfers = Vec::new();
-            if !state.place_claims.is_empty() || !state.windows.is_empty() {
-                let held = state.live().cloned().collect::<Vec<_>>();
-                let call_arguments = terminal_psi::call_structural_arguments(&operation.kind)
+            if state.has_any() {
+                let raw_arguments = terminal_psi::call_structural_arguments(&operation.kind);
+                if raw_arguments
                     .iter()
-                    .map(&mut resolve_argument)
-                    .collect::<Vec<_>>();
-                for (ordinal, argument) in call_arguments.iter().enumerate() {
-                    for claim in state.take(argument)? {
-                        transfers.push(ClaimTransfer {
-                            claim: claim.identity,
-                            argument_index: u32::try_from(ordinal).map_err(|_| {
-                                Error::malformed("claim argument ordinal overflows")
-                            })?,
-                            path: claim.path,
-                        });
-                    }
+                    .any(|arg| arg.access == StructuralAccess::Owned && state.has_place(arg.place))
+                {
+                    let call_arguments: std::borrow::Cow<'_, [StructuralArgument]> =
+                        if raw_arguments.iter().any(|arg| {
+                            arg.path
+                                .iter()
+                                .any(|part| matches!(part, Path::RuntimeIndex { .. }))
+                        }) {
+                            std::borrow::Cow::Owned(
+                                raw_arguments
+                                    .iter()
+                                    .map(|arg| {
+                                        resolve_argument_cow(arg, &mut fixed_index).into_owned()
+                                    })
+                                    .collect(),
+                            )
+                        } else {
+                            std::borrow::Cow::Borrowed(raw_arguments)
+                        };
+                    transfers = state.take_call_transfers(&call_arguments)?;
                 }
-                if transfers.len() > 1 && !transfers.is_sorted_by_key(|row| row.claim) {
-                    transfers.sort_by_key(|row| row.claim);
-                }
-                crate::owned_structure::validate_claim_transfers(
-                    &call_arguments,
-                    held.iter()
-                        .map(|claim| (claim.identity, claim.place, claim.path.as_slice())),
-                    transfers
-                        .iter()
-                        .map(|row| (row.claim, row.argument_index, row.path.as_slice())),
-                )
-                .map_err(Error::malformed)?;
             }
             if matches!(operation.kind, Op::BoundaryCall { .. }) {
                 let receipts = transfers
@@ -2352,7 +2633,11 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 }
             }
             let completions = &self.plan.loan_completions;
-            let first = completions.partition_point(|row| row.operation < operation.id);
+            let first = if completions.is_empty() {
+                0
+            } else {
+                completions.partition_point(|row| row.operation < operation.id)
+            };
             for completion in completions[first..]
                 .iter()
                 .take_while(|row| row.operation == operation.id)
@@ -2411,8 +2696,10 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     }
                 }
                 Op::MoveStructuralValue { source } | Op::TransformContent { source, .. } => {
-                    if let Some(result) = operation.result.as_structural() {
-                        let source = resolve_argument(source);
+                    if let Some(result) = operation.result.as_structural()
+                        && state.has_place(source.place)
+                    {
+                        let source = resolve_argument_cow(source, &mut fixed_index);
                         Self::relocate(state, &source, result.place, &[])?;
                     }
                 }
@@ -2452,12 +2739,10 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         return self.record_result(operation, state);
                     }
                     if state.at(source).next().is_some() {
-                        let selected = resolve_path(&super::field_path(
-                            types,
-                            root_type(source)?,
-                            path,
-                            *field,
-                        )?);
+                        let selected = resolve_path_slice(
+                            &super::field_path(types, root_type(source)?, path, *field)?,
+                            &mut fixed_index,
+                        );
                         Self::relocate(
                             state,
                             &StructuralArgument {
@@ -2477,8 +2762,12 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     value,
                     ..
                 } => {
-                    let value = resolve_argument(value);
-                    let carried = state.at(value.place).next().is_some();
+                    let carried = state.has_claims_at(value.place);
+                    let value = if carried || !state.windows.is_empty() {
+                        resolve_argument_cow(value, &mut fixed_index)
+                    } else {
+                        std::borrow::Cow::Borrowed(value)
+                    };
                     let (destination, path) = match backing(*destination, path, window) {
                         Some(found) => found,
                         None if carried => {
@@ -2495,12 +2784,10 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         return Ok(());
                     }
                     if carried {
-                        let selected = resolve_path(&super::field_path(
-                            types,
-                            root_type(destination)?,
-                            path,
-                            *field,
-                        )?);
+                        let selected = resolve_path_slice(
+                            &super::field_path(types, root_type(destination)?, path, *field)?,
+                            &mut fixed_index,
+                        );
                         Self::relocate(state, &value, destination, &selected)?;
                     }
                 }
@@ -2524,12 +2811,19 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                             let RecordFieldValue::Structural(argument) = &field.value else {
                                 continue;
                             };
-                            let mut prefix =
-                                Vec::with_capacity(1 + usize::from(namespace.is_some()));
-                            prefix.extend(namespace.map(Path::Case));
-                            prefix.push(Path::Field(member.identity));
-                            let argument = resolve_argument(argument);
-                            Self::relocate(state, &argument, result.place, &prefix)?;
+                            if !state.has_place(argument.place) {
+                                continue;
+                            }
+                            let mut prefix_buf =
+                                [Path::Field(member.identity), Path::Field(member.identity)];
+                            let prefix: &[Path] = if let Some(case_id) = namespace {
+                                prefix_buf[0] = Path::Case(case_id);
+                                &prefix_buf[..2]
+                            } else {
+                                &prefix_buf[..1]
+                            };
+                            let argument = resolve_argument_cow(argument, &mut fixed_index);
+                            Self::relocate(state, &argument, result.place, prefix)?;
                         }
                         if members.next().is_some() {
                             return Err(Error::malformed(
@@ -2556,7 +2850,10 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 Op::EstablishStructuralArray { elements } => {
                     if let Some(result) = operation.result.as_structural() {
                         for (index, argument) in elements.iter().enumerate() {
-                            let argument = resolve_argument(argument);
+                            if !state.has_place(argument.place) {
+                                continue;
+                            }
+                            let argument = resolve_argument_cow(argument, &mut fixed_index);
                             Self::relocate(
                                 state,
                                 &argument,

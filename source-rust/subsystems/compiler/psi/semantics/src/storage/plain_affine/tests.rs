@@ -2278,6 +2278,7 @@ pub(super) fn owned_analysis<'a>(
         claim_flow: None,
         assembly_disposed_parameters: IdSet::default(),
         must_effect_out: Vec::new(),
+        scratch_selectors: Vec::new(),
     }
 }
 

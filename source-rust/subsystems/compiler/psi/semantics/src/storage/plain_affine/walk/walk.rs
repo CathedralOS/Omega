@@ -867,6 +867,7 @@ pub(super) fn walk(
         index_relations: None,
         assembly_disposed_parameters,
         must_effect_out,
+        scratch_selectors: Vec::new(),
     };
     if needs_backing {
         analysis.prepare_residences(
@@ -931,6 +932,7 @@ pub(super) fn walk(
         rpo_blocks = postorder;
         queued[first] = true;
     }
+    let mut arrivals = Vec::new();
     let mut pending_cursor = 0usize;
     let mut pending_count = usize::from(!straight_line);
     while pending_count > 0 {
@@ -952,32 +954,43 @@ pub(super) fn walk(
         // unconverged frontier can temporarily keep a place live that is
         // vacated in the converged join. `CheckJoins` enforces `bound_output`
         // once every join frontier has settled.
-        for arrival in analysis.walk(
+        analysis.walk_into(
             machine,
             block_id,
             state,
             &live,
             false,
             FrontierPass::FindJoins,
-        )? {
+            &mut arrivals,
+        )?;
+        for arrival in arrivals.drain(..) {
             let Some(target) = arrival.target else {
                 continue;
             };
             let destination = index(target.get())?;
-            let merged = match &entering[destination] {
-                None => arrival.outgoing,
-                Some(earlier) => earlier
-                    .meet(&arrival.outgoing)
-                    .map_err(|error| error.at(Site::Edge(arrival.edge)))?,
-            };
-            if entering[destination].as_ref() != Some(&merged) {
-                entering[destination] = Some(merged);
-                if !queued[destination] && rpo_rank[destination] != usize::MAX {
-                    queued[destination] = true;
-                    pending_count += 1;
-                    if rpo_rank[destination] < pending_cursor {
-                        pending_cursor = rpo_rank[destination];
+            let changed = match &entering[destination] {
+                None => {
+                    entering[destination] = Some(arrival.outgoing);
+                    true
+                }
+                Some(earlier) if *earlier == arrival.outgoing => false,
+                Some(earlier) => {
+                    let merged = earlier
+                        .meet(&arrival.outgoing)
+                        .map_err(|error| error.at(Site::Edge(arrival.edge)))?;
+                    if merged == *earlier {
+                        false
+                    } else {
+                        entering[destination] = Some(merged);
+                        true
                     }
+                }
+            };
+            if changed && !queued[destination] && rpo_rank[destination] != usize::MAX {
+                queued[destination] = true;
+                pending_count += 1;
+                if rpo_rank[destination] < pending_cursor {
+                    pending_cursor = rpo_rank[destination];
                 }
             }
         }
@@ -1000,7 +1013,7 @@ pub(super) fn walk(
             }
             continue;
         };
-        for arrival in analysis.walk(
+        analysis.walk_into(
             machine,
             block.id,
             state,
@@ -1011,7 +1024,9 @@ pub(super) fn walk(
             } else {
                 FrontierPass::CheckJoins(&entering)
             },
-        )? {
+            &mut arrivals,
+        )?;
+        for arrival in arrivals.drain(..) {
             if straight_line {
                 if let Some(target) = arrival.target {
                     entering[index(target.get())?] = Some(arrival.outgoing);
