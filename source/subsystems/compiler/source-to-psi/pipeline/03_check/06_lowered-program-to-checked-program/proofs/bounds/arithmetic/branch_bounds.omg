@@ -1501,10 +1501,20 @@ public machine same_immutable_record(
     left: u32,
     right: u32
 ) -> bool8 {
-    same_record(program, left, right, program.insts.length)
+    same_immutable_record_with_types(program, @program.types, left, right)
+}
+
+public machine same_immutable_record_with_types(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    left: u32,
+    right: u32
+) -> bool8 {
+    same_record(program, facts, left, right, program.insts.length)
 
     machine same_record(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         left: u32,
         right: u32,
         remaining: u64
@@ -1516,12 +1526,12 @@ public machine same_immutable_record(
             _ -> {
                 let a: |ir|::LoweredInst = program.insts[left - 1];
                 let b: |ir|::LoweredInst = program.insts[right - 1];
-                let kind: u8 = |types|::type_kind(@program.types.pool, a.type_id as u32);
+                let kind: u8 = |types|::type_kind(@facts.pool, a.type_id as u32);
                 let local: u64 = loaded_local(program, left) as u64;
                 transition {
                     a.type_id != b.type_id || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> false,
                     a.op == |ir|::OP_FIELD_READ && (b.op != a.op || a.arg_b != b.arg_b || a.imm_u64 != b.imm_u64) -> false,
-                    a.op == |ir|::OP_FIELD_READ -> same_record(program, a.arg_a, b.arg_a, remaining - 1),
+                    a.op == |ir|::OP_FIELD_READ -> same_record(program, facts, a.arg_a, b.arg_a, remaining - 1),
                     a.op == |ir|::OP_CALL || a.op == |ir|::OP_BOUNDARY_CALL || a.op == |ir|::OP_INDIRECT_CALL || a.op == |ir|::OP_STRUCT_INIT || a.op == |ir|::OP_CASE_INIT || a.op == |ir|::OP_BLOCK_PARAM ->
                         left == right,
                     local == 0 || local > program.locals.length || local != (loaded_local(program, right) as u64) -> false,

@@ -252,7 +252,8 @@ public machine call_preserves_field(
                     && is_disjoint_write_root(program, facts, root as u32, protected_local);
                 let target_root: u32 = write_target_local(program, arg_val);
                 let nested_disjoint: bool8 = is_disjoint_write_root(program, facts, target_root, protected_local);
-                let sibling_disjoint: bool8 = protected_field != 0u64 && write_target_sibling_field(program, facts, arg_val, protected_local, protected_field);
+                let sibling_disjoint: bool8 = protected_field != 0u64 && (write_target_sibling_field(program, facts, arg_val, protected_local, protected_field)
+                    || write_target_through_slice_field(program, facts, arg_val, protected_local, protected_field));
                 direct_disjoint || nested_disjoint || sibling_disjoint
             }
         }
@@ -357,6 +358,77 @@ public machine write_target_sibling_field(
     }
 }
 
+// True when `target_val` projects through an element index or sub-window of a
+// slice reference stored in `(protected_local, protected_field)`. Mutating an
+// element or sub-window updates the slice's backing buffer, never the slice
+// header (pointer/length) stored in the owning record field.
+machine write_target_through_slice_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    target_val: u32,
+    protected_local: u32,
+    protected_field: u64
+) -> bool8 {
+    transition protected_local == 0u32 || protected_field == 0u64 {
+        true -> false,
+        false -> unwrap_slice_elem(program, facts, target_val, protected_local, protected_field - 1u64, false, 12u64)
+    }
+
+    machine is_slice_ref(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        val_id: u32
+    ) -> bool8 {
+        let id: u64 = val_id as u64;
+        transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+            true -> false,
+            false -> {
+                let ty: u32 = program.insts[id - 1u64].type_id as u32;
+                |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_kind(
+                    @facts.pool,
+                    |types|::reference_carrier(@facts.pool, ty)
+                ) == |types|::TY_KIND_SLICE
+            }
+        }
+    }
+
+    machine unwrap_slice_elem(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        val_id: u32,
+        protected_local: u32,
+        protected_offset: u64,
+        crossed_slice: bool8,
+        depth: u64
+    ) -> bool8
+        terminates by depth {
+        let id: u64 = val_id as u64;
+        transition depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                transition {
+                    crossed_slice && row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && (row.arg_b as u64) == protected_offset && local_subject(program, row.arg_a) == protected_local && is_slice_ref(program, facts, val_id) ->
+                        true,
+                    row.op == |ir|::OP_INDEX_READ || row.op == |ir|::OP_COLLECTION_WINDOW ->
+                        unwrap_slice_elem(
+                            program,
+                            facts,
+                            row.arg_a,
+                            protected_local,
+                            protected_offset,
+                            crossed_slice || is_slice_ref(program, facts, row.arg_a),
+                            depth - 1u64
+                        ),
+                    row.op == |ir|::OP_BORROW || row.op == |ir|::OP_DEREF || (row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64) ->
+                        unwrap_slice_elem(program, facts, row.arg_a, protected_local, protected_offset, crossed_slice, depth - 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
 machine effect_preserves_field(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -367,7 +439,13 @@ machine effect_preserves_field(
     let target_local: u32 = write_target_local(program, write.arg_a);
     let shared_window: bool8 = write.op == |ir|::OP_COLLECTION_WINDOW && |types|::type_kind(@facts.pool, write.type_id as u32) == |types|::TY_KIND_REFERENCE
         && |types|::type_data_b(@facts.pool, write.type_id as u32) == |types|::REF_ACCESS_SHARED;
-    let sibling_target: bool8 = field != 0u64 && write_target_sibling_field(program, facts, write.arg_a, local, field);
+    let sibling_target: bool8 = field != 0u64 && (write_target_sibling_field(program, facts, write.arg_a, local, field) || write_target_through_slice_field(
+        program,
+        facts,
+        write.arg_a,
+        local,
+        field
+    ));
     let disjoint_target: bool8 = is_disjoint_write_root(program, facts, target_local, local) || sibling_target;
     match {
         write.op == |ir|::OP_STRUCT_INIT || write.op == |ir|::OP_CAST || write.op == |ir|::OP_CASE_INIT || write.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
@@ -1363,15 +1441,24 @@ machine matches_projected_field_read(
         false -> false,
         true -> {
             let row: |ir|::LoweredInst = program.insts[id - 1u64];
-            row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_offset && same_path_with_types(
+            let left_recv: u32 = peel_field_borrow(program, row.arg_a);
+            let right_recv: u32 = peel_field_borrow(program, receiver_val);
+            let field_ty_kind: u8 = |types|::type_kind(@facts.pool, row.type_id as u32);
+            let immutable_scalar_field: bool8 = (field_ty_kind == |types|::TY_KIND_INT || field_ty_kind == |types|::TY_KIND_BOOL) && |bounds|::same_immutable_record_with_types(
+                program,
+                facts,
+                left_recv,
+                right_recv
+            );
+            row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_offset && (immutable_scalar_field || same_path_with_types(
                 program,
                 facts,
                 history,
-                peel_field_borrow(program, row.arg_a),
-                peel_field_borrow(program, receiver_val),
+                left_recv,
+                right_recv,
                 0u64,
                 16u64
-            )
+            ))
         }
     }
 }
