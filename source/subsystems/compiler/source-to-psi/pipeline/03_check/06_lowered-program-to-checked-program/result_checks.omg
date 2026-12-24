@@ -338,17 +338,17 @@ machine call_result_upper_param_range(
                     false -> acc,
                     true -> {
                         let raw_iv: |cverdict|::Interval = upper_param_arg_range(program, callee, row.param_local, row.is_length, inst, workspace, verdict);
-                        let iv: |cverdict|::Interval = match row.offset == 0u64 {
-                            true -> raw_iv,
-                            false ->
-                                match raw_iv.known && raw_iv.maximum >= 0i128 && raw_iv.maximum <= 18446744073709551615i128 - (row.offset as i128) {
-                                    true -> |cverdict|::Interval {
-                                            known: true,
-                                            minimum: 0i128,
-                                            maximum: raw_iv.maximum + (row.offset as i128)
-                                        },
-                                    false -> |cverdict|::Interval { .. }
-                                }
+                        let iv: |cverdict|::Interval = match {
+                            row.offset == 0u64 && row.strict && raw_iv.known && raw_iv.maximum >= 1i128 ->
+                                |cverdict|::Interval { known: true, minimum: 0i128, maximum: raw_iv.maximum - 1i128 },
+                            row.offset == 0u64 -> raw_iv,
+                            raw_iv.known && raw_iv.maximum >= 0i128 && raw_iv.maximum <= 18446744073709551615i128 - (row.offset as i128) ->
+                                |cverdict|::Interval {
+                                    known: true,
+                                    minimum: 0i128,
+                                    maximum: raw_iv.maximum + (row.offset as i128)
+                                },
+                            _ -> |cverdict|::Interval { .. }
                         };
                         match {
                             acc.known && iv.known -> |scalar_facts|::intersect_intervals(acc, iv),
@@ -847,7 +847,7 @@ machine proves_all_result_upper_bounds(
         true -> program.result_upper_bound_count,
         false -> |lpir|::MAX_RESULT_UPPER_BOUNDS
     };
-    transition machine_id == 0u32 || limit == 0u64 {
+    transition machine_id == 0u32 || owner >= program.machines.length || limit == 0u64 {
         true -> true,
         false -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, value_id, verdict, 0u64, limit)
     }
@@ -865,7 +865,7 @@ machine proves_all_result_upper_bounds(
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= |lpir|::MAX_RESULT_UPPER_BOUNDS
+        requires index <= limit && limit <= |lpir|::MAX_RESULT_UPPER_BOUNDS && owner < program.machines.length
         terminates by limit - index {
         transition index >= limit {
             true -> true,
@@ -874,8 +874,23 @@ machine proves_all_result_upper_bounds(
                 let ok: bool8 = match row.owner == owner {
                     false -> true,
                     true ->
-                        match row.offset == 0u64 {
-                            true ->
+                        match {
+                            row.strict && row.offset != 0u64 -> false,
+                            row.strict ->
+                                |call_preconditions|::proves_value_below_param(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_id,
+                                    block_id,
+                                    block_local_slot,
+                                    program.machines[owner].return_type,
+                                    value_id,
+                                    row.param_local,
+                                    row.is_length,
+                                    verdict
+                                ),
+                            row.offset == 0u64 ->
                                 proves_upper_param_bound(
                                     program,
                                     facts,
@@ -888,7 +903,7 @@ machine proves_all_result_upper_bounds(
                                     row.is_length,
                                     verdict
                                 ),
-                            false ->
+                            _ ->
                                 proves_upper_param_offset_bound(
                                     program,
                                     facts,
