@@ -88,7 +88,6 @@ data CrashContract [copy] {
 public data MachineCheckWorkspace {
     calls: |call_progress|::CallGraph;
     deadlock: |deadlock_graph|::MachineSync;
-    unproved: [|s6_verdict|::UnprovedObligation; |lpir|::MAX_LOWERED_INSTS];
     unproved_count: u64;
     first_unproved: |cverdict|::CheckRefusal;
     pending_fields: |field_restoration|::Pending;
