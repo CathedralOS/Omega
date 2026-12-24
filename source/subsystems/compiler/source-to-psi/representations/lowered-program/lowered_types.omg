@@ -645,13 +645,15 @@ public machine reference_access_forms(
     parent <= REF_ACCESS_WRITE_ONLY && lent <= REF_ACCESS_WRITE_ONLY && |semantics|::ref_access_forms(parent as u8, lent as u8)
 }
 
+// Stage 03 (typed_syntax_side_table.omg:runtime_types_compatible) enforces LANG-04 strictly.
+// Stages 05->07 lower TY_KIND_POLICY_INTEGER to bare runtime_carrier + numeric_policy side fields (f73be13303cd).
 public machine runtime_types_equal(
     facts: @LoweredTypes,
     expected: u32,
     actual: u32
 ) -> bool8 {
     let carrier: u32 = runtime_carrier(facts, expected);
-    carrier != TYPE_NONE && actual == expected
+    carrier != TYPE_NONE && (actual == expected || actual == carrier)
 }
 
 public machine runtime_types_compatible(
