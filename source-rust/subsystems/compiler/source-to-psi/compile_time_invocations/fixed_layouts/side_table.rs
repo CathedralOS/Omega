@@ -1806,27 +1806,41 @@ fn settle_one_layout_storage_type(
     ) else {
         return Ok(());
     };
-    let (value_symbol_id, value_type_args): (u32, Vec<u32>) = match value_row.kind {
-        TypeKind::Data => (value_row.data_first, Vec::new()),
-        TypeKind::GenericInstance => (
-            value_row.data_first,
-            typed
-                .type_pool
-                .arguments_slice(value_row.data_second, value_row.data_third)
-                .to_vec(),
-        ),
-        _ => return Ok(()),
+    let extract_nominal = |type_row: typed_trees::side_table::TypeRow| -> Option<(u32, Vec<u32>)> {
+        match type_row.kind {
+            TypeKind::Data => Some((type_row.data_first, Vec::new())),
+            TypeKind::GenericInstance => Some((
+                type_row.data_first,
+                typed
+                    .type_pool
+                    .arguments_slice(type_row.data_second, type_row.data_third)
+                    .to_vec(),
+            )),
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::Tuple
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => None,
+        }
     };
-    let (policy_symbol_id, raw_policy_args): (u32, Vec<u32>) = match policy_row.kind {
-        TypeKind::Data => (policy_row.data_first, Vec::new()),
-        TypeKind::GenericInstance => (
-            policy_row.data_first,
-            typed
-                .type_pool
-                .arguments_slice(policy_row.data_second, policy_row.data_third)
-                .to_vec(),
-        ),
-        _ => return Ok(()),
+    let Some((value_symbol_id, value_type_args)) = extract_nominal(value_row) else {
+        return Ok(());
+    };
+    let Some((policy_symbol_id, raw_policy_args)) = extract_nominal(policy_row) else {
+        return Ok(());
     };
     let data_start = root_items_by_symbol.partition_point(|&(sym, _)| sym < value_symbol_id);
     let Some(data_item) = root_items_by_symbol[data_start..]

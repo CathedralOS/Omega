@@ -290,7 +290,13 @@ fn validate_constant_domain_issuance(
                 }
                 Ok(())
             }
-            _ => Ok(()),
+            TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => Ok(()),
         }
     }
 

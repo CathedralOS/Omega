@@ -176,21 +176,19 @@ impl Encoder<'_> {
                     ReferenceAccess::WriteOnly => TypeForm::WriteOnlyReference,
                 };
                 let referent = self.reference(*referee, depth + 1)?;
-                match lifetime {
-                    None if self.in_callable.get() => {
-                        let ordinal = self.fresh_region_ordinal();
-                        Ok(compound(form, [referent, schema_region(ordinal)]))
-                    }
-                    None => Ok(match self.qualification {
+                if let Some(name) = lifetime {
+                    let ordinal = self.region_ordinal(name.as_str(&program.ast));
+                    Ok(compound(form, [referent, schema_region(ordinal)]))
+                } else if self.in_callable.get() {
+                    let ordinal = self.fresh_region_ordinal();
+                    Ok(compound(form, [referent, schema_region(ordinal)]))
+                } else {
+                    Ok(match self.qualification {
                         Qualification::Ordinary => compound(form, [referent]),
                         Qualification::PackageQualified => {
                             compound(form, [referent, bare(RegionForm::Elided)])
                         }
-                    }),
-                    Some(name) => {
-                        let ordinal = self.region_ordinal(name.as_str(&program.ast));
-                        Ok(compound(form, [referent, schema_region(ordinal)]))
-                    }
+                    })
                 }
             }
             TypeReferenceNode::Constrained { .. } => {
