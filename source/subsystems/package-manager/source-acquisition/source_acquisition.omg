@@ -37,10 +37,11 @@ public machine acq_validate_single_char_entry_path(
     ch: u8,
     len: u64
 ) -> u64 {
-    mutable p: |acq_tree|::Path32 = |acq_tree|::empty_path32();
-    p.bytes[0u64] = ch;
-    p.len = len;
-    |acq_tree|::validate_entry_path(p)
+    let buf: [u8; 1] = [ch];
+    match len <= 1u64 {
+        true -> |acq_tree|::validate_entry_path_slice(@buf[0u64..len]),
+        false -> |acq_tree|::ERR_INVALID_INPUT
+    }
 }
 
 public machine acq_local_capture_worker_count(
