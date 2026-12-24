@@ -20,6 +20,7 @@ use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -8566,4 +8567,62 @@ public machine test_callback_delegation_lowering_and_refusal_twins()
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine("cb", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, func_sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_boundary_let_assumption_elaboration_and_closure_twins()
+    satisfies CallbackAndMathBindingTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let aname: u32 = |rside|::intern_name(@mutable resolved.names, "choose");
+    let axiom_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MATHEMATICAL_DEFINITION,
+        |rside|::ROOT_SYMBOL,
+        aname,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let mname: u32 = |rside|::intern_name(@mutable resolved.names, "ordinary");
+    let machine_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, mname, true, 0u32, 1u64, 2u64);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    set_sym_type(@mutable typed, axiom_sym, |tside|::TYPE_U32);
+    set_sym_type(@mutable typed, machine_sym, |tside|::TYPE_U32);
+    let def: |math|::Definition = |math|::Definition {
+        name: |ids|::ident_missing(),
+        is_public: false,
+        type_parameters: |rel|::PageHandleSpan { count: 2u32, .. },
+        parameters: |rel|::PageHandleSpan { count: 1u32, .. },
+        result: |rel|::PageHandle { .. },
+        body: |math|::Body::Assumption
+    };
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    require_ok(|lowerer|::lower_mathematical_assumption(@resolved, @typed, @def, axiom_sym, @mutable program));
+    require_ok(program.kernel_assumption_count == 1u64 && program.machine_count == 0u32);
+    require_ok(program.kernel_assumptions[0].sym_id == axiom_sym && program.kernel_assumptions[0].type_param_count == 2u16 && program.kernel_assumptions[0].param_count == 1u16);
+    require_ok(|lpir|::record_assumption_closure(@mutable program, axiom_sym));
+    require_ok(|lpir|::record_assumption_closure(@mutable program, axiom_sym));
+    require_ok(program.assumption_closure_count == 1u64 && program.assumption_closure[0] == axiom_sym);
+
+    // Negative twin 1: duplicate assumption declaration fails closed.
+    require_ok(!|lowerer|::lower_mathematical_assumption(@resolved, @typed, @def, axiom_sym, @mutable program));
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+
+    // Negative twin 2: non-assumption body (Definition) fails closed.
+    let non_assumption: |math|::Definition = |math|::Definition {
+        body: |math|::Body::Definition { term: |rel|::PageHandle { .. } },
+        ..
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    require_ok(!|lowerer|::lower_mathematical_assumption(@resolved, @typed, @non_assumption, axiom_sym, @mutable program));
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+
+    // Negative twin 3: ordinary machine symbol cannot be recorded as a kernel assumption or closure entry.
+    |lowerer|::init_lowered_program(@mutable program);
+    require_ok(!|lowerer|::lower_mathematical_assumption(@resolved, @typed, @def, machine_sym, @mutable program));
+    require_ok(!|lpir|::record_assumption_closure(@mutable program, machine_sym));
 }
