@@ -1,0 +1,402 @@
+// Rewrite rule gates, per-block constant/def tracking tables, and immediate-fit helpers.
+use block_values.omg as values;
+use available_comparisons.omg as available;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {address_mode_fold}/address_mode_fold.omg as addr_mode;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_machine_forms}/aarch64_logical_immediate.omg as a64_imm;
+
+const MAX_REWRITE_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
+
+const REWRITE_TAG_NONE: u8 = 0u8;
+
+const ALL_ONES_U64: u64 = 18446744073709551615u64;
+
+const SIGN_BIT_U64: u64 = 9223372036854775808u64;
+
+// A selected slice rule never implies a whole-function cleanup pass.
+// Scalar cleanup also owns baseline copy, address and extension cleanup.
+data RewriteRules [copy] {
+    scalar: bool8;
+    copies: bool8;
+    extensions: bool8;
+    addresses: bool8;
+    call_operands: bool8;
+    stored_loads: bool8;
+    fold_booleans: bool8;
+    fold_branches: bool8;
+    dead_compares: bool8;
+    repeated_compares: bool8;
+    equivalent_compares: bool8;
+}
+
+machine rewrite_rules(
+    selections: |selections|::OptimizationSelections
+) -> RewriteRules {
+    let scalar: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_SCALAR_CLEANUP);
+    let equivalent: bool8 = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_EQUIVALENT_COMPARE_REMOVAL);
+    RewriteRules {
+        repeated_compares: equivalent || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_REDUNDANT_COMPARE_REMOVAL),
+        equivalent_compares: equivalent,
+        scalar: scalar,
+        copies: scalar || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_SAME_BLOCK_COPY_I64_REMOVAL),
+        extensions: scalar || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_REDUNDANT_EXTENSION_REMOVAL),
+        addresses: scalar || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_ADDRESS_OFFSET_FOLD),
+        call_operands: scalar || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_COPIED_CALL_OPERAND_FOLD),
+        stored_loads: scalar || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_STORED_LOAD_FORWARDING),
+        fold_booleans: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD),
+        dead_compares: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_DEAD_COMPARE_REMOVAL),
+        fold_branches: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD)
+    }
+}
+
+data ConstantTrackTable {
+    rules: RewriteRules;
+    initialized: bool8;
+    known: [bool8; MAX_REWRITE_VREGS];
+    values: [u64; MAX_REWRITE_VREGS];
+    clean_bits: [u8; MAX_REWRITE_VREGS];
+    signed_bits: [u8; MAX_REWRITE_VREGS];
+    has_copy_of: [bool8; MAX_REWRITE_VREGS];
+    copy_of: [u16; MAX_REWRITE_VREGS];
+    incoming: [|available|::ConstantFlags; |selected_ir|::MAX_SELECTED_BLOCKS];
+    flags: |available|::ConstantFlags;
+    has_live_mat_bool: bool8;
+    live_mat_bool_vreg: u64;
+    live_mat_bool_aux: u8;
+    has_imm_def: [bool8; MAX_REWRITE_VREGS];
+    imm_def_opcode: [u8; MAX_REWRITE_VREGS];
+    imm_def_src: [u16; MAX_REWRITE_VREGS];
+    imm_def_imm: [u64; MAX_REWRITE_VREGS];
+    imm_def_shift: [u8; MAX_REWRITE_VREGS];
+    has_rr_def: [bool8; MAX_REWRITE_VREGS];
+    rr_def_opcode: [u8; MAX_REWRITE_VREGS];
+    rr_def_lhs: [u16; MAX_REWRITE_VREGS];
+    rr_def_rhs: [u16; MAX_REWRITE_VREGS];
+    block_values: |values|::Index;
+    dirty_vregs: [u16; MAX_REWRITE_VREGS];
+    dirty_count: u64;
+    is_dirty: [bool8; MAX_REWRITE_VREGS];
+    has_any_copy_alias: bool8;
+    has_any_imm_def: bool8;
+    has_any_alu_imm_def: bool8;
+    has_any_rr_def: bool8;
+    has_any_known: bool8;
+    wrote_nop: bool8;
+    has_pending_commuted_cmp: bool8;
+    pending_commuted_cmp_cursor: u64;
+    pending_commuted_cmp_rhs: u64;
+    pending_commuted_cmp_imm: u64;
+    pending_commuted_cmp_is_zero: bool8;
+}
+
+machine mark_dirty_vreg(
+    constants: @mutable ConstantTrackTable,
+    vreg: u64
+) {
+    match vreg < MAX_REWRITE_VREGS && !constants.is_dirty[vreg] && constants.dirty_count < MAX_REWRITE_VREGS {
+        true -> {
+            constants.is_dirty[vreg] = true;
+            constants.dirty_vregs[constants.dirty_count] = vreg as u16;
+            constants.dirty_count = constants.dirty_count + 1u64;
+        },
+        false -> {}
+    }
+}
+
+machine init_constant_track(
+    constants: @mutable ConstantTrackTable
+) {
+    match constants.initialized {
+        true -> {},
+        false -> init_loop(constants, 0u64)
+    };
+    constants.initialized = true;
+
+    machine init_loop(
+        table: @mutable ConstantTrackTable,
+        vreg_index: u64
+    )
+        requires vreg_index <= MAX_REWRITE_VREGS
+        terminates by MAX_REWRITE_VREGS - vreg_index {
+        transition vreg_index < MAX_REWRITE_VREGS {
+            true -> {
+                table.clean_bits[vreg_index] = 64u8;
+                table.signed_bits[vreg_index] = 64u8;
+                init_loop(table, vreg_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+data ImmReassocResult [copy] {
+    matched: bool8;
+    opcode: u8;
+    src_vreg: u64;
+    imm: u64;
+    shift: u8;
+}
+
+// Every definition carries its position in the block, so a fact about one
+// register names the values its sources held at that position. The fact lapses
+// once a source has a later definition, without visiting the facts it feeds.
+machine source_unchanged(
+    constants: @ConstantTrackTable,
+    source: u64,
+    result_vreg: u64
+) -> bool8 {
+    source < MAX_REWRITE_VREGS && result_vreg < MAX_REWRITE_VREGS && constants.block_values.defined[source] <= constants.block_values.defined[result_vreg]
+}
+
+machine imm_def_live(
+    constants: @ConstantTrackTable,
+    vreg: u64
+) -> bool8 {
+    vreg < MAX_REWRITE_VREGS && constants.has_imm_def[vreg] && source_unchanged(constants, (constants.imm_def_src[vreg] as u64), vreg)
+}
+
+machine rr_def_live(
+    constants: @ConstantTrackTable,
+    vreg: u64
+) -> bool8 {
+    vreg < MAX_REWRITE_VREGS && constants.has_rr_def[vreg] && source_unchanged(constants, (constants.rr_def_lhs[vreg] as u64), vreg) && source_unchanged(
+        constants,
+        (constants.rr_def_rhs[vreg] as u64),
+        vreg
+    )
+}
+
+data RrCancelResult [copy] {
+    matched: bool8;
+    opcode: u8;
+    lhs: u64;
+    rhs: u64;
+}
+
+machine opcode_is_rr_def_trackable(
+    opcode: u8,
+    aux_kind: u8
+) -> bool8 {
+    match opcode < 64u8 {
+        false -> false,
+        true -> {
+            let bit: u64 = 1u64 << (opcode as u64);
+            (RR_DEF_ALWAYS_MASK & bit) != 0u64 || ((RR_DEF_WRAPPING_MASK & bit) != 0u64 && aux_kind == |selected_ir|::SEL_ARITH_WRAPPING)
+        }
+    }
+}
+
+machine imm_fits_x64_signed32(
+    imm_val: u64
+) -> bool8 {
+    imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64
+}
+
+machine imm_fits_arm64_add_sub_cmp(
+    imm_val: u64
+) -> bool8 {
+    let neg_imm: u64 = 0u64 -% imm_val;
+    imm_val <= 4095u64 || ((imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64) || (neg_imm > 0u64 && neg_imm <= 4095u64) || (neg_imm > 0u64
+        && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64)
+}
+
+machine imm_fits_for_ri_opcode(
+    opcode: u8,
+    imm_val: u64,
+    is_x64: bool8
+) -> bool8 {
+    match is_x64 {
+        true -> imm_fits_x64_signed32(imm_val),
+        false ->
+            match {
+                opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI || opcode == |selected_ir|::SEL_OP_CMP_RI ->
+                    imm_fits_arm64_add_sub_cmp(imm_val),
+                opcode == |selected_ir|::SEL_OP_XOR_RI && imm_val == ALL_ONES_U64 -> true,
+                _ -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val).present
+            }
+    }
+}
+
+const IMM_DEF_WRAPPING_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_ADD_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SUB_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_MUL_RI as u64));
+
+const IMM_DEF_ALWAYS_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_AND_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_MASK as u64)) | (1u64 << (|selected_ir|::SEL_OP_OR_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_XOR_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHL_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_U_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_S_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_NEG as u64)) | (1u64 << (|selected_ir|::SEL_OP_ROR_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_UBFX as u64)) | (1u64 << (|selected_ir|::SEL_OP_SBFX as u64)) | (1u64 << (|selected_ir|::SEL_OP_BIT_OP as u64));
+
+const RR_DEF_WRAPPING_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_ADD_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SUB_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_MUL_RR as u64));
+
+const RR_DEF_ALWAYS_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_MNEG as u64)) | (1u64 << (|selected_ir|::SEL_OP_XOR_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_OR_RR as u64));
+
+const EXT_OR_AND_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_SEXT_I8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RI as u64));
+
+const ALU_IMM_TRIGGER_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_NEG as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHL_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_U_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_S_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_ROR_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I32 as u64));
+
+machine opcode_triggers_alu_rr_imm_def(
+    opcode: u8,
+    imm: u64
+) -> bool8 {
+    (opcode == |selected_ir|::SEL_OP_XOR_RI && imm == ALL_ONES_U64) || (opcode < 64u8 && ((ALU_IMM_TRIGGER_MASK >>(opcode as u64)) & 1u64) != 0u64)
+}
+
+machine opcode_is_imm_def_trackable(
+    opcode: u8,
+    aux_kind: u8
+) -> bool8 {
+    match opcode < 64u8 {
+        false -> false,
+        true -> {
+            let bit: u64 = 1u64 << (opcode as u64);
+            (IMM_DEF_ALWAYS_MASK & bit) != 0u64 || ((IMM_DEF_WRAPPING_MASK & bit) != 0u64 && aux_kind == |selected_ir|::SEL_ARITH_WRAPPING)
+        }
+    }
+}
+
+machine resolve_copy_alias(
+    constants: @ConstantTrackTable,
+    vreg: u64
+) -> u64 {
+    match vreg < MAX_REWRITE_VREGS && constants.has_copy_of[vreg] && source_unchanged(constants, (constants.copy_of[vreg] as u64), vreg) {
+        true -> (constants.copy_of[vreg] as u64),
+        false -> vreg
+    }
+}
+
+machine invalidate_definition(
+    constants: @mutable ConstantTrackTable,
+    written: u64,
+    cursor: u64
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    match written < MAX_REWRITE_VREGS {
+        true -> {
+            match constants.has_any_copy_alias {
+                true -> {
+                    constants.has_copy_of[written] = false;
+                },
+                false -> {}
+            };
+            match constants.has_any_imm_def {
+                true -> {
+                    constants.has_imm_def[written] = false;
+                },
+                false -> {}
+            };
+            match constants.has_any_rr_def {
+                true -> {
+                    constants.has_rr_def[written] = false;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    mark_dirty_vreg(constants, written);
+    |values|::define(@mutable constants.block_values, written, cursor + 1)
+}
+
+machine record_rewrite_refusal(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    refusal_code: u32,
+    refusal_site: u64
+) -> u32 {
+    program.admitted = false;
+    program.refusal_code = refusal_code;
+    program.refusal_site = refusal_site;
+    refusal_code
+}
+
+machine to_addr_arch(
+    target_arch: u8
+) -> u8 {
+    match target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+        true -> |addr_mode|::ARCH_AARCH64,
+        false -> |addr_mode|::ARCH_X86_64
+    }
+}
+
+machine saturating_inc_u64(
+    value: u64
+) -> u64 {
+    match value < 18446744073709551615u64 {
+        true -> value + 1u64,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine power_of_two_shift(
+    value: u64
+) -> u8 {
+    transition value == 0u64 || (value & (value - 1u64)) != 0u64 {
+        true -> 255u8,
+        false -> scan_bit(value, 0u8)
+    }
+
+    machine scan_bit(
+        remaining: u64,
+        bit_index: u8
+    ) -> u8
+        requires bit_index <= 64u8
+        terminates by 64u8 - bit_index {
+        transition bit_index < 64u8 {
+            false -> 255u8,
+            true ->
+                match remaining == 1u64 {
+                    true -> bit_index,
+                    false -> scan_bit(remaining >> 1u64, bit_index + 1u8)
+                }
+        }
+    }
+}
+
+machine clear_constant_track(
+    constants: @mutable ConstantTrackTable
+) {
+    constants.block_values.barrier = 0u16;
+    constants.block_values.has_any_expression = false;
+
+    constants.wrote_nop = false;
+    constants.has_live_mat_bool = false;
+    constants.has_any_copy_alias = false;
+    constants.has_any_imm_def = false;
+    constants.has_any_alu_imm_def = false;
+    constants.has_any_rr_def = false;
+    constants.has_any_known = false;
+    constants.has_pending_commuted_cmp = false;
+    let dirty_limit: u64 = match constants.dirty_count <= MAX_REWRITE_VREGS {
+        true -> constants.dirty_count,
+        false -> MAX_REWRITE_VREGS
+    };
+    clear_loop(constants, 0u64, dirty_limit);
+    constants.dirty_count = 0u64;
+
+    machine clear_loop(
+        table: @mutable ConstantTrackTable,
+        dirty_cursor: u64,
+        dirty_limit: u64
+    )
+        requires dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
+        terminates by dirty_limit - dirty_cursor {
+        transition dirty_cursor < dirty_limit {
+            true -> {
+                let vreg_index: u64 = (table.dirty_vregs[dirty_cursor] as u64);
+                match vreg_index < MAX_REWRITE_VREGS {
+                    true -> {
+                        table.known[vreg_index] = false;
+                        table.values[vreg_index] = 0u64;
+                        table.clean_bits[vreg_index] = 64u8;
+                        table.signed_bits[vreg_index] = 64u8;
+                        table.has_copy_of[vreg_index] = false;
+                        table.copy_of[vreg_index] = 0u16;
+                        table.has_imm_def[vreg_index] = false;
+                        table.has_rr_def[vreg_index] = false;
+                        |values|::define(@mutable table.block_values, vreg_index, 0);
+                        table.is_dirty[vreg_index] = false;
+                    },
+                    false -> {}
+                };
+                clear_loop(table, dirty_cursor + 1u64, dirty_limit)
+            },
+            false -> {}
+        }
+    }
+}
