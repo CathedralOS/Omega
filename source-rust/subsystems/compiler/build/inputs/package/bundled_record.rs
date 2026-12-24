@@ -285,8 +285,8 @@ pub fn read_native_binding_producer<Context>(
     input.record(|input| {
         Ok(NativeBindingProducer {
             package: PackageKeyIdentity::read(input)?,
-            declaration_path: String::read(input)?,
-            callable_identity: String::read(input)?,
+            declaration_path: std::sync::Arc::<str>::read(input)?,
+            callable_identity: std::sync::Arc::<str>::read(input)?,
         })
     })
 }

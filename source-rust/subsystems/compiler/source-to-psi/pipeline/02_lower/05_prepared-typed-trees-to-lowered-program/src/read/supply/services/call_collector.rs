@@ -3,6 +3,7 @@
 
 use arena::IdTable;
 use semantic_vocabulary::{MachineId, ServiceReachId};
+use std::sync::Arc;
 use terminal_check_tables::Checked;
 
 use super::union_services;
@@ -224,13 +225,11 @@ impl<'a> CallCollector<'a> {
                         return false;
                     }
                     if let Some(case) = case {
-                        selection
-                            .path
-                            .push(Step::Case(case.identity.as_ref().to_owned()));
+                        selection.path.push(Step::Case(Arc::clone(&case.identity)));
                     }
                     selection
                         .path
-                        .push(Step::Field(field.identity.as_ref().to_owned()));
+                        .push(Step::Field(Arc::clone(&field.identity)));
                 }
                 true
             }
