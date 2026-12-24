@@ -1,0 +1,758 @@
+// Flag-free constant folding, clean/signed bit-width inference, and compare-RR folding.
+use passes/constant_track.omg as ctrack;
+use {native_selected_instructions}/conditions.omg;
+use compare_flags.omg as flags;
+use instruction_uses.omg as operands;
+use {cleanup_passes}/cleanup_passes.omg as clean_pass;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_selected_instructions}/shifted_alu.omg;
+use {scalar_immediates}/bitwise_and_shift_folds.omg as scalar_imm;
+
+data ConstantFoldOutcome [copy] {
+    kind: u8; // 0 = none, 1 = MOV_IMM64(value), 2 = COPY_I64(copy_src)
+    value: u64;
+    copy_src: u64;
+}
+
+machine signed_div_u64(
+    lhs: u64,
+    rhs: u64
+) -> u64 {
+    let lhs_neg: bool8 = (lhs & |ctrack|::SIGN_BIT_U64) != 0u64;
+    let rhs_neg: bool8 = (rhs & |ctrack|::SIGN_BIT_U64) != 0u64;
+    let lhs_mag: u64 = match lhs_neg {
+        true -> 0u64 -% lhs,
+        false -> lhs
+    };
+    let rhs_mag: u64 = match rhs_neg {
+        true -> 0u64 -% rhs,
+        false -> rhs
+    };
+    match rhs_mag == 0u64 {
+        true -> 0u64,
+        false -> {
+            let quotient_mag: u64 = lhs_mag / rhs_mag;
+            match lhs_neg != rhs_neg {
+                true -> 0u64 -% quotient_mag,
+                false -> quotient_mag
+            }
+        }
+    }
+}
+
+machine signed_rem_u64(
+    lhs: u64,
+    rhs: u64
+) -> u64 {
+    let lhs_neg: bool8 = (lhs & |ctrack|::SIGN_BIT_U64) != 0u64;
+    let rhs_neg: bool8 = (rhs & |ctrack|::SIGN_BIT_U64) != 0u64;
+    let lhs_mag: u64 = match lhs_neg {
+        true -> 0u64 -% lhs,
+        false -> lhs
+    };
+    let rhs_mag: u64 = match rhs_neg {
+        true -> 0u64 -% rhs,
+        false -> rhs
+    };
+    match rhs_mag == 0u64 {
+        true -> 0u64,
+        false -> {
+            let rem_mag: u64 = lhs_mag % rhs_mag;
+            match lhs_neg {
+                true -> 0u64 -% rem_mag,
+                false -> rem_mag
+            }
+        }
+    }
+}
+
+machine eval_scalar_bit_op(
+    aux: u8,
+    width: u8,
+    lhs_val: u64
+) -> u64 {
+    let val: u64 = match width {
+        8u8 -> lhs_val & 255u64,
+        16u8 -> lhs_val & 65535u64,
+        32u8 -> lhs_val & 4294967295u64,
+        _ -> lhs_val
+    };
+    match aux {
+        |selected_ir|::SEL_BIT_OP_LEADING_ZEROS -> {
+            let shifted: u64 = match width {
+                8u8 -> val <<% 56u64,
+                16u8 -> val <<% 48u64,
+                32u8 -> val <<% 32u64,
+                _ -> val
+            };
+            count_clz(shifted, width as u64, 0u64)
+        },
+        |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS ->
+            match val == 0u64 {
+                true -> width as u64,
+                false -> count_ctz(val, width as u64, 0u64)
+            },
+        |selected_ir|::SEL_BIT_OP_COUNT_ONES -> count_popcnt(val, width as u64, 0u64),
+        _ ->
+            match width {
+                8u8 -> val,
+                16u8 -> ((val & 255u64) <<% 8u64) | ((val >> 8u64) & 255u64),
+                32u8 -> ((val & 255u64) <<% 24u64) | (((val >> 8u64) & 255u64) <<% 16u64) | (((val >> 16u64) & 255u64) <<% 8u64) | ((val >> 24u64) & 255u64),
+                _ ->
+                    ((val & 255u64) <<% 56u64) | (((val >> 8u64) & 255u64) <<% 48u64) | (((val >> 16u64) & 255u64) <<% 40u64) | (((val >> 24u64) & 255u64) <<% 32u64) | (((val >> 32u64) & 255u64) <<% 24u64) | (((val >> 40u64) & 255u64) <<% 16u64) | (((val >> 48u64) & 255u64) <<% 8u64) | ((val >> 56u64) & 255u64)
+            }
+    }
+
+    machine count_popcnt(
+        word: u64,
+        remaining: u64,
+        acc: u64
+    ) -> u64
+        terminates by remaining {
+        transition remaining == 0u64 || word == 0u64 {
+            true -> acc,
+            false -> count_popcnt(word >> 1u64, remaining - 1u64, acc +% (word & 1u64))
+        }
+    }
+
+    machine count_clz(
+        word: u64,
+        remaining: u64,
+        acc: u64
+    ) -> u64
+        terminates by remaining {
+        transition remaining == 0u64 || (word & |ctrack|::SIGN_BIT_U64) != 0u64 {
+            true -> acc,
+            false -> count_clz(word <<% 1u64, remaining - 1u64, acc +% 1u64)
+        }
+    }
+
+    machine count_ctz(
+        word: u64,
+        remaining: u64,
+        acc: u64
+    ) -> u64
+        terminates by remaining {
+        transition remaining == 0u64 || (word & 1u64) != 0u64 {
+            true -> acc,
+            false -> count_ctz(word >> 1u64, remaining - 1u64, acc +% 1u64)
+        }
+    }
+}
+
+machine try_fold_constant_or_self_cancel(
+    inst: @|selected_ir|::SelectedInstructionEntry,
+    constants: @|ctrack|::ConstantTrackTable
+) -> ConstantFoldOutcome {
+    let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
+    match inst.writes_flags {
+        true -> none_res,
+        false -> try_fold_constant_or_self_cancel_flag_free(inst, constants)
+    }
+}
+
+machine try_fold_constant_or_self_cancel_flag_free(
+    inst: @|selected_ir|::SelectedInstructionEntry,
+    constants: @|ctrack|::ConstantTrackTable
+) -> ConstantFoldOutcome {
+    let op: u8 = inst.opcode;
+    let lhs_known: bool8 = constants.has_any_known && (inst.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && constants.known[(inst.source_left_vreg as u64)];
+    let reads_rhs: bool8 = |operands|::opcode_reads_right_operand(op);
+    let rhs_known: bool8 = constants.has_any_known && reads_rhs && (inst.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && constants.known[(inst.source_right_vreg as u64)];
+    let lhs_val: u64 = match lhs_known {
+        true -> constants.values[(inst.source_left_vreg as u64)],
+        false -> 0u64
+    };
+    let rhs_val: u64 = match rhs_known {
+        true -> constants.values[(inst.source_right_vreg as u64)],
+        false -> 0u64
+    };
+    let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
+    match {
+        // 0. Fold MAT_BOOL and CSEL using the reaching constant comparison, or CSEL(a, a) -> COPY(a).
+        op == |selected_ir|::SEL_OP_MAT_BOOL && constants.rules.fold_booleans && constants.flags.known && inst.auxiliary_kind <= 9 ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: match |conditions|::evaluate(|conditions|::from_boolean(inst.auxiliary_kind), constants.flags.left, constants.flags.right) {
+                    true -> 1u64,
+                    false -> 0u64
+                },
+                copy_src: 0u64
+            },
+        constants.rules.scalar && op == |selected_ir|::SEL_OP_CSEL && inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN && (inst.source_left_vreg as u64) == (inst.source_right_vreg as u64) ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        op == |selected_ir|::SEL_OP_CSEL && constants.rules.fold_booleans && constants.flags.known && inst.auxiliary_kind >= 2u8 && inst.auxiliary_kind <= 11u8 -> {
+            match |conditions|::evaluate(|conditions|::from_branch(inst.auxiliary_kind as u64), constants.flags.left, constants.flags.right) {
+                true -> ConstantFoldOutcome {
+                        kind: 2u8,
+                        value: 0u64,
+                        copy_src: (inst.source_left_vreg as u64)
+                    },
+                false ->
+                    match {
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN ->
+                            ConstantFoldOutcome {
+                                kind: 2u8,
+                                value: 0u64,
+                                copy_src: (inst.source_right_vreg as u64)
+                            },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_INC && rhs_known ->
+                            ConstantFoldOutcome { kind: 1u8, value: rhs_val +% 1u64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_INV && rhs_known ->
+                            ConstantFoldOutcome {
+                                kind: 1u8,
+                                value: rhs_val ^ |ctrack|::ALL_ONES_U64,
+                                copy_src: 0u64
+                            },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_NEG && rhs_known ->
+                            ConstantFoldOutcome { kind: 1u8, value: 0u64 -% rhs_val, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_ZERO -> ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_ONE -> ConstantFoldOutcome { kind: 1u8, value: 1u64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_ALL_ONES ->
+                            ConstantFoldOutcome { kind: 1u8, value: |ctrack|::ALL_ONES_U64, copy_src: 0u64 },
+                        _ -> ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 }
+                    }
+            }
+        },
+        !constants.rules.scalar -> none_res,
+        // 1. Binary RR constant folding when both operands are known constants.
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val +% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val -% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val *% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_MNEG -> ConstantFoldOutcome {
+                kind: 1u8,
+                value: 0u64 -% (lhs_val *% rhs_val),
+                copy_src: 0u64
+            },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_AND_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_OR_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val | rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_XOR_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val ^ rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHL_RR && rhs_val < 64u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val <<% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHR_U_RR && rhs_val < 64u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val >>% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHR_S_RR && rhs_val < 64u64 ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: |shifted_alu|::arithmetic_shr_u64(lhs_val, rhs_val),
+                copy_src: 0u64
+            },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_DIV_RR && inst.auxiliary_kind == 0u8 && rhs_val != 0u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val / rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 0u8 && rhs_val != 0u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val % rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_DIV_RR && inst.auxiliary_kind == 1u8 && rhs_val != 0u64 && !(lhs_val == |ctrack|::SIGN_BIT_U64 && rhs_val == |ctrack|::ALL_ONES_U64) ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: signed_div_u64(lhs_val, rhs_val),
+                copy_src: 0u64
+            },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 1u8 && rhs_val != 0u64 && !(lhs_val == |ctrack|::SIGN_BIT_U64 && rhs_val == |ctrack|::ALL_ONES_U64) ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: signed_rem_u64(lhs_val, rhs_val),
+                copy_src: 0u64
+            },
+        rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_DIV_RR && inst.auxiliary_kind == 1u8 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 1u8 ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHIFTED_ALU_RR -> {
+            let folded: |shifted_alu|::ShiftedValue = |shifted_alu|::evaluate(inst.auxiliary_kind, lhs_val, rhs_val, inst.shift_amount);
+            match folded.known {
+                true -> ConstantFoldOutcome { kind: 1u8, value: folded.value, copy_src: 0u64 },
+                false -> none_res
+            }
+        },
+        // 2. Unary / RI constant folding when LHS is a known constant.
+        lhs_known && op == |selected_ir|::SEL_OP_COPY_I64 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_ADD_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val +% inst.immediate_value,
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_SUB_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val -% inst.immediate_value,
+                copy_src: 0u64
+            },
+        lhs_known && (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val & inst.immediate_value,
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_OR_RI -> ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val | inst.immediate_value,
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_XOR_RI -> ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val ^ inst.immediate_value,
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_SHL_RI && inst.shift_amount < 64u8 ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val <<% (inst.shift_amount as u64),
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_SHR_U_RI && inst.shift_amount < 64u8 ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val >>% (inst.shift_amount as u64),
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_SHR_S_RI && inst.shift_amount < 64u8 ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: |shifted_alu|::arithmetic_shr_u64(lhs_val, inst.shift_amount as u64),
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U8 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 255u64, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U16 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 65535u64, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U32 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 4294967295u64, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_SEXT_I8 -> {
+            let low: u64 = lhs_val & 255u64;
+            let ext: u64 = match (low & 128u64) != 0u64 {
+                true -> low | 18446744073709551360u64,
+                false -> low
+            };
+            ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
+        },
+        lhs_known && op == |selected_ir|::SEL_OP_SEXT_I16 -> {
+            let low: u64 = lhs_val & 65535u64;
+            let ext: u64 = match (low & 32768u64) != 0u64 {
+                true -> low | 18446744073709486080u64,
+                false -> low
+            };
+            ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
+        },
+        lhs_known && op == |selected_ir|::SEL_OP_SEXT_I32 -> {
+            let low: u64 = lhs_val & 4294967295u64;
+            let ext: u64 = match (low & 2147483648u64) != 0u64 {
+                true -> low | 18446744069414584320u64,
+                false -> low
+            };
+            ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
+        },
+        lhs_known && op == |selected_ir|::SEL_OP_ROR_RI && inst.shift_amount < 64u8 -> {
+            let rot_val: u64 = match inst.shift_amount == 0u8 {
+                true -> lhs_val,
+                false -> {
+                    let right_sh: u64 = (inst.shift_amount as u64) & 63u64;
+                    let left_sh: u64 = (64u64 -% right_sh) & 63u64;
+                    (lhs_val >> right_sh) | (lhs_val <<% left_sh)
+                }
+            };
+            ConstantFoldOutcome { kind: 1u8, value: rot_val, copy_src: 0u64 }
+        },
+        lhs_known && op == |selected_ir|::SEL_OP_UBFX && inst.shift_amount >= 1u8 && inst.shift_amount <= 63u8 && inst.immediate_value >= 1u64 && inst.immediate_value <= (64u64 -% (inst.shift_amount as u64)) -> {
+            let shifted: u64 = lhs_val >>(inst.shift_amount as u64);
+            let field_mask: u64 = match inst.immediate_value >= 64u64 {
+                true -> |ctrack|::ALL_ONES_U64,
+                false -> (1u64 <<% inst.immediate_value) -% 1u64
+            };
+            ConstantFoldOutcome { kind: 1u8, value: shifted & field_mask, copy_src: 0u64 }
+        },
+        lhs_known && op == |selected_ir|::SEL_OP_SBFX && inst.shift_amount >= 1u8 && inst.shift_amount <= 63u8 && inst.immediate_value >= 1u64 && inst.immediate_value <= (64u64 -% (inst.shift_amount as u64)) -> {
+            let shifted: u64 = lhs_val >>(inst.shift_amount as u64);
+            let field_mask: u64 = match inst.immediate_value >= 64u64 {
+                true -> |ctrack|::ALL_ONES_U64,
+                false -> (1u64 <<% inst.immediate_value) -% 1u64
+            };
+            let low: u64 = shifted & field_mask;
+            let sign_bit: u64 = 1u64 <<% (inst.immediate_value -% 1u64);
+            let ext: u64 = match (low & sign_bit) != 0u64 {
+                true -> low | (|ctrack|::ALL_ONES_U64 ^ field_mask),
+                false -> low
+            };
+            ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
+        },
+        lhs_known && op == |selected_ir|::SEL_OP_NEG -> ConstantFoldOutcome { kind: 1u8, value: 0u64 -% lhs_val, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_BIT_OP && (inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_SWAP_BYTES || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_COUNT_ONES) && (inst.shift_amount == 8u8 || inst.shift_amount == 16u8 || inst.shift_amount == 32u8 || inst.shift_amount == 64u8) ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: eval_scalar_bit_op(inst.auxiliary_kind, inst.shift_amount, lhs_val),
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val *% inst.immediate_value,
+                copy_src: 0u64
+            },
+        op == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.immediate_value == 0u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        op == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.immediate_value == 1u64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        (op == |selected_ir|::SEL_OP_ADD_RI || op == |selected_ir|::SEL_OP_SUB_RI) && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.immediate_value == 0u64 && !inst.writes_flags ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        (op == |selected_ir|::SEL_OP_OR_RI || op == |selected_ir|::SEL_OP_XOR_RI) && inst.immediate_value == 0u64 && !inst.writes_flags ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        (op == |selected_ir|::SEL_OP_SHL_RI || op == |selected_ir|::SEL_OP_SHR_U_RI || op == |selected_ir|::SEL_OP_SHR_S_RI || op == |selected_ir|::SEL_OP_ROR_RI) && inst.shift_amount == 0u8 && !inst.writes_flags ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && inst.immediate_value == 0u64 && !inst.writes_flags ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && inst.immediate_value == |ctrack|::ALL_ONES_U64 && !inst.writes_flags ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        op == |selected_ir|::SEL_OP_OR_RI && inst.immediate_value == |ctrack|::ALL_ONES_U64 && !inst.writes_flags ->
+            ConstantFoldOutcome { kind: 1u8, value: |ctrack|::ALL_ONES_U64, copy_src: 0u64 },
+        // 3. Absorbing and multiplicative/bitwise identities with one known constant.
+        op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && ((rhs_known && rhs_val == 0u64) || (lhs_known && lhs_val == 0u64)) ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && rhs_known && rhs_val == 1u64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && lhs_known && lhs_val == 1u64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_right_vreg as u64)
+            },
+        op == |selected_ir|::SEL_OP_MNEG && ((rhs_known && rhs_val == 0u64) || (lhs_known && lhs_val == 0u64)) ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        op == |selected_ir|::SEL_OP_MNEG && rhs_known && rhs_val == |ctrack|::ALL_ONES_U64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        op == |selected_ir|::SEL_OP_MNEG && lhs_known && lhs_val == |ctrack|::ALL_ONES_U64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_right_vreg as u64)
+            },
+        op == |selected_ir|::SEL_OP_AND_RR && ((rhs_known && rhs_val == 0u64) || (lhs_known && lhs_val == 0u64)) ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        op == |selected_ir|::SEL_OP_AND_RR && rhs_known && rhs_val == |ctrack|::ALL_ONES_U64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        op == |selected_ir|::SEL_OP_AND_RR && lhs_known && lhs_val == |ctrack|::ALL_ONES_U64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_right_vreg as u64)
+            },
+        op == |selected_ir|::SEL_OP_OR_RR && ((rhs_known && rhs_val == |ctrack|::ALL_ONES_U64) || (lhs_known && lhs_val == |ctrack|::ALL_ONES_U64)) ->
+            ConstantFoldOutcome { kind: 1u8, value: |ctrack|::ALL_ONES_U64, copy_src: 0u64 },
+        // 4. Self-cancellation and bitwise-complement identities (`x - x == 0`, `x ^ x == 0`, `x & ~x == 0`, `x | ~x == !0`, `x ^ ~x == !0`).
+        (inst.source_left_vreg as u64) == (inst.source_right_vreg as u64) && (op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_XOR_RR) ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        (inst.source_left_vreg as u64) == (inst.source_right_vreg as u64) && (op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR) ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        op == |selected_ir|::SEL_OP_AND_RR && (((inst.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, (inst.source_right_vreg as u64)) && constants.imm_def_opcode[(inst.source_right_vreg as u64)] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[(inst.source_right_vreg as u64)] == |ctrack|::ALL_ONES_U64 && (constants.imm_def_src[(inst.source_right_vreg as u64)] as u64) == (inst.source_left_vreg as u64)) || ((inst.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, (inst.source_left_vreg as u64)) && constants.imm_def_opcode[(inst.source_left_vreg as u64)] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[(inst.source_left_vreg as u64)] == |ctrack|::ALL_ONES_U64 && (constants.imm_def_src[(inst.source_left_vreg as u64)] as u64) == (inst.source_right_vreg as u64))) ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        (op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR || (op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING)) && (((inst.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, (inst.source_right_vreg as u64)) && constants.imm_def_opcode[(inst.source_right_vreg as u64)] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[(inst.source_right_vreg as u64)] == |ctrack|::ALL_ONES_U64 && (constants.imm_def_src[(inst.source_right_vreg as u64)] as u64) == (inst.source_left_vreg as u64)) || ((inst.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, (inst.source_left_vreg as u64)) && constants.imm_def_opcode[(inst.source_left_vreg as u64)] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[(inst.source_left_vreg as u64)] == |ctrack|::ALL_ONES_U64 && (constants.imm_def_src[(inst.source_left_vreg as u64)] as u64) == (inst.source_right_vreg as u64))) ->
+            ConstantFoldOutcome { kind: 1u8, value: |ctrack|::ALL_ONES_U64, copy_src: 0u64 },
+        _ -> none_res
+    }
+}
+
+machine compute_result_clean_bits(
+    inst: @|selected_ir|::SelectedInstructionEntry,
+    constants: @|ctrack|::ConstantTrackTable
+) -> u8 {
+    let lhs_cb: u8 = match (inst.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+        true -> constants.clean_bits[(inst.source_left_vreg as u64)],
+        false -> 64u8
+    };
+    let rhs_cb: u8 = match (inst.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+        true -> constants.clean_bits[(inst.source_right_vreg as u64)],
+        false -> 64u8
+    };
+    match inst.opcode {
+        |selected_ir|::SEL_OP_MOV_IMM64 -> |clean_pass|::unsigned_bits_of_u64(inst.immediate_value),
+        |selected_ir|::SEL_OP_COPY_I64 -> lhs_cb,
+        |selected_ir|::SEL_OP_MAT_BOOL -> 1u8,
+        |selected_ir|::SEL_OP_ZEXT_U8 -> 8u8,
+        |selected_ir|::SEL_OP_ZEXT_U16 -> 16u8,
+        |selected_ir|::SEL_OP_ZEXT_U32 -> 32u8,
+        |selected_ir|::SEL_OP_UBFX ->
+            match inst.immediate_value >= 1u64 && inst.immediate_value <= 64u64 {
+                true -> inst.immediate_value as u8,
+                false -> 64u8
+            },
+        |selected_ir|::SEL_OP_BIT_OP ->
+            match inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS
+                    || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_COUNT_ONES {
+                true ->
+                    match inst.shift_amount {
+                        8u8 -> 4u8,
+                        16u8 -> 5u8,
+                        32u8 -> 6u8,
+                        64u8 -> 7u8,
+                        _ -> 64u8
+                    },
+                false ->
+                    match inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_SWAP_BYTES && (inst.shift_amount == 8u8 || inst.shift_amount == 16u8
+                            || inst.shift_amount == 32u8) {
+                        true -> inst.shift_amount,
+                        false -> 64u8
+                    }
+            },
+        |selected_ir|::SEL_OP_LOAD_MEM ->
+            match inst.memory_width_bytes {
+                1u8 -> 8u8,
+                2u8 -> 16u8,
+                4u8 -> 32u8,
+                _ -> 64u8
+            },
+        |selected_ir|::SEL_OP_AND_RI -> {
+            let imm_cb: u8 = |clean_pass|::unsigned_bits_of_u64(inst.immediate_value);
+            match imm_cb < lhs_cb {
+                true -> imm_cb,
+                false -> lhs_cb
+            }
+        },
+        |selected_ir|::SEL_OP_SHR_U_RI -> {
+            let shift_bits: u8 = inst.shift_amount & 63u8;
+            match shift_bits >= lhs_cb {
+                true -> 1u8,
+                false -> lhs_cb - shift_bits
+            }
+        },
+        |selected_ir|::SEL_OP_AND_RR ->
+            match lhs_cb < rhs_cb {
+                true -> lhs_cb,
+                false -> rhs_cb
+            },
+        |selected_ir|::SEL_OP_OR_RR ->
+            match lhs_cb > rhs_cb {
+                true -> lhs_cb,
+                false -> rhs_cb
+            },
+        |selected_ir|::SEL_OP_XOR_RR ->
+            match lhs_cb > rhs_cb {
+                true -> lhs_cb,
+                false -> rhs_cb
+            },
+        |selected_ir|::SEL_OP_CSEL ->
+            match inst.shift_amount {
+                |selected_ir|::SEL_CSEL_PLAIN ->
+                    match lhs_cb > rhs_cb {
+                        true -> lhs_cb,
+                        false -> rhs_cb
+                    },
+                |selected_ir|::SEL_CSEL_ZERO -> lhs_cb,
+                |selected_ir|::SEL_CSEL_ONE ->
+                    match lhs_cb > 1u8 {
+                        true -> lhs_cb,
+                        false -> 1u8
+                    },
+                _ -> 64u8
+            },
+        _ -> 64u8
+    }
+}
+
+machine compute_result_signed_bits(
+    inst: @|selected_ir|::SelectedInstructionEntry,
+    constants: @|ctrack|::ConstantTrackTable,
+    result_cb: u8
+) -> u8 {
+    let lhs_sb: u8 = match (inst.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+        true -> constants.signed_bits[(inst.source_left_vreg as u64)],
+        false -> 64u8
+    };
+    let rhs_sb: u8 = match (inst.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+        true -> constants.signed_bits[(inst.source_right_vreg as u64)],
+        false -> 64u8
+    };
+    let from_cb: u8 = match result_cb < 64u8 {
+        true -> result_cb + 1u8,
+        false -> 64u8
+    };
+    match inst.opcode {
+        |selected_ir|::SEL_OP_MOV_IMM64 -> |clean_pass|::signed_bits_of_i64_bits(inst.immediate_value),
+        |selected_ir|::SEL_OP_COPY_I64 -> lhs_sb,
+        |selected_ir|::SEL_OP_SEXT_I8 -> 8u8,
+        |selected_ir|::SEL_OP_SEXT_I16 -> 16u8,
+        |selected_ir|::SEL_OP_SEXT_I32 -> 32u8,
+        |selected_ir|::SEL_OP_SHR_S_RI -> {
+            let shift_bits: u8 = inst.shift_amount & 63u8;
+            match shift_bits >= lhs_sb {
+                true -> 1u8,
+                false -> lhs_sb - shift_bits
+            }
+        },
+        |selected_ir|::SEL_OP_OR_RR ->
+            match lhs_sb > rhs_sb {
+                true -> lhs_sb,
+                false -> rhs_sb
+            },
+        |selected_ir|::SEL_OP_CSEL ->
+            match inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN {
+                true ->
+                    match lhs_sb > rhs_sb {
+                        true -> lhs_sb,
+                        false -> rhs_sb
+                    },
+                false -> from_cb
+            },
+        |selected_ir|::SEL_OP_XOR_RR ->
+            match lhs_sb > rhs_sb {
+                true -> lhs_sb,
+                false -> rhs_sb
+            },
+        _ -> from_cb
+    }
+}
+
+machine invert_csel_cond_kind(
+    cond: u8
+) -> u8 {
+    match cond {
+        2u8 -> 3u8, // NE -> EQ
+        3u8 -> 2u8, // EQ -> NE
+        4u8 -> 6u8, // ULT -> UGE
+        5u8 -> 7u8, // ILT -> IGE
+        6u8 -> 4u8, // UGE -> ULT
+        7u8 -> 5u8, // IGE -> ILT
+        8u8 -> 9u8, // ULE -> UGT
+        9u8 -> 8u8, // UGT -> ULE
+        10u8 -> 11u8, // ILE -> IGT
+        11u8 -> 10u8, // IGT -> ILE
+        _ -> cond
+    }
+}
+
+machine fold_or_record_cmp_rr_at(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @mutable |ctrack|::ConstantTrackTable,
+    simplify_scalar: bool8,
+    is_x64_arch: bool8
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let cur_inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
+    let rhs_vreg: u64 = (cur_inst.source_right_vreg as u64);
+    let lhs_vreg: u64 = (cur_inst.source_left_vreg as u64);
+    match simplify_scalar && cur_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && cur_inst.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN {
+        true ->
+            match rhs_vreg < |ctrack|::MAX_REWRITE_VREGS && constants.known[rhs_vreg] {
+                true -> {
+                    let cmp_imm: u64 = constants.values[rhs_vreg];
+                    match cmp_imm == 0u64 {
+                        true -> {
+                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_ZERO;
+                            program.instructions[cursor].source_right_vreg = 0u16;
+                            program.instructions[cursor].immediate_value = 0u64;
+                            program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
+                        },
+                        false -> {
+                            let cmp_fits: bool8 = match is_x64_arch {
+                                true -> |ctrack|::imm_fits_x64_signed32(cmp_imm),
+                                false -> |ctrack|::imm_fits_arm64_add_sub_cmp(cmp_imm)
+                            };
+                            match cmp_fits {
+                                true -> {
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_RI;
+                                    program.instructions[cursor].source_right_vreg = 0u16;
+                                    program.instructions[cursor].immediate_value = cmp_imm;
+                                    program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                },
+                false -> {
+                    constants.has_pending_commuted_cmp = false;
+                    match |flags|::row_is_scalar_compare(cur_inst) && lhs_vreg != rhs_vreg && lhs_vreg < |ctrack|::MAX_REWRITE_VREGS && constants.known[lhs_vreg] {
+                        true -> {
+                            let lhs_imm: u64 = constants.values[lhs_vreg];
+                            let lhs_fits: bool8 = lhs_imm == 0u64 || match is_x64_arch {
+                                true -> |ctrack|::imm_fits_x64_signed32(lhs_imm),
+                                false -> |scalar_imm|::admits_arm64_unsigned_cmp_imm(lhs_imm)
+                            };
+                            match lhs_fits {
+                                true -> {
+                                    constants.has_pending_commuted_cmp = true;
+                                    constants.pending_commuted_cmp_cursor = cursor;
+                                    constants.pending_commuted_cmp_rhs = rhs_vreg;
+                                    constants.pending_commuted_cmp_imm = lhs_imm;
+                                    constants.pending_commuted_cmp_is_zero = lhs_imm == 0u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                }
+            },
+        false -> {}
+    }
+}
+
+machine update_pending_commuted_cmp_at(
+    final_inst: @|selected_ir|::SelectedInstructionEntry,
+    cursor: u64,
+    constants: @mutable |ctrack|::ConstantTrackTable
+) {
+    match constants.has_pending_commuted_cmp {
+        true ->
+            match cursor == constants.pending_commuted_cmp_cursor {
+                true ->
+                    match final_inst.opcode != |selected_ir|::SEL_OP_CMP_RR || final_inst.auxiliary_kind != |selected_ir|::SEL_CMP_RR_PLAIN || !|flags|::row_is_scalar_compare(final_inst) {
+                        true -> {
+                            constants.has_pending_commuted_cmp = false;
+                        },
+                        false -> {}
+                    },
+                false ->
+                    match |flags|::row_clobbers(final_inst) || |flags|::row_reads(final_inst) {
+                        true -> {
+                            constants.has_pending_commuted_cmp = false;
+                        },
+                        false -> {}
+                    }
+            },
+        false -> {}
+    }
+}
