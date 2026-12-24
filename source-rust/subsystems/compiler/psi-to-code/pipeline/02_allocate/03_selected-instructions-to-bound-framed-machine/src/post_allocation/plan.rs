@@ -663,6 +663,14 @@ fn choose_alternative(
     alternatives: &[Arc<MachineAlternative>],
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Result<Arc<MachineAlternative>, PostAllocationMachineError> {
+    if alternatives.len() == 1
+        && matches!(
+            alternatives[0].applicability,
+            MachineAlternativeApplicability::Always
+        )
+    {
+        return Ok(Arc::clone(&alternatives[0]));
+    }
     // Every alternative is evaluated so a later applicability error still wins
     // over ambiguity; only the single applicable Arc handle is cloned.
     let mut chosen = None;

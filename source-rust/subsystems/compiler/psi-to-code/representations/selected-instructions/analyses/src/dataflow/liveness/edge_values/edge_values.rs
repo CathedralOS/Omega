@@ -192,6 +192,25 @@ pub(crate) fn validate_transports(
     function_index: usize,
     function: &SelectedFunction,
 ) -> Result<(), LivenessError> {
+    let mut parameters_buf = Vec::new();
+    let mut operations_buf = Vec::new();
+    let mut calls_buf = Vec::new();
+    validate_transports_reusing(
+        function_index,
+        function,
+        &mut parameters_buf,
+        &mut operations_buf,
+        &mut calls_buf,
+    )
+}
+
+pub(crate) fn validate_transports_reusing(
+    function_index: usize,
+    function: &SelectedFunction,
+    parameters_buf: &mut Vec<(SelectedBlockId, usize)>,
+    operations_buf: &mut Vec<semantic_vocabulary::OperationId>,
+    calls_buf: &mut Vec<(selected_instructions::SelectedInstructionId, usize)>,
+) -> Result<(), LivenessError> {
     let mismatch = || LivenessError::FunctionMismatch {
         function: function_index,
     };
@@ -206,219 +225,231 @@ pub(crate) fn validate_transports(
     }) {
         return Ok(());
     }
-    let index = FunctionIndex::new(function);
+    let index = FunctionIndex::new_reusing(function, parameters_buf);
     // Operation blocks and invoke terminators each look up one function-wide
     // row; we sort copies once on first use instead of rescanning per block,
     // leaving `function.provenance.operations` in Terminal Psi order.
-    let mut provenance_operations: Option<Vec<_>> = None;
-    let mut calls_by_instruction: Option<Vec<_>> = None;
-    for block in &function.blocks {
-        if let SelectedBlockOrigin::Operation { operation, .. } = block.origin
-            && (provenance_operations
-                .get_or_insert_with(|| {
-                    let mut operations = function.provenance.operations.clone();
-                    if operations.len() > 1 {
-                        operations.sort_unstable();
+    let mut provenance_ops_ready = false;
+    let mut calls_ready = false;
+    let result = (|| -> Result<(), LivenessError> {
+        for block in &function.blocks {
+            if let SelectedBlockOrigin::Operation { operation, .. } = block.origin {
+                if !provenance_ops_ready {
+                    operations_buf.clear();
+                    operations_buf.extend_from_slice(&function.provenance.operations);
+                    if operations_buf.len() > 1 {
+                        operations_buf.sort_unstable();
                     }
-                    operations
-                })
-                .binary_search(&operation)
-                .is_err()
-                || block.id == function.entry_block)
-        {
-            return Err(mismatch());
-        }
-        if let SelectedTerminator::OperationInvokeNoNormal {
-            instruction,
-            operation,
-        } = &block.terminator
-        {
-            let calls = calls_by_instruction.get_or_insert_with(|| {
-                let mut calls = function
-                    .calls
-                    .iter()
-                    .map(|row| (row.instruction, row))
-                    .collect::<Vec<_>>();
-                if calls.len() > 1 {
-                    calls.sort_unstable_by_key(|(instruction, _)| *instruction);
+                    provenance_ops_ready = true;
                 }
-                calls
-            });
-            let start = calls.partition_point(|(other, _)| *other < instruction.id);
-            let (Some(&(first, call)), next) = (calls.get(start), calls.get(start + 1)) else {
-                return Err(mismatch());
-            };
-            if first != instruction.id || next.is_some_and(|(other, _)| *other == first) {
-                return Err(mismatch());
-            }
-            if !matches!(block.origin, SelectedBlockOrigin::Operation { operation: owner, .. } if owner == *operation)
-                || !matches!(
-                    instruction.kind,
-                    selected_instructions::SelectedInstructionKind::InvokeNoNormal { .. }
-                )
-                || instruction.kind.call_target()
-                    != Some(selected_instructions::SelectedCallTarget::from_native(
-                        call.call.target,
-                    ))
-                || call.owner
-                    != (target_vocabulary::CallSiteOwner::Installation {
-                        operation: *operation,
-                        role: target_vocabulary::InstallationCallRole::Work,
-                    })
-                || instruction.provenance.operations.as_slice() != [*operation]
-                || !instruction.provenance.edges.is_empty()
-                || !instruction.provenance.work.is_empty()
-            {
-                return Err(mismatch());
-            }
-        }
-        if let SelectedTerminator::OperationTrap {
-            instruction,
-            operation,
-        } = &block.terminator
-            && (!matches!(block.origin, SelectedBlockOrigin::Operation { operation: owner, .. } if owner == *operation)
-                || !matches!(
-                    instruction.kind,
-                    selected_instructions::SelectedInstructionKind::Crash
-                        | selected_instructions::SelectedInstructionKind::PrivilegedCrash
-                )
-                || instruction.provenance.operations.as_slice() != [*operation]
-                || !instruction.provenance.edges.is_empty()
-                || !instruction.provenance.work.is_empty())
-        {
-            return Err(mismatch());
-        }
-        let edges = terminator_successors(&block.terminator);
-        for edge in edges {
-            if edge.psi_edge.is_none()
-                != matches!(
-                    edge.role,
-                    SelectedSuccessorRole::OperationContinuation { .. }
-                )
-            {
-                return Err(mismatch());
-            }
-            match (block.origin, edge.role) {
-                (
-                    SelectedBlockOrigin::Source(_)
-                    | SelectedBlockOrigin::CaseDispatch { .. }
-                    | SelectedBlockOrigin::Operation { .. },
-                    SelectedSuccessorRole::Semantic,
-                ) => {}
-                (
-                    SelectedBlockOrigin::Source(_)
-                    | SelectedBlockOrigin::CaseDispatch { .. }
-                    | SelectedBlockOrigin::Operation { .. },
-                    SelectedSuccessorRole::CaseDispatchContinuation,
-                ) if edge.work.is_empty()
-                    && edge.bindings.is_empty()
-                    && edge.structural_bindings.is_empty()
-                    && edge.structural_case.is_none()
-                    && matches!(
-                        block.terminator,
-                        SelectedTerminator::ConditionalBranch { .. }
-                            | SelectedTerminator::ConditionalBranchZero { .. }
-                    ) => {}
-                (
-                    SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. },
-                    SelectedSuccessorRole::OperationContinuation { operation },
-                ) if edge.source_target == block.source_block()
-                    && edge.work.is_empty()
-                    && edge.bindings.is_empty()
-                    && edge.structural_bindings.is_empty()
-                    && edge.structural_case.is_none()
-                    && selected_instructions::terminator_instruction(&block.terminator)
-                        .provenance
-                        .operations
-                        .contains(&operation)
-                    && selected_instructions::terminator_instruction(&block.terminator)
-                        .provenance
-                        .edges
-                        .is_empty()
-                    && selected_instructions::terminator_instruction(&block.terminator)
-                        .provenance
-                        .work
-                        .is_empty() => {}
-                (
-                    SelectedBlockOrigin::EdgeTransfer {
-                        edge: owner,
-                        target,
-                    },
-                    SelectedSuccessorRole::EdgeTransferContinuation,
-                ) if Some(owner) == edge.psi_edge
-                    && target == edge.source_target
-                    && edge.work.is_empty()
-                    && matches!(block.terminator, SelectedTerminator::Jump { .. }) => {}
-                _ => return Err(mismatch()),
-            }
-            let destination = index
-                .block(edge.block)
-                .filter(|target| target.source_block() == edge.source_target)
-                .ok_or_else(mismatch)?;
-            match destination.origin {
-                SelectedBlockOrigin::Source(_)
-                    if !matches!(
-                        edge.role,
-                        SelectedSuccessorRole::OperationContinuation { .. }
-                    ) => {}
-                SelectedBlockOrigin::Operation { source, operation }
-                    if edge.role
-                        == (SelectedSuccessorRole::OperationContinuation { operation })
-                        && source == edge.source_target => {}
-                SelectedBlockOrigin::CaseDispatch { source, .. }
-                    if edge.role == SelectedSuccessorRole::CaseDispatchContinuation
-                        && source == edge.source_target => {}
-                SelectedBlockOrigin::EdgeTransfer {
-                    edge: owner,
-                    target,
-                } if edge.role == SelectedSuccessorRole::Semantic
-                    && Some(owner) == edge.psi_edge
-                    && target == edge.source_target
-                    && edge
-                        .bindings
-                        .iter()
-                        .all(|binding| binding.transport == SelectedValueTransport::Unused) => {}
-                SelectedBlockOrigin::Source(_)
-                | SelectedBlockOrigin::Operation { .. }
-                | SelectedBlockOrigin::CaseDispatch { .. }
-                | SelectedBlockOrigin::EdgeTransfer { .. } => return Err(mismatch()),
-            }
-            validate_case_transport(function_index, &index, edge, destination)?;
-            for binding in &edge.bindings {
-                if edge
-                    .bindings
-                    .iter()
-                    .filter(|other| other.semantic.parameter == binding.semantic.parameter)
-                    .count()
-                    != 1
+                if operations_buf.binary_search(&operation).is_err()
+                    || block.id == function.entry_block
                 {
                     return Err(mismatch());
                 }
-                let mut destinations = index.parameters_of(edge.block).filter(|register| {
-                    matches!(register.origin,
-                VirtualRegisterOrigin::BlockParameter {source_value,..}
-                    if source_value == binding.semantic.parameter)
-                });
-                let first_dest = destinations.next();
-                match binding.transport {
-                    SelectedValueTransport::Unused if first_dest.is_none() => {}
-                    SelectedValueTransport::Registers { parameter, .. }
-                        if first_dest.is_some_and(|d| d.id == parameter)
-                            && destinations.next().is_none() =>
-                    {
-                        incoming_argument(function_index, &index, edge, parameter)?;
+            }
+            if let SelectedTerminator::OperationInvokeNoNormal {
+                instruction,
+                operation,
+            } = &block.terminator
+            {
+                if !calls_ready {
+                    calls_buf.clear();
+                    calls_buf.extend(
+                        function
+                            .calls
+                            .iter()
+                            .enumerate()
+                            .map(|(pos, row)| (row.instruction, pos)),
+                    );
+                    if calls_buf.len() > 1 {
+                        calls_buf.sort_unstable_by_key(|&(inst_id, _)| inst_id);
                     }
-                    SelectedValueTransport::Unused | SelectedValueTransport::Registers { .. } => {
-                        return Err(mismatch());
-                    }
+                    calls_ready = true;
+                }
+                let start = calls_buf.partition_point(|&(other, _)| other < instruction.id);
+                let (Some(&(first, call_pos)), next) =
+                    (calls_buf.get(start), calls_buf.get(start + 1))
+                else {
+                    return Err(mismatch());
+                };
+                if first != instruction.id || next.is_some_and(|&(other, _)| other == first) {
+                    return Err(mismatch());
+                }
+                let call = &function.calls[call_pos];
+                if !matches!(block.origin, SelectedBlockOrigin::Operation { operation: owner, .. } if owner == *operation)
+                    || !matches!(
+                        instruction.kind,
+                        selected_instructions::SelectedInstructionKind::InvokeNoNormal { .. }
+                    )
+                    || instruction.kind.call_target()
+                        != Some(selected_instructions::SelectedCallTarget::from_native(
+                            call.call.target,
+                        ))
+                    || call.owner
+                        != (target_vocabulary::CallSiteOwner::Installation {
+                            operation: *operation,
+                            role: target_vocabulary::InstallationCallRole::Work,
+                        })
+                    || instruction.provenance.operations.as_slice() != [*operation]
+                    || !instruction.provenance.edges.is_empty()
+                    || !instruction.provenance.work.is_empty()
+                {
+                    return Err(mismatch());
                 }
             }
-            for destination in index.parameters_of(edge.block) {
-                incoming_argument(function_index, &index, edge, destination.id)?;
+            if let SelectedTerminator::OperationTrap {
+                instruction,
+                operation,
+            } = &block.terminator
+                && (!matches!(block.origin, SelectedBlockOrigin::Operation { operation: owner, .. } if owner == *operation)
+                    || !matches!(
+                        instruction.kind,
+                        selected_instructions::SelectedInstructionKind::Crash
+                            | selected_instructions::SelectedInstructionKind::PrivilegedCrash
+                    )
+                    || instruction.provenance.operations.as_slice() != [*operation]
+                    || !instruction.provenance.edges.is_empty()
+                    || !instruction.provenance.work.is_empty())
+            {
+                return Err(mismatch());
+            }
+            let edges = terminator_successors(&block.terminator);
+            for edge in edges {
+                if edge.psi_edge.is_none()
+                    != matches!(
+                        edge.role,
+                        SelectedSuccessorRole::OperationContinuation { .. }
+                    )
+                {
+                    return Err(mismatch());
+                }
+                match (block.origin, edge.role) {
+                    (
+                        SelectedBlockOrigin::Source(_)
+                        | SelectedBlockOrigin::CaseDispatch { .. }
+                        | SelectedBlockOrigin::Operation { .. },
+                        SelectedSuccessorRole::Semantic,
+                    ) => {}
+                    (
+                        SelectedBlockOrigin::Source(_)
+                        | SelectedBlockOrigin::CaseDispatch { .. }
+                        | SelectedBlockOrigin::Operation { .. },
+                        SelectedSuccessorRole::CaseDispatchContinuation,
+                    ) if edge.work.is_empty()
+                        && edge.bindings.is_empty()
+                        && edge.structural_bindings.is_empty()
+                        && edge.structural_case.is_none()
+                        && matches!(
+                            block.terminator,
+                            SelectedTerminator::ConditionalBranch { .. }
+                                | SelectedTerminator::ConditionalBranchZero { .. }
+                        ) => {}
+                    (
+                        SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. },
+                        SelectedSuccessorRole::OperationContinuation { operation },
+                    ) if edge.source_target == block.source_block()
+                        && edge.work.is_empty()
+                        && edge.bindings.is_empty()
+                        && edge.structural_bindings.is_empty()
+                        && edge.structural_case.is_none()
+                        && selected_instructions::terminator_instruction(&block.terminator)
+                            .provenance
+                            .operations
+                            .contains(&operation)
+                        && selected_instructions::terminator_instruction(&block.terminator)
+                            .provenance
+                            .edges
+                            .is_empty()
+                        && selected_instructions::terminator_instruction(&block.terminator)
+                            .provenance
+                            .work
+                            .is_empty() => {}
+                    (
+                        SelectedBlockOrigin::EdgeTransfer {
+                            edge: owner,
+                            target,
+                        },
+                        SelectedSuccessorRole::EdgeTransferContinuation,
+                    ) if Some(owner) == edge.psi_edge
+                        && target == edge.source_target
+                        && edge.work.is_empty()
+                        && matches!(block.terminator, SelectedTerminator::Jump { .. }) => {}
+                    _ => return Err(mismatch()),
+                }
+                let destination = index
+                    .block(edge.block)
+                    .filter(|target| target.source_block() == edge.source_target)
+                    .ok_or_else(mismatch)?;
+                match destination.origin {
+                    SelectedBlockOrigin::Source(_)
+                        if !matches!(
+                            edge.role,
+                            SelectedSuccessorRole::OperationContinuation { .. }
+                        ) => {}
+                    SelectedBlockOrigin::Operation { source, operation }
+                        if edge.role
+                            == (SelectedSuccessorRole::OperationContinuation { operation })
+                            && source == edge.source_target => {}
+                    SelectedBlockOrigin::CaseDispatch { source, .. }
+                        if edge.role == SelectedSuccessorRole::CaseDispatchContinuation
+                            && source == edge.source_target => {}
+                    SelectedBlockOrigin::EdgeTransfer {
+                        edge: owner,
+                        target,
+                    } if edge.role == SelectedSuccessorRole::Semantic
+                        && Some(owner) == edge.psi_edge
+                        && target == edge.source_target
+                        && edge
+                            .bindings
+                            .iter()
+                            .all(|binding| binding.transport == SelectedValueTransport::Unused) => {
+                    }
+                    SelectedBlockOrigin::Source(_)
+                    | SelectedBlockOrigin::Operation { .. }
+                    | SelectedBlockOrigin::CaseDispatch { .. }
+                    | SelectedBlockOrigin::EdgeTransfer { .. } => return Err(mismatch()),
+                }
+                validate_case_transport(function_index, &index, edge, destination)?;
+                for binding in &edge.bindings {
+                    if edge
+                        .bindings
+                        .iter()
+                        .filter(|other| other.semantic.parameter == binding.semantic.parameter)
+                        .count()
+                        != 1
+                    {
+                        return Err(mismatch());
+                    }
+                    let mut destinations = index.parameters_of(edge.block).filter(|register| {
+                        matches!(register.origin,
+                VirtualRegisterOrigin::BlockParameter {source_value,..}
+                    if source_value == binding.semantic.parameter)
+                    });
+                    let first_dest = destinations.next();
+                    match binding.transport {
+                        SelectedValueTransport::Unused if first_dest.is_none() => {}
+                        SelectedValueTransport::Registers { parameter, .. }
+                            if first_dest.is_some_and(|d| d.id == parameter)
+                                && destinations.next().is_none() =>
+                        {
+                            incoming_argument(function_index, &index, edge, parameter)?;
+                        }
+                        SelectedValueTransport::Unused
+                        | SelectedValueTransport::Registers { .. } => {
+                            return Err(mismatch());
+                        }
+                    }
+                }
+                for destination in index.parameters_of(edge.block) {
+                    incoming_argument(function_index, &index, edge, destination.id)?;
+                }
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })();
+    *parameters_buf = index.into_parameters_buf();
+    result
 }
 
 pub(crate) fn incoming_argument(

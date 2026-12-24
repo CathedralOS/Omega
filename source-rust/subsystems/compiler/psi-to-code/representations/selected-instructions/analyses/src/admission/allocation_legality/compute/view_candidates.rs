@@ -30,6 +30,7 @@ enum CellCandidates {
 /// classes and functions inside `LegalityScratch`.
 #[derive(Default)]
 pub(super) struct CandidateViewsScratch {
+    arch_unit_indices: Vec<usize>,
     boundaries: Vec<LiveRangePoint>,
     cell_masks: Vec<RegisterMask>,
     read_boundaries: Vec<LiveRangePoint>,
@@ -46,7 +47,7 @@ pub(super) struct CandidateViews<'a> {
     physical: &'a ValidatedPhysicalRegisterModel,
     reservations: &'a ValidatedRegisterReservationProfile,
     base: &'a ViewSet,
-    arch_units: Vec<&'a ArchitecturalUnitLiveRange>,
+    arch_unit_indices: Vec<usize>,
     boundaries: Vec<LiveRangePoint>,
     cell_masks: Vec<RegisterMask>,
     read_boundaries: Vec<LiveRangePoint>,
@@ -61,6 +62,7 @@ pub(super) struct CandidateViews<'a> {
 impl<'a> CandidateViews<'a> {
     pub(super) fn into_scratch(self) -> CandidateViewsScratch {
         CandidateViewsScratch {
+            arch_unit_indices: self.arch_unit_indices,
             boundaries: self.boundaries,
             cell_masks: self.cell_masks,
             read_boundaries: self.read_boundaries,
@@ -96,14 +98,15 @@ impl<'a> CandidateViews<'a> {
         reservations: &'a ValidatedRegisterReservationProfile,
         mut recycled: CandidateViewsScratch,
     ) -> Self {
-        let mut arch_units = Vec::new();
+        recycled.arch_unit_indices.clear();
+        let mut arch_unit_indices = recycled.arch_unit_indices;
         recycled.boundaries.clear();
         let mut boundaries = recycled.boundaries;
-        for unit in &function.architectural_units {
+        for (unit_index, unit) in function.architectural_units.iter().enumerate() {
             if !base.contains_unit(unit.unit) {
                 continue;
             }
-            arch_units.push(unit);
+            arch_unit_indices.push(unit_index);
             for fragment in function.arch_fragments(unit) {
                 boundaries.extend([fragment.start, fragment.end]);
             }
@@ -121,7 +124,7 @@ impl<'a> CandidateViews<'a> {
         let cell_count = boundaries.len() + 1;
         let mut cell_masks = recycled.cell_masks;
         let use_cell_masks = if base.masks.is_some() {
-            fill_disjoint_cell_masks(function, &arch_units, &boundaries, &mut cell_masks)
+            fill_disjoint_cell_masks(function, &arch_unit_indices, &boundaries, &mut cell_masks)
         } else {
             cell_masks.clear();
             false
@@ -161,7 +164,7 @@ impl<'a> CandidateViews<'a> {
             physical,
             reservations,
             base,
-            arch_units,
+            arch_unit_indices,
             boundaries,
             cell_masks,
             read_boundaries,
@@ -285,10 +288,13 @@ impl<'a> CandidateViews<'a> {
             &self.cells[cell]
         };
         if matches!(cells_slot, CellCandidates::Unknown) {
-            let any_active_at_point = self
-                .arch_units
-                .iter()
-                .any(|unit| unit_active_at_point(self.function, unit, point));
+            let any_active_at_point = self.arch_unit_indices.iter().any(|&unit_index| {
+                unit_active_at_point(
+                    self.function,
+                    &self.function.architectural_units[unit_index],
+                    point,
+                )
+            });
             let next_state = if !any_active_at_point {
                 CellCandidates::AllBaseViews
             } else {
@@ -400,7 +406,8 @@ impl<'a> CandidateViews<'a> {
     ) -> Arc<[RegisterViewId]> {
         if self.base.masks.is_some() {
             let mut active_mask = RegisterMask::EMPTY;
-            for unit in &self.arch_units {
+            for &unit_index in &self.arch_unit_indices {
+                let unit = &self.function.architectural_units[unit_index];
                 if unit_active_in_block_at_point(self.function, unit, block, point) {
                     active_mask.set(usize::from(unit.unit.0));
                 }
@@ -514,7 +521,7 @@ fn resolve_mask_views(
 
 fn fill_disjoint_cell_masks(
     function: &FunctionLiveRanges,
-    arch_units: &[&ArchitecturalUnitLiveRange],
+    arch_unit_indices: &[usize],
     boundaries: &[LiveRangePoint],
     cell_masks: &mut Vec<RegisterMask>,
 ) -> bool {
@@ -532,10 +539,11 @@ fn fill_disjoint_cell_masks(
     }
     let cell_count = boundaries.len() + 1;
     cell_masks.resize(cell_count, RegisterMask::EMPTY);
-    if arch_units.is_empty() {
+    if arch_unit_indices.is_empty() {
         return true;
     }
-    for &unit in arch_units {
+    for &unit_index in arch_unit_indices {
+        let unit = &function.architectural_units[unit_index];
         let unit_bit = usize::from(unit.unit.0);
         if unit_bit >= RegisterMask::CAPACITY {
             cell_masks.clear();
@@ -857,7 +865,7 @@ mod tests {
                         if target == NativeTarget::linux_x64()
                             && class.id == model.view_named("zmm0").unwrap().class
                         {
-                            assert_eq!(candidates.arch_units.len(), 96);
+                            assert_eq!(candidates.arch_unit_indices.len(), 96);
                             assert!(!base.views.is_empty());
                         }
                         let available: Vec<_> = policy

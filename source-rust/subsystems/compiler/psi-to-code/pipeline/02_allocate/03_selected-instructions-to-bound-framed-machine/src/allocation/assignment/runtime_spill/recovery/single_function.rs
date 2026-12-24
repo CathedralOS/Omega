@@ -237,6 +237,7 @@ pub(super) struct SingleFunctionRecoveryScratch {
     pending_remats:
         crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch,
     claimed_shared_slots: Vec<selected_instructions::LocalStorageSlotId>,
+    focus: Vec<VirtualRegisterId>,
 }
 
 impl SingleFunctionRecoveryScratch {
@@ -252,6 +253,7 @@ impl SingleFunctionRecoveryScratch {
         self.constants.clear_for_next_function();
         self.pending_remats.clear_for_next_function();
         self.claimed_shared_slots.clear();
+        self.focus.clear();
     }
 }
 
@@ -575,6 +577,7 @@ fn recover_single_function_pass(
     let mut round = shortage::RoundShortage::default();
     let constants = &mut scratch.constants;
     let pending_remats = &mut scratch.pending_remats;
+    let focus = &mut scratch.focus;
     let mut batch_spills = 0usize;
     let mut direct_batch = true;
     let mut pending_spills: Vec<(
@@ -701,7 +704,7 @@ fn recover_single_function_pass(
             let topology = cached_topology.get_or_insert_with(|| {
                 std::sync::Arc::new(candidates::compute_loop_topology(func_ranges, func_body))
             });
-            let mut focus = Vec::with_capacity(pending_pressure.len() + 1);
+            focus.clear();
             let push_failure = |err: &crate::allocation::RegisterHomeError,
                                 out: &mut Vec<VirtualRegisterId>| {
                 match err {
@@ -733,9 +736,9 @@ fn recover_single_function_pass(
                     | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => {}
                 }
             };
-            push_failure(&failure, &mut focus);
+            push_failure(&failure, focus);
             for err in &pending_pressure {
-                push_failure(err, &mut focus);
+                push_failure(err, focus);
             }
             if f >= batch_indices.len() {
                 batch_indices.resize_with(f + 1, || None);
@@ -749,7 +752,7 @@ fn recover_single_function_pass(
                     .map(|legality| legality.as_ref()),
                 Some(environment.physical()),
                 Some(topology),
-                Some(&focus),
+                Some(focus),
                 batch_index_scratch,
             ));
         }

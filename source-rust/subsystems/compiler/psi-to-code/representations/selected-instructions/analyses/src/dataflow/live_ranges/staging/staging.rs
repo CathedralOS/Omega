@@ -104,7 +104,9 @@ pub fn stage_optimized_live_ranges_compact(
         let function = &plan.functions[function_index];
         let abi = plan.contracts.function_abi(function.machine);
         let (flow_scratch, from_flow_scratch) = scratches;
-        let flow = crate::liveness::compute::compute_function_flow_compact_with_scratch(
+        let mut flow = flow_scratch.take_flow();
+        crate::liveness::compute::compute_function_flow_compact_into(
+            &mut flow,
             function_index,
             function,
             flow_scratch,
@@ -112,14 +114,15 @@ pub fn stage_optimized_live_ranges_compact(
         .map_err(|error| {
             CompactLiveRangeStageError::Liveness(OptimizedLivenessCustodyError::Analysis(error))
         })?;
-        let ranges = crate::live_ranges::compute::compute_function_from_flow_with_scratch(
+        let ranges_result = crate::live_ranges::compute::compute_function_from_flow_with_scratch(
             function_index,
             function,
             &flow,
             abi,
             from_flow_scratch,
-        )
-        .map_err(|error| {
+        );
+        crate::liveness::compute::recycle_function_flow(flow_scratch, flow);
+        let ranges = ranges_result.map_err(|error| {
             CompactLiveRangeStageError::LiveRanges(OptimizedLiveRangeCustodyError::Analysis(error))
         })?;
         let placeholder = selected_instructions::FunctionLiveness {
