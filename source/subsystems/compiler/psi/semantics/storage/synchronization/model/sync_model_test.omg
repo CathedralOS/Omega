@@ -195,40 +195,10 @@ public machine test_predicates_and_masked_cycles()
     // Masked subgraph acyclicity tests (all 5 Rust unit tests).
     mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable stack_node: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable stack_edge: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
 
     let r3: [bool8; 3] = [true, true, true];
@@ -290,58 +260,13 @@ public machine test_lock_order_wait_discharge_and_protocol()
     crashes? Trap {
     mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable snode: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable sedge: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable salias: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
 
     // 3 nodes: node 1 conflicts with node 2 (alias), node 0 disjoint.
@@ -901,7 +826,10 @@ public machine test_check_lock_order_acyclic_csr()
 public machine test_enabled_signal_bitset_tiers()
     satisfies SyncModelTests::run
     crashes? Trap {
-    mutable signals: |sm|::EnabledSignalBitset;
+    mutable meta: |sm|::EnabledSignalSliceMeta = |sm|::enabled_signals_slice_meta_init();
+    mutable extra_words: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable sparse_slots: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable sparse_occupied: [bool8; 32] = zero_value::<[bool8; 32]>();
     let samples: [u64; 8] = [
         0u64,
         63u64,
@@ -912,15 +840,18 @@ public machine test_enabled_signal_bitset_tiers()
         1000000u64,
         |sm|::U64_MAX
     ];
-    insert_samples(@mutable signals, @samples[..], 0u64);
-    verify_samples(@signals, @samples[..], 0u64);
-    require_true(!|sm|::enabled_signals_contains(@signals, 1u64));
-    require_true(!|sm|::enabled_signals_contains(@signals, 65u64));
-    require_true(!|sm|::enabled_signals_contains(@signals, 577u64));
-    require_true(signals.sparse_count == 3u64);
+    insert_samples(@mutable meta, @mutable extra_words[..], @mutable sparse_slots[..], @mutable sparse_occupied[..], @samples[..], 0u64);
+    verify_samples(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], @samples[..], 0u64);
+    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 1u64));
+    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 65u64));
+    require_true(!|sm|::enabled_signals_contains_slices(@meta, @extra_words[..], @sparse_slots[..], @sparse_occupied[..], 577u64));
+    require_true(meta.sparse_count == 3u64);
 
     machine insert_samples(
-        set: @mutable |sm|::EnabledSignalBitset,
+        m: @mutable |sm|::EnabledSignalSliceMeta,
+        ew: @mutable [u64],
+        ss: @mutable [u64],
+        so: @mutable [bool8],
         ids: @[u64],
         entry_index: u64
     )
@@ -931,16 +862,19 @@ public machine test_enabled_signal_bitset_tiers()
             false -> {},
             true -> {
                 let signal_id: u64 = ids[entry_index];
-                require_true(!|sm|::enabled_signals_contains(set, signal_id));
-                require_true(|sm|::enabled_signals_insert(set, signal_id));
-                require_true(|sm|::enabled_signals_insert(set, signal_id));
-                insert_samples(set, ids, entry_index + 1u64)
+                require_true(!|sm|::enabled_signals_contains_slices(m, @ew[..], @ss[..], @so[..], signal_id));
+                require_true(|sm|::enabled_signals_insert_slices(m, ew, ss, so, signal_id));
+                require_true(|sm|::enabled_signals_insert_slices(m, ew, ss, so, signal_id));
+                insert_samples(m, ew, ss, so, ids, entry_index + 1u64)
             }
         }
     }
 
     machine verify_samples(
-        set: @|sm|::EnabledSignalBitset,
+        m: @|sm|::EnabledSignalSliceMeta,
+        ew: @[u64],
+        ss: @[u64],
+        so: @[bool8],
         ids: @[u64],
         entry_index: u64
     )
@@ -950,8 +884,8 @@ public machine test_enabled_signal_bitset_tiers()
         match entry_index < ids.length {
             false -> {},
             true -> {
-                require_true(|sm|::enabled_signals_contains(set, ids[entry_index]));
-                verify_samples(set, ids, entry_index + 1u64)
+                require_true(|sm|::enabled_signals_contains_slices(m, ew, ss, so, ids[entry_index]));
+                verify_samples(m, ew, ss, so, ids, entry_index + 1u64)
             }
         }
     }

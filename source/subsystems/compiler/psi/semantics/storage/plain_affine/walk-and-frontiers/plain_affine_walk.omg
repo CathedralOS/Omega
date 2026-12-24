@@ -165,7 +165,7 @@ machine check_straight_line_slice_loop(
     }
 }
 
-/// Caller-owned slice variant of `is_straight_line_cfg` with no fixed block cap.
+/// Straight-line CFG check over caller-owned slices with no fixed block cap.
 /// Fails closed (`false`) if `is_jump_to_next` and `has_no_succs` are empty or differ in length.
 public machine is_straight_line_cfg_slice(
     entry_is_first: bool8,
@@ -176,19 +176,6 @@ public machine is_straight_line_cfg_slice(
     transition entry_is_first && !has_block_params && is_jump_to_next.length > 0u64 && is_jump_to_next.length == has_no_succs.length {
         false -> false,
         true -> check_straight_line_slice_loop(is_jump_to_next, has_no_succs, 0u64)
-    }
-}
-
-public machine is_straight_line_cfg(
-    entry_is_first: bool8,
-    has_block_params: bool8,
-    block_count: u64,
-    is_jump_to_next: [bool8; 8],
-    has_no_succs: [bool8; 8]
-) -> bool8 {
-    transition block_count > 0u64 && block_count <= 8u64 {
-        false -> false,
-        true -> is_straight_line_cfg_slice(entry_is_first, has_block_params, @is_jump_to_next[0u64..block_count], @has_no_succs[0u64..block_count])
     }
 }
 
@@ -570,152 +557,6 @@ public machine compute_must_execute_effect_slice(
 ) -> u64 {
     let entries: [u64; 1] = [entry_block];
     compute_must_execute_effect_entries_slice(block_count, succ_offsets, succ_targets, @entries[..], has_effect, out_must_out, worklist)
-}
-
-machine append_mask_edges_loop(
-    mask: u64,
-    block_count: u64,
-    dst_bit: u64,
-    targets: @mutable [u64],
-    cursor: u64
-) -> u64
-    requires block_count <= 8u64 && dst_bit <= block_count && cursor <= targets.length
-    ensures result <= targets.length
-    terminates by block_count - dst_bit {
-    transition dst_bit >= block_count {
-        true -> cursor,
-        false -> {
-            let bit: u64 = 1u64 << dst_bit;
-            transition (mask & bit) != 0u64 && cursor < targets.length {
-                true -> {
-                    targets[cursor] = dst_bit;
-                    append_mask_edges_loop(mask, block_count, dst_bit + 1u64, targets, cursor + 1u64)
-                },
-                false -> append_mask_edges_loop(mask, block_count, dst_bit + 1u64, targets, cursor)
-            }
-        }
-    }
-}
-
-machine build_mask_csr_loop(
-    succ_mask: [u64; 8],
-    block_count: u64,
-    idx: u64,
-    offsets: @mutable [u64],
-    targets: @mutable [u64],
-    cursor: u64
-)
-    requires block_count <= 8u64 && idx <= block_count && block_count < offsets.length && cursor <= targets.length
-    terminates by block_count - idx {
-    transition idx >= block_count {
-        true -> {
-            offsets[block_count] = cursor;
-        },
-        false -> {
-            offsets[idx] = cursor;
-            let next_cursor: u64 = append_mask_edges_loop(succ_mask[idx], block_count, 0u64, targets, cursor);
-            build_mask_csr_loop(succ_mask, block_count, idx + 1u64, offsets, targets, next_cursor)
-        }
-    }
-}
-
-machine unpack_mask_to_bools_loop(
-    mask: u64,
-    block_count: u64,
-    idx: u64,
-    out: @mutable [bool8]
-)
-    requires block_count <= 8u64 && block_count <= out.length && idx <= block_count
-    terminates by block_count - idx {
-    transition idx >= block_count {
-        true -> {},
-        false -> {
-            out[idx] = (mask & (1u64 << idx)) != 0u64;
-            unpack_mask_to_bools_loop(mask, block_count, idx + 1u64, out)
-        }
-    }
-}
-
-machine unpack_entry_bits_loop(
-    entry_bit: u64,
-    block_count: u64,
-    idx: u64,
-    entries: @mutable [u64],
-    count: u64
-) -> u64
-    requires block_count <= 8u64 && block_count <= entries.length && idx <= block_count && count <= entries.length
-    ensures result <= entries.length
-    terminates by block_count - idx {
-    transition idx >= block_count {
-        true -> count,
-        false -> {
-            transition (entry_bit & (1u64 << idx)) != 0u64 && count < entries.length {
-                true -> {
-                    entries[count] = idx;
-                    unpack_entry_bits_loop(entry_bit, block_count, idx + 1u64, entries, count + 1u64)
-                },
-                false -> unpack_entry_bits_loop(entry_bit, block_count, idx + 1u64, entries, count)
-            }
-        }
-    }
-}
-
-machine pack_bools_to_mask_loop(
-    bits: @[bool8],
-    block_count: u64,
-    idx: u64,
-    acc: u64
-) -> u64
-    requires block_count <= 8u64 && block_count <= bits.length && idx <= block_count
-    terminates by block_count - idx {
-    transition idx >= block_count {
-        true -> acc,
-        false -> {
-            let next_acc: u64 = match bits[idx] {
-                true -> acc | (1u64 << idx),
-                false -> acc
-            };
-            pack_bools_to_mask_loop(bits, block_count, idx + 1u64, next_acc)
-        }
-    }
-}
-
-public machine compute_must_execute_effect_mask(
-    succ_mask: [u64; 8],
-    block_count: u64,
-    entry_bit: u64,
-    has_effect_mask: u64
-) -> u64 {
-    transition has_effect_mask == 0u64 || block_count == 0u64 || block_count > 8u64 {
-        true -> 0u64,
-        false -> {
-            mutable offsets: [u64; 9];
-            mutable targets: [u64; 64];
-            build_mask_csr_loop(succ_mask, block_count, 0u64, @mutable offsets[..], @mutable targets[..], 0u64);
-
-            mutable has_effect: [bool8; 8];
-            unpack_mask_to_bools_loop(has_effect_mask, block_count, 0u64, @mutable has_effect[..]);
-
-            mutable entries: [u64; 8];
-            let entry_count: u64 = unpack_entry_bits_loop(entry_bit, block_count, 0u64, @mutable entries[..], 0u64);
-
-            mutable out_must_out: [bool8; 8];
-            mutable worklist: [u64; 8];
-            let status: u64 = compute_must_execute_effect_entries_slice(
-                block_count,
-                @offsets[..],
-                @targets[..],
-                @entries[0u64..entry_count],
-                @has_effect[..],
-                @mutable out_must_out[..],
-                @mutable worklist[..]
-            );
-            transition status == WALK_OK {
-                true -> pack_bools_to_mask_loop(@out_must_out[..], block_count, 0u64, 0u64),
-                false -> 0u64
-            }
-        }
-    }
 }
 
 // Mirrors `storage/plain_affine/walk/operations.rs` erased component field handling
