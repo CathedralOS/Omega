@@ -1,0 +1,260 @@
+// Fail-closed validators for retained structural boundary contracts (`AUD3-07`,
+// `wiki/spec/terminal-psi/boundary_calls.md:35-57`, mirroring
+// `calls/external_providers.rs`) and static callable termination premises
+// (`AUD3-09`, `wiki/spec/terminal-psi/control_flow.md`, mirroring
+// `calls/static_contracts/static_contracts.rs`).
+//
+// All validators return `0u8` on success and a distinct non-zero refusal code
+// (corresponding to `ForeignIdentity`) on any undeclared domain, missing
+// carrier type, out-of-range ordinal, non-structural formal, duplicate premise,
+// or unknown origin tag.
+// --- AUD3-07: retained structural boundary contract validation ---
+public const BOUNDARY_CONTRACT_OK: u8 = 0u8;
+public const BOUNDARY_CONTRACT_UNKNOWN_STRUCTURAL_DOMAIN: u8 = 1u8;
+public const BOUNDARY_CONTRACT_UNKNOWN_SCALAR_DOMAIN: u8 = 2u8;
+public const BOUNDARY_CONTRACT_REF_OUTPUT_OUT_OF_RANGE: u8 = 3u8;
+public const BOUNDARY_CONTRACT_REGION_PARAM_OUT_OF_RANGE: u8 = 4u8;
+public const BOUNDARY_CONTRACT_REGION_UNKNOWN_CARRIER: u8 = 5u8;
+public const BOUNDARY_CONTRACT_INVALID_ORIGIN_KIND: u8 = 6u8;
+public const BOUNDARY_CONTRACT_CAPACITY: u8 = 7u8;
+
+public const REGION_ORIGIN_PARAMETER: u8 = 0u8;
+public const REGION_ORIGIN_INVOCATION: u8 = 1u8;
+
+public data ResultRefRegion [copy] {
+    origin_kind: u8;
+    argument_index: u64;
+    carrier_type: u32;
+}
+
+public data StructuralBoundaryContractInput [copy] {
+    normal_qualification_count: u64;
+    scalar_domain_requirement_count: u64;
+    reference_output_count: u64;
+    result_region_count: u64;
+    structural_parameter_count: u64;
+    parameter_order_count: u64;
+    declared_structural_domain_count: u64;
+    declared_scalar_domain_count: u64;
+    declared_structural_type_count: u64;
+}
+
+machine contains_u32(
+    values: @[u32],
+    count: u64,
+    needle: u32,
+    index: u64
+) -> bool8
+    requires count <= values.length && index <= count
+    terminates by count - index {
+    transition index == count {
+        true -> false,
+        false -> {
+            transition values[index] == needle {
+                true -> true,
+                false -> contains_u32(values, count, needle, index + 1u64)
+            }
+        }
+    }
+}
+
+machine check_u32_declared(
+    items: @[u32],
+    item_count: u64,
+    declared: @[u32],
+    declared_count: u64,
+    index: u64
+) -> bool8
+    requires item_count <= items.length && declared_count <= declared.length && index <= item_count
+    terminates by item_count - index {
+    transition index == item_count {
+        true -> true,
+        false -> {
+            transition contains_u32(declared, declared_count, items[index], 0u64) {
+                true -> check_u32_declared(items, item_count, declared, declared_count, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine check_reference_outputs(
+    outputs: @[u64],
+    output_count: u64,
+    structural_parameter_count: u64,
+    index: u64
+) -> bool8
+    requires output_count <= outputs.length && index <= output_count
+    terminates by output_count - index {
+    transition index == output_count {
+        true -> true,
+        false -> {
+            transition outputs[index] < structural_parameter_count {
+                true -> check_reference_outputs(outputs, output_count, structural_parameter_count, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine check_result_regions(
+    regions: @[ResultRefRegion],
+    region_count: u64,
+    parameter_order_count: u64,
+    declared_types: @[u32],
+    declared_type_count: u64,
+    index: u64
+) -> u8
+    requires region_count <= regions.length && declared_type_count <= declared_types.length && index <= region_count
+    terminates by region_count - index {
+    transition index == region_count {
+        true -> BOUNDARY_CONTRACT_OK,
+        false -> {
+            let region: ResultRefRegion = regions[index];
+            let status: u8 = match {
+                region.origin_kind == REGION_ORIGIN_PARAMETER ->
+                    match region.argument_index < parameter_order_count {
+                        true -> BOUNDARY_CONTRACT_OK,
+                        false -> BOUNDARY_CONTRACT_REGION_PARAM_OUT_OF_RANGE
+                    },
+                region.origin_kind == REGION_ORIGIN_INVOCATION ->
+                    match contains_u32(declared_types, declared_type_count, region.carrier_type, 0u64) {
+                        true -> BOUNDARY_CONTRACT_OK,
+                        false -> BOUNDARY_CONTRACT_REGION_UNKNOWN_CARRIER
+                    },
+                _ -> BOUNDARY_CONTRACT_INVALID_ORIGIN_KIND
+            };
+            transition status == BOUNDARY_CONTRACT_OK {
+                true -> check_result_regions(regions, region_count, parameter_order_count, declared_types, declared_type_count, index + 1u64),
+                false -> status
+            }
+        }
+    }
+}
+
+public machine validate_structural_boundary_contract(
+    input: @StructuralBoundaryContractInput,
+    normal_qualification_domains: @[u32],
+    scalar_requirement_domains: @[u32],
+    reference_output_params: @[u64],
+    result_regions: @[ResultRefRegion],
+    declared_structural_domains: @[u32],
+    declared_scalar_domains: @[u32],
+    declared_structural_types: @[u32]
+) -> u8 {
+    transition {
+        input.normal_qualification_count > normal_qualification_domains.length || input.scalar_domain_requirement_count > scalar_requirement_domains.length || input.reference_output_count > reference_output_params.length || input.result_region_count > result_regions.length || input.declared_structural_domain_count > declared_structural_domains.length || input.declared_scalar_domain_count > declared_scalar_domains.length || input.declared_structural_type_count > declared_structural_types.length ->
+            BOUNDARY_CONTRACT_CAPACITY,
+        !check_u32_declared(normal_qualification_domains, input.normal_qualification_count, declared_structural_domains, input.declared_structural_domain_count, 0u64) ->
+            BOUNDARY_CONTRACT_UNKNOWN_STRUCTURAL_DOMAIN,
+        !check_u32_declared(scalar_requirement_domains, input.scalar_domain_requirement_count, declared_scalar_domains, input.declared_scalar_domain_count, 0u64) ->
+            BOUNDARY_CONTRACT_UNKNOWN_SCALAR_DOMAIN,
+        !check_reference_outputs(reference_output_params, input.reference_output_count, input.structural_parameter_count, 0u64) ->
+            BOUNDARY_CONTRACT_REF_OUTPUT_OUT_OF_RANGE,
+        _ ->
+            check_result_regions(
+                result_regions,
+                input.result_region_count,
+                input.parameter_order_count,
+                declared_structural_types,
+                input.declared_structural_type_count,
+                0u64
+            )
+    }
+}
+
+// --- AUD3-09: static callable termination premise validation ---
+public const TERM_PREMISE_OK: u8 = 0u8;
+public const TERM_PREMISE_DUPLICATE: u8 = 1u8;
+public const TERM_PREMISE_UNKNOWN_DOMAIN: u8 = 2u8;
+public const TERM_PREMISE_PARAMETER_OUT_OF_RANGE: u8 = 3u8;
+public const TERM_PREMISE_NON_STRUCTURAL_PARAMETER: u8 = 4u8;
+public const TERM_PREMISE_CAPACITY: u8 = 5u8;
+
+public data StaticTerminationPremise [copy] {
+    parameter: u64;
+    domain: u32;
+    path_hash: u64;
+}
+
+machine has_duplicate_prior(
+    premises: @[StaticTerminationPremise],
+    current: StaticTerminationPremise,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires limit <= premises.length && index <= limit
+    terminates by limit - index {
+    transition index == limit {
+        true -> false,
+        false -> {
+            let prior: StaticTerminationPremise = premises[index];
+            transition prior.parameter == current.parameter && prior.domain == current.domain && prior.path_hash == current.path_hash {
+                true -> true,
+                false -> has_duplicate_prior(premises, current, index + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine check_termination_premises_loop(
+    premises: @[StaticTerminationPremise],
+    premise_count: u64,
+    declared_structural_domains: @[u32],
+    declared_domain_count: u64,
+    runtime_formal_is_structural: @[bool8],
+    runtime_formal_count: u64,
+    index: u64
+) -> u8
+    requires premise_count <= premises.length
+        && declared_domain_count <= declared_structural_domains.length
+        && runtime_formal_count <= runtime_formal_is_structural.length
+        && index <= premise_count
+    terminates by premise_count - index {
+    transition index == premise_count {
+        true -> TERM_PREMISE_OK,
+        false -> {
+            let premise: StaticTerminationPremise = premises[index];
+            let param: u64 = premise.parameter;
+            transition {
+                has_duplicate_prior(premises, premise, 0u64, index) -> TERM_PREMISE_DUPLICATE,
+                !contains_u32(declared_structural_domains, declared_domain_count, premise.domain, 0u64) -> TERM_PREMISE_UNKNOWN_DOMAIN,
+                param >= runtime_formal_count -> TERM_PREMISE_PARAMETER_OUT_OF_RANGE,
+                !runtime_formal_is_structural[param] -> TERM_PREMISE_NON_STRUCTURAL_PARAMETER,
+                _ ->
+                    check_termination_premises_loop(
+                        premises,
+                        premise_count,
+                        declared_structural_domains,
+                        declared_domain_count,
+                        runtime_formal_is_structural,
+                        runtime_formal_count,
+                        index + 1u64
+                    )
+            }
+        }
+    }
+}
+
+public machine validate_static_termination_premises(
+    premises: @[StaticTerminationPremise],
+    premise_count: u64,
+    declared_structural_domains: @[u32],
+    declared_domain_count: u64,
+    runtime_formal_is_structural: @[bool8],
+    runtime_formal_count: u64
+) -> u8 {
+    transition premise_count > premises.length || declared_domain_count > declared_structural_domains.length || runtime_formal_count > runtime_formal_is_structural.length {
+        true -> TERM_PREMISE_CAPACITY,
+        false ->
+            check_termination_premises_loop(
+                premises,
+                premise_count,
+                declared_structural_domains,
+                declared_domain_count,
+                runtime_formal_is_structural,
+                runtime_formal_count,
+                0u64
+            )
+    }
+}

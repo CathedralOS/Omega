@@ -23,7 +23,6 @@ public const MAX_ARTIFACT_BYTES: u64 = |canonical|::CANONICAL_MAX_ARTIFACT_BYTES
 // A portable batch owns a single unpublished product. Compare the complete
 // canonical bytes as well as the identity before the CLI touches its path.
 public data SharedPsi {
-    bytes: [u8; MAX_ARTIFACT_BYTES];
     length: u64;
     manifest: [u8; 32];
     disagree: bool8;
@@ -33,7 +32,6 @@ public data Workspace {
     policy_sources: |entry_candidates|::InstalledSources;
     publication: |frontend|::ApplicationPublicationWorkspace;
     verification: |verify|::PsiVerifyWorkspace;
-    artifact: [u8; MAX_ARTIFACT_BYTES];
     backend_workspace: |native|::Workspace;
     wasm_workspace: |native|::WasmWorkspace;
     has_optimization_override: bool8;
@@ -86,7 +84,8 @@ public machine check_default_application(
 public machine verify_checked_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    artifact_buf: @mutable [u8]
 ) -> bool8
     crashes? Trap {
     transition {
@@ -97,9 +96,9 @@ public machine verify_checked_default_application(
                 slot.owner,
                 checked,
                 @mutable workspace.publication,
-                @mutable workspace.artifact[..]
+                artifact_buf
             );
-            verify_checked_publication(published, slot.owner, workspace)
+            verify_checked_publication(published, slot.owner, workspace, artifact_buf)
         }
     }
 }
@@ -110,32 +109,27 @@ public machine verify_checked_bound_application(
     slot: |targets|::EntrySlotInfo,
     name: @[u8],
     expected: u64,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    artifact_buf: @mutable [u8]
 ) -> bool8
     crashes? Trap {
-    let published: |frontend|::ApplicationPublication = publish_bound_application(
-        checked,
-        slot,
-        name,
-        expected,
-        @mutable workspace.publication,
-        @mutable workspace.artifact[..]
-    );
-    verify_checked_publication(published, slot.owner, workspace)
+    let published: |frontend|::ApplicationPublication = publish_bound_application(checked, slot, name, expected, @mutable workspace.publication, artifact_buf);
+    verify_checked_publication(published, slot.owner, workspace, artifact_buf)
 }
 
 machine verify_checked_publication(
     published: |frontend|::ApplicationPublication,
     target: u8,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    artifact_buf: @[u8]
 ) -> bool8 {
     transition {
-        !published.ok || published.written == 0 || published.written > workspace.artifact.length -> false,
+        !published.ok || published.written == 0 || published.written > artifact_buf.length -> false,
         _ -> {
             mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
             policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
             policy.bodies = |verify|::BodyInspection::Catalog;
-            match |verify|::verify_psiart_v4_module(@workspace.artifact[..published.written], @policy, @mutable workspace.verification) {
+            match |verify|::verify_psiart_v4_module(@artifact_buf[..published.written], @policy, @mutable workspace.verification) {
                 |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
                     summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(@summary.program_fingerprint, @published.fingerprint),
                 |refusals|::ArtifactVerifyOutcome::Refused { .. } -> false
@@ -150,6 +144,7 @@ public machine emit_default_application(
     portable: bool8,
     installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
+    artifact_buf: @mutable [u8],
     image: @mutable [u8]
 ) -> Outcome
     crashes? Trap {
@@ -161,9 +156,9 @@ public machine emit_default_application(
                 slot.owner,
                 checked,
                 @mutable workspace.publication,
-                @mutable workspace.artifact[..]
+                artifact_buf
             );
-            finish_application(published, slot, portable, installed_policy, workspace, image)
+            finish_application(published, slot, portable, installed_policy, workspace, artifact_buf, image)
         }
     }
 }
@@ -200,18 +195,12 @@ public machine emit_bound_application(
     portable: bool8,
     installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
+    artifact_buf: @mutable [u8],
     image: @mutable [u8]
 ) -> Outcome
     crashes? Trap {
-    let published: |frontend|::ApplicationPublication = publish_bound_application(
-        checked,
-        slot,
-        name,
-        expected,
-        @mutable workspace.publication,
-        @mutable workspace.artifact[..]
-    );
-    finish_application(published, slot, portable, installed_policy, workspace, image)
+    let published: |frontend|::ApplicationPublication = publish_bound_application(checked, slot, name, expected, @mutable workspace.publication, artifact_buf);
+    finish_application(published, slot, portable, installed_policy, workspace, artifact_buf, image)
 }
 
 machine finish_application(
@@ -220,6 +209,7 @@ machine finish_application(
     portable: bool8,
     installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
+    artifact_buf: @mutable [u8],
     image: @mutable [u8]
 ) -> Outcome
     crashes? Trap {
@@ -227,21 +217,14 @@ machine finish_application(
     // entry contract. Give it the same sealed policy as a saved application.
     let application: |frontend|::ApplicationPublication = match portable || |publication_api|::target_input(@workspace.publication.publication).boundary_machine_count != 0 {
         true ->
-            |installed|::publish(
-                slot,
-                published,
-                @mutable workspace.policy_sources,
-                installed_policy,
-                @mutable workspace.publication.publication,
-                @mutable workspace.artifact[..]
-            ),
+            |installed|::publish(slot, published, @mutable workspace.policy_sources, installed_policy, @mutable workspace.publication.publication, artifact_buf),
         false -> published
     };
     mutable imports: |native|::ExternalImports = |native|::no_imports();
     workspace.last_written = 0u64;
     transition {
-        portable -> verify_portable_application(application, slot.owner, workspace),
-        !application.ok || application.written == 0 || application.written > workspace.artifact.length -> Outcome::PublicationFailed,
+        portable -> verify_portable_application(application, slot.owner, workspace, artifact_buf),
+        !application.ok || application.written == 0 || application.written > artifact_buf.length -> Outcome::PublicationFailed,
         !|publication_api|::populate_external_imports(slot.owner, @workspace.publication.publication, @mutable imports) ->
             Outcome::EmissionFailed {
                 stage: |native|::BRIDGE_STAGE_DECODE,
@@ -252,7 +235,7 @@ machine finish_application(
             workspace.last_written = application.written;
             emit_image(
                 imports,
-                @workspace.artifact[..application.written],
+                @artifact_buf[..application.written],
                 slot.owner,
                 application.entry_machine_id,
                 application.fingerprint,
@@ -273,15 +256,16 @@ machine finish_application(
 public machine verify_portable_application(
     published: |frontend|::ApplicationPublication,
     target: u8,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    artifact_buf: @[u8]
 ) -> Outcome {
     transition {
-        !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
+        !published.ok || published.written == 0 || published.written > artifact_buf.length -> Outcome::PublicationFailed,
         _ -> {
             mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
             policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
             policy.bodies = |verify|::BodyInspection::Catalog;
-            transition |verify|::verify_psiart_v4_module(@workspace.artifact[..published.written], @policy, @mutable workspace.verification) {
+            transition |verify|::verify_psiart_v4_module(@artifact_buf[..published.written], @policy, @mutable workspace.verification) {
                 |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
                     match reason {
                         |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
@@ -449,14 +433,15 @@ public machine emit_published_image(
     entry: u64,
     fingerprint: [u8; 32],
     workspace: @mutable Workspace,
+    artifact_buf: @[u8],
     image: @mutable [u8]
 ) -> Outcome {
-    transition artifact_length == 0 || artifact_length > workspace.artifact.length {
+    transition artifact_length == 0 || artifact_length > artifact_buf.length {
         true -> Outcome::PublicationFailed,
         false ->
             emit_image(
                 |native|::no_imports(),
-                @workspace.artifact[..artifact_length],
+                @artifact_buf[..artifact_length],
                 target,
                 entry,
                 fingerprint,
@@ -618,22 +603,23 @@ public machine format_publication_failure(
 
 public machine retain_portable(
     retained: @mutable SharedPsi,
-    workspace: @Workspace,
+    retained_bytes: @mutable [u8],
+    artifact_buf: @[u8],
     length: u64,
     manifest: [u8; 32]
 ) -> bool8 {
     transition {
-        length == 0 || length > workspace.artifact.length || length > retained.bytes.length -> false,
+        length == 0 || length > artifact_buf.length || length > retained_bytes.length -> false,
         retained.length == 0 -> {
             retained.length = length;
             retained.manifest = manifest;
-            copy_artifact(@mutable retained.bytes[..length], @workspace.artifact[..length], 0);
+            copy_artifact(@mutable retained_bytes[..length], @artifact_buf[..length], 0);
             true
         },
         _ -> {
             retained.disagree = retained.disagree || retained.length != length || !|closed|::digest32_eq(@retained.manifest, @manifest) || !|targets|::bytes_eq(
-                @retained.bytes[..length],
-                @workspace.artifact[..length]
+                @retained_bytes[..length],
+                @artifact_buf[..length]
             );
             true
         }

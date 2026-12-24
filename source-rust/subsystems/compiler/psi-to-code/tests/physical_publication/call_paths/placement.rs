@@ -40,11 +40,13 @@ enum Contents {
 impl Expected {
     pub(super) fn trace(
         &self,
+        entry: MachineId,
+        inlined_origins: &InlinedProvenanceOrigins,
         target: ScalarTarget,
         program: &PostAllocationMachineProgram,
         selected: &SelectedFunction,
         bindings: &[EditableInstruction],
-    ) -> Result<Vec<SelectedInstructionId>, &'static str> {
+    ) -> Result<Vec<(SelectedInstructionId, OperationId)>, &'static str> {
         let model = program.physical().model();
         let abi = target
             .registers
@@ -69,8 +71,8 @@ impl Expected {
         }
         let mut units = vec![Contents::Empty; model.units.len()];
         let mut values = vec![Contents::Empty; selected.virtual_registers.len()];
-        let mut arguments = self.arguments.iter();
-        let mut sites = Vec::with_capacity(self.calls.len());
+        let mut sites: Vec<(SelectedInstructionId, OperationId)> =
+            Vec::with_capacity(self.calls.len());
         for (instruction, physical) in block.instructions.iter().zip(body) {
             let (family, uses, transfer) = Transfer::decode(&instruction.kind)?;
             if physical.address.is_some()
@@ -194,20 +196,25 @@ impl Expected {
                 }
                 Transfer::Copy => {
                     let source = values[register_index(0)];
-                    if instruction.provenance.operations.is_empty()
+                    if !instruction.provenance.values.is_empty()
                         && let Contents::Literal(actual) = source
+                        && instruction.provenance.values != [actual]
                     {
-                        let &(expected, _) = arguments.next().ok_or("extra argument")?;
-                        if instruction.provenance.values != [expected] || actual != expected {
-                            return Err("argument copy");
-                        }
+                        return Err("argument copy");
                     }
                     source
                 }
                 Transfer::Call(callee) => {
                     let expected = self.calls.get(sites.len()).ok_or("extra call")?;
+                    let [op_id] = instruction.provenance.operations[..] else {
+                        return Err("call inputs");
+                    };
+                    let innermost = *expected.path.last().unwrap();
                     if callee != expected.target
-                        || instruction.provenance.operations != [expected.path[0].1]
+                        || sites.iter().any(|&(_, prev)| prev == op_id)
+                        || inlined_origins.resolve_operation(entry, op_id) != innermost
+                        || (expected.path.len() == 1 && op_id != innermost.1)
+                        || (expected.path.len() > 1 && op_id == innermost.1)
                         || !expected
                             .inputs
                             .iter()
@@ -217,7 +224,7 @@ impl Expected {
                     {
                         return Err("call inputs");
                     }
-                    sites.push(instruction.id);
+                    sites.push((instruction.id, op_id));
                     Contents::CallResult
                 }
             };
@@ -226,7 +233,7 @@ impl Expected {
                 units[unit.0 as usize] = result;
             }
         }
-        if arguments.next().is_some() || sites.len() != self.calls.len() {
+        if sites.len() != self.calls.len() {
             return Err("incomplete calls");
         }
         Ok(sites)

@@ -28,6 +28,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -105,26 +106,45 @@ machine allocate_and_run<'a>(
         |vm_pages|::ZeroedAllocation::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<StreamBuffers> = move owned;
-            let slots: @mutable [StreamBuffers] = |vm_pages|::as_mut_slice::<StreamBuffers>(@mutable storage);
-            let result: |test_entries|::GroupRunResult = blocks? run_roster(
-                report,
-                compare,
-                roster,
-                input,
-                source,
-                product,
-                parsed_scratch,
-                binding,
-                directory,
-                target,
-                emission,
-                work_budget,
-                execution,
-                slots,
-                |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
-            );
-            |vm_pages|::release_plain::<StreamBuffers>(move storage);
-            result
+            transition |db|::allocate::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
+                |db|::CreateOutcome::Failed -> {
+                    |vm_pages|::release_plain::<StreamBuffers>(move storage);
+                    |test_entries|::GroupRunResult::DiscoveryFailed
+                },
+                |db|::CreateOutcome::Ok { buffer } ->
+                    match |db|::resize_zeroed::<u8>(move buffer, |executable|::MAX_ARTIFACT_BYTES) {
+                        |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                            |db|::release::<u8>(move unchanged);
+                            |vm_pages|::release_plain::<StreamBuffers>(move storage);
+                            |test_entries|::GroupRunResult::DiscoveryFailed
+                        },
+                        |db|::GrowOutcome::Ok { buffer as sized } -> {
+                            mutable artifact_buf: |db|::DynamicBuffer<u8> = move sized;
+                            let slots: @mutable [StreamBuffers] = |vm_pages|::as_mut_slice::<StreamBuffers>(@mutable storage);
+                            let result: |test_entries|::GroupRunResult = blocks? run_roster(
+                                report,
+                                compare,
+                                roster,
+                                input,
+                                source,
+                                product,
+                                parsed_scratch,
+                                binding,
+                                directory,
+                                target,
+                                emission,
+                                |db|::as_mut_slice::<u8>(@mutable artifact_buf),
+                                work_budget,
+                                execution,
+                                slots,
+                                |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
+                            );
+                            |db|::release::<u8>(move artifact_buf);
+                            |vm_pages|::release_plain::<StreamBuffers>(move storage);
+                            result
+                        }
+                    }
+            }
         }
     }
 }
@@ -141,6 +161,7 @@ machine run_roster<'a>(
     directory: @|output|::Directory,
     target: u8,
     emission: @mutable |executable|::Workspace,
+    artifact_buf: @mutable [u8],
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
     slots: @mutable [StreamBuffers],
@@ -182,6 +203,7 @@ machine run_roster<'a>(
                                 directory,
                                 target,
                                 emission,
+                                artifact_buf,
                                 work_budget,
                                 execution,
                                 @mutable slots[0].psi_stdout[..],
@@ -205,6 +227,7 @@ machine run_roster<'a>(
                                 directory,
                                 target,
                                 emission,
+                                artifact_buf,
                                 work_budget,
                                 execution,
                                 slots,
@@ -270,6 +293,7 @@ machine run_single_entry<'a>(
     directory: @|output|::Directory,
     target: u8,
     emission: @mutable |executable|::Workspace,
+    artifact_buf: @mutable [u8],
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
     psi_stdout: @mutable [u8],
@@ -294,9 +318,9 @@ machine run_single_entry<'a>(
         product,
         parsed_scratch,
         @mutable emission.publication,
-        @mutable emission.artifact[..]
+        artifact_buf
     );
-    transition !published.ok || published.written == 0 || published.written > emission.artifact.length || published.entry_machine_id == 0 {
+    transition !published.ok || published.written == 0 || published.written > artifact_buf.length || published.entry_machine_id == 0 {
         true -> |outcomes|::Verdict::Failed { reason: |diagnostic|::Failure::PsiFailed },
         false -> {
             let host: u8 = |hosted|::HostTarget::profile();
@@ -304,7 +328,7 @@ machine run_single_entry<'a>(
                 false -> |results|::Psi::Disabled,
                 true ->
                     run_psi_capture(
-                        @emission.artifact[..published.written],
+                        @artifact_buf[..published.written],
                         published.fingerprint,
                         published.entry_machine_id,
                         |targets|::profile_target_name(target),
@@ -319,10 +343,10 @@ machine run_single_entry<'a>(
                 !plan.native || (target != host && !|targets|::profile_is_wasm(target)) -> |results|::Native::Unavailable,
                 // A native-only invocation still needs service and exit
                 // checks when comparison was requested but Psi is disabled.
-                compare && plan.psi -> blocks? |native_test|::run(directory, target, published, emission, native_stdout, native_stderr),
+                compare && plan.psi -> blocks? |native_test|::run(directory, target, published, emission, @artifact_buf[..], native_stdout, native_stderr),
                 _ -> {
                     let admission: |native_admission|::Result = |native_admission|::inspect(
-                        @emission.artifact[..published.written],
+                        @artifact_buf[..published.written],
                         published,
                         @emission.publication,
                         @mutable execution.identities[..],
@@ -333,7 +357,8 @@ machine run_single_entry<'a>(
                     match admission {
                         |native_admission|::Result::Invalid -> |results|::Native::EmissionFailed,
                         |native_admission|::Result::Unsupported -> |results|::Native::Unsupported,
-                        |native_admission|::Result::Direct -> blocks? |native_test|::run(directory, target, published, emission, native_stdout, native_stderr)
+                        |native_admission|::Result::Direct ->
+                            blocks? |native_test|::run(directory, target, published, emission, @artifact_buf[..], native_stdout, native_stderr)
                     }
                 }
             };
