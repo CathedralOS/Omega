@@ -1618,10 +1618,10 @@ public machine test_nested_array_default_preserves_the_element_declaration()
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, "");
     let record_id: u64 = record as u64;
-    require_ok(record_id > 0 && record_id <= |lpir|::MAX_RECORD_SYMBOLS && record_id <= program.records.length && record_id <= program.zeroable_records.length);
+    require_ok(record_id > 0 && record_id <= |lpir|::MAX_RECORD_SYMBOLS && record_id <= program.records.length && record_id <= |lpir|::MAX_RECORD_SYMBOLS);
     program.records[record_id - 1] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
     program.field_count = 1;
-    program.zeroable_records[record_id - 1] = true;
+    |lpir|::set_zeroable_record(@mutable program, record_id - 1u64, true);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.inst_count == 2 && program.arg_count == 1);
     require_ok(program.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL && program.insts[0].type_id == grid);
@@ -1683,7 +1683,7 @@ public machine test_omitted_case_field_uses_its_declaring_page()
     require_ok(|lowerer|::is_ok(@program) && program.field_count == 1 && program.fields[0].permits_payload_default);
     require_ok(!|storage|::can_default_payload(@typed, @program, variant, child, field_type));
     program.records[nested - 1] = |lpir|::SourceRecord::Fields { first: 0, count: 0 };
-    program.zeroable_records[nested - 1] = true;
+    |lpir|::set_zeroable_record(@mutable program, (nested - 1) as u64, true);
     require_ok(!|storage|::can_default_payload(@typed, @program, variant, child, |tside|::TYPE_U64));
     require_ok(!|storage|::can_default_payload(@typed, @program, variant, owner, field_type));
     program.fields[0].permits_payload_default = false;
@@ -3627,8 +3627,8 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
         @mutable program
     );
-    require_ok(!program.residual_ensures[0] && program.deref_ensures[0].param_local == 1u32);
-    let d_ok: bool8 = match program.deref_ensures[0].range {
+    require_ok(!program.residual_ensures[0] && |lpir|::deref_ensure_at(@program, 0u64).param_local == 1u32);
+    let d_ok: bool8 = match |lpir|::deref_ensure_at(@program, 0u64).range {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 0i128,
         _ -> false
     };
@@ -5956,8 +5956,8 @@ public machine test_boundary_data_retains_an_opaque_shape()
     |storage|::lower(@tables, @resolved, @typed, @prepared, definition, owner, @mutable program);
     require_ok(|lpir|::is_ok(@program) && |lpir|::record_for(@program, owner) in |lpir|::SourceRecord::Opaque);
     require_ok(|lpir|::default_fields(@program, owner) in |lpir|::SourceRecord::Absent);
-    require_ok((owner as u64) <= program.zeroable_records.length);
-    program.zeroable_records[(owner - 1) as u64] = true;
+    require_ok((owner as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
+    |lpir|::set_zeroable_record(@mutable program, (owner - 1) as u64, true);
     require_ok(!|lpir|::can_zero_record(@program, owner));
 }
 
@@ -8228,10 +8228,10 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
     tables.statements.handle_count = 1u32;
     let body_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
     |lpir|::init_lowered_program(@mutable program);
-    require_ok(box_sym > 0u32 && (box_sym as u64) <= program.records.length && (box_sym as u64) <= program.zeroable_records.length);
+    require_ok(box_sym > 0u32 && (box_sym as u64) <= program.records.length && (box_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
     program.records[(box_sym - 1u32) as u64] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
     program.field_count = 1u64;
-    program.zeroable_records[(box_sym - 1u32) as u64] = true;
+    |lpir|::set_zeroable_record(@mutable program, (box_sym - 1u32) as u64, true);
     |fixtures|::prepare(@mutable tables.spellings, "build_box");
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
@@ -8240,9 +8240,9 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
     resolved.multiplicity[(region_sym - 1u32) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
     resolved.expr_syms[0] = alias_sym;
     |lpir|::init_lowered_program(@mutable program);
-    require_ok(region_sym > 0u32 && (region_sym as u64) <= program.records.length && (region_sym as u64) <= program.zeroable_records.length);
+    require_ok(region_sym > 0u32 && (region_sym as u64) <= program.records.length && (region_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
     program.records[(region_sym - 1u32) as u64] = |lpir|::SourceRecord::Fields { first: 0u32, count: 0u32 };
-    program.zeroable_records[(region_sym - 1u32) as u64] = true;
+    |lpir|::set_zeroable_record(@mutable program, (region_sym - 1u32) as u64, true);
     |fixtures|::prepare(@mutable tables.spellings, "build_box");
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program) && program.inst_count == 2u32 && program.insts[1].op == |lpir|::OP_STRUCT_INIT);
@@ -8250,9 +8250,9 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
     // Negative twin: mismatched non-alias constructor symbol refuses with LOWER_REFUSAL_INVALID_HANDLE.
     resolved.expr_syms[0] = other_sym;
     |lpir|::init_lowered_program(@mutable program);
-    require_ok(region_sym > 0u32 && (region_sym as u64) <= program.records.length && (region_sym as u64) <= program.zeroable_records.length);
+    require_ok(region_sym > 0u32 && (region_sym as u64) <= program.records.length && (region_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
     program.records[(region_sym - 1u32) as u64] = |lpir|::SourceRecord::Fields { first: 0u32, count: 0u32 };
-    program.zeroable_records[(region_sym - 1u32) as u64] = true;
+    |lpir|::set_zeroable_record(@mutable program, (region_sym - 1u32) as u64, true);
     |fixtures|::prepare(@mutable tables.spellings, "build_box");
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);

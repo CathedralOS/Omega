@@ -4006,10 +4006,14 @@ machine finish_lower_expr(
                                                                         receiver <= resolved.expr_syms.length -> resolved.expr_syms[receiver - 1] as u64,
                                                                         _ -> 0
                                                                     };
-                                                                    match operation > 0 && (operation as u64) <= program.atomic_domains.length
-                                                                            && binding > 0 && binding <= typed.atomic_domains.length {
+                                                                    match operation > 0 && (operation as u64) <= |lpir|::MAX_LOWERED_INSTS && binding > 0
+                                                                            && binding <= typed.atomic_domains.length {
                                                                         true -> {
-                                                                            program.atomic_domains[(operation as u64) - 1] = typed.atomic_domains[binding - 1];
+                                                                            |lpir|::set_atomic_domain(
+                                                                                program,
+                                                                                (operation as u64) - 1u64,
+                                                                                typed.atomic_domains[binding - 1]
+                                                                            );
                                                                         },
                                                                         false -> {}
                                                                     };

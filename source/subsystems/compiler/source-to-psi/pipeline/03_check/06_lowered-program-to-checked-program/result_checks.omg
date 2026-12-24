@@ -34,9 +34,9 @@ machine proves_deref_ensures(
     transition {
         owner > 0 && owner <= program.machines.length && !proves_parameter_exits(program, states, program.machines[owner - 1], program.machines[owner - 1].param_count) ->
             false,
-        owner == 0u64 || owner > program.deref_ensures.length || owner > program.machines.length -> false,
+        owner == 0u64 || owner > |lpir|::MAX_LOWERED_MACHINES || owner > program.machines.length -> false,
         _ -> {
-            let post: |lpir|::DerefPostcondition = program.deref_ensures[owner - 1u64];
+            let post: |lpir|::DerefPostcondition = |lpir|::deref_ensure_at(program, owner - 1u64);
             transition post.param_local == 0u32 {
                 true -> true,
                 false -> {
@@ -99,11 +99,11 @@ machine apply_call_deref_ensures(
     arg_base: u32,
     states: @mutable |check_workspace|::LocalStateTable
 ) {
-    transition callee_slot >= program.deref_ensures.length {
+    transition callee_slot >= |lpir|::MAX_LOWERED_MACHINES {
         true -> {},
         false -> {
             apply_domains(program, callee, arg_base, states, 0);
-            let post: |lpir|::DerefPostcondition = program.deref_ensures[callee_slot];
+            let post: |lpir|::DerefPostcondition = |lpir|::deref_ensure_at(program, callee_slot);
             apply_post(program, callee, arg_base, states, post);
         }
     }

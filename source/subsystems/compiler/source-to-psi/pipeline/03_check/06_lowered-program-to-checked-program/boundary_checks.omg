@@ -108,8 +108,8 @@ machine is_empty_record_type(
 ) -> bool8 {
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
     let owner: u64 = |lowered_types|::type_data_a(@facts.pool, ty) as u64;
-    (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && owner <= program.empty_records.length
-        && program.empty_records[owner - 1u64]
+    (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && owner <= |lpir|::MAX_RECORD_SYMBOLS
+        && |lpir|::is_empty_record(program, owner - 1u64)
 }
 
 // Boundary predicates currently describe first-order arguments only.

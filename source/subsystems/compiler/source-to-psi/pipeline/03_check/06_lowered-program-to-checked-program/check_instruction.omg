@@ -51,8 +51,8 @@ machine atomic_update_preserves_domain(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    let domain: u64 = match slot < program.atomic_domains.length {
-        true -> program.atomic_domains[slot] as u64,
+    let domain: u64 = match slot < |lpir|::MAX_LOWERED_INSTS {
+        true -> |lpir|::atomic_domain_at(program, slot) as u64,
         false -> 0
     };
     let exchange: bool8 = inst.arg_a == |lpir|::ATOMIC_OP_COMPARE_EXCHANGE || inst.arg_a == |lpir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE;
@@ -61,7 +61,7 @@ machine atomic_update_preserves_domain(
         false -> 1u64
     };
     transition {
-        slot >= program.atomic_domains.length -> false,
+        slot >= |lpir|::MAX_LOWERED_INSTS -> false,
         domain == 0 || inst.arg_a == |lpir|::ATOMIC_OP_LOAD -> true,
         domain > |lpir|::MAX_RECORD_SYMBOLS || index >= program.args.length || index >= (program.arg_count as u64) -> false,
         _ -> {

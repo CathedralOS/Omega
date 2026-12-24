@@ -235,7 +235,7 @@ public machine is_uninhabited(
     let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
     let owner: u64 = |typed_table|::type_data_a(@typed.pool, type_id) as u64;
     type_id == |typed_table|::TYPE_NEVER || kind == |typed_table|::TY_KIND_NEVER || ((kind == |typed_table|::TY_KIND_DATA || kind == |typed_table|::TY_KIND_GENERIC_INSTANCE)
-        && owner > 0u64 && owner <= program.empty_records.length && program.empty_records[owner - 1u64])
+        && owner > 0u64 && owner <= |lowered_ir|::MAX_RECORD_SYMBOLS && |lowered_ir|::is_empty_record(program, owner - 1u64))
 }
 
 // Constructor operands and projected fields use the same SSA representation.

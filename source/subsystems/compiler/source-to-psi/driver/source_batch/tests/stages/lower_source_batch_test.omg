@@ -629,8 +629,8 @@ public machine test_record_defaults_follow_the_declaring_page()
     check(!|checking|::is_admitted(@checked));
     program.insts[0].arg_b = 0;
     let owner: u64 = pair.bindings[1].root_syms[0] as u64;
-    check(owner > 0 && owner <= program.zeroable_records.length);
-    program.zeroable_records[owner - 1] = false;
+    check(owner > 0 && owner <= |ir|::MAX_RECORD_SYMBOLS);
+    |ir|::set_zeroable_record(program, owner - 1u64, false);
     |checking|::check_lowered_program(@program, @mutable checked);
     check(!|checking|::is_admitted(@checked));
 }

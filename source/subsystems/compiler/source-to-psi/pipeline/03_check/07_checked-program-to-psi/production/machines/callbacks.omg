@@ -325,13 +325,13 @@ machine bound_matches_target(
             let row: |ir|::LoweredMachine = program.machines[target -1];
             let position: u64 = row.param_start as u64;
             transition {
-                !contract.service_reach_is_explicit || scope == 0 || scope > program.callable_bounds.length || scope > typed.sym_types.length -> false,
+                !contract.service_reach_is_explicit || scope == 0 || scope > |ir|::MAX_RECORD_SYMBOLS || scope > typed.sym_types.length -> false,
                 typed.sym_types[scope - 1] != local.type_id || row.param_count != 1 || position >= program.locals.length || position >= program.local_count as u64 ->
                     false,
                 !program.locals[position].is_param || program.locals[position].entry_multiple != 0 -> false,
                 _ -> {
                     let range: |ir|::EntryRange = program.locals[position].entry_range;
-                    match program.callable_bounds[scope - 1] {
+                    match |ir|::callable_bound_at(program, scope - 1u64) {
                         |ir|::CallableBound::Input { maximum } -> program.guarantees[target -1] in |ir|::ScalarGuarantee::Precondition && exact(range, maximum),
                         |ir|::CallableBound::Output { maximum } ->
                             program.guarantees[target -1] in |ir|::ScalarGuarantee::Relation && range in |ir|::EntryRange::Unrestricted && exact(

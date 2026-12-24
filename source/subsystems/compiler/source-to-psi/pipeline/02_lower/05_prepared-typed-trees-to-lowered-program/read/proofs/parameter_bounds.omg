@@ -2598,9 +2598,9 @@ machine collect(
                 Target::Boundary { .. } -> value,
                 Target::Record { symbol,.. } -> {
                     let owner: u64 = symbol as u64;
-                    match !value && owner > 0 && owner <= program.empty_records.length {
+                    match !value && owner > 0 && owner <= |ir|::MAX_RECORD_SYMBOLS {
                         true -> {
-                            program.empty_records[owner - 1] = true;
+                            |ir|::set_empty_record(program, owner - 1u64, true);
                         },
                         false -> {}
                     };
@@ -5455,7 +5455,7 @@ machine narrow(
     transition {
         is_result && (owner >= program.result_ranges.length || resolved.result_owner[variable] == 0 || resolved.result_owner[variable] != target.sym_id) ->
             false,
-        returned && deref && (owner >= program.deref_ensures.length || id == 0 || id > program.locals.length || id >(program.local_count as u64)) -> false,
+        returned && deref && (owner >= |ir|::MAX_LOWERED_MACHINES || id == 0 || id > program.locals.length || id >(program.local_count as u64)) -> false,
         !is_result && (id == 0 || id > program.locals.length || id >(program.local_count as u64)) -> false,
         _ -> {
             let parameter: |ir|::LoweredLocal = match !is_result && id > 0 && id <= program.locals.length {
@@ -5486,14 +5486,14 @@ machine narrow(
             let is_float: bool8 = ty == |tside|::TYPE_F32 || ty == |tside|::TYPE_F64;
             let scalar_ok: bool8 = (kind == |tside|::TY_KIND_INT && width > 0 && width <= 64) || (!length && !(bound in ParameterBound::Exclusion)
                 && (kind == |tside|::TY_KIND_BOOL || is_float));
-            let deref_conflict: bool8 = returned && deref && owner < program.deref_ensures.length && program.deref_ensures[owner].param_local != 0u32
-                && (program.deref_ensures[owner].param_local as u64) != id;
+            let deref_conflict: bool8 = returned && deref && owner < |ir|::MAX_LOWERED_MACHINES && |ir|::deref_ensure_at(program, owner).param_local != 0u32
+                && (|ir|::deref_ensure_at(program, owner).param_local as u64) != id;
             transition {
                 (!is_result && !parameter.is_param) || !scalar_ok || deref_conflict -> false,
                 _ -> {
                     let prior: |ir|::EntryRange = match {
                         is_result && owner < program.result_ranges.length -> program.result_ranges[owner],
-                        returned && deref && owner < program.deref_ensures.length -> program.deref_ensures[owner].range,
+                        returned && deref && owner < |ir|::MAX_LOWERED_MACHINES -> |ir|::deref_ensure_at(program, owner).range,
                         _ -> parameter.entry_range
                     };
                     let range: |ir|::EntryRange = match bound {
@@ -5510,7 +5510,7 @@ machine narrow(
                                     true
                                 },
                                 returned && deref -> {
-                                    program.deref_ensures[owner] = |ir|::DerefPostcondition { param_local: id as u32, range: range };
+                                    |ir|::set_deref_ensure(program, owner, |ir|::DerefPostcondition { param_local: id as u32, range: range });
                                     true
                                 },
                                 _ -> {

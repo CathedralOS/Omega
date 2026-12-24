@@ -133,12 +133,12 @@ public machine retain_candidate(
 ) {
     let id: u64 = owner as u64;
     let record: |ir|::SourceRecord = |ir|::record_for(program, owner);
-    transition |ir|::is_ok(program) && id > 0 && id <= program.zeroable_records.length && (record in |ir|::SourceRecord::Fields || record in |ir|::SourceRecord::Cases) {
+    transition |ir|::is_ok(program) && id > 0 && id <= |ir|::MAX_RECORD_SYMBOLS && (record in |ir|::SourceRecord::Fields || record in |ir|::SourceRecord::Cases) {
         false -> {},
         true -> {
             let next: u64 = program.record_candidate_count;
             match {
-                program.empty_records[id - 1] -> {},
+                |ir|::is_empty_record(program, id - 1u64) -> {},
                 next >= program.record_candidates.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
                 _ -> {
                     let application: u32 = default_application(tables, resolved, typed, prepared, clauses, definition, owner);
@@ -360,8 +360,10 @@ public machine uninhabited(
     ty: u32
 ) -> bool8 {
     let owner: u64 = |types|::type_data_a(pool, ty) as u64;
-    ty == |types|::TYPE_NEVER || (|types|::type_kind(pool, ty) == |types|::TY_KIND_DATA && owner > 0 && owner <= program.empty_records.length
-        && program.empty_records[owner - 1])
+    ty == |types|::TYPE_NEVER || (|types|::type_kind(pool, ty) == |types|::TY_KIND_DATA && owner > 0 && owner <= |ir|::MAX_RECORD_SYMBOLS && |ir|::is_empty_record(
+        program,
+        owner - 1u64
+    ))
 }
 
 // Any required empty field rules out its product. A sum needs that proof
@@ -461,14 +463,18 @@ public machine close_records(
                     |ir|::SourceRecord::Fields { first, count as size } -> established(@typed.pool, program, first as u64, size as u64),
                     _ -> false
                 };
-                transition (empty || (candidate.permits_zero && ready)) && id > 0 && id <= program.zeroable_records.length {
+                transition (empty || (candidate.permits_zero && ready)) && id > 0 && id <= |ir|::MAX_RECORD_SYMBOLS {
                     true -> {
-                        program.empty_records[id - 1] = empty;
-                        program.zeroable_records[id - 1] = !empty && candidate.application == 0;
-                        program.zeroable_applications[id - 1] = match empty {
-                            true -> 0,
-                            false -> candidate.application
-                        };
+                        |ir|::set_empty_record(program, id - 1u64, empty);
+                        |ir|::set_zeroable_record(program, id - 1u64, !empty && candidate.application == 0);
+                        |ir|::set_zeroable_application(
+                            program,
+                            id - 1u64,
+                            match empty {
+                                true -> 0u32,
+                                false -> candidate.application
+                            }
+                        );
                         sweep(typed, program, count, index + 1, waiting)
                     },
                     false -> {
@@ -890,7 +896,11 @@ public machine lower(
         count != 0 && (start == 0 || definition.members.start.generation != tables.text.sources[0].generation) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
         _ -> {
-            program.affine_records[id - 1] = definition.properties.multiplicity == |semantics|::MULTIPLICITY_AFFINE || definition.properties.multiplicity == |semantics|::MULTIPLICITY_LINEAR;
+            |ir|::set_affine_record(
+                program,
+                id - 1u64,
+                definition.properties.multiplicity == |semantics|::MULTIPLICITY_AFFINE || definition.properties.multiplicity == |semantics|::MULTIPLICITY_LINEAR
+            );
             let base: u64 = start -| 1;
             transition {
                 base > tables.data_member_count || count > tables.data_member_count - base || base > tables.data_members.length || count > tables.data_members.length - base ->
