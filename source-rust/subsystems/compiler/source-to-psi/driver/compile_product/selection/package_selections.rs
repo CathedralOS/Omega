@@ -38,6 +38,7 @@ pub(in super::super) fn source_span_key(span: SourceSpan) -> (u32, u64) {
 pub(in super::super) struct SelectionRootIndex {
     by_span: arena::FlatFnvMap<(u32, u64), syntax_trees::item::ItemHandle>,
     by_symbol: arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
+    type_decls_by_name: crate::compile_product::policy::declaration_lookup::RootNameIndex,
 }
 
 impl SelectionRootIndex {
@@ -64,8 +65,23 @@ impl SelectionRootIndex {
         }
     }
 
+    fn type_decl_name_of(
+        syntax: &SyntaxTrees,
+        handle: syntax_trees::item::ItemHandle,
+    ) -> Option<&str> {
+        match syntax.root_item(handle) {
+            Item::Data(data) => Some(data.name.as_str(syntax)),
+            Item::TypeAlias(alias) => Some(alias.name.as_str(syntax)),
+            Item::Trait(tr) => Some(tr.name.as_str(syntax)),
+            Item::Domain(domain) => Some(domain.name.as_str(syntax)),
+            _ => None,
+        }
+    }
+
     pub(in super::super) fn from_spans(syntax: &SyntaxTrees) -> Self {
         let mut by_span = arena::FlatFnvMap::new();
+        let mut type_decls_by_name =
+            crate::compile_product::policy::declaration_lookup::RootNameIndex::new();
         for &handle in syntax.root_item_handles() {
             if let Some(span) = Self::decl_span_of(syntax, handle) {
                 let key = source_span_key(span);
@@ -73,10 +89,14 @@ impl SelectionRootIndex {
                     by_span.insert(key, handle);
                 }
             }
+            if let Some(name) = Self::type_decl_name_of(syntax, handle) {
+                type_decls_by_name.insert(name, handle);
+            }
         }
         Self {
             by_span,
             by_symbol: arena::FlatFnvMap::new(),
+            type_decls_by_name,
         }
     }
 
@@ -87,6 +107,8 @@ impl SelectionRootIndex {
     ) -> Self {
         let mut by_span = arena::FlatFnvMap::new();
         let mut by_symbol = arena::FlatFnvMap::new();
+        let mut type_decls_by_name =
+            crate::compile_product::policy::declaration_lookup::RootNameIndex::new();
         for &handle in syntax.root_item_handles() {
             if let Some(span) = Self::decl_span_of(syntax, handle) {
                 let key = source_span_key(span);
@@ -99,8 +121,15 @@ impl SelectionRootIndex {
             {
                 by_symbol.insert(symbol.raw(), handle);
             }
+            if let Some(name) = Self::type_decl_name_of(syntax, handle) {
+                type_decls_by_name.insert(name, handle);
+            }
         }
-        Self { by_span, by_symbol }
+        Self {
+            by_span,
+            by_symbol,
+            type_decls_by_name,
+        }
     }
 
     #[inline]
@@ -117,6 +146,13 @@ impl SelectionRootIndex {
         symbol: symbol_resolved_trees::side_table::SymbolId,
     ) -> Option<syntax_trees::item::ItemHandle> {
         self.by_symbol.get(symbol.raw()).copied()
+    }
+
+    pub(in super::super) fn iter_type_decls_named<'a>(
+        &'a self,
+        name: &str,
+    ) -> impl Iterator<Item = syntax_trees::item::ItemHandle> + 'a {
+        self.type_decls_by_name.iter_named(name)
     }
 }
 
@@ -535,9 +571,11 @@ fn qualified_declaration_identity(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_product_type_declaration(
     syntax: &SyntaxTrees,
     resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    root_index: &SelectionRootIndex,
     files: &SourceMap,
     scope: DependencyScope,
     author_source: SourceId,
@@ -556,10 +594,8 @@ fn resolve_product_type_declaration(
     } else {
         (None, authored_path.to_owned())
     };
-    let mut matches = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
+    let mut matches = root_index
+        .iter_type_decls_named(&name)
         .filter_map(|handle| {
             let (identifier, lifetime_count, type_param_count) = match syntax.root_item(handle) {
                 Item::Data(definition) => (
@@ -651,6 +687,7 @@ fn capture_operand_type(
             let (decl_span, identity) = resolve_product_type_declaration(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -699,6 +736,7 @@ fn capture_operand_type(
             let (decl_span, base_identity) = resolve_product_type_declaration(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -908,6 +946,7 @@ fn capture_operand_type(
                         let (decl_span, identity) = resolve_product_type_declaration(
                             syntax,
                             resolved,
+                            root_index,
                             files,
                             scope,
                             author_source,
@@ -972,6 +1011,7 @@ fn capture_operand_type(
                         let (decl_span, base_domain_identity) = resolve_product_type_declaration(
                             syntax,
                             resolved,
+                            root_index,
                             files,
                             scope,
                             author_source,
@@ -1092,27 +1132,29 @@ pub(crate) fn format_conformance_satisfied_application(
         } else {
             (None, authored_trait)
         };
-        let mut matches = syntax.root_item_handles().iter().filter_map(|&handle| {
-            let Item::Trait(definition) = syntax.root_item(handle) else {
-                return None;
-            };
-            let span = definition.name.source_span();
-            let name = definition.name.as_str(syntax);
-            let file = files.get(span.source_id)?;
-            if name != leaf_name || file.dependency_scope != scope {
-                return None;
-            }
-            if let Some(expected_source) = target_source
-                && span.source_id != expected_source
-            {
-                let expected_file = files.get(expected_source)?;
-                if file.path != expected_file.path {
+        let mut matches = root_index
+            .iter_type_decls_named(leaf_name)
+            .filter_map(|handle| {
+                let Item::Trait(definition) = syntax.root_item(handle) else {
+                    return None;
+                };
+                let span = definition.name.source_span();
+                let name = definition.name.as_str(syntax);
+                let file = files.get(span.source_id)?;
+                if name != leaf_name || file.dependency_scope != scope {
                     return None;
                 }
-            }
-            let symbol = resolved.item_symbol(dense, handle)?;
-            Some((symbol, span, name))
-        });
+                if let Some(expected_source) = target_source
+                    && span.source_id != expected_source
+                {
+                    let expected_file = files.get(expected_source)?;
+                    if file.path != expected_file.path {
+                        return None;
+                    }
+                }
+                let symbol = resolved.item_symbol(dense, handle)?;
+                Some((symbol, span, name))
+            });
         let found = matches.next()?;
         if matches.next().is_some() {
             return None;
@@ -1252,6 +1294,7 @@ fn format_alias_expansion_identity(
             let (decl_span, id) = resolve_product_type_declaration(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -1283,6 +1326,7 @@ fn format_alias_expansion_identity(
             let (decl_span, base_id) = resolve_product_type_declaration(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -1620,6 +1664,7 @@ fn format_syntax_type_ref_identity(
             resolve_product_type_declaration(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -1630,7 +1675,7 @@ fn format_syntax_type_ref_identity(
             .ok()
             .map(|(_, id)| id)
             .or_else(|| {
-                let mut local = syntax.root_item_handles().iter().filter_map(|&item| {
+                let mut local = root_index.iter_type_decls_named(name).filter_map(|item| {
                     let (span, decl_name) = match syntax.root_item(item) {
                         Item::Data(data) => (data.name.source_span(), data.name.as_str(syntax)),
                         Item::TypeAlias(alias) => {
@@ -1664,6 +1709,7 @@ fn format_syntax_type_ref_identity(
                 resolve_product_type_declaration(
                     syntax,
                     resolved,
+                    root_index,
                     files,
                     scope,
                     author_source,
@@ -1801,6 +1847,7 @@ fn format_syntax_type_ref_identity(
                 let dom_id = resolve_product_type_declaration(
                     syntax,
                     resolved,
+                    root_index,
                     files,
                     scope,
                     author_source,
@@ -1811,17 +1858,20 @@ fn format_syntax_type_ref_identity(
                 .ok()
                 .map(|(_, id)| id)
                 .or_else(|| {
-                    let mut local = syntax.root_item_handles().iter().filter_map(|&item| {
-                        let Item::Domain(dom) = syntax.root_item(item) else {
-                            return None;
-                        };
-                        let span = dom.name.source_span();
-                        let decl_name = dom.name.as_str(syntax);
-                        (span.source_id == author_source
-                            && decl_name == name_text
-                            && dom.type_parameters.len() == arg_handles.len())
-                        .then_some((span, decl_name))
-                    });
+                    let mut local =
+                        root_index
+                            .iter_type_decls_named(name_text)
+                            .filter_map(|item| {
+                                let Item::Domain(dom) = syntax.root_item(item) else {
+                                    return None;
+                                };
+                                let span = dom.name.source_span();
+                                let decl_name = dom.name.as_str(syntax);
+                                (span.source_id == author_source
+                                    && decl_name == name_text
+                                    && dom.type_parameters.len() == arg_handles.len())
+                                .then_some((span, decl_name))
+                            });
                     let (span, decl_name) = local.next()?;
                     local
                         .next()
@@ -2183,6 +2233,28 @@ impl crate::InterpretedProviderSelections {
             .map(|(source, path)| (source, path.to_owned()))
             .map_err(invalid)
         };
+        let provider_operand_index = executed
+            .iter()
+            .any(|event| event.request.operation == BuildOperation::ProviderSelection)
+            .then(|| {
+                let mut index =
+                    crate::compile_product::policy::declaration_lookup::RootNameIndex::new();
+                for &handle in syntax.root_item_handles() {
+                    let identifier = match syntax.root_item(handle) {
+                        Item::Trait(definition) if definition.is_boundary => &definition.name,
+                        Item::Machine(machine) if machine.boundary => &machine.name,
+                        Item::Conformance(record) => match record.alias.as_ref() {
+                            Some(alias) => alias,
+                            None => continue,
+                        },
+                        _ => continue,
+                    };
+                    if files.source_is_selected(identifier.source_span().source_id) {
+                        index.insert(identifier.as_str(syntax), handle);
+                    }
+                }
+                index
+            });
         let resolve_operand = |operand: &ProductDeclarationOperand,
                                subject: bool|
          -> Result<
@@ -2198,10 +2270,10 @@ impl crate::InterpretedProviderSelections {
                 .and_then(|id| files.get(id))
                 .map(|file| file.dependency_scope)
                 .unwrap_or(DependencyScope::Product);
-            let mut candidates = syntax
-                .root_item_handles()
-                .iter()
-                .copied()
+            let mut candidates = provider_operand_index
+                .as_ref()
+                .into_iter()
+                .flat_map(|index| index.iter_named(&name))
                 .filter_map(|handle| {
                     let identifier = match syntax.root_item(handle) {
                         Item::Trait(definition) if subject && definition.is_boundary => {
@@ -2214,7 +2286,6 @@ impl crate::InterpretedProviderSelections {
                     let id = identifier.source_span().source_id;
                     (identifier.as_str(syntax) == name
                         && target.is_none_or(|expected| id == expected)
-                        && files.source_is_selected(id)
                         && files.get(id)?.dependency_scope == scope)
                         .then(|| {
                             resolved
@@ -2415,6 +2486,7 @@ pub(crate) fn validate_native_access_provider_arguments(
             let (decl_span, _) = resolve_product_type_declaration(
                 syntax,
                 resolved,
+                &root_index,
                 files,
                 scope,
                 author_source,
@@ -2425,10 +2497,8 @@ pub(crate) fn validate_native_access_provider_arguments(
             .ok()?;
             return find_item_by_span(decl_span);
         }
-        let mut matches = syntax
-            .root_item_handles()
-            .iter()
-            .copied()
+        let mut matches = root_index
+            .iter_type_decls_named(authored_path)
             .filter_map(|handle| {
                 let (identifier, lifetime_count, type_param_count) = match syntax.root_item(handle)
                 {
