@@ -2,6 +2,14 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum MathRelationHint {
+    Equal,
+    NotEqual,
+    LessThan,
+    LessOrEqual,
+}
+
 impl Prover<'_> {
     pub(in crate::proofs::prove) fn definition_rhs(&self, id: ValueId) -> Option<&ScalarTerm> {
         let equation_index = (*self.definitions.get(id)?)?;
@@ -1338,13 +1346,34 @@ impl Prover<'_> {
                     }
                     true
                 }
+                Proposition::IntegerMathEqual(left, right) => self
+                    .collect_integer_math_relation_hint(
+                        left,
+                        right,
+                        MathRelationHint::NotEqual,
+                        hints,
+                        depth - 1,
+                    ),
+                Proposition::IntegerMathLessThan(left, right) => self
+                    .collect_integer_math_relation_hint(
+                        right,
+                        left,
+                        MathRelationHint::LessOrEqual,
+                        hints,
+                        depth - 1,
+                    ),
+                Proposition::IntegerMathLessOrEqual(left, right) => self
+                    .collect_integer_math_relation_hint(
+                        right,
+                        left,
+                        MathRelationHint::LessThan,
+                        hints,
+                        depth - 1,
+                    ),
                 Proposition::Truth
                 | Proposition::Falsehood
                 | Proposition::Atom(_)
                 | Proposition::CpuSupports(_)
-                | Proposition::IntegerMathEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
                 | Proposition::IeeeFloatComparison { .. }
                 | Proposition::ScalarIeeeFloatComparison { .. }
                 | Proposition::StructuralCaseMembership { .. }
@@ -1363,11 +1392,31 @@ impl Prover<'_> {
                 | Proposition::PortWritten { .. }
                 | Proposition::ModelSpecificWritten { .. } => true,
             },
+            Proposition::IntegerMathEqual(left, right) => self.collect_integer_math_relation_hint(
+                left,
+                right,
+                MathRelationHint::Equal,
+                hints,
+                depth - 1,
+            ),
+            Proposition::IntegerMathLessThan(left, right) => self
+                .collect_integer_math_relation_hint(
+                    left,
+                    right,
+                    MathRelationHint::LessThan,
+                    hints,
+                    depth - 1,
+                ),
+            Proposition::IntegerMathLessOrEqual(left, right) => self
+                .collect_integer_math_relation_hint(
+                    left,
+                    right,
+                    MathRelationHint::LessOrEqual,
+                    hints,
+                    depth - 1,
+                ),
             Proposition::Atom(_)
             | Proposition::CpuSupports(_)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
             | Proposition::IeeeFloatComparison { .. }
             | Proposition::ScalarIeeeFloatComparison { .. }
             | Proposition::StructuralCaseMembership { .. }
@@ -1384,6 +1433,165 @@ impl Prover<'_> {
             | Proposition::PortWritten { .. }
             | Proposition::ModelSpecificWritten { .. } => true,
         }
+    }
+
+    pub(super) fn collect_integer_math_relation_hint(
+        &self,
+        left: &semantic_vocabulary::IntegerMathTerm,
+        right: &semantic_vocabulary::IntegerMathTerm,
+        relation: MathRelationHint,
+        hints: &mut GuidedHints,
+        depth: u8,
+    ) -> bool {
+        use semantic_vocabulary::IntegerMathTerm;
+        if depth == 0 {
+            return true;
+        }
+        let math_lit_raw =
+            |integer: IntegerType, lit: semantic_vocabulary::IntegerMathLiteral| -> Option<u128> {
+                let width = u32::from(integer.bits()?);
+                if width == 0 || width > 128 {
+                    return None;
+                }
+                let mask = width_mask_u128(width);
+                if is_signed_integer(integer) {
+                    let signed = if lit.negative() {
+                        if lit.magnitude() == (1u128 << 127) && width == 128 {
+                            i128::MIN
+                        } else {
+                            -i128::try_from(lit.magnitude()).ok()?
+                        }
+                    } else {
+                        i128::try_from(lit.magnitude()).ok()?
+                    };
+                    ScalarTerm::integer(integer, semantic_vocabulary::IntegerValue::Signed(signed))
+                        .ok()?;
+                    Some((signed as u128) & mask)
+                } else {
+                    if lit.negative() {
+                        return None;
+                    }
+                    let unsigned = lit.magnitude();
+                    ScalarTerm::integer(
+                        integer,
+                        semantic_vocabulary::IntegerValue::Unsigned(unsigned),
+                    )
+                    .ok()?;
+                    Some(unsigned & mask)
+                }
+            };
+        let as_scalar_integer = |term: &IntegerMathTerm,
+                                 expected: IntegerType|
+         -> Option<ScalarTerm> {
+            match term {
+                IntegerMathTerm::MathValue { source_type, value } if *source_type == expected => {
+                    Some(ScalarTerm::value(*value, ScalarType::Integer(*source_type)))
+                }
+                IntegerMathTerm::IntegerLiteral(lit) => {
+                    let raw = math_lit_raw(expected, *lit)?;
+                    scalar_from_raw(expected, raw)
+                }
+                IntegerMathTerm::Embed(scalar)
+                    if scalar.scalar_type().as_integer() == Some(expected) =>
+                {
+                    Some(scalar.as_ref().clone())
+                }
+                IntegerMathTerm::MathValue { .. }
+                | IntegerMathTerm::Embed(_)
+                | IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::Multiply(..)
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..)
+                | IntegerMathTerm::ShiftLeft { .. } => None,
+            }
+        };
+        let inferred_type = match (left, right) {
+            (IntegerMathTerm::MathValue { source_type, .. }, _)
+            | (_, IntegerMathTerm::MathValue { source_type, .. }) => Some(*source_type),
+            (IntegerMathTerm::Embed(scalar), _) | (_, IntegerMathTerm::Embed(scalar)) => {
+                scalar.scalar_type().as_integer()
+            }
+            (
+                IntegerMathTerm::IntegerLiteral(_)
+                | IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::Multiply(..)
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..)
+                | IntegerMathTerm::ShiftLeft { .. },
+                IntegerMathTerm::IntegerLiteral(_)
+                | IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::Multiply(..)
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..)
+                | IntegerMathTerm::ShiftLeft { .. },
+            ) => None,
+        };
+        if let Some(integer) = inferred_type
+            && let (Some(left_scalar), Some(right_scalar)) = (
+                as_scalar_integer(left, integer),
+                as_scalar_integer(right, integer),
+            )
+        {
+            return match relation {
+                MathRelationHint::Equal => self.collect_integer_equality_hint(
+                    integer,
+                    &left_scalar,
+                    &right_scalar,
+                    true,
+                    hints,
+                    depth - 1,
+                ),
+                MathRelationHint::NotEqual => self.collect_integer_equality_hint(
+                    integer,
+                    &left_scalar,
+                    &right_scalar,
+                    false,
+                    hints,
+                    depth - 1,
+                ),
+                MathRelationHint::LessThan => self.collect_integer_order_hint(
+                    integer,
+                    &left_scalar,
+                    &right_scalar,
+                    true,
+                    hints,
+                    depth - 1,
+                ),
+                MathRelationHint::LessOrEqual => self.collect_integer_order_hint(
+                    integer,
+                    &left_scalar,
+                    &right_scalar,
+                    false,
+                    hints,
+                    depth - 1,
+                ),
+            };
+        }
+        // Handle out-of-range literals against a single `MathValue` cleanly.
+        if let (
+            IntegerMathTerm::MathValue { source_type, value },
+            IntegerMathTerm::IntegerLiteral(lit),
+        ) = (left, right)
+            && !is_signed_integer(*source_type)
+            && lit.negative()
+        {
+            let _ = value;
+            return matches!(relation, MathRelationHint::NotEqual);
+        }
+        if let (
+            IntegerMathTerm::IntegerLiteral(lit),
+            IntegerMathTerm::MathValue { source_type, value },
+        ) = (left, right)
+            && !is_signed_integer(*source_type)
+            && lit.negative()
+        {
+            let _ = value;
+            return !matches!(relation, MathRelationHint::Equal);
+        }
+        true
     }
 
     pub(super) fn collect_negated_goal_hints(
