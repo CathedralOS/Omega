@@ -1080,6 +1080,12 @@ public machine admits(
                     lower.field,
                     actual(program, call, upper),
                     false
+                )) || (upper_prefix == 0 && guard.carrier == |types|::TYPE_U64 && lower.field == 0 && upper.field == 0 && !lower.is_length && call_result_field_order_holds(
+                    program,
+                    facts,
+                    call,
+                    lower,
+                    upper
                 )),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && (|result_field_limit|::argument_bound(
@@ -3877,4 +3883,212 @@ machine linear_relation_call_holds(
             }
         }
     }
+}
+
+machine call_result_field_matches_upper(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    arg: u32,
+    arg_is_length: bool8,
+    upper_val: u32,
+    upper_is_length: bool8
+) -> bool8 {
+    let arg_col: u32 = match arg_is_length {
+        true -> |bounds|::stable_collection_local(program, facts, arg),
+        false -> |bounds|::stable_collection_local(program, facts, |bounds|::measured_collection(program, arg))
+    };
+    let upper_col: u32 = match upper_is_length {
+        true -> |bounds|::stable_collection_local(program, facts, upper_val),
+        false -> |bounds|::stable_collection_local(program, facts, |bounds|::measured_collection(program, upper_val))
+    };
+    match {
+        arg == 0u32 || upper_val == 0u32 -> false,
+        arg_is_length || upper_is_length -> arg_col != 0u32 && arg_col == upper_col,
+        _ -> {
+            let arg_init: u32 = |bounds|::unique_immutable_init(program, arg);
+            let upper_init: u32 = |bounds|::unique_immutable_init(program, upper_val);
+            let arg_local: u32 = |bounds|::stable_local(program, arg);
+            let upper_local: u32 = |bounds|::stable_local(program, upper_val);
+            arg == upper_val || (arg_init != 0u32 && arg_init == upper_init) || (arg_local != 0u32 && arg_local == upper_local) || (arg_col != 0u32
+                && arg_col == upper_col)
+        }
+    }
+}
+
+machine scan_call_result_field_direct(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    callee_slot: u64,
+    prev_call: |ir|::LoweredInst,
+    field: u32,
+    upper_val: u32,
+    upper_is_length: bool8,
+    upper_same_call: bool8,
+    upper_field: u32,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= program.ensures_field_bounds.length
+    terminates by limit - index {
+    transition index >= limit {
+        true -> false,
+        false -> {
+            let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+            let arg: u32 = |record_limits|::result_bound_argument(program, prev_call, callee_slot, field, row);
+            let via_param: bool8 = arg != 0u32 && call_result_field_matches_upper(program, facts, arg, row.value_param_is_length, upper_val, upper_is_length);
+            let via_peer_direct: bool8 = !upper_is_length && upper_same_call && row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64
+                && row.prefix_offsets[0] == field && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && !row.strict && row.value_param == 0u32
+                && !row.value_param_is_length && row.result_peer != 0u32 && row.result_peer - 1u32 == upper_field;
+            transition via_param || via_peer_direct {
+                true -> true,
+                false ->
+                    scan_call_result_field_direct(
+                        program,
+                        facts,
+                        callee_slot,
+                        prev_call,
+                        field,
+                        upper_val,
+                        upper_is_length,
+                        upper_same_call,
+                        upper_field,
+                        index + 1u64,
+                        limit
+                    )
+            }
+        }
+    }
+}
+
+machine scan_call_result_field_peer(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    callee_slot: u64,
+    prev_call: |ir|::LoweredInst,
+    field: u32,
+    upper_val: u32,
+    upper_is_length: bool8,
+    upper_same_call: bool8,
+    upper_field: u32,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= program.ensures_field_bounds.length
+    terminates by limit - index {
+    transition index >= limit {
+        true -> false,
+        false -> {
+            let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+            let is_peer_row: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field
+                && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && !row.strict && row.value_param == 0u32 && !row.value_param_is_length
+                && row.result_peer != 0u32 && row.result_peer - 1u32 != field;
+            let matched: bool8 = is_peer_row && scan_call_result_field_direct(
+                program,
+                facts,
+                callee_slot,
+                prev_call,
+                row.result_peer - 1u32,
+                upper_val,
+                upper_is_length,
+                upper_same_call,
+                upper_field,
+                0u64,
+                limit
+            );
+            transition matched {
+                true -> true,
+                false ->
+                    scan_call_result_field_peer(
+                        program,
+                        facts,
+                        callee_slot,
+                        prev_call,
+                        field,
+                        upper_val,
+                        upper_is_length,
+                        upper_same_call,
+                        upper_field,
+                        index + 1u64,
+                        limit
+                    )
+            }
+        }
+    }
+}
+
+public machine call_result_field_values_ordered(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    lower_val: u32,
+    upper_val: u32,
+    upper_is_length: bool8
+) -> bool8 {
+    let lower_init: u32 = |bounds|::unique_immutable_init(program, lower_val);
+    let producer: u32 = |record_limits|::result_projection(program, lower_init);
+    transition producer == 0u32 || upper_val == 0u32 {
+        true -> false,
+        false -> {
+            let prev_call: |ir|::LoweredInst = instruction(program, producer);
+            let cid: u64 = |ir|::find_machine_by_spec(program, prev_call.arg_a) as u64;
+            transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length
+                    || program.residual_ensures[cid - 1u64] {
+                true -> false,
+                false -> {
+                    let callee_slot: u64 = cid - 1u64;
+                    let callee: |ir|::LoweredMachine = program.machines[callee_slot];
+                    transition callee.return_type != prev_call.type_id {
+                        true -> false,
+                        false -> {
+                            let field: u32 = instruction(program, lower_init).arg_b;
+                            let upper_init: u32 = |bounds|::unique_immutable_init(program, upper_val);
+                            let upper_same_call: bool8 = !upper_is_length && |record_limits|::result_projection(program, upper_init) == producer;
+                            let upper_field: u32 = match upper_same_call {
+                                true -> instruction(program, upper_init).arg_b,
+                                false -> 0u32
+                            };
+                            let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                                true -> program.ensures_field_bound_count,
+                                false -> program.ensures_field_bounds.length
+                            };
+                            scan_call_result_field_direct(
+                                program,
+                                facts,
+                                callee_slot,
+                                prev_call,
+                                field,
+                                upper_val,
+                                upper_is_length,
+                                upper_same_call,
+                                upper_field,
+                                0u64,
+                                limit
+                            ) || scan_call_result_field_peer(
+                                program,
+                                facts,
+                                callee_slot,
+                                prev_call,
+                                field,
+                                upper_val,
+                                upper_is_length,
+                                upper_same_call,
+                                upper_field,
+                                0u64,
+                                limit
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine call_result_field_order_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    call: |ir|::LoweredInst,
+    lower: |ir|::GuardSubject,
+    upper: |ir|::GuardSubject
+) -> bool8 {
+    call_result_field_values_ordered(program, facts, actual(program, call, lower), actual(program, call, upper), upper.is_length)
 }
