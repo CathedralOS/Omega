@@ -193,7 +193,7 @@ pub use selected_form_encoding::{
     X86_64NormalizedForeignCallFixupState, X86_64NormalizedForeignCallTemplateError,
     X86_64ScalarCallFixup, X86_64ScalarCallFixupKind, X86_64ScalarCallFixupState,
     X86_64ScalarCallTemplateError, X86_64SelectedFormEncodingError, X86_64SelectedFormScratch,
-    encode_x86_64_selected_dynamic_call_template, encode_x86_64_selected_form,
+    X86ByteLoopResult, encode_x86_64_selected_dynamic_call_template, encode_x86_64_selected_form,
     encode_x86_64_selected_form_into, encode_x86_64_selected_frame_form,
     encode_x86_64_selected_frame_form_into,
     encode_x86_64_selected_i64_greater_or_equal_branch_form,

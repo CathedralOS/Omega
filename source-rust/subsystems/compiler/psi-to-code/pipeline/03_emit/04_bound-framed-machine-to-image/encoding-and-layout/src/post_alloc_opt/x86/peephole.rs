@@ -344,20 +344,28 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch(
         let alternative = region[i].alternative;
         if matches!(
             alternative.family,
-            MachineAlternativeFamily::VectorCopyBytes | MachineAlternativeFamily::VectorZeroBytes
+            MachineAlternativeFamily::VectorCopyBytes
+                | MachineAlternativeFamily::VectorZeroBytes
+                | MachineAlternativeFamily::ZeroBytes
         ) {
             let mut loop_bytes = region[i].bytes.to_vec();
-            let preserved = isa_x86_64::specialize_x86_64_vector_byte_loop(
+            if let Some(res) = isa_x86_64::specialize_x86_64_vector_byte_loop(
                 alternative,
                 &mut loop_bytes,
                 &known_imm,
-            )
-            .map(|register| (register, known_imm[register]));
-            region[i].bytes = loop_bytes.into();
-            known_imm = [None; 16];
-            if let Some((register, count)) = preserved {
-                known_imm[register] = count;
-                changed = true;
+            ) {
+                if res.changed {
+                    region[i].bytes = loop_bytes.into();
+                    changed = true;
+                }
+                let mut clobbered = res.clobbered_gpr_mask;
+                while clobbered != 0 {
+                    let bit = clobbered.trailing_zeros() as usize;
+                    known_imm[bit] = None;
+                    clobbered &= clobbered - 1;
+                }
+            } else {
+                known_imm = [None; 16];
             }
             continue;
         }

@@ -17,7 +17,9 @@
 //! the canonical instruction's declared clobbers (`cursor`, `scratch`, `nzcv`,
 //! `q0..q3`).
 
-use super::byte_sequences::{encode_vector_copy_bytes_words, ldp_q_imm, stp_q_imm};
+use super::byte_sequences::{
+    encode_vector_copy_bytes_words, encode_zero_bytes_words, ldp_q_imm, stp_q_imm,
+};
 use crate::selected_form_encoding::enc;
 use selected_instructions::{MachineAlternativeFamily as Family, MachineAlternativeKey};
 
@@ -419,20 +421,163 @@ fn emit_loop_with_exact_tail(
     }
 }
 
-/// Replace a canonical 176-byte AArch64 `VectorCopyBytes` sequence when the
-/// incoming value of its count register is known. Recovers operands from the
-/// fixed encoding and verifies every byte against `encode_vector_copy_bytes_words`.
-/// On success returns the preserved count register index so consecutive copies
-/// of the same size can reuse the constant fact.
+/// Outcome of verifying (and optionally specializing) a canonical AArch64
+/// `VectorCopyBytes` (176 B) or `ZeroBytes` (124 B) sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Aarch64ByteLoopResult {
+    /// `true` when `bytes` was rewritten to a strictly shorter sequence.
+    pub changed: bool,
+    /// Bitmask of GPRs (`x0..=x30`) written by the resulting sequence.
+    /// Every other GPR—including `source`, `destination`, and `count`—is preserved.
+    pub clobbered_gpr_mask: u32,
+}
+
+#[inline]
+const fn stp_xzr_imm(rn: u8, byte_offset: u32) -> u32 {
+    0xa900_0000 | (((byte_offset / 8) & 0x7f) << 15) | (31 << 10) | ((rn as u32) << 5) | 31
+}
+
+#[inline]
+const fn stp_xzr_neg(rn: u8, imm7: u32) -> u32 {
+    0xa900_0000 | ((imm7 & 0x7f) << 15) | (31 << 10) | ((rn as u32) << 5) | 31
+}
+
+fn emit_zero_tail_at(words: &mut Vec<u32>, base: u8, start_offset: u32, remaining: u32) {
+    let mut off = start_offset;
+    let mut left = remaining;
+    while left >= 16 {
+        words.push(stp_xzr_imm(base, off));
+        off += 16;
+        left -= 16;
+    }
+    if left >= 8 {
+        words.push(str_x_uoff(enc::ZR, base, off));
+        off += 8;
+        left -= 8;
+    }
+    if left >= 4 {
+        words.push(str_w_uoff(enc::ZR, base, off));
+        off += 4;
+        left -= 4;
+    }
+    if left >= 2 {
+        words.push(strh_uoff(enc::ZR, base, off));
+        off += 2;
+        left -= 2;
+    }
+    if left >= 1 {
+        words.push(strb_uoff(enc::ZR, base, off));
+    }
+}
+
+fn specialize_zero_bytes(
+    bytes: &mut Vec<u8>,
+    constants: &[Option<u64>; 31],
+) -> Option<Aarch64ByteLoopResult> {
+    if bytes.len() != 124 {
+        return None;
+    }
+    let read_word = |offset: usize| -> u32 {
+        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    };
+    let w0 = read_word(0);
+    let w1 = read_word(4);
+    let w3 = read_word(12);
+    let cur = (w0 & 0x1f) as u8;
+    let count = ((w1 >> 16) & 0x1f) as u8;
+    let dst = ((w3 >> 16) & 0x1f) as u8;
+    let regs = [dst, count, cur];
+    if regs.iter().any(|&reg| reg >= 31) || dst == count || dst == cur || count == cur {
+        return None;
+    }
+    let canonical = enc::to_bytes(&encode_zero_bytes_words(dst, count, cur));
+    if bytes.as_slice() != canonical.as_slice() {
+        return None;
+    }
+    let canonical_clobber = 1u32 << cur;
+    let Some(length) = constants[usize::from(count)] else {
+        return Some(Aarch64ByteLoopResult {
+            changed: false,
+            clobbered_gpr_mask: canonical_clobber,
+        });
+    };
+    if length == 0 {
+        bytes.clear();
+        return Some(Aarch64ByteLoopResult {
+            changed: true,
+            clobbered_gpr_mask: 0,
+        });
+    }
+    let mut words = Vec::with_capacity(18);
+    let clobbered_gpr_mask = if length <= STRAIGHT_LINE_LIMIT {
+        emit_zero_tail_at(&mut words, dst, 0, length as u32);
+        0
+    } else {
+        let full_bytes = length & !31;
+        let remaining = (length & 31) as u32;
+        if full_bytes <= 4095 {
+            // 8-instruction tight 32-byte loop (32 B): zero wrap branch since full_bytes <= 4095.
+            words.extend([
+                enc::movz(cur, 0, 0),                       // 0: cur = 0
+                enc::rrr(0x8b00_0000, cur, cur, dst),       // 1: cur = dst + off
+                stp_xzr_neg(cur, 0),                        // 2: stp xzr, xzr, [cur]
+                stp_xzr_neg(cur, 2),                        // 3: stp xzr, xzr, [cur, #16]
+                enc::rrr(0xcb00_0000, cur, cur, dst),       // 4: cur = off
+                enc::rri12(0x9100_0000, cur, cur, 32),      // 5: cur = off + 32
+                enc::cmp_imm(true, cur, full_bytes as u16), // 6: cur vs full_bytes
+                enc::b_cond(enc::LO, -6),                   // 7 -> 1
+            ]);
+        } else {
+            // 10-instruction wrap-safe 32-byte loop reusing `count` as the limit.
+            words.extend([
+                enc::movz(cur, 32, 0),                 // 0: cur = 32
+                enc::rrr(0x8b00_0000, cur, cur, dst),  // 1: cur = dst + off + 32
+                stp_xzr_neg(cur, 0x7c),                // 2: stp xzr, xzr, [cur, #-32]
+                stp_xzr_neg(cur, 0x7e),                // 3: stp xzr, xzr, [cur, #-16]
+                enc::rrr(0xcb00_0000, cur, cur, dst),  // 4: cur = off + 32
+                enc::rri12(0xb100_0000, cur, cur, 32), // 5: adds cur, cur, #32
+                enc::b_cond(enc::HS, 3),               // 6 -> 9
+                enc::cmp_reg(cur, count),              // 7: cur vs count
+                enc::b_cond(enc::LS, -7),              // 8 -> 1
+                enc::rri12(0xd100_0000, cur, cur, 32), // 9: cur == full_bytes
+            ]);
+        }
+        if remaining != 0 {
+            words.push(enc::rrr(0x8b00_0000, cur, cur, dst));
+            emit_zero_tail_at(&mut words, cur, 0, remaining);
+        }
+        canonical_clobber
+    };
+    let replacement = enc::to_bytes(&words);
+    if replacement.len() >= bytes.len() {
+        return Some(Aarch64ByteLoopResult {
+            changed: false,
+            clobbered_gpr_mask: canonical_clobber,
+        });
+    }
+    *bytes = replacement;
+    Some(Aarch64ByteLoopResult {
+        changed: true,
+        clobbered_gpr_mask,
+    })
+}
+
+/// Verify a canonical AArch64 `VectorCopyBytes` (176 B) or `ZeroBytes` (124 B)
+/// sequence and replace it in place when its count register holds a known
+/// constant. Always returns the exact GPR clobber mask on canonical match so
+/// callers preserve all unrelated constant registers even for dynamic counts.
 pub fn specialize_aarch64_vector_byte_loop(
     alternative: MachineAlternativeKey,
     bytes: &mut Vec<u8>,
     constants: &[Option<u64>; 31],
-) -> Option<usize> {
-    if alternative.family != Family::VectorCopyBytes
-        || alternative.variant != 0
-        || bytes.len() != 176
-    {
+) -> Option<Aarch64ByteLoopResult> {
+    if alternative.variant != 0 {
+        return None;
+    }
+    if alternative.family == Family::ZeroBytes {
+        return specialize_zero_bytes(bytes, constants);
+    }
+    if alternative.family != Family::VectorCopyBytes || bytes.len() != 176 {
         return None;
     }
     let read_word = |offset: usize| -> u32 {
@@ -466,15 +611,22 @@ pub fn specialize_aarch64_vector_byte_loop(
     if bytes.as_slice() != canonical.as_slice() {
         return None;
     }
-    let count_index = usize::from(count);
-    let length = constants[count_index]?;
+    let canonical_clobber = (1u32 << cursor) | (1u32 << scratch);
+    let Some(length) = constants[usize::from(count)] else {
+        return Some(Aarch64ByteLoopResult {
+            changed: false,
+            clobbered_gpr_mask: canonical_clobber,
+        });
+    };
 
     let mut words = Vec::with_capacity(24);
-    if length == 0 {
+    let clobbered_gpr_mask = if length == 0 {
         bytes.clear();
-        return Some(count_index);
-    }
-    if length <= STRAIGHT_LINE_LIMIT {
+        return Some(Aarch64ByteLoopResult {
+            changed: true,
+            clobbered_gpr_mask: 0,
+        });
+    } else if length <= STRAIGHT_LINE_LIMIT {
         let len_u32 = length as u32;
         let full_chunks = len_u32 / 64;
         for chunk in 0..full_chunks {
@@ -498,6 +650,13 @@ pub fn specialize_aarch64_vector_byte_loop(
                 full_chunks * 64,
                 remaining,
             );
+            if remaining.is_multiple_of(16) {
+                0
+            } else {
+                canonical_clobber
+            }
+        } else {
+            0
         }
     } else {
         emit_loop_with_exact_tail(
@@ -509,14 +668,21 @@ pub fn specialize_aarch64_vector_byte_loop(
             scratch,
             length,
         );
-    }
+        canonical_clobber
+    };
 
     let replacement = enc::to_bytes(&words);
     if replacement.len() >= bytes.len() {
-        return None;
+        return Some(Aarch64ByteLoopResult {
+            changed: false,
+            clobbered_gpr_mask: canonical_clobber,
+        });
     }
     *bytes = replacement;
-    Some(count_index)
+    Some(Aarch64ByteLoopResult {
+        changed: true,
+        clobbered_gpr_mask,
+    })
 }
 
 #[cfg(test)]
@@ -701,8 +867,9 @@ mod tests {
             let mut constants = [None; 31];
             constants[1] = Some(size);
             assert_eq!(
-                specialize_aarch64_vector_byte_loop(COPY_KEY, &mut bytes, &constants),
-                Some(1),
+                specialize_aarch64_vector_byte_loop(COPY_KEY, &mut bytes, &constants)
+                    .map(|res| res.changed),
+                Some(true),
                 "size={size}"
             );
             assert!(bytes.len() < 176, "size={size} len={}", bytes.len());
@@ -764,8 +931,9 @@ mod tests {
                 let mut constants = [None; 31];
                 constants[1] = Some(size);
                 assert_eq!(
-                    specialize_aarch64_vector_byte_loop(COPY_KEY, &mut bytes, &constants),
-                    Some(1)
+                    specialize_aarch64_vector_byte_loop(COPY_KEY, &mut bytes, &constants)
+                        .map(|res| res.changed),
+                    Some(true)
                 );
                 let src_off = 96i64;
                 let dst_off = src_off + delta;
@@ -798,8 +966,200 @@ mod tests {
         let mut clean2 = canonical(2, 0, 1, 3, 4);
         assert_eq!(
             specialize_aarch64_vector_byte_loop(COPY_KEY, &mut clean2, &[None; 31]),
-            None
+            Some(Aarch64ByteLoopResult {
+                changed: false,
+                clobbered_gpr_mask: (1u32 << 3) | (1u32 << 4),
+            })
         );
         assert_eq!(clean2.len(), 176);
+    }
+
+    const ZERO_KEY: MachineAlternativeKey = MachineAlternativeKey {
+        family: Family::ZeroBytes,
+        variant: 0,
+    };
+
+    fn run_zero_bytes(words: &[u32], dst_addr: usize, count_val: u64, mem: &mut [u8]) {
+        let mut regs = [0u64; 31];
+        regs[1] = dst_addr as u64;
+        regs[2] = count_val;
+        regs[3] = 0xdead_beef;
+        let read_r = |r: usize, regs: &[u64; 31]| if r == 31 { 0 } else { regs[r] };
+        let mut pc = 0usize;
+        let mut flag_n = false;
+        let mut flag_z = false;
+        let mut flag_c = false;
+        let mut flag_v = false;
+        let mut steps = 0usize;
+        while pc < words.len() {
+            steps += 1;
+            assert!(steps < 10_000, "infinite loop at pc={pc}");
+            let w = words[pc];
+            let mut next_pc = pc + 1;
+            if w & 0xff80_0000 == 0xd280_0000 {
+                let rd = (w & 31) as usize;
+                let imm16 = u64::from((w >> 5) & 0xffff);
+                let hw = ((w >> 21) & 3) * 16;
+                if rd < 31 {
+                    regs[rd] = imm16 << hw;
+                }
+            } else if w & 0xffe0_0000 == 0x8b00_0000 {
+                let rd = (w & 31) as usize;
+                let rn = ((w >> 5) & 31) as usize;
+                let rm = ((w >> 16) & 31) as usize;
+                regs[rd] = read_r(rn, &regs).wrapping_add(read_r(rm, &regs));
+            } else if w & 0xffe0_0000 == 0xcb00_0000 {
+                let rd = (w & 31) as usize;
+                let rn = ((w >> 5) & 31) as usize;
+                let rm = ((w >> 16) & 31) as usize;
+                regs[rd] = read_r(rn, &regs).wrapping_sub(read_r(rm, &regs));
+            } else if w & 0xffc0_0000 == 0x9100_0000 {
+                let rd = (w & 31) as usize;
+                let rn = ((w >> 5) & 31) as usize;
+                let imm = u64::from((w >> 10) & 0xfff);
+                regs[rd] = read_r(rn, &regs).wrapping_add(imm);
+            } else if w & 0xffc0_0000 == 0xd100_0000 {
+                let rd = (w & 31) as usize;
+                let rn = ((w >> 5) & 31) as usize;
+                let imm = u64::from((w >> 10) & 0xfff);
+                regs[rd] = read_r(rn, &regs).wrapping_sub(imm);
+            } else if w & 0xffc0_0000 == 0xb100_0000 {
+                let rd = (w & 31) as usize;
+                let rn = ((w >> 5) & 31) as usize;
+                let imm = u64::from((w >> 10) & 0xfff);
+                let a = read_r(rn, &regs);
+                let (res, carry) = a.overflowing_add(imm);
+                if rd < 31 {
+                    regs[rd] = res;
+                }
+                flag_n = (res as i64) < 0;
+                flag_z = res == 0;
+                flag_c = carry;
+                flag_v = false;
+            } else if w & 0xffc0_001f == 0xf100_001f {
+                let rn = ((w >> 5) & 31) as usize;
+                let imm = u64::from((w >> 10) & 0xfff);
+                let a = read_r(rn, &regs);
+                let (res, borrow) = a.overflowing_sub(imm);
+                flag_n = (res as i64) < 0;
+                flag_z = res == 0;
+                flag_c = !borrow;
+                flag_v = false;
+            } else if w & 0xffe0_001f == 0xeb00_001f {
+                let rn = ((w >> 5) & 31) as usize;
+                let rm = ((w >> 16) & 31) as usize;
+                let a = read_r(rn, &regs);
+                let b = read_r(rm, &regs);
+                let (res, borrow) = a.overflowing_sub(b);
+                flag_n = (res as i64) < 0;
+                flag_z = res == 0;
+                flag_c = !borrow;
+                flag_v = false;
+            } else if w & 0xff00_0010 == 0x5400_0000 {
+                let cond = (w & 0xf) as u8;
+                let imm19 = sign_extend((w >> 5) & 0x7ffff, 19);
+                let taken = match cond {
+                    enc::HS => flag_c,
+                    enc::LO => !flag_c,
+                    enc::LS => !flag_c || flag_z,
+                    enc::HI => flag_c && !flag_z,
+                    enc::EQ => flag_z,
+                    enc::NE => !flag_z,
+                    _ => panic!("unsupported cond {cond}"),
+                };
+                let _ = (flag_n, flag_v);
+                if taken {
+                    next_pc = (pc as i64 + imm19) as usize;
+                }
+            } else if w & 0xffc0_0000 == 0xa900_0000 {
+                let imm7 = sign_extend((w >> 15) & 0x7f, 7) * 8;
+                let rt1 = (w & 31) as usize;
+                let rt2 = ((w >> 10) & 31) as usize;
+                let rn = ((w >> 5) & 31) as usize;
+                let addr = (read_r(rn, &regs) as i64 + imm7) as usize;
+                mem[addr..addr + 8].copy_from_slice(&read_r(rt1, &regs).to_le_bytes());
+                mem[addr + 8..addr + 16].copy_from_slice(&read_r(rt2, &regs).to_le_bytes());
+            } else if w & 0xffc0_0000 == 0xf900_0000 {
+                let imm = (((w >> 10) & 0xfff) * 8) as usize;
+                let rt = (w & 31) as usize;
+                let rn = ((w >> 5) & 31) as usize;
+                let addr = read_r(rn, &regs) as usize + imm;
+                mem[addr..addr + 8].copy_from_slice(&read_r(rt, &regs).to_le_bytes());
+            } else if w & 0xffc0_0000 == 0xb900_0000 {
+                let imm = (((w >> 10) & 0xfff) * 4) as usize;
+                let rt = (w & 31) as usize;
+                let rn = ((w >> 5) & 31) as usize;
+                let addr = read_r(rn, &regs) as usize + imm;
+                mem[addr..addr + 4].copy_from_slice(&(read_r(rt, &regs) as u32).to_le_bytes());
+            } else if w & 0xffc0_0000 == 0x7900_0000 {
+                let imm = (((w >> 10) & 0xfff) * 2) as usize;
+                let rt = (w & 31) as usize;
+                let rn = ((w >> 5) & 31) as usize;
+                let addr = read_r(rn, &regs) as usize + imm;
+                mem[addr..addr + 2].copy_from_slice(&(read_r(rt, &regs) as u16).to_le_bytes());
+            } else if w & 0xffc0_0000 == 0x3900_0000 {
+                let imm = ((w >> 10) & 0xfff) as usize;
+                let rt = (w & 31) as usize;
+                let rn = ((w >> 5) & 31) as usize;
+                let addr = read_r(rn, &regs) as usize + imm;
+                mem[addr] = read_r(rt, &regs) as u8;
+            } else {
+                panic!("unsupported instruction word {w:#010x} at pc={pc}");
+            }
+            pc = next_pc;
+        }
+        assert_eq!(regs[1], dst_addr as u64);
+        assert_eq!(regs[2], count_val);
+    }
+
+    #[test]
+    fn zero_bytes_specializes_straight_line_and_tight_loops() {
+        let canonical_bytes = enc::to_bytes(&encode_zero_bytes_words(1, 2, 3));
+        assert_eq!(canonical_bytes.len(), 124);
+        for length in [
+            0u64, 1, 2, 3, 7, 8, 15, 16, 24, 31, 32, 33, 64, 72, 256, 257, 312, 456, 1912, 4095,
+            4096, 4097,
+        ] {
+            let mut bytes = canonical_bytes.clone();
+            let mut constants = [None; 31];
+            constants[2] = Some(length);
+            constants[9] = Some(0x1234);
+            let res =
+                specialize_aarch64_vector_byte_loop(ZERO_KEY, &mut bytes, &constants).unwrap();
+            assert!(res.changed, "length={length} should specialize");
+            assert_eq!(res.clobbered_gpr_mask & (1u32 << 9), 0);
+            assert!(bytes.len() < 124, "length={length} len={}", bytes.len());
+            if length <= 256 {
+                assert_eq!(res.clobbered_gpr_mask, 0);
+            } else {
+                assert_eq!(res.clobbered_gpr_mask, 1u32 << 3);
+            }
+            let words: Vec<u32> = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from_le_bytes(*c))
+                .collect();
+            let mut mem = vec![0xaa_u8; 4200];
+            let base = 16usize;
+            run_zero_bytes(&words, base, length, &mut mem);
+            let mut expected = vec![0xaa_u8; 4200];
+            for slot in &mut expected[base..base + length as usize] {
+                *slot = 0;
+            }
+            assert_eq!(mem, expected, "mismatch for length={length}");
+        }
+        // Dynamic count returns canonical clobber mask without mutating bytes.
+        let mut dyn_bytes = canonical_bytes.clone();
+        let dyn_res =
+            specialize_aarch64_vector_byte_loop(ZERO_KEY, &mut dyn_bytes, &[None; 31]).unwrap();
+        assert_eq!(
+            dyn_res,
+            Aarch64ByteLoopResult {
+                changed: false,
+                clobbered_gpr_mask: 1u32 << 3,
+            }
+        );
+        assert_eq!(dyn_bytes, canonical_bytes);
     }
 }

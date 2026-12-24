@@ -960,6 +960,19 @@ public machine test_byte_sequence_loops(
     let zb: |io|::AppendBytesResult = |blf|::encode_zero_bytes_a64(0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
     assert_true(zb.ok && zb.next_len == 124u64 && word_at(@bufs.buf_a[0u64..124u64], 0u64) == |sfe|::word_movz(2u8, 32u16, 0u8));
     assert_true(!|blf|::encode_zero_bytes_a64(0u8, 1u8, 0u8, @mutable bufs.buf_a[..]).ok);
+    let cz0: |io|::AppendBytesResult = |blf|::encode_const_zero_bytes_a64(1u8, 0u64, @mutable bufs.buf_a[..]);
+    assert_true(cz0.ok && cz0.next_len == 0u64);
+    let cz64: |io|::AppendBytesResult = |blf|::encode_const_zero_bytes_a64(1u8, 64u64, @mutable bufs.buf_a[..]);
+    assert_true(cz64.ok && cz64.next_len == 16u64);
+    let cz25: |io|::AppendBytesResult = |blf|::encode_const_zero_bytes_a64(1u8, 25u64, @mutable bufs.buf_a[..]);
+    assert_true(cz25.ok && cz25.next_len == 12u64);
+    let cz73: |io|::AppendBytesResult = |blf|::encode_const_zero_bytes_a64(1u8, 73u64, @mutable bufs.buf_a[..]);
+    assert_true(cz73.ok && cz73.next_len == 24u64);
+    assert_true(!|blf|::encode_const_zero_bytes_a64(1u8, 257u64, @mutable bufs.buf_a[..]).ok);
+    let cvc64: |io|::AppendBytesResult = |blf|::encode_const_vector_copy_bytes_a64(2u8, 0u8, 64u64, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(cvc64.ok && cvc64.next_len == 16u64);
+    let cvc72: |io|::AppendBytesResult = |blf|::encode_const_vector_copy_bytes_a64(2u8, 0u8, 72u64, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(cvc72.ok && cvc72.next_len == 24u64);
 
     // CompareByteSequences: 16 words = 64B; aliasing rejected.
     let cmp: |io|::AppendBytesResult = |blf|::encode_compare_byte_sequences_a64(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, @mutable bufs.buf_a[..]);

@@ -30,7 +30,7 @@ use float_forms::{
     float_bits, float_result_policy, floating_control, ieee_float_arithmetic, scalar_float_reg,
 };
 pub(crate) use hosted::{hosted_exit_process, hosted_write_byte};
-pub use operations::fixed_length::specialize_aarch64_vector_byte_loop;
+pub use operations::fixed_length::{Aarch64ByteLoopResult, specialize_aarch64_vector_byte_loop};
 use operations::{atomic, byte_sequences, memory, register_access, trapping_forms};
 
 pub use branch_forms::{

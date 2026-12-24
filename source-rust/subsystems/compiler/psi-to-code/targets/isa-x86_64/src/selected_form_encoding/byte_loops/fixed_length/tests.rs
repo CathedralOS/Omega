@@ -12,7 +12,8 @@ const ZERO: MachineAlternativeKey = MachineAlternativeKey {
 fn specialize(key: MachineAlternativeKey, bytes: &mut Vec<u8>, length: u64) -> Option<usize> {
     let mut constants = [None; 16];
     constants[9] = Some(length);
-    specialize_x86_64_vector_byte_loop(key, bytes, &constants)
+    let res = specialize_x86_64_vector_byte_loop(key, bytes, &constants)?;
+    res.changed.then_some(9)
 }
 
 // Interpret the emitted instructions for r13 -> r12, count r9, cursor r10,
@@ -160,10 +161,9 @@ fn vector_loops_reject_unknown_counts_aliases_and_noncanonical_encodings() {
     let zero = zero_bytes::encode_bytes([1, 9, 2]);
     for (key, original) in [(COPY, copy.to_vec()), (ZERO, zero.to_vec())] {
         let mut bytes = original.clone();
-        assert_eq!(
-            specialize_x86_64_vector_byte_loop(key, &mut bytes, &[None; 16]),
-            None
-        );
+        let dyn_res = specialize_x86_64_vector_byte_loop(key, &mut bytes, &[None; 16]).unwrap();
+        assert!(!dyn_res.changed);
+        assert_eq!(bytes, original);
         let rejected: &[u64] = if key == COPY {
             &[1 << 31, (1 << 32) + 64, u64::MAX]
         } else {
@@ -208,5 +208,46 @@ fn vector_loops_reject_unknown_counts_aliases_and_noncanonical_encodings() {
     for registers in [[1, 9, 9], [1, 9, 1], [1, 9, 4]] {
         let mut bytes = zero_bytes::encode_bytes(registers).to_vec();
         assert_eq!(specialize(ZERO, &mut bytes, 128), None);
+    }
+}
+
+#[test]
+fn scalar_zero_bytes_specializes_straight_line_and_tight_loops() {
+    const SCALAR_ZERO: MachineAlternativeKey = MachineAlternativeKey {
+        family: Family::ZeroBytes,
+        variant: 0,
+    };
+    for dst in [0u8, 12u8, 13u8] {
+        let canonical = zero_bytes::encode_scalar_bytes([dst, 9, 10]);
+        assert_eq!(canonical.len(), 54);
+        for length in [0u64, 1, 3, 7, 8, 15, 16, 32, 64, 128, 129, 255, 256, 4096] {
+            let mut bytes = canonical.to_vec();
+            let mut constants = [None; 16];
+            constants[9] = Some(length);
+            let res =
+                specialize_x86_64_vector_byte_loop(SCALAR_ZERO, &mut bytes, &constants).unwrap();
+            assert!(res.changed, "dst={dst} length={length}");
+            assert!(
+                bytes.len() < 54,
+                "dst={dst} length={length} len={}",
+                bytes.len()
+            );
+            if length == 0 {
+                assert!(bytes.is_empty());
+                assert_eq!(res.clobbered_gpr_mask, 0);
+            } else {
+                assert_eq!(res.clobbered_gpr_mask, 1u16 << 10);
+            }
+        }
+        let mut dyn_bytes = canonical.to_vec();
+        let dyn_res =
+            specialize_x86_64_vector_byte_loop(SCALAR_ZERO, &mut dyn_bytes, &[None; 16]).unwrap();
+        assert_eq!(
+            dyn_res,
+            X86ByteLoopResult {
+                changed: false,
+                clobbered_gpr_mask: 1u16 << 10,
+            }
+        );
     }
 }
