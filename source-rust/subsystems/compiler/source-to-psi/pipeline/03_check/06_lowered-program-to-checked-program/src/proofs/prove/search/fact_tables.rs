@@ -277,28 +277,35 @@ impl ExactFacts {
     /// Builds a child branch's `ExactFacts` by `Arc`-sharing `parent.positions`
     /// and appending only `facts[parent_len..]` to the small branch-local `tail`,
     /// eliminating O(parent) allocation and merge work on every case split.
-    pub(in crate::proofs::prove) fn extend_from_parent(
-        parent: &Self,
+    pub(in crate::proofs::prove) fn push_range(
+        &mut self,
         facts: &[Fact],
-        parent_len: usize,
-    ) -> Self {
-        let mut first_falsehood = parent.first_falsehood;
-        let tail_added = facts.len().saturating_sub(parent_len);
-        let mut tail = Vec::with_capacity(parent.tail.len() + tail_added);
-        tail.extend_from_slice(&parent.tail);
-        for (offset, fact) in facts[parent_len..].iter().enumerate() {
-            let ordinal = parent_len + offset;
-            if matches!(fact.proposition(), Proposition::Falsehood) && first_falsehood.is_none() {
-                first_falsehood = Some(ordinal);
+        start: usize,
+    ) -> (usize, Option<usize>) {
+        let tail_watermark = self.tail.len();
+        let saved_first_falsehood = self.first_falsehood;
+        let tail_added = facts.len().saturating_sub(start);
+        self.tail.reserve(tail_added);
+        for (offset, fact) in facts[start..].iter().enumerate() {
+            let ordinal = start + offset;
+            if matches!(fact.proposition(), Proposition::Falsehood)
+                && self.first_falsehood.is_none()
+            {
+                self.first_falsehood = Some(ordinal);
             }
-            tail.push((parent.key(fact.proposition()), ordinal));
+            let key = self.key(fact.proposition());
+            self.tail.push((key, ordinal));
         }
-        Self {
-            hash_builder: CandidateHash::default(),
-            positions: std::sync::Arc::clone(&parent.positions),
-            tail,
-            first_falsehood,
-        }
+        (tail_watermark, saved_first_falsehood)
+    }
+
+    pub(in crate::proofs::prove) fn truncate_tail(
+        &mut self,
+        tail_watermark: usize,
+        saved_first_falsehood: Option<usize>,
+    ) {
+        self.tail.truncate(tail_watermark);
+        self.first_falsehood = saved_first_falsehood;
     }
 }
 
@@ -1649,7 +1656,7 @@ impl<'a> Iterator for PropositionSliceIter<'a> {
 #[derive(Clone)]
 pub(in crate::proofs::prove) struct Assumptions<'a> {
     pub(in crate::proofs::prove) original: PropositionSlice<'a>,
-    pub(in crate::proofs::prove) local: Vec<&'a Proposition>,
+    pub(in crate::proofs::prove) local: Vec<std::borrow::Cow<'a, Proposition>>,
     /// Extra kernel assumption slots opened around the current proof node
     /// without preparing a nested `Prover` (such as the active disjunction
     /// branch premise while `branch` attempts direct refutation).
@@ -1661,8 +1668,35 @@ impl<'source> Assumptions<'source> {
         self.original.len() + self.local.len() + self.scoped_depth
     }
 
-    pub(in crate::proofs::prove) fn iter(&self) -> impl Iterator<Item = &'source Proposition> + '_ {
-        self.original.iter().chain(self.local.iter().copied())
+    pub(in crate::proofs::prove) fn iter(&self) -> impl Iterator<Item = &Proposition> + '_ {
+        self.original
+            .iter()
+            .chain(self.local.iter().map(std::borrow::Cow::as_ref))
+    }
+
+    pub(in crate::proofs::prove) fn iter_source(
+        &self,
+    ) -> impl Iterator<Item = &'source Proposition> + '_ {
+        self.original.iter().chain(self.local.iter().map(|prop| {
+            let std::borrow::Cow::Borrowed(proposition) = prop else {
+                unreachable!("Prover::prepare receives borrowed child assumptions")
+            };
+            *proposition
+        }))
+    }
+
+    pub(in crate::proofs::prove) fn borrowed_for_child<'child>(
+        &'child self,
+    ) -> Assumptions<'child> {
+        Assumptions {
+            original: self.original,
+            local: self
+                .local
+                .iter()
+                .map(|prop| std::borrow::Cow::Borrowed(prop.as_ref()))
+                .collect(),
+            scoped_depth: self.scoped_depth,
+        }
     }
 }
 

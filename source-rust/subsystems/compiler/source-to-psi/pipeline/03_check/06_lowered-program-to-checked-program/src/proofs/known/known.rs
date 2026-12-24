@@ -332,18 +332,6 @@ impl Fact<'_> {
         }
     }
 
-    pub(crate) fn clone_shared(&self) -> Self {
-        Self {
-            proposition: self.proposition.clone(),
-            origin: self.origin.clone(),
-            proof_cell: self
-                .proof_cell
-                .clone_shared()
-                .unwrap_or_else(ProofCell::new),
-            axiom: self.axiom,
-        }
-    }
-
     pub(crate) fn share_proof_cells(facts: &mut [Fact<'_>]) {
         let inline_count = facts
             .iter()
@@ -1308,7 +1296,7 @@ impl<'source> Known<'source> {
     /// Flattens `premises` onto the tail of `facts` with `Origin::Assumption`
     /// indices starting at `base_assumption_index`.
     pub(crate) fn append_branch_premises(
-        premises: &[&'source Proposition],
+        premises: &[&Proposition],
         base_assumption_index: usize,
         facts: &mut Vec<Fact<'source>>,
     ) {
@@ -1317,7 +1305,7 @@ impl<'source> Known<'source> {
         for (offset, &premise) in premises.iter().enumerate() {
             flatten(
                 premise,
-                FactProp::Borrowed,
+                |part| FactProp::Shared(Arc::new(part.clone())),
                 Origin::Assumption(base_assumption_index + offset),
                 None,
                 facts,
