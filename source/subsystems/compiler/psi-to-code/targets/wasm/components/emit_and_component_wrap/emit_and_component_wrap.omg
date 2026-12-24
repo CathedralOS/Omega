@@ -545,3 +545,195 @@ public machine toposort_wit_records_csr(
         }
     }
 }
+
+// Canonical ABI lifting/lowering layout for `WasmCanonicalAbi` (`wasm32_wasi_p2`),
+// driven from the boundary calling policy tag (`wiki/spec/build/calling_plans.md`).
+public const POLICY_WASM_CANONICAL_ABI_TAG: u8 = 8u8;
+public const CANON_ABI_MAX_FLAT_PARAMS: u64 = 16u64;
+public const CANON_ABI_MAX_FLAT_RESULTS: u64 = 1u64;
+
+public const CANON_VALUE_SCALAR_I32: u8 = 0u8;
+public const CANON_VALUE_SCALAR_I64: u8 = 1u8;
+public const CANON_VALUE_SCALAR_F32: u8 = 2u8;
+public const CANON_VALUE_SCALAR_F64: u8 = 3u8;
+public const CANON_VALUE_STRING: u8 = 4u8;
+public const CANON_VALUE_LIST_OR_SLICE: u8 = 5u8;
+public const CANON_VALUE_RECORD: u8 = 6u8;
+public const CANON_VALUE_VARIANT: u8 = 7u8;
+public const CANON_VALUE_RESOURCE_HANDLE: u8 = 8u8;
+public const CANON_VALUE_VECTOR128: u8 = 9u8;
+
+public const CANON_ABI_OK: u8 = 0u8;
+public const CANON_ABI_ERR_WRONG_POLICY: u8 = 1u8;
+public const CANON_ABI_ERR_UNSUPPORTED_VALUE: u8 = 2u8;
+public const CANON_ABI_ERR_EMPTY_RECORD: u8 = 3u8;
+public const CANON_ABI_ERR_BAD_VARIANT_PAYLOAD: u8 = 4u8;
+public const CANON_ABI_ERR_OVERFLOW: u8 = 5u8;
+
+public data CanonicalAbiValueSpec [copy] {
+    kind: u8;
+    flat_payload_count: u32;
+}
+
+public data CanonicalAbiFlatPlan [copy] {
+    status: u8;
+    core_param_count: u64;
+    core_result_count: u64;
+    params_indirect_ptr: bool8;
+    results_indirect_retptr: bool8;
+    needs_cabi_realloc: bool8;
+}
+
+machine canonical_abi_fail(
+    status: u8
+) -> CanonicalAbiFlatPlan {
+    CanonicalAbiFlatPlan {
+        status: status,
+        core_param_count: 0u64,
+        core_result_count: 0u64,
+        params_indirect_ptr: false,
+        results_indirect_retptr: false,
+        needs_cabi_realloc: false
+    }
+}
+
+public data CanonicalValueLowering [copy] {
+    status: u8;
+    flat_slots: u64;
+    needs_realloc: bool8;
+}
+
+machine lower_canonical_value_spec(
+    spec: CanonicalAbiValueSpec
+) -> CanonicalValueLowering {
+    match spec.kind {
+        0u8 -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 1u64, needs_realloc: false },
+        1u8 -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 1u64, needs_realloc: false },
+        2u8 -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 1u64, needs_realloc: false },
+        3u8 -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 1u64, needs_realloc: false },
+        4u8 -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 2u64, needs_realloc: true },
+        5u8 -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 2u64, needs_realloc: true },
+        6u8 ->
+            match spec.flat_payload_count == 0u32 {
+                true -> CanonicalValueLowering {
+                        status: CANON_ABI_ERR_EMPTY_RECORD,
+                        flat_slots: 0u64,
+                        needs_realloc: false
+                    },
+                false -> CanonicalValueLowering {
+                        status: CANON_ABI_OK,
+                        flat_slots: spec.flat_payload_count as u64,
+                        needs_realloc: false
+                    }
+            },
+        7u8 ->
+            match spec.flat_payload_count > 16u32 {
+                true -> CanonicalValueLowering {
+                        status: CANON_ABI_ERR_BAD_VARIANT_PAYLOAD,
+                        flat_slots: 0u64,
+                        needs_realloc: false
+                    },
+                false -> CanonicalValueLowering {
+                        status: CANON_ABI_OK,
+                        flat_slots: 1u64 + (spec.flat_payload_count as u64),
+                        needs_realloc: false
+                    }
+            },
+        8u8 -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 1u64, needs_realloc: false },
+        _ -> CanonicalValueLowering {
+                status: CANON_ABI_ERR_UNSUPPORTED_VALUE,
+                flat_slots: 0u64,
+                needs_realloc: false
+            }
+    }
+}
+
+public machine plan_canonical_abi_entry_signature(
+    policy_tag: u8,
+    params: @[CanonicalAbiValueSpec],
+    param_count: u64,
+    has_result: bool8,
+    result_spec: CanonicalAbiValueSpec
+) -> CanonicalAbiFlatPlan {
+    transition policy_tag != POLICY_WASM_CANONICAL_ABI_TAG {
+        true -> canonical_abi_fail(CANON_ABI_ERR_WRONG_POLICY),
+        false -> {
+            transition param_count > params.length {
+                true -> canonical_abi_fail(CANON_ABI_ERR_OVERFLOW),
+                false -> {
+                    let accum: CanonicalValueLowering = accumulate_params(params, param_count, 0u64, 0u64, false);
+                    transition accum.status != CANON_ABI_OK {
+                        true -> canonical_abi_fail(accum.status),
+                        false -> {
+                            let res_lower: CanonicalValueLowering = match has_result {
+                                false -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 0u64, needs_realloc: false },
+                                true -> lower_canonical_value_spec(result_spec)
+                            };
+                            transition res_lower.status != CANON_ABI_OK {
+                                true -> canonical_abi_fail(res_lower.status),
+                                false -> {
+                                    let params_indirect: bool8 = accum.flat_slots > CANON_ABI_MAX_FLAT_PARAMS;
+                                    let base_params: u64 = match params_indirect {
+                                        true -> 1u64,
+                                        false -> accum.flat_slots
+                                    };
+                                    let results_indirect: bool8 = res_lower.flat_slots > CANON_ABI_MAX_FLAT_RESULTS;
+                                    let core_params: u64 = match results_indirect {
+                                        true -> base_params + 1u64,
+                                        false -> base_params
+                                    };
+                                    let core_results: u64 = match results_indirect {
+                                        true -> 0u64,
+                                        false -> res_lower.flat_slots
+                                    };
+                                    CanonicalAbiFlatPlan {
+                                        status: CANON_ABI_OK,
+                                        core_param_count: core_params,
+                                        core_result_count: core_results,
+                                        params_indirect_ptr: params_indirect,
+                                        results_indirect_retptr: results_indirect,
+                                        needs_cabi_realloc: accum.needs_realloc || res_lower.needs_realloc
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine accumulate_params(
+        specs: @[CanonicalAbiValueSpec],
+        count: u64,
+        cursor: u64,
+        total_slots: u64,
+        needs_realloc: bool8
+    ) -> CanonicalValueLowering
+        requires count <= specs.length && cursor <= count
+        terminates by count - cursor {
+        transition cursor < count {
+            false -> CanonicalValueLowering {
+                    status: CANON_ABI_OK,
+                    flat_slots: total_slots,
+                    needs_realloc: needs_realloc
+                },
+            true -> {
+                let lowered: CanonicalValueLowering = lower_canonical_value_spec(specs[cursor]);
+                transition lowered.status != CANON_ABI_OK {
+                    true -> lowered,
+                    false -> {
+                        transition total_slots > 1000000u64 || lowered.flat_slots > 1000000u64 {
+                            true -> CanonicalValueLowering {
+                                    status: CANON_ABI_ERR_OVERFLOW,
+                                    flat_slots: 0u64,
+                                    needs_realloc: false
+                                },
+                            false -> accumulate_params(specs, count, cursor + 1u64, total_slots + lowered.flat_slots, needs_realloc || lowered.needs_realloc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
