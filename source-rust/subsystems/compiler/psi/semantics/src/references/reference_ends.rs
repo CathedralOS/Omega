@@ -2074,20 +2074,41 @@ fn machine_candidates(
             .iter()
             .map(|(at, inputs)| (*at, predecessors.position_index(*at), inputs.as_slice()))
             .collect();
+        let retained_root_mask = indexed_retained.iter().fold(0u64, |mask, (_, _, inputs)| {
+            inputs.iter().fold(mask, |inner, (input, _)| {
+                inner | (1u64 << (input.root.get() & 63))
+            })
+        });
         for parent in &compact_lifetimes {
             if parent.authorized.is_empty() {
                 continue;
             }
+            let parent_root_mask = parent
+                .authorized
+                .locs
+                .iter()
+                .fold(0u64, |mask, loc| mask | (1u64 << (loc.root.get() & 63)));
+            if (parent_root_mask & retained_root_mask) == 0 {
+                continue;
+            }
+            let single_loc = if let [only] = parent.authorized.locs.as_slice() {
+                Some(only)
+            } else {
+                None
+            };
             let mut materialized: Option<(FlatLocationMap, Option<FlatLocationMap>)> = None;
             let mut check_match =
                 |auth_set: &crate::descriptors::descriptor_lifetimes::LocSet,
                  inputs: &[(DescriptorLocation, usize)]| {
                     for (input, child) in inputs {
-                        if parent
-                            .authorized
-                            .loc_id(input)
-                            .is_some_and(|id| auth_set.contains(id))
-                        {
+                        let matched = match single_loc {
+                            Some(only) => only == input && auth_set.contains(0),
+                            None => parent
+                                .authorized
+                                .loc_id(input)
+                                .is_some_and(|id| auth_set.contains(id)),
+                        };
+                        if matched {
                             let (auth_map, surv_map) =
                                 materialized.get_or_insert_with(|| materialize_compact(parent));
                             record_parent_homes(
@@ -2131,6 +2152,15 @@ fn machine_candidates(
         }
         for parent in &symmetry_lifetimes {
             if parent.rep.authorized.is_empty() {
+                continue;
+            }
+            let parent_root_mask = parent
+                .rep
+                .authorized
+                .locs
+                .iter()
+                .fold(0u64, |mask, loc| mask | (1u64 << (loc.root.get() & 63)));
+            if (parent_root_mask & retained_root_mask) == 0 {
                 continue;
             }
             let mut materialized: Option<(FlatLocationMap, Option<FlatLocationMap>)> = None;
@@ -2234,25 +2264,42 @@ fn machine_candidates(
                 continue;
             }
             let (at, _, direct, _) = windows[0];
-            // An outer window also authorizes its descendants. Only use a
-            // home when there is one innermost window, reached through
-            // must-authorized inputs of every other window at that home.
-            let innermost = |name: &DescriptorLocation| {
-                let i = windows.partition_point(|(_, home, ..)| *home < name);
-                let end = i + windows[i..].partition_point(|(_, home, ..)| *home == name);
-                let owners = &windows[i..end];
-                owners.iter().map(|entry| &entry.3).find(|candidate| {
-                    owners.iter().all(|(_, _, _, other)| {
-                        other.birth == candidate.birth
-                            || other
-                                .loan
-                                .authorized
-                                .get(&candidate.birth)
-                                .is_some_and(|names| names.contains(candidate.input))
-                    })
-                })
-            };
+            let first_birth = windows[0].3.birth;
+            if windows.iter().all(|entry| entry.3.birth == first_birth) {
+                continue;
+            }
             let edges = dependencies.entry_mut(at, &predecessors);
+            if edges.len() <= direct {
+                continue;
+            }
+            // An outer window also authorizes its descendants. Precompute the
+            // unique innermost window once per distinct home in `windows`.
+            let mut innermost_by_home: Vec<(&DescriptorLocation, Option<&SharedWindow>)> =
+                Vec::new();
+            for owners in windows.chunk_by(|a, b| a.1 == b.1) {
+                let home = owners[0].1;
+                let winner = if owners.len() == 1 {
+                    Some(&owners[0].3)
+                } else {
+                    owners.iter().map(|entry| &entry.3).find(|candidate| {
+                        owners.iter().all(|(_, _, _, other)| {
+                            other.birth == candidate.birth
+                                || other
+                                    .loan
+                                    .authorized
+                                    .get(&candidate.birth)
+                                    .is_some_and(|names| names.contains(candidate.input))
+                        })
+                    })
+                };
+                innermost_by_home.push((home, winner));
+            }
+            let innermost = |name: &DescriptorLocation| -> Option<&SharedWindow> {
+                let idx = innermost_by_home
+                    .binary_search_by_key(&name, |(home, _)| *home)
+                    .ok()?;
+                innermost_by_home[idx].1
+            };
             let mut index = 0;
             edges.retain(|(child, parent)| {
                 index += 1;
