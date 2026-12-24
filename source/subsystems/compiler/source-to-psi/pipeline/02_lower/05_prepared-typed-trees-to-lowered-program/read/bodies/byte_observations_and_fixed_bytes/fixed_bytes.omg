@@ -1200,13 +1200,9 @@ machine eval_all_children_loop(
                             match child_id < node_idx {
                                 false -> false,
                                 true ->
-                                    match child_id < vals.length {
+                                    match vals[child_id] {
                                         false -> false,
-                                        true ->
-                                            match vals[child_id] {
-                                                false -> false,
-                                                true -> eval_all_children_loop(children, vals, node_idx, start, count, idx + 1u64)
-                                            }
+                                        true -> eval_all_children_loop(children, vals, node_idx, start, count, idx + 1u64)
                                     }
                             }
                         }
@@ -1239,13 +1235,9 @@ machine eval_any_children_loop(
                             match child_id < node_idx {
                                 false -> false,
                                 true ->
-                                    match child_id < vals.length {
-                                        false -> false,
-                                        true ->
-                                            match vals[child_id] {
-                                                true -> true,
-                                                false -> eval_any_children_loop(children, vals, node_idx, start, count, idx + 1u64)
-                                            }
+                                    match vals[child_id] {
+                                        true -> true,
+                                        false -> eval_any_children_loop(children, vals, node_idx, start, count, idx + 1u64)
                                     }
                             }
                         }
