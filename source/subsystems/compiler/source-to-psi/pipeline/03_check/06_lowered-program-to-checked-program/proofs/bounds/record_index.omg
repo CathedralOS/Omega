@@ -480,9 +480,18 @@ machine linear_relation_bounds_sum(
     let subjects_ok: bool8 = left_a.local != 0u32 && left_b.local != 0u32 && left_a.field == 0u32 && left_b.field == 0u32 && right.field == 0u32
         && parameter(program, owner_machine, left_a.local) && parameter(program, owner_machine, left_b.local);
     let rhs_hi: LinearSumUpper = linear_rhs_constant_upper(program, owner_machine, right, right_const);
+    let rhs_imm_u64_param: bool8 = !right.is_length && right.local != 0u32 && parameter(program, owner_machine, right.local) && (right.local as u64) <= program.locals.length
+        && !program.locals[(right.local as u64) - 1u64].is_mutable && program.locals[(right.local as u64) - 1u64].type_id == |types|::TYPE_U64;
     let upper_ok: bool8 = match purpose {
-        Use::Addition -> rhs_hi.known || (right_const == 0u64 && measured_slice(program, facts, owner_machine, right, purpose)),
-        Use::Index { .. } -> right_const == 0u64 && measured_slice(program, facts, owner_machine, right, purpose),
+        Use::Addition -> rhs_hi.known || (right_const == 0u64 && (measured_slice(program, facts, owner_machine, right, purpose) || rhs_imm_u64_param)),
+        Use::Index { receiver } ->
+            right_const == 0u64 && (measured_slice(program, facts, owner_machine, right, purpose) || (rhs_imm_u64_param && measured_slice(
+                program,
+                facts,
+                owner_machine,
+                |ir|::GuardSubject { local: receiver, field: 0u32, is_length: true },
+                purpose
+            ) && scalar_cursor_bounded(program, machine_idx, CountSubject { local: right.local, is_length: false }, receiver, true, false, branches, dominators))),
         Use::FixedIndex { length } -> rhs_hi.known && rhs_hi.maximum <= length
     };
     let strict: bool8 = !(purpose in Use::Addition);

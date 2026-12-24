@@ -1622,6 +1622,8 @@ machine comparison_holds_direct(
         inherited_comparison(program, caller_machine_idx, carrier, relation, inh_left_local, inh_left_length, inh_right_local, inh_right_length) -> true,
         !(relation in |lpir|::ParameterRelation::Equal) && block < workspace.dominators.length && inh_left_local != |lpir|::LOCAL_NONE && inherited_then_guarded(program, facts, workspace, caller_machine_idx, block, carrier, inh_left_local, inh_left_length, eff_right, eff_right_length, relation in |lpir|::ParameterRelation::Less) ->
             true,
+        !(relation in |lpir|::ParameterRelation::Equal) && block < workspace.dominators.length && guarded_then_in_guards(program, facts, workspace, caller_machine_idx, block, carrier, eff_left, eff_left_length, eff_right, eff_right_length, inh_right_local, inh_right_length, relation in |lpir|::ParameterRelation::Less) ->
+            true,
         against_length && block < |check_workspace|::MAX_MACHINE_BLOCKS && relation in |lpir|::ParameterRelation::LessOrEqual && |order_proof|::at_most(program, caller_machine_idx, |branch_bounds|::affine_operand(program, facts, verdict, eff_left), len_right_local, true, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
             true,
         against_length && block < |check_workspace|::MAX_MACHINE_BLOCKS && !(relation in |lpir|::ParameterRelation::Equal) && |index_bounds|::guarded_index_below_length(program, facts, workspace, verdict, caller_machine_idx, block_idx, block, len_right_val, eff_left, 1) ->
@@ -2625,6 +2627,238 @@ machine inherited_then_guarded(
                             left_is_length,
                             right,
                             right_length,
+                            want_strict,
+                            pstart,
+                            index + 1u64,
+                            pcount
+                        )
+                }
+            }
+        }
+    }
+}
+
+// Transitive pivot: combine a dominating branch order `left <= / < param`
+// with a caller guard/comparison order `param <= / < right` (including
+// multi-hop `values_ordered_in_guards`).
+machine guarded_then_in_guards(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    block: u64,
+    carrier: u32,
+    left: u32,
+    left_length: bool8,
+    right: u32,
+    right_length: bool8,
+    inh_right_local: u32,
+    inh_right_length: bool8,
+    want_strict: bool8
+) -> bool8 {
+    let owner_slot: u64 = (caller_machine_idx as u64) -| 1u64;
+    transition caller_machine_idx == 0u32 || owner_slot >= program.machines.length || left == 0u32 || right == 0u32 || block >= workspace.dominators.length {
+        true -> false,
+        false -> {
+            let owner: |lpir|::LoweredMachine = program.machines[owner_slot];
+            let pstart: u64 = owner.param_start as u64;
+            let pcount: u64 = owner.param_count as u64;
+            transition pstart <= program.locals.length && pcount <= program.locals.length - pstart {
+                false -> false,
+                true ->
+                    scan_params(
+                        program,
+                        facts,
+                        workspace,
+                        caller_machine_idx,
+                        block,
+                        carrier,
+                        left,
+                        left_length,
+                        right,
+                        right_length,
+                        inh_right_local,
+                        inh_right_length,
+                        want_strict,
+                        pstart,
+                        0u64,
+                        pcount
+                    )
+            }
+        }
+    }
+
+    machine try_pivot(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block: u64,
+        carrier: u32,
+        left: u32,
+        left_length: bool8,
+        param_local: u32,
+        param_is_length: bool8,
+        right: u32,
+        right_length: bool8,
+        inh_right_local: u32,
+        inh_right_length: bool8,
+        want_strict: bool8
+    ) -> bool8
+        requires block < workspace.dominators.length {
+        let param_inst: u32 = find_entry_param_inst(program, caller_machine_idx, param_local);
+        transition param_inst == 0u32 {
+            true -> false,
+            false -> {
+                let second_le: bool8 = |guards|::values_ordered_in_guards(
+                    program,
+                    facts,
+                    caller_machine_idx,
+                    carrier,
+                    param_inst,
+                    param_is_length,
+                    right,
+                    right_length
+                );
+                transition !second_le {
+                    true -> false,
+                    false -> {
+                        let first_strict: bool8 = |argument_order|::guarded(
+                            program,
+                            @workspace.branches[..],
+                            @workspace.history,
+                            @workspace.dominators[block],
+                            left,
+                            left_length,
+                            param_inst,
+                            param_is_length,
+                            true
+                        );
+                        match {
+                            first_strict -> true,
+                            want_strict ->
+                                inh_right_local != |lpir|::LOCAL_NONE && inherited_comparison(
+                                    program,
+                                    caller_machine_idx,
+                                    carrier,
+                                    |lpir|::ParameterRelation::Less,
+                                    param_local,
+                                    param_is_length,
+                                    inh_right_local,
+                                    inh_right_length
+                                ) && |argument_order|::guarded(
+                                    program,
+                                    @workspace.branches[..],
+                                    @workspace.history,
+                                    @workspace.dominators[block],
+                                    left,
+                                    left_length,
+                                    param_inst,
+                                    param_is_length,
+                                    false
+                                ),
+                            _ ->
+                                |argument_order|::guarded(
+                                    program,
+                                    @workspace.branches[..],
+                                    @workspace.history,
+                                    @workspace.dominators[block],
+                                    left,
+                                    left_length,
+                                    param_inst,
+                                    param_is_length,
+                                    false
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_params(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block: u64,
+        carrier: u32,
+        left: u32,
+        left_length: bool8,
+        right: u32,
+        right_length: bool8,
+        inh_right_local: u32,
+        inh_right_length: bool8,
+        want_strict: bool8,
+        pstart: u64,
+        index: u64,
+        pcount: u64
+    ) -> bool8
+        requires block < workspace.dominators.length
+            && index <= pcount
+            && pstart <= |lpir|::MAX_LOWERED_LOCALS
+            && pcount <= |lpir|::MAX_LOWERED_LOCALS
+            && pcount <= |lpir|::MAX_LOWERED_LOCALS - pstart
+        terminates by pcount - index {
+        transition index >= pcount {
+            true -> false,
+            false -> {
+                let slot: u64 = pstart + index;
+                let param_local: u32 = (slot + 1u64) as u32;
+                let local_row: |lpir|::LoweredLocal = program.locals[slot];
+                let scalar_ok: bool8 = !local_row.is_mutable && local_row.type_id == carrier && try_pivot(
+                    program,
+                    facts,
+                    workspace,
+                    caller_machine_idx,
+                    block,
+                    carrier,
+                    left,
+                    left_length,
+                    param_local,
+                    false,
+                    right,
+                    right_length,
+                    inh_right_local,
+                    inh_right_length,
+                    want_strict
+                );
+                let ref_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, local_row.type_id as u32);
+                let ref_kind: u8 = |lowered_types|::type_kind(@facts.pool, ref_carrier);
+                let is_col: bool8 = carrier == |lowered_types|::TYPE_U64 && (ref_kind == |lowered_types|::TY_KIND_SLICE || ref_kind == |lowered_types|::TY_KIND_ARRAY);
+                let len_ok: bool8 = !scalar_ok && is_col && try_pivot(
+                    program,
+                    facts,
+                    workspace,
+                    caller_machine_idx,
+                    block,
+                    carrier,
+                    left,
+                    left_length,
+                    param_local,
+                    true,
+                    right,
+                    right_length,
+                    inh_right_local,
+                    inh_right_length,
+                    want_strict
+                );
+                transition scalar_ok || len_ok {
+                    true -> true,
+                    false ->
+                        scan_params(
+                            program,
+                            facts,
+                            workspace,
+                            caller_machine_idx,
+                            block,
+                            carrier,
+                            left,
+                            left_length,
+                            right,
+                            right_length,
+                            inh_right_local,
+                            inh_right_length,
                             want_strict,
                             pstart,
                             index + 1u64,
