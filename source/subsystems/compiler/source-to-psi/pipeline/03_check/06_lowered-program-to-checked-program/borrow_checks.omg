@@ -17,8 +17,37 @@ data Projection [copy] {
 
 data LoanQuery [copy] {
     case Write;
+    case WriteThrough(receiver: u32);
     case Borrow(incoming: u64);
     case Inherited(incoming: u64);
+}
+
+machine derived_from_loan(
+    program: @|lpir|::LoweredProgram,
+    current: u32,
+    loan_inst: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        current == 0u32 || loan_inst == 0u32 -> false,
+        current == loan_inst -> true,
+        remaining == 0u64 -> false,
+        _ -> {
+            let peeled: u32 = |bounds|::unique_immutable_init(program, current);
+            transition {
+                peeled == loan_inst -> true,
+                peeled == 0u32 || (peeled as u64) > program.insts.length -> false,
+                _ -> {
+                    let row: |lpir|::LoweredInst = program.insts[(peeled - 1u32) as u64];
+                    match row.op == |lpir|::OP_COLLECTION_WINDOW || row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_FIELD_READ {
+                        true -> derived_from_loan(program, row.arg_a, loan_inst, remaining - 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine origin(
@@ -143,6 +172,7 @@ machine matches_loan(
         LoanQuery::Inherited { incoming } ->
             !separate && a == b && access == incoming && existing.field == requested.field && (!existing.field || existing.offset == requested.offset),
         LoanQuery::Write -> |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
+        LoanQuery::WriteThrough { .. } -> |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
         LoanQuery::Borrow { incoming } ->
             !separate && |s6_loans|::competing_borrows(access, region(existing, 0), incoming, region(requested, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE
     }
@@ -678,7 +708,14 @@ machine active_match(
     let invalid: bool8 = match query {
         LoanQuery::Inherited { .. } -> false,
         LoanQuery::Write -> true,
+        LoanQuery::WriteThrough { .. } -> true,
         LoanQuery::Borrow { .. } -> true
+    };
+    let through_inst: u32 = match query {
+        LoanQuery::WriteThrough { receiver } -> receiver,
+        LoanQuery::Write -> 0u32,
+        LoanQuery::Borrow { .. } -> 0u32,
+        LoanQuery::Inherited { .. } -> 0u32
     };
     transition {
         handle == 0 -> false,
@@ -687,11 +724,13 @@ machine active_match(
             let loan: |check_workspace|::ActiveLoan = workspace.loans[handle - 1];
             let target: u64 = loan.target as u64;
             let previous: u64 = loan.previous as u64;
+            let writing_through_self: bool8 = through_inst != 0u32 && |instruction_shapes|::reference_access(loan.access) == (|lowered_types|::REF_ACCESS_MUTABLE as u64)
+                && derived_from_loan(program, through_inst, loan.instruction, 8u64);
             transition {
                 target == 0 || target > |lpir|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) || previous >= handle ->
                     invalid,
                 |check_workspace|::val_origin_local_at(workspace, target -1) != requested.root -> invalid,
-                matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, machine_idx, block_idx, inst_id, loan) ->
+                !writing_through_self && matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, machine_idx, block_idx, inst_id, loan) ->
                     true,
                 _ -> active_match(program, workspace, requested, query, machine_idx, block_idx, inst_id, previous)
             }
@@ -1987,7 +2026,17 @@ machine check_projected_write(
                         true -> |check_workspace|::val_origin_field_offset_at(workspace, slot),
                         false -> instruction.imm_u64
                     };
-                    check_write_against_active_loans(program, root, field || nested, offset, machine_index, block_index, instruction_id, workspace, verdict);
+                    let write_place: Projection = Projection { root: root, field: field || nested, offset: offset, .. };
+                    check_access_against_active_loans(
+                        program,
+                        write_place,
+                        LoanQuery::WriteThrough { receiver: receiver },
+                        machine_index,
+                        block_index,
+                        instruction_id,
+                        workspace,
+                        verdict
+                    );
                 }
             }
         }

@@ -831,7 +831,7 @@ machine projected_field_length_bound_holds(
                 rec_base,
                 value.field,
                 col_local
-            )
+            ) || struct_init_field_length_bound(program, facts, history, caller, rec_base, value.field, col_local, col_base, branches, positive, negative)
         }
     }
 }
@@ -1088,7 +1088,19 @@ public machine admits(
                     lower,
                     upper
                 )) || (upper_prefix == 0 && guard.carrier == |types|::TYPE_U64 && lower.field != 0 && upper.field != 0 && lower.local == upper.local
-                    && !lower.is_length && !upper.is_length && call_result_record_peer_order_holds(program, facts, call, lower, upper)),
+                    && !lower.is_length && !upper.is_length && (call_result_record_peer_order_holds(program, facts, call, lower, upper) || record_peer_order_holds(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    caller_machine_idx,
+                    call,
+                    lower,
+                    upper,
+                    branches,
+                    positive,
+                    negative
+                ))),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && (|result_field_limit|::argument_bound(
                     program,
@@ -4344,6 +4356,539 @@ machine call_result_record_peer_order_holds(
                 0u64,
                 limit
             ) || scan_call_result_field_peer(program, facts, callee_slot, prev_call, lower.field - 1u32, 0u32, false, true, upper.field - 1u32, 0u64, limit))
+        }
+    }
+}
+
+machine struct_init_field_length_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    caller: u32,
+    rec_base: u32,
+    field_one_based: u32,
+    col_local: u32,
+    col_base: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let peeled: u32 = |bounds|::unique_immutable_init(program, rec_base);
+    let pid: u64 = peeled as u64;
+    transition pid == 0u64 || pid > program.insts.length || field_one_based == 0u32 {
+        true -> false,
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[pid - 1u64];
+            let f_off: u64 = (field_one_based - 1u32) as u64;
+            let arg_pos: u64 = (row.arg_a as u64) +| f_off;
+            transition row.op != |ir|::OP_STRUCT_INIT || f_off >= (row.arg_b as u64) || arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
+                true -> false,
+                false -> {
+                    let f_val: u32 = |bounds|::unique_immutable_init(program, program.args[arg_pos]);
+                    let fid: u64 = f_val as u64;
+                    transition fid == 0u64 || fid > program.insts.length {
+                        true -> false,
+                        false -> {
+                            let frow: |ir|::LoweredInst = program.insts[fid - 1u64];
+                            let is_col_len: bool8 = frow.op == |ir|::OP_COLLECTION_LENGTH && col_local != 0u32 && |bounds|::stable_collection_local(
+                                program,
+                                facts,
+                                frow.arg_a
+                            ) == col_local;
+                            let is_zero: bool8 = (frow.op == |ir|::OP_CONST_UINT || frow.op == |ir|::OP_CONST_INT) && frow.imm_u64 == 0u64;
+                            let from_field: bool8 = match !is_col_len && !is_zero && frow.op == |ir|::OP_FIELD_READ && frow.imm_u64 == 0u64 && frow.arg_b < 4294967295u32
+                                    && |projections|::unmodified(history, f_val) {
+                                true -> {
+                                    let orig_rec: u32 = unwrap_borrow(program, frow.arg_a);
+                                    let orig_field: u32 = frow.arg_b + 1u32;
+                                    inherited_ref_length_bound(program, facts, history, caller, orig_rec, orig_field, col_local) || scan_field_length_bound(
+                                        program,
+                                        facts,
+                                        history,
+                                        orig_rec,
+                                        orig_field,
+                                        col_local,
+                                        col_base,
+                                        branches,
+                                        positive,
+                                        negative,
+                                        0u64
+                                    )
+                                },
+                                false -> false
+                            };
+                            is_col_len || is_zero || from_field
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine peel_borrow_or_init(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> u32 {
+    let init: u32 = |bounds|::unique_immutable_init(program, value);
+    let id: u64 = init as u64;
+    transition id == 0u64 || id > program.insts.length {
+        true -> init,
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1u64];
+            match row.op == |ir|::OP_BORROW {
+                true -> |bounds|::unique_immutable_init(program, row.arg_a),
+                false -> init
+            }
+        }
+    }
+}
+
+machine caller_guard_record_peer_order(
+    program: @|ir|::LoweredProgram,
+    caller_machine_idx: u32,
+    rec_local: u32,
+    lower_field: u32,
+    upper_field: u32,
+    slot: u64,
+    limit: u64
+) -> bool8
+    requires slot <= limit && limit <= program.guards.length
+    terminates by limit - slot {
+    transition slot == limit {
+        true -> false,
+        false -> {
+            let g: |ir|::EntryGuard = program.guards[slot];
+            let ok: bool8 = g.machine_id == caller_machine_idx && g.carrier == |types|::TYPE_U64 && match g.predicate {
+                |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                    upper_prefix == 0u32 && lower.local == rec_local && upper.local == rec_local && lower.field == lower_field && upper.field == upper_field
+                        && !lower.is_length && !upper.is_length,
+                _ -> false
+            };
+            transition ok {
+                true -> true,
+                false -> caller_guard_record_peer_order(program, caller_machine_idx, rec_local, lower_field, upper_field, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine field_read_matches_record_slot(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    expr_val: u32,
+    rec_arg: u32,
+    rec_local: u32,
+    field_zero_based: u64
+) -> bool8 {
+    let peeled: u32 = |bounds|::unique_immutable_init(program, expr_val);
+    let pid: u64 = peeled as u64;
+    transition pid == 0u64 || pid > program.insts.length {
+        true -> false,
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[pid - 1u64];
+            let base_local: u32 = match row.op == |ir|::OP_FIELD_READ {
+                true -> |bounds|::stable_local(program, peel_borrow_or_init(program, row.arg_a)),
+                false -> 0u32
+            };
+            row.op == |ir|::OP_FIELD_READ && row.type_id == |types|::TYPE_U64 && (row.arg_b as u64) == field_zero_based && row.imm_u64 == 0u64
+                && |projections|::unmodified(history, peeled) && ((rec_local != 0u32 && base_local == rec_local) || |projections|::same_path_with_types(
+                program,
+                facts,
+                history,
+                peel_borrow_or_init(program, row.arg_a),
+                peel_borrow_or_init(program, rec_arg),
+                0u64,
+                8u64
+            ))
+        }
+    }
+}
+
+machine branch_atom_record_peer_order(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    op: u8,
+    lhs: u32,
+    rhs: u32,
+    yes: bool8,
+    no: bool8,
+    rec_arg: u32,
+    rec_local: u32,
+    lo_zero: u64,
+    hi_zero: u64
+) -> bool8 {
+    transition yes == no {
+        true -> false,
+        false -> {
+            let lhs_le_rhs: bool8 = (yes && (op == |ir|::OP_LE || op == |ir|::OP_LT || op == |ir|::OP_EQ)) || (no && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+            let rhs_le_lhs: bool8 = (yes && (op == |ir|::OP_GE || op == |ir|::OP_GT || op == |ir|::OP_EQ)) || (no && (op == |ir|::OP_LT || op == |ir|::OP_LE));
+            (lhs_le_rhs && field_read_matches_record_slot(program, facts, history, lhs, rec_arg, rec_local, lo_zero) && field_read_matches_record_slot(
+                program,
+                facts,
+                history,
+                rhs,
+                rec_arg,
+                rec_local,
+                hi_zero
+            )) || (rhs_le_lhs && field_read_matches_record_slot(program, facts, history, rhs, rec_arg, rec_local, lo_zero) && field_read_matches_record_slot(
+                program,
+                facts,
+                history,
+                lhs,
+                rec_arg,
+                rec_local,
+                hi_zero
+            ))
+        }
+    }
+}
+
+machine branch_peer_order_worklist(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    rec_arg: u32,
+    rec_local: u32,
+    lo_zero: u64,
+    hi_zero: u64,
+    ids: @mutable [u32; 16],
+    yes: bool8,
+    count: u64,
+    fuel: u64
+) -> bool8
+    requires count <= 16u64
+    terminates by fuel {
+    transition {
+        count == 0u64 || fuel == 0u64 -> false,
+        _ -> {
+            let next_count: u64 = count - 1u64;
+            let raw: u32 = |bounds|::unique_immutable_init(program, ids[next_count]);
+            let rid: u64 = raw as u64;
+            transition rid == 0u64 || rid > program.insts.length {
+                true -> branch_peer_order_worklist(program, facts, history, rec_arg, rec_local, lo_zero, hi_zero, ids, yes, next_count, fuel - 1u64),
+                false -> {
+                    let row: |ir|::LoweredInst = program.insts[rid - 1u64];
+                    transition {
+                        branch_atom_record_peer_order(program, facts, history, row.op, row.arg_a, row.arg_b, yes, !yes, rec_arg, rec_local, lo_zero, hi_zero) ->
+                            true,
+                        ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                            ids[next_count] = row.arg_a;
+                            ids[next_count + 1u64] = row.arg_b;
+                            branch_peer_order_worklist(program, facts, history, rec_arg, rec_local, lo_zero, hi_zero, ids, yes, next_count + 2u64, fuel - 1u64)
+                        },
+                        _ -> branch_peer_order_worklist(program, facts, history, rec_arg, rec_local, lo_zero, hi_zero, ids, yes, next_count, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_branch_record_peer_order(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    rec_arg: u32,
+    rec_local: u32,
+    lo_zero: u64,
+    hi_zero: u64,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    slot: u64
+) -> bool8
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot >= branches.length || (slot >= positive.limit && slot >= negative.limit) {
+        true -> false,
+        false -> {
+            let b: |bounds|::Branch = branches[slot];
+            let yes: bool8 = |bounds|::has_block(positive, slot);
+            let no: bool8 = |bounds|::has_block(negative, slot);
+            let direct: bool8 = branch_atom_record_peer_order(
+                program,
+                facts,
+                history,
+                b.op,
+                b.left_value,
+                b.right_value,
+                yes,
+                no,
+                rec_arg,
+                rec_local,
+                lo_zero,
+                hi_zero
+            );
+            let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |ir|::OP_LOG_AND) || (no && b.op == |ir|::OP_LOG_OR)) {
+                true -> {
+                    mutable ids: [u32; 16];
+                    ids[0] = b.left_value;
+                    ids[1] = b.right_value;
+                    branch_peer_order_worklist(program, facts, history, rec_arg, rec_local, lo_zero, hi_zero, @mutable ids, yes, 2u64, 32u64)
+                },
+                false -> false
+            };
+            transition direct || unpacked {
+                true -> true,
+                false -> scan_branch_record_peer_order(program, facts, history, rec_arg, rec_local, lo_zero, hi_zero, branches, positive, negative, slot + 1u64)
+            }
+        }
+    }
+}
+
+machine same_scalar_or_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    v1: u32,
+    v2: u32
+) -> bool8 {
+    let u1: u32 = |bounds|::unique_immutable_init(program, v1);
+    let u2: u32 = |bounds|::unique_immutable_init(program, v2);
+    let i1: u64 = u1 as u64;
+    let i2: u64 = u2 as u64;
+    transition i1 == 0u64 || i2 == 0u64 || i1 > program.insts.length || i2 > program.insts.length {
+        true -> false,
+        false -> {
+            let r1: |ir|::LoweredInst = program.insts[i1 - 1u64];
+            let r2: |ir|::LoweredInst = program.insts[i2 - 1u64];
+            let s1: u32 = |bounds|::stable_local(program, u1);
+            let s2: u32 = |bounds|::stable_local(program, u2);
+            u1 == u2 || (s1 != 0u32 && s1 == s2) || ((r1.op == |ir|::OP_CONST_UINT || r1.op == |ir|::OP_CONST_INT) && r1.op == r2.op && r1.type_id == r2.type_id
+                && r1.imm_u64 == r2.imm_u64) || (r1.op == |ir|::OP_FIELD_READ && r2.op == |ir|::OP_FIELD_READ && r1.type_id == r2.type_id && r1.arg_b == r2.arg_b
+                && r1.imm_u64 == r2.imm_u64 && |projections|::same_path_with_types(program, facts, history, u1, u2, 0u64, 8u64))
+        }
+    }
+}
+
+machine branch_atom_add_le_upper(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    op: u8,
+    lhs: u32,
+    rhs: u32,
+    yes: bool8,
+    no: bool8,
+    add_a: u32,
+    add_b: u32,
+    upper_val: u32
+) -> bool8 {
+    transition yes == no {
+        true -> false,
+        false -> {
+            let lhs_le_rhs: bool8 = (yes && (op == |ir|::OP_LE || op == |ir|::OP_LT || op == |ir|::OP_EQ)) || (no && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+            let rhs_le_lhs: bool8 = (yes && (op == |ir|::OP_GE || op == |ir|::OP_GT || op == |ir|::OP_EQ)) || (no && (op == |ir|::OP_LT || op == |ir|::OP_LE));
+            let sub_side: u32 = match {
+                lhs_le_rhs -> |bounds|::unique_immutable_init(program, rhs),
+                rhs_le_lhs -> |bounds|::unique_immutable_init(program, lhs),
+                _ -> 0u32
+            };
+            let cmp_side: u32 = match {
+                lhs_le_rhs -> lhs,
+                rhs_le_lhs -> rhs,
+                _ -> 0u32
+            };
+            let sid: u64 = sub_side as u64;
+            transition sid == 0u64 || sid > program.insts.length {
+                true -> false,
+                false -> {
+                    let srow: |ir|::LoweredInst = program.insts[sid - 1u64];
+                    srow.op == |ir|::OP_SUB && srow.type_id == |types|::TYPE_U64 && srow.imm_u64 == 0u64 && (sid - 1u64) < verdict.exact_arithmetic_proved.length
+                        && verdict.exact_arithmetic_proved[sid - 1u64] && same_scalar_or_field(program, facts, history, srow.arg_a, upper_val)
+                        && ((same_scalar_or_field(program, facts, history, cmp_side, add_a) && same_scalar_or_field(program, facts, history, srow.arg_b, add_b))
+                        || (same_scalar_or_field(program, facts, history, cmp_side, add_b) && same_scalar_or_field(program, facts, history, srow.arg_b, add_a)))
+                }
+            }
+        }
+    }
+}
+
+machine scan_branch_add_le_upper(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    add_a: u32,
+    add_b: u32,
+    upper_val: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    slot: u64
+) -> bool8
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot >= branches.length || (slot >= positive.limit && slot >= negative.limit) {
+        true -> false,
+        false -> {
+            let b: |bounds|::Branch = branches[slot];
+            let yes: bool8 = |bounds|::has_block(positive, slot);
+            let no: bool8 = |bounds|::has_block(negative, slot);
+            transition branch_atom_add_le_upper(program, facts, history, verdict, b.op, b.left_value, b.right_value, yes, no, add_a, add_b, upper_val) {
+                true -> true,
+                false -> scan_branch_add_le_upper(program, facts, history, verdict, add_a, add_b, upper_val, branches, positive, negative, slot + 1u64)
+            }
+        }
+    }
+}
+
+machine struct_init_field_order_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    init_val: u32,
+    lo_zero: u64,
+    hi_zero: u64,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let iid: u64 = init_val as u64;
+    transition iid == 0u64 || iid > program.insts.length {
+        true -> false,
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[iid - 1u64];
+            let lo_pos: u64 = (row.arg_a as u64) +| lo_zero;
+            let hi_pos: u64 = (row.arg_a as u64) +| hi_zero;
+            transition row.op != |ir|::OP_STRUCT_INIT || lo_zero >= (row.arg_b as u64) || hi_zero >= (row.arg_b as u64) || lo_pos >= (program.arg_count as u64)
+                    || lo_pos >= program.args.length || hi_pos >= (program.arg_count as u64) || hi_pos >= program.args.length {
+                true -> false,
+                false -> {
+                    let lo_val: u32 = program.args[lo_pos];
+                    let hi_val: u32 = program.args[hi_pos];
+                    let lo_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, lo_val);
+                    let hi_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, hi_val);
+                    let rel: |bounds|::Order = |bounds|::relative(branches, positive, negative, lo_op, hi_op);
+                    let iv_ok: bool8 = lo_op.range.known && hi_op.range.known && lo_op.range.maximum <= hi_op.range.minimum;
+                    let rel_ok: bool8 = !rel.greater && (rel.less || rel.equal);
+                    // Also handle `lo_val = f_a + k`, `hi_val = f_b` where `f_a <= f_b - k` or `lo_val = f_a`, `hi_val = f_b` from guarded record!
+                    let lo_peeled: u32 = |bounds|::unique_immutable_init(program, lo_val);
+                    let hi_peeled: u32 = |bounds|::unique_immutable_init(program, hi_val);
+                    let same_rec_guard: bool8 = match lo_peeled > 0u32 && (lo_peeled as u64) <= program.insts.length && hi_peeled > 0u32 && (hi_peeled as u64) <= program.insts.length {
+                        true -> {
+                            let lr: |ir|::LoweredInst = program.insts[(lo_peeled - 1u32) as u64];
+                            let hr: |ir|::LoweredInst = program.insts[(hi_peeled - 1u32) as u64];
+                            let r_loc: u32 = match lr.op == |ir|::OP_FIELD_READ && hr.op == |ir|::OP_FIELD_READ {
+                                true -> |bounds|::stable_local(program, peel_borrow_or_init(program, lr.arg_a)),
+                                false -> 0u32
+                            };
+                            let h_loc: u32 = match hr.op == |ir|::OP_FIELD_READ {
+                                true -> |bounds|::stable_local(program, peel_borrow_or_init(program, hr.arg_a)),
+                                false -> 0u32
+                            };
+                            let glim: u64 = match program.guard_count <= program.guards.length {
+                                true -> program.guard_count,
+                                false -> program.guards.length
+                            };
+                            r_loc != 0u32 && r_loc == h_loc && lr.imm_u64 == 0u64 && hr.imm_u64 == 0u64 && lr.arg_b < 4294967295u32 && hr.arg_b < 4294967295u32
+                                && |projections|::unmodified(history, lo_peeled) && |projections|::unmodified(history, hi_peeled) && (caller_guard_record_peer_order(
+                                program,
+                                caller_machine_idx,
+                                r_loc,
+                                lr.arg_b + 1u32,
+                                hr.arg_b + 1u32,
+                                0u64,
+                                glim
+                            ) || scan_branch_record_peer_order(
+                                program,
+                                facts,
+                                history,
+                                lr.arg_a,
+                                r_loc,
+                                lr.arg_b as u64,
+                                hr.arg_b as u64,
+                                branches,
+                                positive,
+                                negative,
+                                0u64
+                            ))
+                        },
+                        false -> false
+                    };
+                    let add_diff_ok: bool8 = match !iv_ok && !rel_ok && !same_rec_guard && lo_peeled > 0u32 && (lo_peeled as u64) <= program.insts.length {
+                        true -> {
+                            let lslot: u64 = (lo_peeled - 1u32) as u64;
+                            let lrow: |ir|::LoweredInst = program.insts[lslot];
+                            lrow.op == |ir|::OP_ADD && lrow.type_id == |types|::TYPE_U64 && lrow.imm_u64 == 0u64 && lslot < verdict.exact_arithmetic_proved.length
+                                && verdict.exact_arithmetic_proved[lslot] && scan_branch_add_le_upper(
+                                program,
+                                facts,
+                                history,
+                                verdict,
+                                lrow.arg_a,
+                                lrow.arg_b,
+                                hi_peeled,
+                                branches,
+                                positive,
+                                negative,
+                                0u64
+                            )
+                        },
+                        false -> false
+                    };
+                    lo_val == hi_val || iv_ok || rel_ok || same_rec_guard || add_diff_ok
+                }
+            }
+        }
+    }
+}
+
+machine record_peer_order_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    call: |ir|::LoweredInst,
+    lower: |ir|::GuardSubject,
+    upper: |ir|::GuardSubject,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let rec_arg: u32 = actual(program, call, lower);
+    transition rec_arg == 0u32 || lower.field == 0u32 || upper.field == 0u32 {
+        true -> false,
+        false -> {
+            let peeled: u32 = peel_borrow_or_init(program, rec_arg);
+            let rec_local: u32 = |bounds|::stable_local(program, peeled);
+            let glim: u64 = match program.guard_count <= program.guards.length {
+                true -> program.guard_count,
+                false -> program.guards.length
+            };
+            (rec_local != 0u32 && caller_guard_record_peer_order(program, caller_machine_idx, rec_local, lower.field, upper.field, 0u64, glim))
+                || struct_init_field_order_holds(
+                program,
+                facts,
+                history,
+                verdict,
+                caller_machine_idx,
+                peeled,
+                (lower.field - 1u32) as u64,
+                (upper.field - 1u32) as u64,
+                branches,
+                positive,
+                negative
+            ) || scan_branch_record_peer_order(
+                program,
+                facts,
+                history,
+                rec_arg,
+                rec_local,
+                (lower.field - 1u32) as u64,
+                (upper.field - 1u32) as u64,
+                branches,
+                positive,
+                negative,
+                0u64
+            )
         }
     }
 }

@@ -741,6 +741,27 @@ machine check_instruction(
                                 }
                             };
                             let independent: |cverdict|::Interval = |integer_bounds|::exact(op, a, b, relation, effective_width, is_signed);
+                            let branch_diff: |difference|::DifferenceBound = match op == |lpir|::OP_ADD && !is_signed && carrier.known && block_local_slot < workspace.dominators.length
+                                    && (workspace.dominators[block_local_slot].positive.limit > 0u64 || workspace.dominators[block_local_slot].negative.limit > 0u64) {
+                                true ->
+                                    |difference|::branch_difference_bound(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        @workspace.history,
+                                        inst.type_id as u32,
+                                        machine_idx,
+                                        @workspace.branches[..],
+                                        @workspace.dominators[block_local_slot].positive,
+                                        @workspace.dominators[block_local_slot].negative,
+                                        inst.arg_a,
+                                        inst.arg_b,
+                                        false,
+                                        0u32,
+                                        false
+                                    ),
+                                false -> |difference|::DifferenceBound { .. }
+                            };
                             let sum: bool8 = !independent.known && op == |lpir|::OP_ADD && !is_signed && carrier.known && |integer_bounds|::within(
                                 a,
                                 0,
@@ -770,22 +791,7 @@ machine check_instruction(
                                 |record_index|::Use::Addition,
                                 @workspace.branches[..],
                                 @workspace.dominators[block_local_slot]
-                            ) || (block_local_slot < workspace.dominators.length && |difference|::branch_difference_bound(
-                                program,
-                                facts,
-                                verdict,
-                                @workspace.history,
-                                inst.type_id as u32,
-                                machine_idx,
-                                @workspace.branches[..],
-                                @workspace.dominators[block_local_slot].positive,
-                                @workspace.dominators[block_local_slot].negative,
-                                inst.arg_a,
-                                inst.arg_b,
-                                false,
-                                0u32,
-                                false
-                            ).proved));
+                            ) || branch_diff.proved);
                             let base_result: |cverdict|::Interval = match sum {
                                 true -> {
                                     |cverdict|::set_value_range(verdict, inst.arg_a, a);
@@ -818,8 +824,17 @@ machine check_instruction(
                                 },
                                 false -> independent
                             };
-                            let lin_upper: |record_index|::LinearSumUpper = match base_result.known && op == |lpir|::OP_ADD && !is_signed && inst.type_id == |lowered_types|::TYPE_U64
-                                    && base_result.minimum >= 0i128 && program.guard_count > 0u64 && block_local_slot < workspace.dominators.length {
+                            let diff_result: |cverdict|::Interval = match base_result.known && branch_diff.proved && branch_diff.upper_range.known
+                                    && branch_diff.upper_range.maximum >= base_result.minimum && branch_diff.upper_range.maximum < base_result.maximum {
+                                true -> |cverdict|::Interval {
+                                        known: true,
+                                        minimum: base_result.minimum,
+                                        maximum: branch_diff.upper_range.maximum
+                                    },
+                                false -> base_result
+                            };
+                            let lin_upper: |record_index|::LinearSumUpper = match diff_result.known && op == |lpir|::OP_ADD && !is_signed && inst.type_id == |lowered_types|::TYPE_U64
+                                    && diff_result.minimum >= 0i128 && program.guard_count > 0u64 && block_local_slot < workspace.dominators.length {
                                 true ->
                                     |record_index|::linear_sum_upper_bound(
                                         program,
@@ -831,13 +846,13 @@ machine check_instruction(
                                     ),
                                 false -> |record_index|::LinearSumUpper { .. }
                             };
-                            let result: |cverdict|::Interval = match lin_upper.known && (lin_upper.maximum as i128) >= base_result.minimum && (lin_upper.maximum as i128) < base_result.maximum {
+                            let result: |cverdict|::Interval = match lin_upper.known && (lin_upper.maximum as i128) >= diff_result.minimum && (lin_upper.maximum as i128) < diff_result.maximum {
                                 true -> |cverdict|::Interval {
                                         known: true,
-                                        minimum: base_result.minimum,
+                                        minimum: diff_result.minimum,
                                         maximum: lin_upper.maximum as i128
                                     },
-                                false -> base_result
+                                false -> diff_result
                             };
                             match (result.known) {
                                 true -> {
