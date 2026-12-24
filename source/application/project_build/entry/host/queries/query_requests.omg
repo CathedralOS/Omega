@@ -1,0 +1,214 @@
+use {lowered_program_names}/publication_facts.omg as facts;
+use publication_inputs.omg as retained_inputs;
+use product/product_imports.omg as deferred;
+use {compiler_facade}/source_imports.omg as imports;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+// A declaration request has no run-time arguments. Only the source
+// companion retained by the launcher can identify its Product operand.
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/product_queries.omg as queries;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {omega_interpreter}/engine.omg;
+use host/queries/query_results.omg as results;
+use host/queries/query_sites.omg as roster;
+use product/queries/query_answers.omg as answers;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {source_admission}/custody.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/record_requests.omg as requests;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/tags.omg;
+
+public data Selection [copy] {
+    case Refused;
+    case Selected(serial: u64, query: |queries|::Query);
+}
+
+public machine select(
+    publication: @|source|::Companions,
+    entry: u64,
+    sites: @[|requests|::Site],
+    waiting: @|requests|::Waiting
+) -> Selection {
+    let call: |requests|::Pending = waiting.call;
+    transition {
+        publication.refused || entry == 0 || entry != publication.entry_id -> Selection::Refused,
+        !|closed|::digest32_eq(@publication.fingerprint, @waiting.summary.identity.program_fingerprint) -> Selection::Refused,
+        !call.available || call.serial == 0 || call.serial != waiting.serial || call.receiver_root == 0 || !call.aggregate || call.scoped_reference ->
+            Selection::Refused,
+        call.scalar_count != 0 || call.structural_count != 0 || call.result_type == 0 || call.result_place == 0 || call.result_scalar != 0 || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL ->
+            Selection::Refused,
+        _ -> {
+            let index: u64 = |roster|::ordinary(publication, sites, call.site);
+            transition index > 0 && index <= publication.calls.length {
+                false -> Selection::Refused,
+                true ->
+                    match publication.calls[index - 1].request {
+                        |source|::Request::ProductQuery { query } -> {
+                            let operand: u32 = query.operand.subject.name;
+                            transition {
+                                query.occurrence == 0 || query.result_type != call.result_type || (query.operation != |ops|::BUILD_OP_PARAMETER_DESCRIPTION && query.operation != |ops|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |ops|::BUILD_OP_CASE_DESCRIPTION) ->
+                                    Selection::Refused,
+                                operand == 0 || operand > publication.service_names.count || query.operand.subject.applied || query.operand.provider.name != 0 ->
+                                    Selection::Refused,
+                                query.selecting_machine.source_id != query.operand.source_span.source_id || query.selecting_machine.span.start >= query.selecting_machine.span.end ->
+                                    Selection::Refused,
+                                query.selecting_machine.span.end > query.operand.source_span.span.start || query.operand.source_span.span.start >= query.operand.source_span.span.end ->
+                                    Selection::Refused,
+                                _ -> Selection::Selected { serial: call.serial, query: query }
+                            }
+                        },
+                        _ -> Selection::Refused
+                    }
+            }
+        }
+    }
+}
+
+// The caller has already admitted this local Product import. Its source
+// bytes and canonical identity pool are independent of the Build module.
+// Neither a query name nor the layout of its result authorizes an import.
+machine prepare(
+    publication: @|source|::Companions,
+    entry: u64,
+    sites: @[|requests|::Site],
+    waiting: @|requests|::Waiting,
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    rows: @[|records|::StructuralRow],
+    build: @|custody|::SourceFile,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    member: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    declarations: @[|answers|::Declaration],
+    identities: @[u8],
+    source_pool: @[u8],
+    payload: @mutable [u8],
+    reply: @mutable |results|::Reply
+) -> u64 {
+    reply.serial = 0;
+    reply.structural_type = 0;
+    reply.count = 0;
+    transition select(publication, entry, sites, waiting) {
+        Selection::Refused -> 0,
+        Selection::Selected { serial, query } -> {
+            let alias: @[u8] = |deferred|::query_alias(
+                source_pool,
+                build,
+                member,
+                generation,
+                items,
+                members,
+                |retained_inputs|::operands(query.operand),
+                |facts|::path(@publication.service_names, query.operand.subject.name)
+            );
+            transition {
+                alias.length == 0 -> 0,
+                semantic.length != waiting.summary.sections.semantic_len || names.length != waiting.summary.identity_count || rows.length != waiting.summary.counts.structural_type_count ->
+                    0,
+                _ -> {
+                    let answer: |answers|::Answer = |answers|::describe(
+                        @query,
+                        @publication.service_names,
+                        build,
+                        alias,
+                        member,
+                        product,
+                        declarations,
+                        identities,
+                        source_pool,
+                        payload
+                    );
+                    transition answer {
+                        |answers|::Answer::Refused -> 0,
+                        |answers|::Answer::Described { record, written } -> {
+                            transition {
+                                written == 0 || written > payload.length -> 0,
+                                !|results|::project(query.operation, query.result_type, waiting.call, semantic, names, rows, record, @payload[..written], reply) ->
+                                    0,
+                                reply.serial != serial -> 0,
+                                _ -> written
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only the coordinator for the same suspended entry supplies this context.
+// On failure consume the request without sending a placeholder answer.
+public machine resume(
+    artifact: @[u8],
+    entry: u64,
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    build: @|custody|::SourceFile,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    member: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    declarations: @[|answers|::Declaration],
+    identities: @[u8],
+    source_pool: @[u8],
+    payload: @mutable [u8],
+    names: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RecordStart
+    terminates? {
+    let start: u64 = vm.waiting.summary.sections.semantic_start;
+    let len: u64 = vm.waiting.summary.sections.semantic_len;
+    let count: u64 = vm.waiting.summary.counts.structural_type_count;
+    mutable reply: |results|::Reply;
+    transition {
+        start > artifact.length || len > artifact.length - start -> refuse(vm),
+        count > tables.structural_types.length -> refuse(vm),
+        _ -> {
+            let used: u64 = prepare(
+                publication,
+                entry,
+                sites,
+                @vm.waiting,
+                @artifact[start..start + len],
+                names,
+                @tables.structural_types[..count],
+                build,
+                generation,
+                items,
+                members,
+                member,
+                product,
+                declarations,
+                identities,
+                source_pool,
+                payload,
+                @mutable reply
+            );
+            let n: u64 = reply.count;
+            transition {
+                used == 0 || used > payload.length || n == 0 || n > reply.fields.length -> refuse(vm),
+                _ -> |engine|::resume_record_with_fields(artifact, sites, reply.serial, reply.structural_type, @reply.fields[..n], @payload[..used], tables, vm)
+            }
+        }
+    }
+}
+
+machine refuse(
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RecordStart {
+    vm.waiting.call.available = false;
+    |engine|::RecordStart::Finished {
+        invocation: |engine|::RecordInvocation {
+            event: |engine|::RunEvent::SynchronizationRefused,
+            root_id: 0
+        }
+    }
+}

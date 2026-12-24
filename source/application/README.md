@@ -72,11 +72,11 @@ joins that request with the [registered names and tags](project_build/entry/acti
 validates every operand before writing one decision per registration.
 For a named local Build, [project preparation](project_build/project_build.omg)
 uses the canonical root and returned project name to
-[identify the issuing file](project_build/entry/host/local_query_pages.omg).
+[identify the issuing file](project_build/entry/host/queries/local_query_pages.omg).
 Its selected local Product inherits that identity before resolution. The
 original Build page stays unchanged.
 
-When a Package imports dependencies, the [Build host](project_build/entry/host/package_closure.omg)
+When a Package imports dependencies, the [Build host](project_build/entry/host/dependencies/package_closure.omg)
 checks the child graph against the issuing Package. The [returned groups](project_build/entry/activation/returned_groups.omg)
 keep the parent activation, checked root, dependency count and final child
 activation together. Only the parent contributes tests to this run.
@@ -182,11 +182,11 @@ portable verification and native emission diverge. The same checked Psi can
 supply the [Alpha tape backend](../subsystems/compiler/psi-to-code/targets/isa-alpha/README.md)
 for supported scalar programs.
 
-For an authored Build, the [site collector](project_build/entry/host/binding_sites.omg)
+For an authored Build, the [site collector](project_build/entry/host/bindings/binding_sites.omg)
 orders each pair of root calls with the dependency calls. The
-[request loop](project_build/entry/host/dependency_requests.omg) shares the
+[request loop](project_build/entry/host/dependencies/dependency_requests.omg) shares the
 interpreter serial across both kinds of request. The
-[binding handler](project_build/entry/host/binding_requests.omg) checks the
+[binding handler](project_build/entry/host/bindings/binding_requests.omg) checks the
 original receiver and the ticket. An unfinished binding at return cancels
 the pending registrations. The launcher supplies the checked sites and retains the
 executed paths before Product publication.

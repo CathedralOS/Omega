@@ -12,7 +12,7 @@ use {compiler_facade}/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use host/installed_requests.omg as installed;
+use host/bindings/installed_requests.omg as installed;
 
 machine check(
     condition: bool8

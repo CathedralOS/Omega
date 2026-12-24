@@ -2,7 +2,7 @@ use {compiler_facade}/build_publication.omg;
 use {build_entry}/activation/group_catalog.omg;
 // Reuse the interpreter workspace only after consuming the returned plan.
 use {build_entry}/activation/receiver_inputs.omg as receiver;
-use {build_entry}/host/installed_requests.omg as installed;
+use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {build_entry}/activation/returned_product.omg as product;
 use {build_entry}/activation/returned_plan.omg;

@@ -20,8 +20,8 @@
 80 source/application/inspection/diagnostics/diagnostic_output.omg
 56 source/application/project_build/build_sources.omg
 88 source/application/project_build/child_selections.omg
-52 source/application/project_build/entry/host/native_frontier.omg
-52 source/application/project_build/entry/host/successor_pages.omg
+52 source/application/project_build/entry/host/native/native_frontier.omg
+52 source/application/project_build/entry/host/successor/successor_pages.omg
 52 source/application/project_build/native_inputs.omg
 56 source/application/project_build/project_build.omg
 56 source/application/project_build/standalone_suppliers.omg

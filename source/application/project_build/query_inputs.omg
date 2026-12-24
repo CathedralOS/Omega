@@ -11,8 +11,8 @@ use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {build_entry}/host/query_requests.omg as queries;
-use {build_entry}/host/query_imports.omg as lookup;
+use {build_entry}/host/queries/query_requests.omg as queries;
+use {build_entry}/host/queries/query_imports.omg as lookup;
 use {build_entry}/product/product_imports.omg as imports;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;

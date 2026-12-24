@@ -3,7 +3,7 @@
 // in `bundled_query_pages.omg`.
 use {alpha_entry}/alpha_entry.omg as request;
 use {alpha_entry}/suppliers.omg;
-use {build_entry}/host/bundled_query_identity.omg as identity;
+use {build_entry}/host/bundled/bundled_query_identity.omg as identity;
 use project_build/local_build_imports.omg as local;
 use {pm_bundled_build_store}/member.omg;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;

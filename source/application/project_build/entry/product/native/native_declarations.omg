@@ -1,7 +1,7 @@
 // native_binding_declarations.rs::resolve_boundary_requirement_in_syntax.
 // A returned native request names one boundary requirement in its selected
 // Product file. These symbols are valid only within that checked page.
-use host/installed_requests.omg as installed;
+use host/bindings/installed_requests.omg as installed;
 use product/native/native_imports.omg as native;
 use product/product_imports.omg as deferred;
 use product/queries/query_answers.omg as lookup;

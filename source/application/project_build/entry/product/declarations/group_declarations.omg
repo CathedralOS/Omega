@@ -1,7 +1,7 @@
 // declarations.rs::test_group_operands. A local alias chooses a Product
 // file. Only the declaration in that file's checked entry can supply the
 // requirement or adapter. Keep these symbols local to this Product table.
-use host/installed_requests.omg as installed;
+use host/bindings/installed_requests.omg as installed;
 use product/group_imports.omg as groups;
 use product/product_imports.omg as deferred;
 use product/queries/query_answers.omg as lookup;

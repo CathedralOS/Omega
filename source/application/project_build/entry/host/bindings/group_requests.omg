@@ -1,0 +1,545 @@
+// Host checks for BuildBindingOperations.prepare_tests and register_test_group.
+// The publication supplies the sites. The inspected artifact supplies
+// the tests facet and the settings layout for this invocation.
+use activation/returned_tests.omg as tests;
+use host/bindings/binding_requests.omg as bindings;
+use host/bindings/binding_arguments.omg as binding;
+use {build_evaluation_host_results}/group_engines.omg as engines;
+use {build_evaluation_host_results}/group_streams.omg as streams;
+use host/dependencies/request_text.omg;
+use {omega}/language/core/collections/byte_observation.omg as observation;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/group_bindings.omg as groups;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/boundaries.omg;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+
+machine lookup(
+    rows: @[|records|::StructuralRow],
+    id: u64,
+    end: u64
+) -> |records|::StructuralRow
+    terminates by end {
+    transition {
+        id == 0 || end == 0 || end > rows.length -> |records|::StructuralRow { .. },
+        rows[end - 1].header.type_id == id -> rows[end - 1],
+        _ -> lookup(rows, id, end - 1)
+    }
+}
+
+machine child(
+    field: |records|::NamedField
+) -> u64 {
+    match field {
+        |records|::NamedField::Found { value } ->
+            match value.field_type {
+                |fields|::FieldType::Structural { type_id } -> type_id,
+                _ -> 0
+            },
+        _ -> 0
+    }
+}
+
+data Settings [copy] {
+    case Invalid;
+    case Fields(disabled: |tests|::Selection, private_filesystem: |tests|::Selection);
+}
+
+// GroupShape::from_boundary. Use the same inspected field identities for
+// accepting the declaration and reading back each executed registration.
+machine settings(
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    rows: @[|records|::StructuralRow],
+    result: u64
+) -> Settings {
+    let reference: |records|::StructuralRow = lookup(rows, result, rows.length);
+    let group: u64 = reference.target_type;
+    transition {
+        reference.header.shape.shape_tag != |types|::TAG_REFERENCE || reference.target_access != |tags|::ACCESS_MUTABLE_BORROW -> Settings::Invalid,
+        lookup(rows, group, rows.length).field_count != 2 -> Settings::Invalid,
+        _ -> {
+            let disabled: |records|::NamedField = |records|::find_field(semantic, names, rows, group, "disabled");
+            let end: u64 = match disabled {
+                |records|::NamedField::Found { value } -> value.end,
+                _ -> 0
+            };
+            let inputs: |records|::NamedField = |records|::find_field(semantic, names, rows, group, "inputs");
+            let nested: u64 = child(inputs);
+            transition inputs {
+                |records|::NamedField::Found { value } ->
+                    match {
+                        value.header.identity == 0 || end == 0 || end >= value.end || nested == 0 || lookup(rows, nested, rows.length).field_count != 1 ->
+                            Settings::Invalid,
+                        _ -> {
+                            let root: |storage|::PathKey = |storage|::empty_path();
+                            let parent: |storage|::PathKey = |storage|::path_append(root, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+                            let first: |tests|::Selection = |tests|::flag(disabled, root);
+                            let second: |tests|::Selection = |tests|::flag(|records|::find_field(semantic, names, rows, nested, "private_filesystem"), parent);
+                            match (first in |tests|::Selection::Declared) && (second in |tests|::Selection::Declared) {
+                                true -> Settings::Fields { disabled: first, private_filesystem: second },
+                                false -> Settings::Invalid
+                            }
+                        }
+                    },
+                _ -> Settings::Invalid
+            }
+        }
+    }
+}
+
+// Releasing the loan retires the carrier. The settings cells live until
+// this activation returns, including writes through a local alias.
+machine capture(
+    host: @mutable |tickets|::Activation,
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    rows: @[|records|::StructuralRow],
+    vm: @|storage|::InterpreterState
+) -> bool8 {
+    let count: u64 = host.group_count;
+    transition {
+        count == 0 -> true,
+        !host.active || count > host.groups.length -> false,
+        _ ->
+            match settings(semantic, names, rows, host.group_layout.settings_reference) {
+                Settings::Fields { disabled, private_filesystem } -> read(@mutable host.groups[..count], vm, disabled, private_filesystem, 0),
+                _ -> false
+            }
+    }
+
+    machine read(
+        groups: @mutable [|tickets|::Group],
+        vm: @|storage|::InterpreterState,
+        disabled: |tests|::Selection,
+        private_filesystem: |tests|::Selection,
+        index: u64
+    ) -> bool8
+        requires index <= groups.length
+        terminates by groups.length - index {
+        transition {
+            index == groups.length -> true,
+            _ -> {
+                let root: u64 = groups[index].settings_root;
+                let off: |tests|::Setting = |tests|::read(vm, root, disabled);
+                let private_input: |tests|::Setting = |tests|::read(vm, root, private_filesystem);
+                transition {
+                    root == 0 || (off in |tests|::Setting::Invalid) || (private_input in |tests|::Setting::Invalid) -> false,
+                    _ -> {
+                        groups[index].disabled = off in |tests|::Setting::Set;
+                        groups[index].private_filesystem = private_input in |tests|::Setting::Set;
+                        read(groups, vm, disabled, private_filesystem, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine callable(
+    row: |calling|::BoundaryMachineRow
+) -> bool8 {
+    row.role == |calling|::BOUNDARY_ROLE_CALLABLE && row.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT && row.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN
+        && !row.unconditional_termination && !row.has_attachment && row.has_owning_service && row.owning_service != 0 && row.parameter_count == 1
+}
+
+// Take the settings type from the declared result of this registration.
+// A different reference in the same module cannot stand in for it.
+machine result_reference(
+    semantic: @[u8],
+    rows: @[|records|::StructuralRow],
+    declarations: @[|calling|::BoundaryMachineRow],
+    prepare: u64,
+    registration: u64
+) -> u64 {
+    let first: |boundaries|::BoundaryLookup = |boundaries|::find_boundary_row(declarations, prepare);
+    let last: |boundaries|::BoundaryLookup = |boundaries|::find_boundary_row(declarations, registration);
+    transition {
+        !first.found || !last.found || first.index >= declarations.length || last.index >= declarations.length -> 0,
+        _ -> {
+            let start: |calling|::BoundaryMachineRow = declarations[first.index];
+            let end: |calling|::BoundaryMachineRow = declarations[last.index];
+            let limit: u64 = end.end;
+            transition {
+                !callable(start) || !callable(end) || start.owning_service != end.owning_service -> 0,
+                start.structural_parameter_count != 1 || start.result_tag != |tags|::CALL_RESULT_SCALAR -> 0,
+                end.scalar_parameter_count != 1 || end.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> 0,
+                end.result_start < end.start || end.result_start >= limit -> 0,
+                limit > semantic.length -> 0,
+                _ -> {
+                    let bytes: @[u8] = @semantic[..limit];
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: end.result_start };
+                    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    let ty: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let mult: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    transition {
+                        tag.status != |codec|::CODEC_OK || tag.value != end.result_tag || ty.status != |codec|::CODEC_OK -> 0,
+                        mult.status != |codec|::CODEC_OK || mult.value != lookup(rows, ty.value, rows.length).header.multiplicity -> 0,
+                        _ -> ty.value
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Install all groups in source publication order. A failed batch cannot
+// expose a prefix or disturb a different selection installed earlier.
+public machine install(
+    host: @mutable |tickets|::Activation,
+    publication: @|source|::Companions,
+    summary: @|inspection|::ModuleSummary,
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    rows: @[|records|::StructuralRow],
+    declarations: @[|calling|::BoundaryMachineRow]
+) -> bool8 {
+    let entry: u64 = match summary.entry {
+        |prefix|::CallableEntry::Machine { id } -> id,
+        _ -> 0
+    };
+    let count: u64 = publication.groups.count;
+    let prior: u64 = host.count;
+    let layout: |tickets|::GroupLayout = host.group_layout;
+    transition {
+        !host.active || host.issued != 0 || host.group_sites != 0 || publication.refused -> false,
+        entry == 0 || publication.entry_id != entry || !|closed|::digest32_eq(@publication.fingerprint, @host.owner.fingerprint) -> false,
+        !|closed|::digest32_eq(@host.owner.fingerprint, @summary.identity.program_fingerprint) -> false,
+        semantic.length != summary.sections.semantic_len || names.length != summary.identity_count -> false,
+        rows.length != summary.counts.structural_type_count || declarations.length != summary.counts.boundary_machine_count -> false,
+        count > publication.groups.rows.length || prior > host.pairs.length || count > host.pairs.length - prior -> false,
+        install_rows(host, @publication.groups.rows[..count], publication.groups.names.count, semantic, names, rows, declarations, 0) -> true,
+        _ -> {
+            |tickets|::discard_unissued_pairs(host, prior);
+            host.group_sites = 0;
+            host.group_layout = layout;
+            false
+        }
+    }
+}
+
+machine site(
+    published: |roots|::Site
+) -> |tickets|::Site {
+    |tickets|::Site {
+        machine_id: published.machine_id,
+        operation_id: published.operation_id,
+        boundary_id: published.boundary_id
+    }
+}
+
+machine install_rows(
+    host: @mutable |tickets|::Activation,
+    bindings: @[|groups|::Binding],
+    name_count: u32,
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    rows: @[|records|::StructuralRow],
+    declarations: @[|calling|::BoundaryMachineRow],
+    index: u64
+) -> bool8
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    transition {
+        index == bindings.length -> true,
+        _ -> {
+            let row: |groups|::Binding = bindings[index];
+            let requirement: u32 = row.request.subject.name;
+            transition {
+                requirement == 0 || requirement > name_count || row.request.provider.name > name_count -> false,
+                row.prepare.operation_id >= row.registration.operation_id -> false,
+                !install_pair(host, site(row.prepare), site(row.registration), index, semantic, names, rows, declarations) -> false,
+                _ -> install_rows(host, bindings, name_count, semantic, names, rows, declarations, index + 1)
+            }
+        }
+    }
+}
+
+machine install_pair(
+    host: @mutable |tickets|::Activation,
+    prepare: |tickets|::Site,
+    registration: |tickets|::Site,
+    index: u64,
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    rows: @[|records|::StructuralRow],
+    declarations: @[|calling|::BoundaryMachineRow]
+) -> bool8 {
+    let settings_reference: u64 = result_reference(semantic, rows, declarations, prepare.boundary_id, registration.boundary_id);
+    let tests: |records|::NamedField = |records|::find_field(semantic, names, rows, host.original.record_type, "tests");
+    let ty: u64 = child(tests);
+    transition tests {
+        |records|::NamedField::Found { value } -> {
+            transition {
+                settings_reference == 0 || ty == 0 || !|types|::is_ordinary_record_storage_tag(lookup(rows, ty, rows.length).header.shape.shape_tag) -> false,
+                settings(semantic, names, rows, settings_reference) in Settings::Invalid -> false,
+                _ ->
+                    |tickets|::install_group(
+                        host,
+                        prepare,
+                        registration,
+                        index,
+                        |tickets|::GroupLayout {
+                            tests_field: value.header.identity,
+                            tests_type: ty,
+                            settings_reference: settings_reference
+                        }
+                    )
+            }
+        },
+        _ -> false
+    }
+}
+
+// The VM indexes fields by owner and identity. A local field ID can be
+// reused across records. Reject an ambiguous projection even on one owner.
+machine unique_facet(
+    vm: @|storage|::InterpreterState,
+    owner: u64,
+    layout: |tickets|::GroupLayout,
+    end: u64,
+    found: bool8
+) -> bool8
+    terminates by end {
+    transition {
+        end == 0 -> found,
+        end > |storage|::MAX_FIELD_MAP -> false,
+        vm.field_owner_types[end - 1] != owner || vm.field_case_ids[end - 1] != 0 || vm.field_identities[end - 1] != layout.tests_field ->
+            unique_facet(vm, owner, layout, end - 1, found),
+        found || vm.field_target_types[end - 1] != layout.tests_type -> false,
+        _ -> unique_facet(vm, owner, layout, end - 1, true)
+    }
+}
+
+public machine arguments(
+    host: @|tickets|::Activation,
+    vm: @|storage|::InterpreterState
+) -> |tickets|::Arguments {
+    let call: |requests|::Pending = vm.waiting.call;
+    let invalid: |tickets|::Arguments = |tickets|::Arguments::Invalid;
+    let layout: |tickets|::GroupLayout = host.group_layout;
+    transition {
+        !host.active || host.group_sites == 0 || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> invalid,
+        call.aggregate || call.receiver_root != host.original.root || call.receiver_root > vm.next_root_id -> invalid,
+        !call.scoped_reference && call.result_tag == |tags|::CALL_RESULT_SCALAR && call.result_scalar != 0 && call.scalar_count == 0 && call.structural_count == 1 && call.result_place == 0 && call.result_type == 0 -> {
+            let place: |storage|::PlaceBinding = vm.tmp_places[0];
+            let facet: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, layout.tests_field as u64);
+            transition {
+                place.kind != |storage|::PLACE_HOME || place.access != |tags|::ACCESS_SHARED_BORROW || place.root_id != call.receiver_root -> invalid,
+                place.type_id != layout.tests_type || !|storage|::path_equal(place.path, facet) -> invalid,
+                !unique_facet(vm, host.original.record_type, layout, vm.field_map_count, false) -> invalid,
+                _ -> |tickets|::Arguments::Tests {
+                        root: place.root_id,
+                        field: layout.tests_field,
+                        structural_type: place.type_id
+                    }
+            }
+        },
+        call.scoped_reference && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.result_scalar == 0 && call.scalar_count == 1 && call.structural_count == 0 && call.result_place != 0 && call.result_type == layout.settings_reference -> {
+            let value: |values|::ScalarVal = vm.tmp_scalars[0];
+            transition {
+                !|binding|::unsigned(value) -> invalid,
+                _ ->
+                    |tickets|::Arguments::RegisterGroup {
+                        ticket: value.lo,
+                        settings_reference: call.result_type,
+                        settings_root: |storage|::scoped_result_root(vm)
+                    }
+            }
+        },
+        _ -> invalid
+    }
+}
+
+public machine dispatch(
+    host: @mutable |tickets|::Activation,
+    invocation: u64,
+    vm: @|storage|::InterpreterState
+) -> |tickets|::Result {
+    let call: |requests|::Pending = vm.waiting.call;
+    let owner: |tickets|::Owner = |tickets|::Owner {
+        invocation: invocation,
+        fingerprint: vm.waiting.summary.identity.program_fingerprint
+    };
+    let site: |tickets|::Site = |tickets|::Site {
+        machine_id: call.site.machine_id,
+        operation_id: call.site.operation_id,
+        boundary_id: call.site.boundary_id
+    };
+    let evaluated: |tickets|::Arguments = arguments(host, vm);
+    |tickets|::dispatch(host, owner, site, evaluated)
+}
+
+// A validated registration owns the backing root of its scoped reply.
+public machine respond(
+    host: @mutable |tickets|::Activation,
+    invocation: u64,
+    vm: @|storage|::InterpreterState
+) -> |requests|::Response {
+    let call: |requests|::Pending = vm.waiting.call;
+    transition dispatch(host, invocation, vm) {
+        |tickets|::Result::Ticket { value } -> |requests|::Response::Unsigned { serial: call.serial, value: value },
+        |tickets|::Result::Group { registration as _ } -> |requests|::Response::ScopedReference { serial: call.serial, result_type: call.result_type },
+        _ -> |bindings|::refuse()
+    }
+}
+
+// A helper can configure a group in a different machine from the
+// registration. Authenticate the published call, then the evaluated loan.
+data Setting [copy] {
+    case Other;
+    case Tag;
+    case Engine;
+    case Fixture;
+}
+
+machine setting_at(
+    rows: @[|source|::Call],
+    site: |requests|::Site,
+    index: u64
+) -> Setting
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition {
+        index == rows.length -> Setting::Other,
+        rows[index].machine_id != site.machine_id || rows[index].operation_id != site.operation_id -> setting_at(rows, site, index + 1),
+        rows[index].boundary_id != site.boundary_id -> Setting::Other,
+        rows[index].request in |source|::Request::ConfigureTestTag -> Setting::Tag,
+        rows[index].request in |source|::Request::ConfigureTestEngine -> Setting::Engine,
+        rows[index].request in |source|::Request::ConfigureTestFixture -> Setting::Fixture,
+        _ -> Setting::Other
+    }
+}
+
+machine configure(
+    host: @mutable |tickets|::Activation,
+    invocation: u64,
+    setting: Setting,
+    semantic: @[u8],
+    rows: @[|records|::StructuralRow],
+    vm: @|storage|::InterpreterState
+) -> bool8 {
+    let call: |requests|::Pending = vm.waiting.call;
+    let loan: |storage|::PlaceBinding = vm.tmp_places[0];
+    let reference: |records|::StructuralRow = lookup(rows, host.group_layout.settings_reference, rows.length);
+    transition {
+        !host.active || invocation == 0 || host.owner.invocation != invocation || host.original.root != call.receiver_root -> false,
+        !|closed|::digest32_eq(@host.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> false,
+        !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.aggregate || call.scoped_reference -> false,
+        call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_scalar != 0 || call.result_place != 0 || call.result_type != 0 -> false,
+        loan.kind != |storage|::PLACE_HOME || loan.access != |tags|::ACCESS_MUTABLE_BORROW || loan.path.len != 0 -> false,
+        loan.root_id <= call.receiver_root || loan.root_id > vm.next_root_id || loan.type_id == 0 || loan.type_id != reference.target_type -> false,
+        _ ->
+            match |tickets|::issued_group(host, loan.root_id, host.group_count) {
+                |tickets|::ProviderScope::Group { registration } ->
+                    match {
+                        registration >= host.groups.length -> false,
+                        setting in Setting::Tag && call.scalar_count == 0 && call.structural_count == 2 ->
+                            retain_tag(@mutable host.tags, registration, semantic, vm),
+                        setting in Setting::Engine && call.scalar_count == 3 && call.structural_count == 1 ->
+                            retain_engine(@mutable host.groups[registration].engines, vm),
+                        setting in Setting::Fixture && call.scalar_count == 1 && call.structural_count == 3 ->
+                            retain_fixture(@mutable host.streams, registration, semantic, vm),
+                        _ -> false
+                    },
+                _ -> false
+            }
+    }
+}
+
+machine retain_engine(
+    policies: @mutable |engines|::Settings,
+    vm: @|storage|::InterpreterState
+) -> bool8 {
+    let target: |values|::ScalarVal = vm.tmp_scalars[0];
+    let selected: |values|::ScalarVal = vm.tmp_scalars[1];
+    let policy: |values|::ScalarVal = vm.tmp_scalars[2];
+    |binding|::unsigned(target) && |binding|::unsigned(selected) && |binding|::unsigned(policy) && |engines|::configure(
+        policies,
+        target.lo,
+        selected.lo,
+        policy.lo
+    )
+}
+
+// The Build operation also carries stdin and file settings. Refuse those
+// requests until the runner can supply the requested inputs to every engine.
+machine retain_fixture(
+    output: @mutable |streams|::Expectations,
+    registration: u64,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> bool8 {
+    let selector: |values|::ScalarVal = vm.tmp_scalars[0];
+    let payload: |storage|::PlaceBinding = vm.tmp_places[2];
+    mutable snapshot: [u8; |streams|::MAX_BYTES];
+    transition {
+        !|binding|::unsigned(selector) || (selector.lo != |streams|::STDOUT && selector.lo != |streams|::STDERR) -> false,
+        !|request_text|::equals(semantic, vm, vm.tmp_places[1], "") -> false,
+        payload.len > snapshot.length -> false,
+        !|request_text|::snapshot(semantic, vm, payload, @mutable snapshot[..payload.len]) -> false,
+        _ -> |streams|::set(output, registration, selector.lo, @snapshot[..payload.len])
+    }
+}
+
+machine retain_tag(
+    tags: @mutable |tickets|::GroupTags,
+    registration: u64,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> bool8 {
+    let text: |storage|::PlaceBinding = vm.tmp_places[1];
+    let at: u64 = tags.count;
+    let start: u64 = tags.used;
+    transition {
+        text.len == 0 || at > tags.rows.length || start > tags.bytes.length -> false,
+        // A duplicate needs neither a new slot nor temporary space in the pool.
+        contains_tag(@tags.rows[..at], @tags.bytes[..start], registration, semantic, vm, text, 0) -> true,
+        at == tags.rows.length || text.len > tags.bytes.length - start -> false,
+        !|request_text|::retain(semantic, vm, text, @mutable tags.bytes[..], start) -> false,
+        !|observation|::no_nul(@tags.bytes[start..start + text.len]) -> false,
+        _ -> {
+            tags.rows[at] = |tickets|::GroupTag { registration: registration, start: start, length: text.len };
+            tags.count = at + 1;
+            tags.used = start + text.len;
+            true
+        }
+    }
+
+    machine contains_tag(
+        rows: @[|tickets|::GroupTag],
+        bytes: @[u8],
+        registration: u64,
+        semantic: @[u8],
+        vm: @|storage|::InterpreterState,
+        text: |storage|::PlaceBinding,
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition {
+            index == rows.length -> false,
+            _ -> {
+                let row: |tickets|::GroupTag = rows[index];
+                let candidate: bool8 = row.registration == registration && row.length == text.len && row.start <= bytes.length && row.length <= bytes.length - row.start;
+                transition {
+                    candidate && |request_text|::equals(semantic, vm, text, @bytes[row.start..row.start + row.length]) -> true,
+                    _ -> contains_tag(rows, bytes, registration, semantic, vm, text, index + 1)
+                }
+            }
+        }
+    }
+}

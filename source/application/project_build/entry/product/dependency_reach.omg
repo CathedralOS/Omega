@@ -1,9 +1,9 @@
-use host/dependency_ceilings.omg as ceilings;
+use host/dependencies/dependency_ceilings.omg as ceilings;
 // Check the Product's dependency uses from its selected entry. Stage 06
 // has proved that each caller's published reach covers every target,
 // including stored callees and selected providers. Checking that row
 // at a package crossing therefore includes the transitive machine calls.
-use host/package_closure.omg as packages;
+use host/dependencies/package_closure.omg as packages;
 use {build_inputs}/dependency_graph.omg as graph;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;

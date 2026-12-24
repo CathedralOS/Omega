@@ -10,10 +10,10 @@ use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {build_entry}/host/query_requests.omg as queries;
-use {build_entry}/host/query_sites.omg as roster;
+use {build_entry}/host/queries/query_requests.omg as queries;
+use {build_entry}/host/queries/query_sites.omg as roster;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
-use {build_entry}/host/installed_requests.omg as installed;
+use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 

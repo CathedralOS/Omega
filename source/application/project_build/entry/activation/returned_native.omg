@@ -2,10 +2,10 @@
 // A dormant selection still requires Product declaration checking.
 // Keep the installed declaration and committed locator together after the
 // VM and publication are reused. Product resolution still owns admission.
-use host/native_sites.omg as sites;
-use host/native_requests.omg as requests;
-use host/native_function_fields.omg as functions;
-use host/native_imports.omg as imports;
+use host/native/native_sites.omg as sites;
+use host/native/native_requests.omg as requests;
+use host/native/native_function_fields.omg as functions;
+use host/native/native_imports.omg as imports;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {build_evaluation_result}/executed_bindings.omg as retained_paths;
 use {checked_program_to_psi}/production/native_selections.omg as native;

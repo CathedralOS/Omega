@@ -1,0 +1,305 @@
+// An executed Build names a dependency relative to the issuing manifest.
+// The caller selects the requester's lineage. Resolving the spelling
+// neither opens a directory nor prepares the registration.
+use host/dependencies/dependency_requests.omg as requests;
+use {build_host_requests}/registrations.omg;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {source_acquisition_selection}/selection.omg;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as bytes;
+
+public data Resolution [copy] {
+    case InvalidRequest;
+    case OtherSource;
+    case InvalidBase;
+    case InvalidPath;
+    case EscapesRoot;
+    case SelfDependency;
+    case Capacity;
+    case Selected(slot: u64, alias: |views|::FieldSpan, length: u64);
+}
+
+// base_dir is the full canonical parent of the manifest relative to the
+// held root (empty at that root). Only Selected publishes output[..length].
+// The alias stays in host.text. An absent alias awaits the child's name.
+public machine resolve(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    base_dir: @[u8],
+    output: @mutable [u8]
+) -> Resolution {
+    select(host, identity, structural_type, false, base_dir, output)
+}
+
+// dependencies/source/local.rs::external_local_dependency_root. Only the
+// source host can select this lineage. Keep parent components intact until
+// the filesystem resolves the candidate against the issuing package root.
+public machine external_candidate(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    requester: @[u8],
+    output: @mutable [u8]
+) -> Resolution {
+    select(host, identity, structural_type, true, requester, output)
+}
+
+machine select(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    absolute_root: bool8,
+    base_dir: @[u8],
+    output: @mutable [u8]
+) -> Resolution {
+    let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, @host.issued[..], identity, structural_type);
+    transition found {
+        |registrations|::Lookup::Registered { slot, dependency, prepared } -> {
+            let count: u64 = host.registrations.count;
+            transition {
+                prepared || !(dependency.purpose in |registrations|::Purpose::Product) || dependency.request_ordinal != slot -> Resolution::InvalidRequest,
+                count != host.registrations.product_count || slot >= count || count > host.dependencies.length || host.used > host.text.length ->
+                    Resolution::InvalidRequest,
+                _ -> {
+                    let row: |requests|::Dependency = host.dependencies[slot];
+                    let first: u64 = row.alias.offset;
+                    let start: u64 = row.locator.offset;
+                    let end: u64 = start +| row.locator.length;
+                    transition {
+                        row.source in |requests|::Source::Unknown -> Resolution::InvalidRequest,
+                        !(row.source in |requests|::Source::Path) -> Resolution::OtherSource,
+                        row.revision.length != 0 || row.package_name.length != 0 -> Resolution::InvalidRequest,
+                        first > start || start >= end || end > host.used || end > host.text.length -> Resolution::InvalidRequest,
+                        start - first != row.alias.length || end - start != row.locator.length -> Resolution::InvalidRequest,
+                        !owns_span(@host.dependencies[..count], slot, first, end, host.used) -> Resolution::InvalidRequest,
+                        first != start && !|declarations|::project_name_is_valid(@host.text[first..start]) -> Resolution::InvalidRequest,
+                        absolute_root -> local_root(base_dir, @host.text[start..end], output, slot, row.alias),
+                        _ -> normalize(base_dir, @host.text[start..end], output, slot, row.alias)
+                    }
+                }
+            }
+        },
+        _ -> Resolution::InvalidRequest
+    }
+}
+
+// The retained pool is contiguous in issue order. A Git request also
+// retains its revision and optional package name after its locator.
+machine owns_span(
+    rows: @[|requests|::Dependency],
+    slot: u64,
+    first: u64,
+    end: u64,
+    used: u64
+) -> bool8 {
+    transition {
+        slot >= rows.length -> false,
+        slot + 1 == rows.length && end != used -> false,
+        slot + 1 < rows.length && rows[slot + 1].alias.offset != end -> false,
+        slot == 0 -> first == 0,
+        _ -> {
+            let previous: |requests|::Dependency = rows[slot - 1];
+            let last: |views|::FieldSpan = match previous.source {
+                |requests|::Source::Git -> previous.package_name,
+                _ -> previous.locator
+            };
+            last.offset <= first && last.length == first - last.offset
+        }
+    }
+}
+
+machine normalize(
+    base_dir: @[u8],
+    locator: @[u8],
+    output: @mutable [u8],
+    slot: u64,
+    alias: |views|::FieldSpan
+) -> Resolution {
+    transition {
+        !|selection|::source_snapshot_path_is_canonical(base_dir, true) -> Resolution::InvalidBase,
+        _ -> {
+            // Additional parent depth would authorize components absent
+            // from the held root. A capture request has no such authority.
+            let path: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(base_dir, 0, locator, output);
+            let length: u64 = path.normalized_len;
+            transition {
+                path.status == |planner|::PLAN_ERR_DEPENDENCY_PATH_ESCAPE -> Resolution::EscapesRoot,
+                path.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED || length > output.length -> Resolution::Capacity,
+                path.status != |planner|::PLAN_OK -> Resolution::InvalidPath,
+                path.is_self_directory -> Resolution::SelfDependency,
+                !|selection|::source_snapshot_path_is_canonical(@output[..length], false) -> Resolution::InvalidPath,
+                _ -> Resolution::Selected { slot: slot, alias: alias, length: length }
+            }
+        }
+    }
+}
+
+public machine is_separator(
+    byte: u8,
+    windows: bool8
+) -> bool8 {
+    byte == 47 || (windows && byte == 92)
+}
+
+machine is_drive_letter(
+    byte: u8
+) -> bool8 {
+    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+}
+
+// Canonical host paths include the volume root. Windows canonicalize may
+// retain its extended-length prefix. Return the byte length of the root
+// prefix, or 0 for a relative path.
+public machine root_prefix_length(
+    path: @[u8]
+) -> u64 {
+    transition {
+        path.length == 0 -> 0,
+        path[0] == 47 -> 1,
+        path.length >= 3 && is_drive_letter(path[0]) && path[1] == 58 && (path[2] == 92 || path[2] == 47) -> 3,
+        path.length < 3 || path[0] != 92 || path[1] != 92 -> 0,
+        path.length >= 4 && path[2] == 63 && path[3] == 92 ->
+            match {
+                path.length >= 7 && is_drive_letter(path[4]) && path[5] == 58 && path[6] == 92 -> 7,
+                path.length >= 8 && path[4] == 85 && path[5] == 78 && path[6] == 67 && path[7] == 92 -> share(path, 8, false, false),
+                _ -> 0
+            },
+        _ -> share(path, 2, false, false)
+    }
+
+    machine share(
+        text: @[u8],
+        index: u64,
+        has_server: bool8,
+        has_segment: bool8
+    ) -> u64
+        requires index <= text.length
+        terminates by text.length - index {
+        transition {
+            index == text.length ->
+                match has_server && has_segment {
+                    true -> index,
+                    false -> 0
+                },
+            text[index] == 92 ->
+                match {
+                    !has_segment -> 0,
+                    has_server -> index + 1,
+                    _ -> share(text, index + 1, true, false)
+                },
+            _ -> share(text, index + 1, has_server, true)
+        }
+    }
+}
+
+public machine canonical_host_root(
+    path: @[u8]
+) -> bool8 {
+    let prefix: u64 = root_prefix_length(path);
+    transition {
+        prefix == 0 || prefix > path.length || !|declarations|::is_valid_utf8(path) -> false,
+        path[0] == 47 -> |selection|::canonical_filesystem_metadata_path_is_canonical(@path[1..], true),
+        prefix == path.length -> true,
+        _ -> windows_components(@path[prefix..], 0, 0)
+    }
+
+    machine windows_components(
+        rest: @[u8],
+        index: u64,
+        segment_start: u64
+    ) -> bool8
+        requires segment_start <= index && index <= rest.length
+        terminates by rest.length - index {
+        transition {
+            index == rest.length -> valid_component(rest, segment_start, index),
+            rest[index] == 0 || rest[index] == 47 -> false,
+            rest[index] == 92 && (!valid_component(rest, segment_start, index) || index + 1 >= rest.length) -> false,
+            rest[index] == 92 -> windows_components(rest, index + 1, index + 1),
+            _ -> windows_components(rest, index + 1, segment_start)
+        }
+    }
+
+    machine valid_component(
+        rest: @[u8],
+        start: u64,
+        end: u64
+    ) -> bool8
+        requires start <= end && end <= rest.length {
+        transition {
+            start == end -> false,
+            end - start == 1 -> rest[start] != 46,
+            end - start == 2 -> rest[start] != 46 || rest[start + 1] != 46,
+            _ -> true
+        }
+    }
+}
+
+// Host paths can be absolute or relative. The caller still has to
+// authenticate the canonical requester and acquire the selected directory.
+// On Windows extended-length paths (`\\?\C:\...`), strip `\\?\` before
+// appending a relative locator so Win32 resolves `..` and `/` normally.
+machine local_root(
+    requester: @[u8],
+    locator: @[u8],
+    output: @mutable [u8],
+    slot: u64,
+    alias: |views|::FieldSpan
+) -> Resolution {
+    let req_prefix: u64 = root_prefix_length(requester);
+    let loc_prefix: u64 = root_prefix_length(locator);
+    transition {
+        req_prefix == 0 || !|declarations|::is_valid_utf8(requester) -> Resolution::InvalidBase,
+        locator.length == 0 || !printable(locator, 0) || !|declarations|::is_valid_utf8(locator) -> Resolution::InvalidPath,
+        loc_prefix > 0 -> copy_path(output, 0, locator, slot, alias),
+        _ -> {
+            let strip_extended: bool8 = req_prefix == 7 && requester.length >= 7 && requester[0] == 92 && requester[1] == 92 && requester[2] == 63
+                && requester[3] == 92;
+            let base: @[u8] = match strip_extended {
+                true -> @requester[4..],
+                false -> requester
+            };
+            let windows: bool8 = base.length > 0 && base[0] != 47;
+            let root: |bytes|::WriteResult = |bytes|::write_bytes(output, 0, base);
+            transition {
+                !root.ok || base.length == 0 || base.length >= output.length -> Resolution::Capacity,
+                is_separator(base[base.length - 1], windows) -> copy_path(output, base.length, locator, slot, alias),
+                _ -> {
+                    output[base.length] = match windows {
+                        true -> 92,
+                        false -> 47
+                    };
+                    copy_path(output, base.length + 1, locator, slot, alias)
+                }
+            }
+        }
+    }
+
+    machine copy_path(
+        out: @mutable [u8],
+        offset: u64,
+        text: @[u8],
+        at: u64,
+        name: |views|::FieldSpan
+    ) -> Resolution {
+        let part: |bytes|::WriteResult = |bytes|::write_bytes(out, offset, text);
+        match part.ok {
+            true -> Resolution::Selected { slot: at, alias: name, length: part.next_pos },
+            false -> Resolution::Capacity
+        }
+    }
+
+    machine printable(
+        text: @[u8],
+        i: u64
+    ) -> bool8
+        requires i <= text.length
+        terminates by text.length - i {
+        transition {
+            i == text.length -> true,
+            text[i] < 32 || text[i] == 127 -> false,
+            _ -> printable(text, i + 1)
+        }
+    }
+}

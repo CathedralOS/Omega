@@ -1,0 +1,747 @@
+// ResolvedBuildSources retains Product edges past the child VM's return.
+// The alias belongs to the issuer's registration, the package key to the
+// selected child. A closed graph alone cannot grant access to any source.
+use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
+use host/dependencies/dependency_ceilings.omg as ceilings;
+use host/dependencies/staged_children.omg as children;
+use host/dependencies/path_requests.omg as paths;
+use host/dependencies/dependency_requests.omg as requests;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {build_inputs}/dependency_graph.omg as graph;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {pm_build_source_acquisition}/build_source_acquisition.omg as acquisition;
+use {pm_dependency_declarations_edit}/identity.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as bytes;
+
+public data Status [copy] {
+    case Pending;
+    case Unavailable;
+    case Invalid;
+    case Capacity;
+    case Cycle;
+    case Closed;
+}
+
+// Local issuers resolve from a canonical directory. A request already
+// carries verified PM keys and member-relative inventory ranges.
+public data Issuer<'input> [copy] {
+    case Local(directory: @'input [u8]);
+    case Request(bytes: @'input [u8], count: u64, member: |children|::Member);
+}
+
+// Snapshot text is a package root in the request. It is never a host path.
+public data Root [copy] {
+    case Path;
+    case Bundled(directory: u64);
+    case Snapshot(first: u64, end: u64);
+}
+
+public data Location [copy] {
+    root: Root;
+    text: |views|::FieldSpan;
+}
+
+public const ADMISSION_NONE: u8 = 0u8;
+public const ADMISSION_PENDING_PROVIDERS: u8 = 1u8;
+public const ADMISSION_CHILD_COMMITTED: u8 = 2u8;
+public const ADMISSION_PROVIDER_INVALID: u8 = 3u8;
+public const ADMISSION_NATIVE_INVALID: u8 = 4u8;
+public const ADMISSION_GROUP_INVALID: u8 = 5u8;
+public const ADMISSION_TICKET_MISMATCH: u8 = 6u8;
+public const ADMISSION_REFLECTED_INVALID: u8 = 7u8;
+public const ADMISSION_UNSAFE_INVALID: u8 = 8u8;
+public const ADMISSION_DEPENDENCY_COUNT: u8 = 9u8;
+public const ADMISSION_NON_ORDINARY_DEPENDENCY: u8 = 10u8;
+public const ADMISSION_CHILD_QUERY: u8 = 11u8;
+public const ADMISSION_CHILD_SELECTIONS_CAPTURE: u8 = 12u8;
+
+// A closure spans all Build invocations. The per-manifest limits apply
+// separately to each issuer, never to the transitive package graph.
+public data Closure {
+    status: Status;
+    requires_admission: bool8;
+    admission_reason: u8;
+    // Accounted root selections may enter declaration checking only.
+    pending_providers: u64;
+    ceilings: |ceilings|::Table;
+    // Accounted child package provider and native selections retained across VM reuse.
+    child_providers: u64;
+    child_natives: u64;
+    // A bundled child can enable unsafe atoms, or name a service without
+    // using it in an edge. Keep that fact after the child VM is reused.
+    has_service_or_unsafe_requests: bool8;
+    root: |graph|::PackageKeyDigest;
+    count: u64;
+    packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
+    // Host paths follow the sorted package keys and never enter the
+    // portable dependency alias pool. Bundled keys carry no path grant.
+    locations: [Location; |acquisition|::MAX_CLOSURE_PACKAGES];
+    extent: u64;
+    paths: [u8; |storage|::MAX_BYTE_ARENA];
+    length: u64;
+    edges: [|graph|::PackageDependencyEdge; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
+    used: u64;
+    aliases: [u8; |storage|::MAX_BYTE_ARENA];
+}
+
+public machine reset(
+    result: @mutable Closure
+) {
+    result.status = Status::Pending;
+    result.requires_admission = false;
+    result.admission_reason = ADMISSION_NONE;
+    result.pending_providers = 0;
+    result.ceilings.count = 0;
+    result.ceilings.used = 0;
+    result.ceilings.bound = 0;
+    result.child_providers = 0;
+    result.child_natives = 0;
+    result.has_service_or_unsafe_requests = false;
+    result.count = 0;
+    result.extent = 0;
+    result.length = 0;
+    result.used = 0;
+}
+
+// The child VM is reused after each return. Keep outstanding requests
+// even when a later issuer supplies only ordinary local declarations.
+// A replay already contributed its requests on the first evaluation.
+public machine retain_requests(
+    result: @mutable Closure,
+    host: @|requests|::Host,
+    application: bool8
+) {
+    retain_requests_scoped(result, host, application, false)
+}
+
+public machine retain_child_requests(
+    result: @mutable Closure,
+    host: @|requests|::Host,
+    bundled: bool8
+) {
+    retain_requests_scoped(result, host, false, bundled)
+}
+
+machine retain_requests_scoped(
+    result: @mutable Closure,
+    host: @|requests|::Host,
+    application: bool8,
+    bundled_child: bool8
+) {
+    let committed: u64 = host.roots.committed;
+    let count: u64 = host.registrations.count;
+    // Only the final Application retains its provider declarations on the root
+    // host; child package provider and native selections must be returned and
+    // fully ticket-accounted so the caller can retain them before VM reuse.
+    let providers: u64 = host.roots.provider_count;
+    let natives: u64 = host.roots.native_count;
+    let consumed: u64 = host.roots.consumed;
+    // The receiver already checked each group against the returning
+    // Build's companion. Its ticket belongs to test discovery alone.
+    let groups: u64 = host.roots.group_count;
+    let returned: bool8 = host.roots.owner.invocation != 0 && host.roots.owner.invocation == host.registrations.owner.activation_id && |tickets|::returned_to(
+        @host.roots,
+        host.roots.owner
+    );
+    let pending: bool8 = application && committed != 0 && providers != 0 && providers <= host.roots.providers.length && returned;
+    let child_provider_ok: bool8 = !application && committed == 0 && providers != 0 && providers <= host.roots.providers.length && returned;
+    let native_ok: bool8 = natives != 0 && natives <= host.roots.native_rows.length && returned;
+    // retain_reach already resolved each option against this issuer.
+    // Count every ticket even if two descriptions interned one service.
+    let described: u64 = host.roots.descriptions;
+    let services: u64 = host.roots.service_count;
+    let pending_services: u64 = host.roots.deferred_count;
+    let known: u64 = services +| pending_services;
+    let reflected: bool8 = returned && known != 0 && known <= described && services <= host.roots.services.length && pending_services <= host.roots.deferred.length
+        && host.roots.option_count <= host.roots.options.length;
+    result.has_service_or_unsafe_requests = result.has_service_or_unsafe_requests || known != 0 || host.roots.unsafe_enables != 0;
+    let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables;
+    let consumed_after_commit: u64 = consumed -| committed;
+    // Only bundled toolchain libraries (e.g. {system}) may enable unsafe atoms
+    // for their own native bindings; ordinary packages remain strictly fail-closed.
+    let unsafe_ok: bool8 = match host.roots.unsafe_enables == 0 {
+        true -> host.roots.enabled_unsafe_atoms.bits == 0,
+        false -> bundled_child && !application && returned && host.roots.enabled_unsafe_atoms.bits != 0
+    };
+    let reason: u8 = match {
+        result.requires_admission -> result.admission_reason,
+        result.pending_providers != 0 -> ADMISSION_PENDING_PROVIDERS,
+        !application && committed != 0 -> ADMISSION_CHILD_COMMITTED,
+        providers != 0 && !pending && !child_provider_ok -> ADMISSION_PROVIDER_INVALID,
+        natives != 0 && !native_ok -> ADMISSION_NATIVE_INVALID,
+        groups != 0 && (!returned || groups > host.roots.groups.length) -> ADMISSION_GROUP_INVALID,
+        host.roots.issued != consumed || consumed > host.roots.pending.length || consumed < committed || consumed_after_commit != accounted ->
+            ADMISSION_TICKET_MISMATCH,
+        !reflected && (described != 0 || known != 0 || host.roots.option_count != 0) -> ADMISSION_REFLECTED_INVALID,
+        !unsafe_ok -> ADMISSION_UNSAFE_INVALID,
+        count > host.dependencies.length -> ADMISSION_DEPENDENCY_COUNT,
+        !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, pending_services != 0, host.deferred.length, 0) ->
+            ADMISSION_NON_ORDINARY_DEPENDENCY,
+        _ -> ADMISSION_NONE
+    };
+    match reason != ADMISSION_NONE {
+        true -> {
+            result.requires_admission = true;
+            match result.admission_reason == ADMISSION_NONE {
+                true -> {
+                    result.admission_reason = reason;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+
+    match !result.requires_admission {
+        true -> {
+            match pending {
+                true -> {
+                    result.pending_providers = providers;
+                },
+                false -> {}
+            };
+            match child_provider_ok {
+                true -> {
+                    result.child_providers = result.child_providers +| providers;
+                },
+                false -> {}
+            };
+            match native_ok {
+                true -> {
+                    result.child_natives = result.child_natives +| natives;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+
+    machine ordinary(
+        rows: @[|requests|::Dependency],
+        reflected: bool8,
+        capacity: u64,
+        allow_deferred: bool8,
+        deferred_capacity: u64,
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition {
+            index == rows.length -> true,
+            !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) || (!reflected && rows[index].service_count != 0) || (rows[index].deferred_count != 0 && !allow_deferred) ->
+                false,
+            rows[index].service_start > capacity || rows[index].service_count > capacity - rows[index].service_start -> false,
+            rows[index].deferred_start > deferred_capacity || rows[index].deferred_count > deferred_capacity - rows[index].deferred_start -> false,
+            _ -> ordinary(rows, reflected, capacity, allow_deferred, deferred_capacity, index + 1)
+        }
+    }
+}
+
+public machine record_admission_required(
+    result: @mutable Closure,
+    reason: u8
+) {
+    result.requires_admission = true;
+    match result.admission_reason == ADMISSION_NONE {
+        true -> {
+            result.admission_reason = reason;
+        },
+        false -> {}
+    };
+}
+
+public machine admission_reason_message(
+    reason: u8
+) -> @[u8] {
+    match {
+        reason == ADMISSION_PENDING_PROVIDERS -> "Build inputs still require package and provider admission (duplicate pending root providers)",
+        reason == ADMISSION_CHILD_COMMITTED -> "Build inputs still require package and provider admission (child Build committed root bindings)",
+        reason == ADMISSION_PROVIDER_INVALID -> "Build inputs still require package and provider admission (unaccounted provider selection)",
+        reason == ADMISSION_NATIVE_INVALID -> "Build inputs still require package and provider admission (unaccounted native binding)",
+        reason == ADMISSION_GROUP_INVALID -> "Build inputs still require package and provider admission (unaccounted test group)",
+        reason == ADMISSION_TICKET_MISMATCH -> "Build inputs still require package and provider admission (Build ticket accounting mismatch)",
+        reason == ADMISSION_REFLECTED_INVALID -> "Build inputs still require package and provider admission (unaccounted reflected service or option)",
+        reason == ADMISSION_UNSAFE_INVALID -> "Build inputs still require package and provider admission (unadmitted unsafe atom enablement)",
+        reason == ADMISSION_DEPENDENCY_COUNT -> "Build inputs still require package and provider admission (dependency registration overflow)",
+        reason == ADMISSION_NON_ORDINARY_DEPENDENCY -> "Build inputs still require package and provider admission (non-ordinary dependency source or ceiling)",
+        reason == ADMISSION_CHILD_QUERY -> "Build inputs still require package and provider admission (pending child Build query)",
+        reason == ADMISSION_CHILD_SELECTIONS_CAPTURE ->
+            "Build inputs still require package and provider admission (child provider or native selection capture failed)",
+        _ -> "package admission refused without a recognized reason"
+    }
+}
+
+public machine readable(
+    result: @Closure
+) -> bool8 {
+    result.status in Status::Closed && !result.requires_admission && result.count != 0 && result.count <= result.packages.length && result.length <= result.edges.length
+        && result.used <= result.aliases.length && result.extent <= result.paths.length
+}
+
+// Owner zero belongs to the caller's Build. It never receives a new
+// filesystem grant from this table.
+public machine location(
+    result: @Closure,
+    owner: u64
+) -> Location {
+    transition {
+        !readable(result) || owner == 0 || owner > result.count || owner > result.locations.length -> Location { .. },
+        _ -> {
+            let row: Location = result.locations[owner - 1];
+            let span: |views|::FieldSpan = row.text;
+            transition span.offset > result.extent || span.length > result.extent - span.offset {
+                true -> Location { .. },
+                false -> row
+            }
+        }
+    }
+}
+
+machine same_root(
+    prior: Root,
+    incoming: Root
+) -> bool8 {
+    match prior {
+        Root::Path -> incoming in Root::Path,
+        Root::Snapshot { first, end } ->
+            match incoming {
+                Root::Snapshot { first as start, end as limit } -> first == start && end == limit,
+                _ -> false
+            },
+        Root::Bundled { directory } ->
+            match incoming {
+                Root::Bundled { directory as next } -> directory == next,
+                _ -> false
+            }
+    }
+}
+
+public machine identity(
+    result: @Closure,
+    owner: u64
+) -> |provenance|::PackageKeyIdentity
+    requires owner <= result.packages.length {
+    transition owner == 0 {
+        true -> |provenance|::PackageKeyIdentity { digest: result.root.bytes },
+        false -> |provenance|::PackageKeyIdentity { digest: result.packages[owner - 1].bytes }
+    }
+}
+
+machine insert(
+    result: @mutable Closure,
+    key: |graph|::PackageKeyDigest,
+    root: Root,
+    path: @[u8]
+) -> bool8 {
+    let count: u64 = result.count;
+    let start: u64 = result.extent;
+    transition {
+        count > result.packages.length || count > result.locations.length || start > result.paths.length -> false,
+        _ -> {
+            let limit: u64 = match count < result.packages.length {
+                true -> |planner|::insert_sorted_digest(@mutable result.packages[..], count, key),
+                false -> count
+            };
+            transition {
+                limit > result.packages.length || limit > result.locations.length -> false,
+                _ -> {
+                    let index: u64 = |graph|::binary_search_package(@result.packages[..limit], @key);
+                    transition {
+                        index >= limit -> false,
+                        limit == count ->
+                            same_root(result.locations[index].root, root) && |views|::view_bytes_equal(
+                                @result.paths[..start],
+                                result.locations[index].text,
+                                path
+                            ),
+                        _ -> {
+                            let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.paths[..], start, path);
+                            transition !copied.ok || copied.next_pos > result.paths.length || count >= result.locations.length || index > count {
+                                true -> false,
+                                false -> {
+                                    shift(@mutable result.locations[..], index, count);
+                                    result.locations[index] = Location {
+                                        root: root,
+                                        text: |views|::FieldSpan { offset: start, length: path.length }
+                                    };
+                                    result.extent = copied.next_pos;
+                                    result.count = limit;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift(
+        spans: @mutable [Location],
+        first: u64,
+        end: u64
+    )
+        requires first <= end && end < spans.length
+        terminates by end - first {
+        transition first < end {
+            true -> {
+                spans[end] = spans[end - 1];
+                shift(spans, first, end - 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine connect(
+    result: @mutable Closure,
+    issuer: |graph|::PackageKeyDigest,
+    target: |graph|::PackageKeyDigest,
+    root: Root,
+    path: @[u8],
+    pool: @[u8],
+    alias: |views|::FieldSpan
+) -> Status {
+    let start: u64 = result.used;
+    let count: u64 = result.length;
+    let offset: u64 = alias.offset;
+    let size: u64 = alias.length;
+    transition {
+        size == 0 || offset > pool.length || size > pool.length - offset -> Status::Invalid,
+        !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: target.bytes }) -> Status::Invalid,
+        count >= result.edges.length || !insert(result, target, root, path) -> Status::Capacity,
+        _ -> {
+            let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.aliases[..], start, @pool[offset..offset + size]);
+            transition !copied.ok || copied.next_pos > result.aliases.length {
+                true -> Status::Capacity,
+                false -> {
+                    let edge: |graph|::PackageDependencyEdge = |graph|::PackageDependencyEdge {
+                        requester: issuer,
+                        target: target,
+                        purpose: |graph|::PURPOSE_PRODUCT,
+                        alias_offset: start,
+                        alias_len: size
+                    };
+                    result.used = copied.next_pos;
+                    result.length = |planner|::insert_sorted_edge(@mutable result.edges[..], @result.aliases[..copied.next_pos], count, edge);
+                    Status::Pending
+                }
+            }
+        }
+    }
+}
+
+data Package<'input> [copy] {
+    case Unavailable;
+    case Invalid;
+    case Found(key: |graph|::PackageKeyDigest, root: Root, text: @'input [u8]);
+}
+
+machine snapshot<'input>(
+    bytes: @'input [u8],
+    count: u64,
+    member: |children|::Member
+) -> Package<'input> {
+    match member {
+        |children|::Member::Snapshot { first, end, root, limit, package_key } ->
+            match {
+                first >= end || end > count || root >= limit || limit > bytes.length -> Package::Invalid,
+                !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: package_key }) -> Package::Invalid,
+                _ ->
+                    Package::Found {
+                        key: |graph|::PackageKeyDigest { bytes: package_key },
+                        root: Root::Snapshot { first: first, end: end },
+                        text: @bytes[root..limit]
+                    }
+            },
+        _ -> Package::Unavailable
+    }
+}
+
+// A requester owns the next set of edges. Copy its location while the
+// selected issuer still supplies the backing bytes.
+machine requester<'input>(
+    result: @mutable Closure,
+    issuer: Issuer<'input>,
+    name: @[u8]
+) -> Status {
+    transition issuer {
+        Issuer::Request { bytes, count, member } ->
+            match snapshot(bytes, count, member) {
+                Package::Invalid -> Status::Invalid,
+                Package::Unavailable -> Status::Unavailable,
+                Package::Found { key, root, text } -> remember(result, key, root, text)
+            },
+        Issuer::Local { directory } ->
+            match directory.length == 0 || |paths|::root_prefix_length(directory) == 0 {
+                true -> Status::Unavailable,
+                false ->
+                    remember(
+                        result,
+                        |graph|::PackageKeyDigest {
+                            bytes: |identity|::package_key_identity_local_project(name, directory)
+                        },
+                        Root::Path,
+                        directory
+                    )
+            }
+    }
+
+    machine remember(
+        result: @mutable Closure,
+        key: |graph|::PackageKeyDigest,
+        root: Root,
+        text: @[u8]
+    ) -> Status {
+        transition insert(result, key, root, text) {
+            false -> Status::Capacity,
+            true -> {
+                // Children return first, so the last issuer is the root.
+                result.root = key;
+                Status::Pending
+            }
+        }
+    }
+}
+
+machine bind<'input>(
+    result: @mutable Closure,
+    issuer: Issuer<'input>,
+    owner: |graph|::PackageKeyDigest,
+    selected: |planner|::DependencyIdentity,
+    source: |children|::Captured,
+    declared: |views|::FieldSpan,
+    names: @[u8],
+    pool: @[u8],
+    alias: |views|::FieldSpan
+) -> Status {
+    transition selected {
+        |planner|::DependencyIdentity::Provisional -> Status::Unavailable,
+        |planner|::DependencyIdentity::Acquired { digest } -> {
+            let target: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: digest };
+            match issuer {
+                Issuer::Request { bytes, count,.. } -> {
+                    let chosen: |children|::Member = match source {
+                        |children|::Captured::Path { member,.. } -> member,
+                        |children|::Captured::Bundled { member } -> member
+                    };
+                    match snapshot(bytes, count, chosen) {
+                        Package::Found { key, root, text } ->
+                            match |views|::view_bytes_equal(@key.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @digest[..]) {
+                                true -> connect(result, owner, target, root, text, pool, alias),
+                                false -> Status::Invalid
+                            },
+                        Package::Unavailable -> Status::Unavailable,
+                        Package::Invalid -> Status::Invalid
+                    }
+                },
+                Issuer::Local { .. } ->
+                    match source {
+                        |children|::Captured::Bundled { member } ->
+                            match member {
+                                |children|::Member::Installed { directory, package_key,.. } -> {
+                                    let start: u64 = declared.offset;
+                                    let size: u64 = declared.length;
+                                    transition {
+                                        size == 0 || start >= names.length || size > names.length - start -> Status::Invalid,
+                                        !|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @target.bytes[..]) ->
+                                            Status::Invalid,
+                                        _ -> connect(result, owner, target, Root::Bundled { directory: directory }, @names[start..start + size], pool, alias)
+                                    }
+                                },
+                                _ -> Status::Unavailable
+                            },
+                        |children|::Captured::Path { member, directory,.. } -> {
+                            let start: u64 = directory.offset;
+                            let size: u64 = directory.length;
+                            transition {
+                                !(member in |children|::Member::Unavailable) || start >= names.length || size == 0 || size > names.length - start || |paths|::root_prefix_length(@names[start..start + size]) == 0 ->
+                                    Status::Invalid,
+                                _ -> connect(result, owner, target, Root::Path, @names[start..start + size], pool, alias)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine retain<'input>(
+    result: @mutable Closure,
+    name: @[u8],
+    issuer: Issuer<'input>,
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    batch: |ceilings|::Batch
+) {
+    let count: u64 = work.pending;
+    let prior: Status = result.status;
+    let state: Status = match {
+        prior in Status::Closed -> Status::Invalid,
+        !(prior in Status::Pending) -> prior,
+        !work.checked || count == 0 || count != host.registrations.count || count > host.dependencies.length || count > work.keys.length || count > work.bindings.length ->
+            Status::Invalid,
+        name.length == 0 || host.used > host.text.length || work.used > work.names.length -> Status::Invalid,
+        _ -> {
+            let status: Status = requester(result, issuer, name);
+            let owner: |graph|::PackageKeyDigest = result.root;
+            match status {
+                Status::Pending -> edges(result, issuer, owner, @host.text[..host.used], @work.names[..work.used], work, @host.dependencies[..count], batch, 0),
+                _ -> status
+            }
+        }
+    };
+    result.status = state;
+
+    machine edges(
+        result: @mutable Closure,
+        issuer: Issuer<'input>,
+        owner: |graph|::PackageKeyDigest,
+        issued: @[u8],
+        names: @[u8],
+        work: @|children|::Workspace,
+        rows: @[|requests|::Dependency],
+        batch: |ceilings|::Batch,
+        index: u64
+    ) -> Status
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition {
+            index == rows.length -> Status::Pending,
+            index >= work.keys.length || index >= work.sources.length || index >= work.prepared.length || index >= work.bindings.length -> Status::Invalid,
+            _ -> {
+                let offset: u64 = result.used;
+                let binding: |staged|::SuccessorBinding = work.bindings[index];
+                let written: Status = match binding.explicit {
+                    true -> bind(result, issuer, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, issued, binding.name),
+                    false -> bind(result, issuer, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, names, binding.name)
+                };
+                transition {
+                    !(written in Status::Pending) -> written,
+                    !|ceilings|::bind(@mutable result.ceilings, batch, rows[index], offset) -> Status::Invalid,
+                    _ -> edges(result, issuer, owner, issued, names, work, rows, batch, index + 1)
+                }
+            }
+        }
+    }
+}
+
+public machine validate(
+    result: @mutable Closure,
+    role: u8
+) -> Status {
+    let prior: Status = result.status;
+    let state: Status = match {
+        !(prior in Status::Pending) -> prior,
+        result.ceilings.bound != result.ceilings.count -> Status::Invalid,
+        result.count == 0 || result.count > result.packages.length || result.length > result.edges.length || result.used > result.aliases.length ->
+            Status::Invalid,
+        _ -> {
+            mutable offsets: [u64; |acquisition|::MAX_CLOSURE_PACKAGES + 1];
+            mutable targets: [u64; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
+            mutable inbound: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
+            mutable visited: [bool8; |acquisition|::MAX_CLOSURE_PACKAGES];
+            mutable stack: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
+            let code: u8 = |graph|::validate_canonical_closure(
+                @result.root,
+                role,
+                @result.packages[..result.count],
+                @result.edges[..result.length],
+                @result.aliases[..result.used],
+                @mutable offsets[..],
+                @mutable targets[..],
+                @mutable inbound[..],
+                @mutable visited[..],
+                @mutable stack[..]
+            );
+            match {
+                code == |graph|::CLOSURE_OK -> Status::Closed,
+                code == |graph|::CLOSURE_ERR_CYCLE -> Status::Cycle,
+                _ -> Status::Invalid
+            }
+        }
+    };
+    result.status = state;
+    state
+}
+
+// Join the final checked issuer only after entry and target validation.
+// The normalized plan owns the name. The command owns the canonical root.
+public machine finish_application<'input>(
+    result: @mutable Closure,
+    issuer: Issuer<'input>,
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    plan: @mutable |planner|::ValidatedBuildPlan
+) -> Status {
+    finish(result, issuer, host, work, plan, true)
+}
+
+// Registered tests can use ordinary package imports. Unlike an Application,
+// this path has no subsequent step to bind services, providers or natives.
+public machine finish_test_package(
+    result: @mutable Closure,
+    directory: @[u8],
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    plan: @mutable |planner|::ValidatedBuildPlan
+) -> Status {
+    let status: Status = match |paths|::canonical_host_root(directory) {
+        true -> finish(result, Issuer::Local { directory: directory }, host, work, plan, false),
+        false -> Status::Invalid
+    };
+    result.status = status;
+    status
+}
+
+machine finish<'input>(
+    result: @mutable Closure,
+    issuer: Issuer<'input>,
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    plan: @mutable |planner|::ValidatedBuildPlan,
+    application: bool8
+) -> Status {
+    let kind: u8 = match application {
+        true -> |planner|::PRODUCT_KIND_APPLICATION,
+        false -> |planner|::PRODUCT_KIND_PACKAGE
+    };
+    let role: u8 = match application {
+        true -> |graph|::DECL_APPLICATION,
+        false -> |graph|::DECL_PACKAGE
+    };
+    let start: u64 = plan.product_name.offset;
+    let size: u64 = plan.product_name.length;
+    let used: u64 = plan.normalized_pool_len;
+    transition {
+        plan.status != |planner|::PLAN_OK || plan.product_kind != kind || plan.dependency_count != work.pending -> Status::Invalid,
+        used > plan.normalized_pool.length || start > used || size > used - start -> Status::Invalid,
+        _ -> {
+            retain_requests(result, host, application);
+            match |ceilings|::capture(@mutable result.ceilings, host) {
+                |ceilings|::Capture::Saved { batch } -> retain(result, @plan.normalized_pool[start..start + size], issuer, host, work, batch),
+                |ceilings|::Capture::Invalid -> {
+                    result.status = Status::Invalid;
+                },
+                |ceilings|::Capture::Capacity -> {
+                    result.status = Status::Capacity;
+                }
+            };
+            let status: Status = match {
+                !application && (result.requires_admission || result.has_service_or_unsafe_requests || result.ceilings.count != 0 || result.child_providers != 0 || result.child_natives != 0) ->
+                    Status::Invalid,
+                _ -> validate(result, role)
+            };
+            match status {
+                Status::Closed -> {
+                    plan.root_package_digest = result.root;
+                },
+                _ -> {}
+            };
+            status
+        }
+    }
+}
