@@ -153,7 +153,6 @@
 56 source/subsystems/compiler/psi-to-code/driver/image/component_settlement/component_settlement.omg
 88 source/subsystems/compiler/psi-to-code/driver/image/handler_order/handler_order.omg
 68 source/subsystems/compiler/psi-to-code/driver/image/image_and_callables/image_and_callables.omg
-120 source/subsystems/compiler/psi-to-code/driver/inputs/component_suppliers/component_suppliers.omg
 92 source/subsystems/compiler/psi-to-code/driver/inputs/inputs_and_suppliers/inputs_and_suppliers.omg
 72 source/subsystems/compiler/psi-to-code/driver/inputs/installation_inputs/installation_inputs.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/abstract_lowering/loop_fusion.omg
