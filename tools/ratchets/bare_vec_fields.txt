@@ -545,11 +545,11 @@
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/admission/allocator_availability/compute.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/admission/allocator_availability/views.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/admission/legality/legality.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/absolute_difference.rs
-3 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/containers.rs
-5 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/memory_index.rs
+1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/idioms/absolute_difference.rs
+1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/idioms/widening.rs
+3 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/legality/containers.rs
+5 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/legality/memory_index.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/model.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/widening.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/fragments.rs
 15 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/from_flow.rs
 24 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/interference.rs

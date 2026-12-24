@@ -1,8 +1,8 @@
 // Unit tests for 32-bit modular reduction vectorization, multi-accumulator
 // folding, forwarded header base reloads, and rejection of dependent sums.
 
-use super::super::tests::{TestLoopKind, build_loop_fixture};
-use super::super::*;
+use crate::auto_vectorize::tests::{TestLoopKind, build_loop_fixture};
+use crate::auto_vectorize::*;
 use operation_operands::values::ValueBinding;
 use selected_instructions::{
     PackedIntReduceOp, SelectedInstructionKind as Kind, SelectedValueBinding,

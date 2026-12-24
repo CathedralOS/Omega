@@ -407,7 +407,6 @@
 13 source/subsystems/compiler/psi-to-code/representations/post-allocation-machine/adapters.omg
 4 source/subsystems/compiler/psi-to-code/representations/program-entry-contracts/entry_signature.omg
 1 source/subsystems/compiler/psi-to-code/representations/program-entry-contracts/physical_contract.omg
-3 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/model.omg
 2 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/machine_effects.omg
 8 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/live-ranges/interference/virtual_interferences.omg
 6 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/interference.omg

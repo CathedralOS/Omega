@@ -1,6 +1,6 @@
 // Mixed-width widening DAG construction, normalization, multiply/MLA fusion,
 // and dead-node compaction for selected-instruction auto-vectorization.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/widening.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/idioms/widening.rs` 1:1.
 // Extension tags.
 public const EXT_UNSIGNED_BYTE: u8 = 0u8;
 public const EXT_UNSIGNED_BYTE_TO_WORD: u8 = 1u8;

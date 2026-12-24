@@ -1,6 +1,6 @@
 // Absolute-difference expression value algebra, select/sign-test classification,
 // operation dispatch, and batch accumulation planning for auto-vectorization.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/absolute_difference.rs`,
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/idioms/absolute_difference.rs`,
 // `absolute_difference/expression.rs`, and `absolute_difference/accumulate.rs` 1:1.
 
 public const BYTE_BATCH: u64 = 2048u64;

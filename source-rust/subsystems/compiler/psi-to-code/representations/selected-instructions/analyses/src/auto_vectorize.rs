@@ -9,7 +9,7 @@
 //! 64-byte integer maps with a shared byte offset and a scalar tail.
 //! NEON shares a byte offset, or a group counter for mixed widths, and
 //! also unrolls independent f32 maps and wrapping word reductions.
-//! See [`reduction`] for the scalar recurrence proof.
+//! See [`idioms::reduction`] for the scalar recurrence proof.
 //! Mixed-width maps count groups from zero, except that a full byte-to-word
 //! input uses an element offset for a directly indexed Q load. Each base absorbs the
 //! starting element once before the vector loop.
@@ -44,7 +44,7 @@
 // remains the sole semantic authority.
 //
 // Provenance: unit and fixture suites live in `tests.rs`,
-// `narrow_integer_tests.rs`, and `reduction/tests.rs`.
+// `narrow_integer_tests.rs`, and `idioms/reduction/tests.rs`.
 
 use register_model::{PreparedRegisterConstraintCatalog, RegisterClassId, RegisterConstraintKey};
 use selected_instructions::{
@@ -62,24 +62,28 @@ use semantic_vocabulary::{
 #[cfg(test)]
 use terminal_psi::StructuralAccess;
 
-mod absolute_difference;
+// Directory map (mirrors `source/.../selected-instructions/analyses/auto_vectorize/`):
+// - `model`: element domain, vector binary ops, base-pointer projection, DAG last-uses, LoopIsa.
+// - `legality/`: loop legality analyses (`containers`, `disjointness`, `memory_index`).
+// - `idioms/`: vectorizable loop idiom recognizers (`absolute_difference`, `reduction`, `saturating`, `widening`).
+// - `analyze`, `transform`, `unroll`, `x86`, `straight_line`: loop analysis, width/unroll planning, and IR rewriting.
+
 mod analyze;
-mod containers;
-mod disjointness;
-mod memory_index;
+mod idioms;
+mod legality;
 mod model;
 #[cfg(test)]
 mod narrow_integer_tests;
-mod reduction;
-mod saturating;
 mod straight_line;
 pub use straight_line::StraightLinePack;
 #[cfg(test)]
 mod tests;
 mod transform;
 mod unroll;
-mod widening;
 mod x86;
+
+use idioms::{absolute_difference, reduction, saturating, widening};
+use legality::{containers, disjointness, memory_index};
 
 pub use disjointness::proves_stage03_disjointness;
 pub use model::{LoopIsa, LoopPass, VectorizationError};

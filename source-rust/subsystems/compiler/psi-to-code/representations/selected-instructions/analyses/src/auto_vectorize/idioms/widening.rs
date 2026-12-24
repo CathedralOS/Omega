@@ -9,21 +9,21 @@ mod tests;
 /// The source type fixes all three NEON forms. Keeping just the extension
 /// in the DAG also prevents signed and unsigned products from mixing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Extension {
+pub(in crate::auto_vectorize) enum Extension {
     UnsignedByte,
     UnsignedByteToWord,
     SignedHalfword,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Operation {
+pub(in crate::auto_vectorize) enum Operation {
     Extend(Extension, usize),
     Product(Extension, [usize; 2]),
     Accumulate(Extension, [usize; 3]),
 }
 
 impl Operation {
-    pub(super) fn operands(&mut self) -> &mut [usize] {
+    pub(in crate::auto_vectorize) fn operands(&mut self) -> &mut [usize] {
         match self {
             Self::Extend(_, input) => std::slice::from_mut(input),
             Self::Product(_, inputs) => inputs,
@@ -33,14 +33,14 @@ impl Operation {
 
     /// Each slot represents one vector of final results. Byte-to-word maps
     /// share a widened halfword register between two consecutive slots.
-    pub(super) fn output_span(self, destination_bytes: u8) -> usize {
+    pub(in crate::auto_vectorize) fn output_span(self, destination_bytes: u8) -> usize {
         match self {
             Self::Extend(Extension::UnsignedByte, _) => usize::from(destination_bytes / 2),
             Self::Extend(..) | Self::Product(..) | Self::Accumulate(..) => 1,
         }
     }
 
-    pub(super) fn half_instruction(
+    pub(in crate::auto_vectorize) fn half_instruction(
         self,
         constraints: &SelectedConstraintKeys,
         high: bool,
@@ -77,7 +77,7 @@ impl Operation {
         })
     }
 
-    pub(super) fn instruction(
+    pub(in crate::auto_vectorize) fn instruction(
         self,
         constraints: &SelectedConstraintKeys,
     ) -> Option<(Kind, RegisterConstraintKey)> {
@@ -122,7 +122,7 @@ fn extend(dag: &mut Vec<VecDagNode>, input: usize, extension: Extension) -> usiz
     result
 }
 
-pub(super) fn load(
+pub(in crate::auto_vectorize) fn load(
     dag: &mut Vec<VecDagNode>,
     kind: Kind,
     bytes: u8,
@@ -153,7 +153,7 @@ pub(super) fn load(
     }
 }
 
-pub(super) fn normalize(
+pub(in crate::auto_vectorize) fn normalize(
     dag: &mut Vec<VecDagNode>,
     input: usize,
     bits: u8,
@@ -288,7 +288,7 @@ impl LiveMask {
 
 /// Replace only matching extension pairs. Walk backwards from the store to
 /// retain conversions and products that still have an independent user.
-pub(super) fn select(
+pub(in crate::auto_vectorize) fn select(
     dag: &mut Vec<VecDagNode>,
     root: usize,
     width: u8,
@@ -353,8 +353,8 @@ pub(super) fn select(
 
 #[cfg(test)]
 mod select_tests {
-    use super::super::tests::{TestLoopKind, build_loop_fixture};
     use super::*;
+    use crate::auto_vectorize::tests::{TestLoopKind, build_loop_fixture};
     use target::NativeTarget;
 
     fn load_node(base: BasePointerSource, lane_bytes: u8, place: u64, inst: u32) -> VecDagNode {

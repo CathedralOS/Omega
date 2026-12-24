@@ -110,9 +110,9 @@ public data LoopOutputSpec [copy] {
 public machine element_domain_elem_size(
     domain: ElementDomainSpec
 ) -> u8 {
-    transition domain.kind == DOMAIN_FLOAT32 {
+    match domain.kind == DOMAIN_FLOAT32 {
         true -> 4u8,
-        _ -> domain.elem_size
+        false -> domain.elem_size
     }
 }
 
@@ -120,11 +120,17 @@ public machine element_domain_vector_lanes(
     domain: ElementDomainSpec
 ) -> u64 {
     let bytes: u8 = element_domain_elem_size(domain);
-    transition bytes {
-        1u8 -> 16u64,
-        2u8 -> 8u64,
-        4u8 -> 4u64,
-        _ -> 0u64
+    match bytes == 1u8 {
+        true -> 16u64,
+        false ->
+            match bytes == 2u8 {
+                true -> 8u64,
+                false ->
+                    match bytes == 4u8 {
+                        true -> 4u64,
+                        false -> 0u64
+                    }
+            }
     }
 }
 
@@ -132,11 +138,13 @@ public machine element_domain_index_shift(
     domain: ElementDomainSpec
 ) -> u8 {
     let bytes: u8 = element_domain_elem_size(domain);
-    transition bytes {
-        1u8 -> 0u8,
-        2u8 -> 1u8,
-        4u8 -> 2u8,
-        _ -> 0u8
+    match bytes == 2u8 {
+        true -> 1u8,
+        false ->
+            match bytes == 4u8 {
+                true -> 2u8,
+                false -> 0u8
+            }
     }
 }
 
@@ -147,75 +155,22 @@ public machine vector_binary_op_integer(
     let is_add: bool8 = scalar_kind == SCALAR_KIND_WRAPPING_ADD || scalar_kind == SCALAR_KIND_EXACT_ADD;
     let is_sub: bool8 = scalar_kind == SCALAR_KIND_WRAPPING_SUB || scalar_kind == SCALAR_KIND_EXACT_SUB;
     let is_mul: bool8 = scalar_kind == SCALAR_KIND_WRAPPING_MUL || scalar_kind == SCALAR_KIND_EXACT_MUL;
-    transition is_add {
-        true -> {
-            transition lane_bytes {
-                1u8 -> VEC_BINOP_ADD_U8X16,
-                2u8 -> VEC_BINOP_ADD_I16X8,
-                4u8 -> VEC_BINOP_ADD_U32X4,
-                _ -> VEC_BINOP_NONE
-            }
-        },
-        _ -> {
-            transition is_sub {
-                true -> {
-                    transition lane_bytes {
-                        1u8 -> VEC_BINOP_SUB_U8X16,
-                        2u8 -> VEC_BINOP_SUB_I16X8,
-                        4u8 -> VEC_BINOP_SUB_I32X4,
-                        _ -> VEC_BINOP_NONE
-                    }
-                },
-                _ -> {
-                    transition is_mul {
-                        true -> {
-                            transition lane_bytes {
-                                2u8 -> VEC_BINOP_MUL_I16X8,
-                                4u8 -> VEC_BINOP_MUL_I32X4,
-                                _ -> VEC_BINOP_NONE
-                            }
-                        },
-                        _ -> {
-                            transition scalar_kind == SCALAR_KIND_BITWISE_AND {
-                                true -> {
-                                    transition lane_bytes {
-                                        1u8 -> VEC_BINOP_BITAND_U8X16,
-                                        2u8 -> VEC_BINOP_BITAND_U8X16,
-                                        4u8 -> VEC_BINOP_BITAND_U32X4,
-                                        _ -> VEC_BINOP_NONE
-                                    }
-                                },
-                                _ -> {
-                                    transition scalar_kind == SCALAR_KIND_BITWISE_OR {
-                                        true -> {
-                                            transition lane_bytes {
-                                                1u8 -> VEC_BINOP_BITOR_U8X16,
-                                                2u8 -> VEC_BINOP_BITOR_U8X16,
-                                                4u8 -> VEC_BINOP_BITOR_U32X4,
-                                                _ -> VEC_BINOP_NONE
-                                            }
-                                        },
-                                        _ -> {
-                                            transition scalar_kind == SCALAR_KIND_BITWISE_XOR {
-                                                true -> {
-                                                    transition lane_bytes {
-                                                        1u8 -> VEC_BINOP_BITXOR_U8X16,
-                                                        2u8 -> VEC_BINOP_BITXOR_U8X16,
-                                                        4u8 -> VEC_BINOP_BITXOR_U32X4,
-                                                        _ -> VEC_BINOP_NONE
-                                                    }
-                                                },
-                                                _ -> VEC_BINOP_NONE
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition {
+        is_add && lane_bytes == 1u8 -> VEC_BINOP_ADD_U8X16,
+        is_add && lane_bytes == 2u8 -> VEC_BINOP_ADD_I16X8,
+        is_add && lane_bytes == 4u8 -> VEC_BINOP_ADD_U32X4,
+        is_sub && lane_bytes == 1u8 -> VEC_BINOP_SUB_U8X16,
+        is_sub && lane_bytes == 2u8 -> VEC_BINOP_SUB_I16X8,
+        is_sub && lane_bytes == 4u8 -> VEC_BINOP_SUB_I32X4,
+        is_mul && lane_bytes == 2u8 -> VEC_BINOP_MUL_I16X8,
+        is_mul && lane_bytes == 4u8 -> VEC_BINOP_MUL_I32X4,
+        scalar_kind == SCALAR_KIND_BITWISE_AND && (lane_bytes == 1u8 || lane_bytes == 2u8) -> VEC_BINOP_BITAND_U8X16,
+        scalar_kind == SCALAR_KIND_BITWISE_AND && lane_bytes == 4u8 -> VEC_BINOP_BITAND_U32X4,
+        scalar_kind == SCALAR_KIND_BITWISE_OR && (lane_bytes == 1u8 || lane_bytes == 2u8) -> VEC_BINOP_BITOR_U8X16,
+        scalar_kind == SCALAR_KIND_BITWISE_OR && lane_bytes == 4u8 -> VEC_BINOP_BITOR_U32X4,
+        scalar_kind == SCALAR_KIND_BITWISE_XOR && (lane_bytes == 1u8 || lane_bytes == 2u8) -> VEC_BINOP_BITXOR_U8X16,
+        scalar_kind == SCALAR_KIND_BITWISE_XOR && lane_bytes == 4u8 -> VEC_BINOP_BITXOR_U32X4,
+        _ -> VEC_BINOP_NONE
     }
 }
 
@@ -223,10 +178,10 @@ public machine base_ptr_indexed_field(
     base: BasePointerSourceSpec,
     displacement: i32
 ) -> IndexedFieldResult {
-    transition displacement == 0i32 {
+    match displacement == 0i32 {
         true -> IndexedFieldResult { base: base, valid: true },
-        _ -> {
-            transition base.kind == BASE_PTR_DIRECT && displacement > 0i32 {
+        false ->
+            match base.kind == BASE_PTR_DIRECT && displacement > 0i32 {
                 true ->
                     IndexedFieldResult {
                         base: BasePointerSourceSpec {
@@ -236,18 +191,17 @@ public machine base_ptr_indexed_field(
                         },
                         valid: true
                     },
-                _ -> IndexedFieldResult { base: base, valid: false }
+                false -> IndexedFieldResult { base: base, valid: false }
             }
-        }
     }
 }
 
 public machine base_ptr_sib_displacement(
     base: BasePointerSourceSpec
 ) -> i32 {
-    transition base.kind == BASE_PTR_FIELD && base.byte_offset <= MAX_SIB_BASE_OFFSET {
+    match base.kind == BASE_PTR_FIELD && base.byte_offset <= MAX_SIB_BASE_OFFSET {
         true -> base.byte_offset as i32,
-        _ -> 0i32
+        false -> 0i32
     }
 }
 
@@ -273,11 +227,11 @@ machine repeat_stores_scan(
     terminates by dag_len - idx {
     transition idx >= dag_len {
         true -> true,
-        _ -> {
+        false -> {
             let node: VecDagNodeSpec = dag[idx];
-            transition node.kind == DAG_NODE_LOAD && node.place_id == store_place {
+            match node.kind == DAG_NODE_LOAD && node.place_id == store_place {
                 true -> false,
-                _ -> repeat_stores_scan(dag, dag_len, store_place, idx + 1u64)
+                false -> repeat_stores_scan(dag, dag_len, store_place, idx + 1u64)
             }
         }
     }
@@ -289,9 +243,9 @@ public machine vectorizable_loop_can_repeat_stores(
     dag_len: u64
 ) -> bool8
     requires dag_len <= dag.length {
-    transition output.kind == LOOP_OUTPUT_STORE {
+    match output.kind == LOOP_OUTPUT_STORE {
         true -> repeat_stores_scan(dag, dag_len, output.store_place, 0u64),
-        _ -> false
+        false -> false
     }
 }
 
@@ -304,7 +258,7 @@ machine zero_last_uses_loop(
     terminates by dag_len - idx {
     transition idx >= dag_len {
         true -> {},
-        _ -> {
+        false -> {
             out[idx] = 0u64;
             zero_last_uses_loop(out, dag_len, idx + 1u64)
         }
@@ -318,11 +272,11 @@ machine record_use_if_in_bounds(
     position: u64
 )
     requires dag_len <= out.length {
-    transition slot < dag_len {
+    match slot < dag_len {
         true -> {
             out[slot] = position;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -333,28 +287,26 @@ machine last_uses_node_operands(
     out: @mutable [u64]
 )
     requires dag_len <= out.length {
-    transition node.kind == DAG_NODE_BINARY {
+    match node.kind == DAG_NODE_BINARY {
         true -> {
             record_use_if_in_bounds(out, dag_len, node.lhs, position);
             record_use_if_in_bounds(out, dag_len, node.rhs, position);
         },
-        _ -> {
-            transition node.kind == DAG_NODE_WIDENING {
+        false ->
+            match node.kind == DAG_NODE_WIDENING {
                 true -> {
                     record_use_if_in_bounds(out, dag_len, node.lhs, position);
-                    transition node.operand_count >= 2u8 {
+                    match node.operand_count >= 2u8 {
                         true -> record_use_if_in_bounds(out, dag_len, node.rhs, position),
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {
-                    transition node.kind == DAG_NODE_SIGN_EXTEND {
+                false ->
+                    match node.kind == DAG_NODE_SIGN_EXTEND {
                         true -> record_use_if_in_bounds(out, dag_len, node.lhs, position),
-                        _ -> {}
+                        false -> {}
                     }
-                }
             }
-        }
     }
 }
 
@@ -368,7 +320,7 @@ machine last_uses_scan_loop(
     terminates by dag_len - idx {
     transition idx >= dag_len {
         true -> {},
-        _ -> {
+        false -> {
             last_uses_node_operands(dag[idx], idx, dag_len, out);
             last_uses_scan_loop(dag, dag_len, idx + 1u64, out)
         }
@@ -383,18 +335,18 @@ public machine vectorizable_loop_last_uses_into(
     out: @mutable [u64]
 ) -> u64
     requires dag_len <= dag.length && dag_len <= out.length {
-    transition dag_len == 0u64 {
+    match dag_len == 0u64 {
         true -> 0u64,
-        _ -> {
+        false -> {
             zero_last_uses_loop(out, dag_len, 0u64);
             last_uses_scan_loop(dag, dag_len, 0u64, out);
             record_use_if_in_bounds(out, dag_len, root, dag_len);
-            transition output.kind == LOOP_OUTPUT_REDUCE && output.has_multiplier {
+            match output.kind == LOOP_OUTPUT_REDUCE && output.has_multiplier {
                 true -> {
                     record_use_if_in_bounds(out, dag_len, output.multiplier, dag_len);
                     dag_len
                 },
-                _ -> dag_len
+                false -> dag_len
             }
         }
     }
@@ -405,13 +357,12 @@ public machine loop_isa_for_target(
 ) -> u8 {
     let is_x64: bool8 = target_profile == TARGET_PROFILE_LINUX_X64 || target_profile == TARGET_PROFILE_MACOS_X64 || target_profile == TARGET_PROFILE_WINDOWS_X64;
     let is_arm64: bool8 = target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_LINUX_ARM64 || target_profile == TARGET_PROFILE_WINDOWS_ARM64;
-    transition is_x64 {
+    match is_x64 {
         true -> LOOP_ISA_X86,
-        _ -> {
-            transition is_arm64 {
+        false ->
+            match is_arm64 {
                 true -> LOOP_ISA_NEON,
-                _ -> LOOP_ISA_UNAVAILABLE
+                false -> LOOP_ISA_UNAVAILABLE
             }
-        }
     }
 }

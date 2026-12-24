@@ -17,10 +17,12 @@ use selected_instructions::{
 /// from frame slots before the test and writes the same pointers back on the
 /// edge. Keep the reloads before both paths. Only identity transfers may be
 /// skipped by the packed iterations.
-pub(super) struct ForwardedBases(SmallMap<LocalStorageSlotId, VirtualRegisterId>);
+pub(in crate::auto_vectorize) struct ForwardedBases(
+    SmallMap<LocalStorageSlotId, VirtualRegisterId>,
+);
 
 impl ForwardedBases {
-    pub(super) fn parse(header: &SelectedBlock) -> Option<Self> {
+    pub(in crate::auto_vectorize) fn parse(header: &SelectedBlock) -> Option<Self> {
         let mut bases = SmallMap::new();
         for pair @ [address, load] in header.instructions.as_chunks::<2>().0 {
             let Kind::FrameAddress {
@@ -51,15 +53,19 @@ impl ForwardedBases {
         Some(Self(bases))
     }
 
-    pub(super) fn instruction_count(&self) -> usize {
+    pub(in crate::auto_vectorize) fn instruction_count(&self) -> usize {
         2 * self.0.entries.len()
     }
 
-    pub(super) fn forwards(&self, slot: LocalStorageSlotId, source: VirtualRegisterId) -> bool {
+    pub(in crate::auto_vectorize) fn forwards(
+        &self,
+        slot: LocalStorageSlotId,
+        source: VirtualRegisterId,
+    ) -> bool {
         self.0.get(&slot) == Some(&source)
     }
 
-    pub(super) fn preserves(&self, binding: &SelectedStructuralBinding) -> bool {
+    pub(in crate::auto_vectorize) fn preserves(&self, binding: &SelectedStructuralBinding) -> bool {
         match binding.transport {
             SelectedStructuralTransport::Unused => true,
             SelectedStructuralTransport::Address {
@@ -76,15 +82,15 @@ impl ForwardedBases {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Recurrence {
-    pub(super) accumulator: VirtualRegisterId, // Header block parameter carrying the 32-bit modular sum.
-    pub(super) update: SelectedInstructionId, // `WrappingAddI64` instruction combining `accumulator` and `term`.
-    pub(super) term: VirtualRegisterId, // Loop-body operand added into `accumulator` each iteration.
+pub(in crate::auto_vectorize) struct Recurrence {
+    pub(in crate::auto_vectorize) accumulator: VirtualRegisterId, // Header block parameter carrying the 32-bit modular sum.
+    pub(in crate::auto_vectorize) update: SelectedInstructionId, // `WrappingAddI64` instruction combining `accumulator` and `term`.
+    pub(in crate::auto_vectorize) term: VirtualRegisterId, // Loop-body operand added into `accumulator` each iteration.
     normalize: Kind, // `SignExtendI32` or `ZeroExtendU32` normalizing the sum after `update`.
 }
 
 impl Recurrence {
-    pub(super) fn recognize(
+    pub(in crate::auto_vectorize) fn recognize(
         function: &SelectedFunction,
         blocks: &[SelectedBlockId],
         index: VirtualRegisterId,
@@ -215,7 +221,7 @@ impl Recurrence {
         recurrence
     }
 
-    pub(super) fn finish(
+    pub(in crate::auto_vectorize) fn finish(
         self,
         dag: &mut Vec<VecDagNode>,
         root: usize,
@@ -286,11 +292,11 @@ impl Recurrence {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Reduction {
-    pub(super) reloads: usize, // Number of leading header base-reload instructions preserved before both paths.
-    pub(super) accumulator: VirtualRegisterId, // Scalar accumulator register combined once after horizontal vector reduction.
-    pub(super) normalize: Kind, // Word normalization applied after folding the vector sum into `accumulator`.
-    pub(super) multiplier: Option<usize>, // Second DAG leaf index when a terminal `MulI32x4` was folded into MLA.
+pub(in crate::auto_vectorize) struct Reduction {
+    pub(in crate::auto_vectorize) reloads: usize, // Number of leading header base-reload instructions preserved before both paths.
+    pub(in crate::auto_vectorize) accumulator: VirtualRegisterId, // Scalar accumulator register combined once after horizontal vector reduction.
+    pub(in crate::auto_vectorize) normalize: Kind, // Word normalization applied after folding the vector sum into `accumulator`.
+    pub(in crate::auto_vectorize) multiplier: Option<usize>, // Second DAG leaf index when a terminal `MulI32x4` was folded into MLA.
 }
 
 #[cfg(test)]
@@ -298,8 +304,8 @@ mod tests;
 
 #[cfg(test)]
 mod finish_tests {
-    use super::super::tests::{TestLoopKind, build_loop_fixture};
     use super::*;
+    use crate::auto_vectorize::tests::{TestLoopKind, build_loop_fixture};
     use target::NativeTarget;
 
     #[test]

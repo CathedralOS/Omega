@@ -1,7 +1,7 @@
 // Unit tests for NEON widening load/multiply/accumulate selection, truncation preservation, and disjoint pointer provenance.
 
-use super::super::tests::{TestLoopKind, build_loop_fixture};
-use super::super::*;
+use crate::auto_vectorize::tests::{TestLoopKind, build_loop_fixture};
+use crate::auto_vectorize::*;
 use selected_instructions::{
     SelectedInstructionKind as Kind, SelectedInvariantScratch, SelectedValueTransport,
     verify_selected_function_invariants_with_scratch,

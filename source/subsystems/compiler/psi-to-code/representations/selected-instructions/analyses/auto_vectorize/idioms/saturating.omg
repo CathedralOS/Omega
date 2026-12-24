@@ -1,6 +1,6 @@
 // Signed saturation range, scale/bias-shift parsing, entry constant resolution,
 // and compare/select clamp proving for selected-instruction auto-vectorization.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/saturating.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/idioms/saturating.rs` 1:1.
 // Saturation range tags.
 public const RANGE_NONE: u8 = 0u8;
 public const RANGE_SIGNED_HALFWORD: u8 = 1u8;
