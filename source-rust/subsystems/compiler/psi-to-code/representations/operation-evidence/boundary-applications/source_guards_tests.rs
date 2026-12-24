@@ -25,7 +25,7 @@ fn native_boundary_records_carry_no_string_identity_fields() {
                 continue;
             }
             if path.extension().and_then(|ext| ext.to_str()) != Some("rs")
-                || matches!(name, "source_guards.rs" | "tests.rs")
+                || name == "tests.rs"
                 || name.ends_with("_tests.rs")
             {
                 continue;

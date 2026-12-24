@@ -209,7 +209,6 @@
 1 source-rust/subsystems/interpreter/embedding/instance/instance.rs
 2 source-rust/subsystems/interpreter/host/native-sponsor/native_sponsor.rs
 3 source-rust/subsystems/interpreter/host/native-worker/src/runtime/native_provider_runtime/native_provider_runtime.rs
-1 source-rust/subsystems/interpreter/host/src/execution/execution.rs
 1 source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs
 1 source-rust/subsystems/interpreter/host/src/execution/host_imports/io/descriptor_io.rs
 1 source-rust/subsystems/interpreter/host/src/execution/host_imports/io/windows_stdio.rs

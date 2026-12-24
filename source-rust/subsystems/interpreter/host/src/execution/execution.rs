@@ -61,7 +61,7 @@ pub enum TerminalFilesystemDelegation {
     /// guest's kernel filesystem calls reach only this state; nothing falls
     /// back to the host.
     Private {
-        initial_files: std::collections::BTreeMap<Vec<u8>, std::sync::Arc<[u8]>>,
+        initial_files: InitialFiles,
         output_paths: Vec<Vec<u8>>,
         capture_bytes: usize,
     },
@@ -150,7 +150,11 @@ impl std::io::Read for TerminalStandardInput<'_> {
     }
 }
 
-pub type ObservedFiles = std::collections::BTreeMap<Vec<u8>, Option<Vec<u8>>>;
+/// Initial private-filesystem contents paired as `(relative_path, bytes)`.
+pub type InitialFiles = Box<[(Vec<u8>, std::sync::Arc<[u8]>)]>;
+
+/// Captured private-filesystem outputs sorted ascending by path bytes (last write wins).
+pub type ObservedFiles = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 
 pub struct TerminalRuntimeObservation {
     /// Pre-invocation projection and installed dispatch facts, in lockstep.

@@ -250,7 +250,7 @@ fn prepare_filesystem(
     if adapter == super::capabilities::Filesystem::Virtual {
         return Ok((
             TerminalFilesystemDelegation::Private {
-                initial_files: inputs.files.iter().cloned().collect(),
+                initial_files: inputs.files.clone().into_boxed_slice(),
                 output_paths: expected
                     .files
                     .iter()

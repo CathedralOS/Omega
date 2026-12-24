@@ -13,7 +13,7 @@
 //
 // Scope boundary: this module records and verifies coverage bindings only; it
 // does not select providers, specialize bodies, or emit call instructions.
-// `source_guards.rs` enforces that native boundary records carry interned
+// `source_guards_tests.rs` enforces that native boundary records carry interned
 // identity indices rather than raw `String` identity fields.
 #![forbid(unsafe_code)]
 
@@ -21,7 +21,7 @@ pub mod coverage;
 pub mod opaque_applications;
 pub mod realization;
 #[cfg(test)]
-mod source_guards;
+mod source_guards_tests;
 
 pub use coverage::OperatorApplicationCoverageRef;
 pub use opaque_applications::{
