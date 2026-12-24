@@ -376,6 +376,17 @@ pub(crate) fn encode_frame_memory_signed(
     encode_memory_signed(model, view, 4, displacement, byte_size, load)
 }
 
+pub(crate) fn encode_frame_memory_signed_into(
+    model: &ValidatedPhysicalRegisterModel,
+    view: RegisterViewId,
+    displacement: i32,
+    byte_size: u8,
+    load: bool,
+    bytes: &mut Vec<u8>,
+) -> Result<(), X86_64FrameProtocolError> {
+    encode_memory_signed_into(model, view, 4, displacement, byte_size, load, bytes)
+}
+
 pub fn encode_x86_64_pointer_memory(
     model: &ValidatedPhysicalRegisterModel,
     view: RegisterViewId,
@@ -459,10 +470,24 @@ fn encode_memory_signed(
     byte_size: u8,
     load: bool,
 ) -> Result<Vec<u8>, X86_64FrameProtocolError> {
+    let mut bytes = Vec::with_capacity(12);
+    encode_memory_signed_into(model, view, base, displacement, byte_size, load, &mut bytes)?;
+    Ok(bytes)
+}
+
+fn encode_memory_signed_into(
+    model: &ValidatedPhysicalRegisterModel,
+    view: RegisterViewId,
+    base: u8,
+    displacement: i32,
+    byte_size: u8,
+    load: bool,
+    bytes: &mut Vec<u8>,
+) -> Result<(), X86_64FrameProtocolError> {
     if model.identity() != crate::canonical_x86_64_physical_register_model_identity() {
         return Err(X86_64FrameProtocolError::PhysicalRegisterModelMismatch);
     }
-    let mut bytes = Vec::with_capacity(12);
+    bytes.clear();
     if matches!(byte_size, 32 | 64) {
         use crate::x86_64_encoding::packed_integer::{Instruction, ZmmLane};
         use target_x86_64::X86VectorBank;
@@ -515,9 +540,9 @@ fn encode_memory_signed(
             }
         };
         transfer
-            .encode(&mut bytes)
+            .encode(bytes)
             .ok_or(X86_64FrameProtocolError::UnknownOrUnsupportedView(view))?;
-        return Ok(bytes);
+        return Ok(());
     }
     if let Some(number) = xmm_register_code(model, view)? {
         if number >= 16 {
@@ -541,12 +566,12 @@ fn encode_memory_signed(
                 }
             };
             transfer
-                .encode(&mut bytes)
+                .encode(bytes)
                 .ok_or(X86_64FrameProtocolError::UnknownOrUnsupportedView(view))?;
         } else {
-            append_xmm_memory_signed(&mut bytes, number, base, displacement, byte_size, load)?;
+            append_xmm_memory_signed(bytes, number, base, displacement, byte_size, load)?;
         }
-        return Ok(bytes);
+        return Ok(());
     }
     let register = register_code(model, view)?;
     if !matches!(byte_size, 1 | 2 | 4 | 8) {
@@ -573,8 +598,8 @@ fn encode_memory_signed(
             ));
         }
     }
-    append_signed_memory_operand(&mut bytes, register, base, displacement);
-    Ok(bytes)
+    append_signed_memory_operand(bytes, register, base, displacement);
+    Ok(())
 }
 
 fn append_memory_operand(
@@ -625,14 +650,25 @@ pub(crate) fn encode_frame_address_signed(
     view: RegisterViewId,
     displacement: i32,
 ) -> Result<Vec<u8>, X86_64FrameProtocolError> {
+    let mut bytes = Vec::with_capacity(8);
+    encode_frame_address_signed_into(model, view, displacement, &mut bytes)?;
+    Ok(bytes)
+}
+
+pub(crate) fn encode_frame_address_signed_into(
+    model: &ValidatedPhysicalRegisterModel,
+    view: RegisterViewId,
+    displacement: i32,
+    bytes: &mut Vec<u8>,
+) -> Result<(), X86_64FrameProtocolError> {
     if model.identity() != crate::canonical_x86_64_physical_register_model_identity() {
         return Err(X86_64FrameProtocolError::PhysicalRegisterModelMismatch);
     }
     let register = register_code(model, view)?;
-    let mut bytes = Vec::with_capacity(8);
+    bytes.clear();
     bytes.extend_from_slice(&[0x48 | ((register >> 3) << 2), 0x8d]);
-    append_signed_memory_operand(&mut bytes, register, 4, displacement);
-    Ok(bytes)
+    append_signed_memory_operand(bytes, register, 4, displacement);
+    Ok(())
 }
 
 pub fn encode_x86_64_aligned_frame_address(

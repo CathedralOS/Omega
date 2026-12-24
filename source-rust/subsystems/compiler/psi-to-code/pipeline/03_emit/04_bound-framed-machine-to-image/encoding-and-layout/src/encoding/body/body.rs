@@ -198,7 +198,8 @@ fn encode_functions(
          geometry: Option<&machine_code::FunctionTargetFrameLayout>,
          local_rows: &mut Vec<machine_code::SelectedFormEncodingRow>,
          local_encoded: &mut SelectedFormEncodedRowStore,
-         control_forms: &mut row_encoding::ControlFormTable|
+         control_forms: &mut row_encoding::ControlFormTable,
+         x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch|
          -> Result<(), OptimizedSelectedFormEncodingError> {
             if function.machine != machine_function.machine
                 || function.blocks.len() != machine_function.blocks.len()
@@ -236,6 +237,7 @@ fn encode_functions(
                         address,
                         local_encoded,
                         control_forms,
+                        x86_64_scratch,
                     )?);
                 }
             }
@@ -245,6 +247,7 @@ fn encode_functions(
         let mut rows = Vec::with_capacity(row_count);
         let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
         let mut control_forms = row_encoding::ControlFormTable::new();
+        let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
         for (index, (function, machine_function)) in
             functions.iter().zip(&machine.functions).enumerate()
         {
@@ -255,6 +258,7 @@ fn encode_functions(
                 &mut rows,
                 &mut encoded,
                 &mut control_forms,
+                &mut x86_64_scratch,
             )?;
         }
         let counts = counts_of(&rows)?;

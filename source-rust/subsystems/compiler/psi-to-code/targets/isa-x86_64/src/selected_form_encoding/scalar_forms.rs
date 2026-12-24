@@ -588,21 +588,22 @@ pub(crate) fn encode_unchecked(
     alternative: MachineAlternativeKey,
     regs: &[u8],
 ) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::with_capacity(if sat_op(kind).is_some() { 48 } else { 16 });
+    encode_unchecked_into(kind, alternative, regs, &mut bytes)?;
+    Ok(bytes)
+}
+
+pub(crate) fn encode_unchecked_into(
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    regs: &[u8],
+    bytes: &mut Vec<u8>,
+) -> Result<(), Error> {
+    bytes.clear();
     if let Some((op, carrier)) = sat_op(kind) {
-        let mut bytes = Vec::with_capacity(48);
-        append_saturating(&mut bytes, op, carrier, regs)?;
-        return Ok(bytes);
+        append_saturating(bytes, op, carrier, regs)?;
+        return Ok(());
     }
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let capacity = match kind {
-        Kind::CopyI64 if regs.len() >= 2 && regs[0] == regs[1] => 0,
-        Kind::TrappingInteger { .. } => 40,
-        Kind::PortWrite { .. } => 27,
-        Kind::RegisterAccess { .. } | Kind::AtomicAccess { .. } => 0,
-        _ => 16,
-    };
-    let mut bytes = Vec::with_capacity(capacity);
     match kind {
         Kind::InstalledInterruptCpuCheck { .. }
         | Kind::InstalledInterruptTaskCommit { .. }
@@ -611,9 +612,15 @@ pub(crate) fn encode_unchecked(
         | Kind::NearestIeeeFloatArithmetic { .. }
         | Kind::FloatResultPolicy { .. } => return Err(Error::EncodedFormMismatch),
         Kind::RegisterAccess { operation } => {
-            return super::register_access::encode(operation, regs);
+            let tmp = super::register_access::encode(operation, regs)?;
+            bytes.extend_from_slice(&tmp);
+            return Ok(());
         }
-        Kind::AtomicAccess { form } => return super::atomic::encode(form, regs),
+        Kind::AtomicAccess { form } => {
+            let tmp = super::atomic::encode(form, regs)?;
+            bytes.extend_from_slice(&tmp);
+            return Ok(());
+        }
         Kind::PortWrite { port, value, .. } => {
             bytes.extend_from_slice(&crate::x86_64_encoding::encode_immediate_port_write(
                 port, value,
@@ -629,7 +636,7 @@ pub(crate) fn encode_unchecked(
             if integer_bits(value)? != 0 {
                 return Err(Error::AlternativeMismatch);
             }
-            append_self_clear(&mut bytes, regs[0]);
+            append_self_clear(bytes, regs[0]);
         }
         Kind::MaterializeI64 { value } => {
             let bits = integer_bits(value)?;
@@ -665,7 +672,7 @@ pub(crate) fn encode_unchecked(
                 Kind::MaterializeBooleanU64LessOrEqual => 6,
                 _ => 14,
             };
-            append_boolean(&mut bytes, regs[0], cc);
+            append_boolean(bytes, regs[0], cc);
         }
         Kind::ZeroExtendU8
         | Kind::ZeroExtendU16
@@ -703,19 +710,19 @@ pub(crate) fn encode_unchecked(
             let result = regs[1];
             let count = 64 - extension.bits();
             if regs[0] != result {
-                rr64(&mut bytes, 0x89, regs[0], result);
+                rr64(bytes, 0x89, regs[0], result);
             }
             // Shift out the padding, then restore the low bits with the declared sign.
             for operation in [4, if extension.is_signed() { 7 } else { 5 }] {
-                append_immediate_shift(&mut bytes, true, result, operation, count);
+                append_immediate_shift(bytes, true, result, operation, count);
             }
         }
         // A copy whose source and destination got the same register is
         // already complete; `mov r, r` would only spend a slot.
         Kind::CopyI64 if regs[0] == regs[1] => {}
-        Kind::CopyI64 => rr64(&mut bytes, 0x89, regs[0], regs[1]),
-        Kind::CompareI64Zero => append_self_test(&mut bytes, regs[0]),
-        Kind::CompareI64 => rr64(&mut bytes, 0x39, regs[1], regs[0]),
+        Kind::CopyI64 => rr64(bytes, 0x89, regs[0], regs[1]),
+        Kind::CompareI64Zero => append_self_test(bytes, regs[0]),
+        Kind::CompareI64 => rr64(bytes, 0x39, regs[1], regs[0]),
         Kind::SelectI64 { condition } => {
             use selected_instructions::SelectI64Condition as C;
             let cc: u8 = match condition {
@@ -746,7 +753,7 @@ pub(crate) fn encode_unchecked(
                     modrm(3, dst, false_val),
                 ]);
             } else {
-                rr64(&mut bytes, 0x89, false_val, dst);
+                rr64(bytes, 0x89, false_val, dst);
                 bytes.extend([
                     rex64(dst, 0, true_val),
                     0x0f,
@@ -759,7 +766,7 @@ pub(crate) fn encode_unchecked(
             let imm = i32_imm(immediate)?;
             // TEST sets the same condition codes used by integer consumers as CMP against zero.
             if imm == 0 {
-                append_self_test(&mut bytes, regs[0]);
+                append_self_test(bytes, regs[0]);
             } else if let Ok(imm8) = i8::try_from(imm) {
                 bytes.extend([rex64(0, 0, regs[0]), 0x83, modrm(3, 7, regs[0]), imm8 as u8]);
             } else {
@@ -768,10 +775,10 @@ pub(crate) fn encode_unchecked(
             }
         }
         Kind::ByteViewAddress | Kind::WrappingAddI64 | Kind::ExactAddI64 { .. } => {
-            append_lea_reg(&mut bytes, regs[0], regs[1], regs[2]);
+            append_lea_reg(bytes, regs[0], regs[1], regs[2]);
         }
         Kind::AddShiftedLeftI64 { shift } => {
-            append_lea_scaled(&mut bytes, regs[0], regs[1], shift, regs[2])?;
+            append_lea_scaled(bytes, regs[0], regs[1], shift, regs[2])?;
         }
         Kind::ExactDivideU64 { .. } => {
             require_div_layout(regs)?;
@@ -779,9 +786,9 @@ pub(crate) fn encode_unchecked(
         }
         Kind::ExactRemainderU64 { .. } => {
             require_div_layout(regs)?;
-            append_self_clear(&mut bytes, regs[3]);
+            append_self_clear(bytes, regs[3]);
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 6, regs[1])]);
-            rr64(&mut bytes, 0x89, regs[3], regs[2]);
+            rr64(bytes, 0x89, regs[3], regs[2]);
         }
         // Both products define operand 2 (RAX, low) and operand 3 (RDX, high).
         Kind::MultiplyHighU64 => {
@@ -809,20 +816,20 @@ pub(crate) fn encode_unchecked(
                 0xeb,
                 5,
             ]);
-            append_idiv(&mut bytes, regs[1]);
+            append_idiv(bytes, regs[1]);
         }
         Kind::ExactDivideI64 { .. } => {
             require_div_layout(regs)?;
-            append_idiv(&mut bytes, regs[1]);
+            append_idiv(bytes, regs[1]);
         }
         Kind::ExactRemainderI64 { .. } => {
             require_div_layout(regs)?;
-            append_idiv(&mut bytes, regs[1]);
-            rr64(&mut bytes, 0x89, regs[3], regs[2]);
+            append_idiv(bytes, regs[1]);
+            rr64(bytes, 0x89, regs[3], regs[2]);
         }
         Kind::WrappingRemainderI64 { .. } => {
             require_div_layout(regs)?;
-            append_self_clear(&mut bytes, regs[3]);
+            append_self_clear(bytes, regs[3]);
             bytes.extend([
                 rex64(0, 0, regs[1]),
                 0x83,
@@ -836,9 +843,9 @@ pub(crate) fn encode_unchecked(
                 0xf7,
                 modrm(3, 7, regs[1]),
             ]);
-            rr64(&mut bytes, 0x89, regs[3], regs[2]);
+            rr64(bytes, 0x89, regs[3], regs[2]);
         }
-        Kind::TrappingInteger { form } => append_trapping(&mut bytes, form, regs)?,
+        Kind::TrappingInteger { form } => append_trapping(bytes, form, regs)?,
         Kind::BitwiseAndI64 | Kind::BitwiseOrI64 | Kind::BitwiseXorI64 => {
             // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -848,24 +855,24 @@ pub(crate) fn encode_unchecked(
                 _ => 0x21,
             };
             if regs[2] == regs[0] {
-                rr64(&mut bytes, op, regs[1], regs[2]);
+                rr64(bytes, op, regs[1], regs[2]);
             } else if regs[2] == regs[1] {
-                rr64(&mut bytes, op, regs[0], regs[2]);
+                rr64(bytes, op, regs[0], regs[2]);
             } else {
-                rr64(&mut bytes, 0x89, regs[0], regs[2]);
-                rr64(&mut bytes, op, regs[1], regs[2]);
+                rr64(bytes, 0x89, regs[0], regs[2]);
+                rr64(bytes, op, regs[1], regs[2]);
             }
         }
         Kind::BitwiseNotI64 => {
             if regs[1] != regs[0] {
-                rr64(&mut bytes, 0x89, regs[0], regs[1]);
+                rr64(bytes, 0x89, regs[0], regs[1]);
             }
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 2, regs[1])]);
         }
         Kind::Bmi1TrailingZerosU64 | Kind::Bmi1TrailingZerosU32 => {
             bytes.push(0xf3);
             append_bit_scan_opcode(
-                &mut bytes,
+                bytes,
                 BitScan::Trailing,
                 matches!(kind, Kind::Bmi1TrailingZerosU64),
                 regs[0],
@@ -888,31 +895,31 @@ pub(crate) fn encode_unchecked(
         }
         Kind::CountOnesU64 => {
             let (src, dst) = (regs[0], regs[1]);
-            append_input_copy(&mut bytes, true, src, 0);
-            rr64(&mut bytes, 0x89, 0, 1);
-            append_immediate_shift(&mut bytes, true, 1, 5, 1);
+            append_input_copy(bytes, true, src, 0);
+            rr64(bytes, 0x89, 0, 1);
+            append_immediate_shift(bytes, true, 1, 5, 1);
             bytes.extend([0x48, 0xba]);
             bytes.extend(0x5555_5555_5555_5555u64.to_le_bytes());
-            rr64(&mut bytes, 0x21, 2, 1);
-            rr64(&mut bytes, 0x29, 1, 0);
+            rr64(bytes, 0x21, 2, 1);
+            rr64(bytes, 0x29, 1, 0);
             bytes.extend([0x48, 0xba]);
             bytes.extend(0x3333_3333_3333_3333u64.to_le_bytes());
-            rr64(&mut bytes, 0x89, 0, 1);
-            append_immediate_shift(&mut bytes, true, 1, 5, 2);
-            rr64(&mut bytes, 0x21, 2, 0);
-            rr64(&mut bytes, 0x21, 2, 1);
-            rr64(&mut bytes, 0x01, 1, 0);
-            rr64(&mut bytes, 0x89, 0, 1);
-            append_immediate_shift(&mut bytes, true, 1, 5, 4);
-            rr64(&mut bytes, 0x01, 1, 0);
+            rr64(bytes, 0x89, 0, 1);
+            append_immediate_shift(bytes, true, 1, 5, 2);
+            rr64(bytes, 0x21, 2, 0);
+            rr64(bytes, 0x21, 2, 1);
+            rr64(bytes, 0x01, 1, 0);
+            rr64(bytes, 0x89, 0, 1);
+            append_immediate_shift(bytes, true, 1, 5, 4);
+            rr64(bytes, 0x01, 1, 0);
             bytes.extend([0x48, 0xba]);
             bytes.extend(0x0f0f_0f0f_0f0f_0f0fu64.to_le_bytes());
-            rr64(&mut bytes, 0x21, 2, 0);
+            rr64(bytes, 0x21, 2, 0);
             bytes.extend([0x48, 0xba]);
             bytes.extend(0x0101_0101_0101_0101u64.to_le_bytes());
             bytes.extend([0x48, 0x0f, 0xaf, modrm(3, 0, 2)]);
-            append_immediate_shift(&mut bytes, true, 0, 5, 56);
-            append_input_copy(&mut bytes, true, 0, dst);
+            append_immediate_shift(bytes, true, 0, 5, 56);
+            append_input_copy(bytes, true, 0, dst);
         }
         Kind::CountOnesU32 => {
             let (src, dst) = (regs[0], regs[1]);
@@ -926,25 +933,25 @@ pub(crate) fn encode_unchecked(
                 bytes.extend([0x89, modrm(3, 0, 0)]);
             }
             bytes.extend([0x89, modrm(3, 0, 1)]);
-            append_immediate_shift(&mut bytes, false, 1, 5, 1);
+            append_immediate_shift(bytes, false, 1, 5, 1);
             bytes.extend([0x81, modrm(3, 4, 1)]);
             bytes.extend(0x5555_5555u32.to_le_bytes());
             bytes.extend([0x29, modrm(3, 1, 0)]);
             bytes.extend([0x89, modrm(3, 0, 1)]);
-            append_immediate_shift(&mut bytes, false, 1, 5, 2);
+            append_immediate_shift(bytes, false, 1, 5, 2);
             bytes.push(0x25);
             bytes.extend(0x3333_3333u32.to_le_bytes());
             bytes.extend([0x81, modrm(3, 4, 1)]);
             bytes.extend(0x3333_3333u32.to_le_bytes());
             bytes.extend([0x01, modrm(3, 1, 0)]);
             bytes.extend([0x89, modrm(3, 0, 1)]);
-            append_immediate_shift(&mut bytes, false, 1, 5, 4);
+            append_immediate_shift(bytes, false, 1, 5, 4);
             bytes.extend([0x01, modrm(3, 1, 0)]);
             bytes.push(0x25);
             bytes.extend(0x0f0f_0f0fu32.to_le_bytes());
             bytes.extend([0x69, modrm(3, 0, 0)]);
             bytes.extend(0x0101_0101u32.to_le_bytes());
-            append_immediate_shift(&mut bytes, false, 0, 5, 24);
+            append_immediate_shift(bytes, false, 0, 5, 24);
             if dst != 0 {
                 let prefix = rex(false, 0, 0, dst);
                 if prefix != 0x40 {
@@ -955,7 +962,7 @@ pub(crate) fn encode_unchecked(
         }
         Kind::TrailingZerosU64 | Kind::TrailingZerosU32 => {
             append_baseline_bit_scan(
-                &mut bytes,
+                bytes,
                 BitScan::Trailing,
                 matches!(kind, Kind::TrailingZerosU64),
                 regs[0],
@@ -964,7 +971,7 @@ pub(crate) fn encode_unchecked(
         }
         Kind::LeadingZerosU64 | Kind::LeadingZerosU32 => {
             append_baseline_bit_scan(
-                &mut bytes,
+                bytes,
                 BitScan::Leading,
                 matches!(kind, Kind::LeadingZerosU64),
                 regs[0],
@@ -974,7 +981,7 @@ pub(crate) fn encode_unchecked(
         Kind::SwapBytesU64 => {
             let (src, dst) = (regs[0], regs[1]);
             if dst != src {
-                rr64(&mut bytes, 0x89, src, dst);
+                rr64(bytes, 0x89, src, dst);
             }
             bytes.extend([rex64(0, 0, dst), 0x0f, 0xc8 + (dst & 7)]);
         }
@@ -993,33 +1000,33 @@ pub(crate) fn encode_unchecked(
             bytes.extend([0x0f, 0xc8 + (dst & 7)]);
         }
         Kind::ExactAddI64Immediate { immediate, .. } => {
-            append_lea_imm(&mut bytes, regs[0], regs[1], u12(immediate)? as i32);
+            append_lea_imm(bytes, regs[0], regs[1], u12(immediate)? as i32);
         }
         Kind::ExactSubtractI64Immediate { immediate, .. }
         | Kind::WrappingSubtractI64Immediate { immediate } => {
-            append_lea_imm(&mut bytes, regs[0], regs[1], -(u12(immediate)? as i32));
+            append_lea_imm(bytes, regs[0], regs[1], -(u12(immediate)? as i32));
         }
         Kind::WrappingAddI64Immediate { offset } => {
-            append_lea_imm(&mut bytes, regs[0], regs[1], offset);
+            append_lea_imm(bytes, regs[0], regs[1], offset);
         }
         Kind::ShiftLeftI64Immediate { shift } => {
             let (source, destination) = (regs[0], regs[1]);
             match shift {
                 1..=3 if destination == source => {
-                    append_immediate_shift(&mut bytes, true, destination, 4, shift);
+                    append_immediate_shift(bytes, true, destination, 4, shift);
                 }
                 1 => {
                     if source == 4 {
                         return Err(Error::EncodedFormMismatch);
                     }
-                    append_lea_reg(&mut bytes, source, source, destination);
+                    append_lea_reg(bytes, source, source, destination);
                 }
                 2 | 3 => {
-                    append_lea_scaled_no_base(&mut bytes, source, shift, destination)?;
+                    append_lea_scaled_no_base(bytes, source, shift, destination)?;
                 }
                 4..=63 => {
-                    append_input_copy(&mut bytes, true, source, destination);
-                    append_immediate_shift(&mut bytes, true, destination, 4, shift);
+                    append_input_copy(bytes, true, source, destination);
+                    append_immediate_shift(bytes, true, destination, 4, shift);
                 }
                 0 | 64..=u8::MAX => return Err(Error::EncodedFormMismatch),
             }
@@ -1030,7 +1037,7 @@ pub(crate) fn encode_unchecked(
             if !(1..=63).contains(&shift) {
                 return Err(Error::EncodedFormMismatch);
             }
-            append_input_copy(&mut bytes, true, regs[0], regs[1]);
+            append_input_copy(bytes, true, regs[0], regs[1]);
             // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
             #[allow(clippy::wildcard_enum_match_arm)]
             let ext = match kind {
@@ -1038,21 +1045,21 @@ pub(crate) fn encode_unchecked(
                 Kind::ShiftRightI64Immediate { .. } => 7,
                 _ => 1,
             };
-            append_immediate_shift(&mut bytes, true, regs[1], ext, shift);
+            append_immediate_shift(bytes, true, regs[1], ext, shift);
         }
         Kind::RotateRightI32Immediate { shift } => {
             if !(1..=31).contains(&shift) {
                 return Err(Error::EncodedFormMismatch);
             }
-            append_input_copy(&mut bytes, false, regs[0], regs[1]);
-            append_immediate_shift(&mut bytes, false, regs[1], 1, shift);
+            append_input_copy(bytes, false, regs[0], regs[1]);
+            append_immediate_shift(bytes, false, regs[1], 1, shift);
         }
         Kind::BitwiseAndI64Mask { width } => {
             if !(1..=31).contains(&width) {
                 return Err(Error::EncodedFormMismatch);
             }
             let mask = ((1u32 << width) - 1) as i32;
-            append_bitwise_immediate(&mut bytes, regs[0], regs[1], 4, mask);
+            append_bitwise_immediate(bytes, regs[0], regs[1], 4, mask);
         }
         Kind::ExactMultiplyI64Immediate { immediate, .. }
         | Kind::WrappingMultiplyI64Immediate { immediate } => {
@@ -1081,30 +1088,30 @@ pub(crate) fn encode_unchecked(
                 Kind::BitwiseXorI64Immediate { .. } => 6,
                 _ => unreachable!(),
             };
-            append_bitwise_immediate(&mut bytes, regs[0], regs[1], ext, imm32);
+            append_bitwise_immediate(bytes, regs[0], regs[1], ext, imm32);
         }
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 => match alternative.variant {
-            0 => append_self_clear(&mut bytes, regs[2]),
-            1 => rr64(&mut bytes, 0x29, regs[1], regs[2]),
+            0 => append_self_clear(bytes, regs[2]),
+            1 => rr64(bytes, 0x29, regs[1], regs[2]),
             2 => {
                 // `dst == right` and `dst != left`: compute `(-r) + l` in place
                 // so we do not need a scratch register to preserve `left`.
                 bytes.extend([rex64(0, 0, regs[2]), 0xf7, modrm(3, 3, regs[2])]);
-                rr64(&mut bytes, 0x01, regs[0], regs[2]);
+                rr64(bytes, 0x01, regs[0], regs[2]);
             }
             3 => {
-                rr64(&mut bytes, 0x89, regs[0], regs[2]);
-                rr64(&mut bytes, 0x29, regs[1], regs[2]);
+                rr64(bytes, 0x89, regs[0], regs[2]);
+                rr64(bytes, 0x29, regs[1], regs[2]);
             }
             _ => return Err(Error::AlternativeMismatch),
         },
         Kind::ExactMultiplyI64 { .. } | Kind::WrappingMultiplyI64 => match alternative.variant {
-            0 => append_imul(&mut bytes, regs[2], regs[2]),
-            1 => append_imul(&mut bytes, regs[1], regs[2]),
-            2 => append_imul(&mut bytes, regs[0], regs[2]),
+            0 => append_imul(bytes, regs[2], regs[2]),
+            1 => append_imul(bytes, regs[1], regs[2]),
+            2 => append_imul(bytes, regs[0], regs[2]),
             3 => {
-                rr64(&mut bytes, 0x89, regs[0], regs[2]);
-                append_imul(&mut bytes, regs[1], regs[2]);
+                rr64(bytes, 0x89, regs[0], regs[2]);
+                append_imul(bytes, regs[1], regs[2]);
             }
             _ => return Err(Error::AlternativeMismatch),
         },
@@ -1127,8 +1134,8 @@ pub(crate) fn encode_unchecked(
                 Kind::WrappingShiftRightU64 | Kind::ExactShiftRightU64 { .. } => 5,
                 _ => 7,
             };
-            rr64(&mut bytes, 0x89, source, destination);
-            append_shift_by_cl(&mut bytes, digit, destination);
+            rr64(bytes, 0x89, source, destination);
+            append_shift_by_cl(bytes, digit, destination);
         }
         Kind::Bmi1BlsrI64 => {
             // BLSR dst, src: VEX.NDD.LZ.0F38.W1 F3 /1 (ModRM.reg = 1, rm = src, vvvv = ~dst).
@@ -1188,7 +1195,7 @@ pub(crate) fn encode_unchecked(
         | Kind::SaturatingRemainder { .. }
         | Kind::SaturatingMultiply { .. } => unreachable!(),
     }
-    Ok(bytes)
+    Ok(())
 }
 
 fn views(positions: &[u16], operands: &[RegisterViewId]) -> Vec<RegisterViewId> {
@@ -1230,6 +1237,286 @@ fn canonical_scalar_footprint_units() -> &'static CanonicalScalarFootprintUnits 
             rax_rcx_rdx_and_condition_flags: units_of(&["rax", "rcx", "rdx", "condition_flags"]),
         }
     })
+}
+
+pub(crate) fn fill_footprint(
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    scratch: &mut super::X86_64SelectedFormScratch,
+) {
+    let static_units = canonical_scalar_footprint_units();
+    if let Some((op, carrier)) = sat_op(kind) {
+        let form = SaturatingForm::of(op, carrier);
+        let (reads, writes) = form.operand_reads_and_writes();
+        scratch.clear_effects();
+        scratch
+            .encoded
+            .external_operand_reads
+            .extend_from_slice(&reads);
+        scratch
+            .encoded
+            .external_operand_writes
+            .extend_from_slice(&writes);
+        scratch
+            .register_reads
+            .extend(reads.iter().map(|&pos| operands[usize::from(pos)]));
+        scratch
+            .register_writes
+            .extend(writes.iter().map(|&pos| operands[usize::from(pos)]));
+        scratch.writes_rflags = true;
+        if form.is_division() {
+            let clobbers = if matches!(
+                form,
+                SaturatingForm::RemainderUnsigned | SaturatingForm::RemainderSigned
+            ) {
+                &static_units.condition_flags
+            } else {
+                &static_units.rdx_and_condition_flags
+            };
+            scratch
+                .encoded
+                .implicit_unit_clobbers
+                .extend_from_slice(clobbers);
+            scratch.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+        } else {
+            scratch
+                .encoded
+                .implicit_unit_clobbers
+                .extend_from_slice(&static_units.condition_flags);
+        }
+        return;
+    }
+    if matches!(
+        kind,
+        Kind::TrappingInteger { .. }
+            | Kind::NearestIeeeFloatArithmetic { .. }
+            | Kind::AtomicAccess { .. }
+            | Kind::RegisterAccess { .. }
+            | Kind::FloatResultPolicy { .. }
+    ) || super::installed_interrupt::Form::from_kind(kind).is_some()
+    {
+        let built = footprint(kind, alternative, operands);
+        let saved_bytes = std::mem::take(&mut scratch.bytes);
+        scratch.assign_from_validated(super::ValidatedX86_64SelectedFormEncoding {
+            bytes: Vec::new(),
+            footprint: built,
+        });
+        scratch.bytes = saved_bytes;
+        return;
+    }
+    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    let (reads, writes, writes_rflags): (&[u16], &[u16], bool) = match kind {
+        Kind::AccessorScalarAccess { form, .. } => {
+            if form.write {
+                (&[0, 1], &[], false)
+            } else {
+                (&[0], &[1], false)
+            }
+        }
+        Kind::PortWrite { .. } | Kind::AtomicFence | Kind::Crash => (&[], &[], false),
+        Kind::PrivilegedCrash => (&[], &[], true),
+        Kind::MaterializeBooleanEqual
+        | Kind::MaterializeBooleanNotEqual
+        | Kind::MaterializeBooleanU64LessThan
+        | Kind::MaterializeBooleanI64LessThan
+        | Kind::MaterializeBooleanU64LessOrEqual
+        | Kind::MaterializeBooleanI64LessOrEqual
+        | Kind::ImageAddress { .. } => (&[], &[0], false),
+        Kind::MaterializeI64 { .. } => (&[], &[0], alternative.variant == 1),
+        Kind::CopyI64
+        | Kind::ZeroExtendU8
+        | Kind::ZeroExtendU16
+        | Kind::SignExtendI8
+        | Kind::SignExtendI16
+        | Kind::SignExtendI32
+        | Kind::ZeroExtendU32
+        | Kind::BitwiseNotI64
+        | Kind::SwapBytesU64
+        | Kind::SwapBytesU32
+        | exact_add_or_sub_pair_pattern!(..)
+        | Kind::WrappingAddI64Immediate { .. }
+        | Kind::WrappingSubtractI64Immediate { .. } => (&[0], &[1], false),
+        Kind::ExtendIntegerWord(_)
+        | Kind::Bmi1TrailingZerosU64
+        | Kind::Bmi1TrailingZerosU32
+        | Kind::Bmi1BlsrI64
+        | Kind::CountOnesU64
+        | Kind::CountOnesU32
+        | Kind::Sse42CountOnesU64
+        | Kind::Sse42CountOnesU32
+        | Kind::TrailingZerosU64
+        | Kind::TrailingZerosU32
+        | Kind::LeadingZerosU64
+        | Kind::LeadingZerosU32
+        | Kind::ShiftLeftI64Immediate { .. }
+        | Kind::ShiftRightU64Immediate { .. }
+        | Kind::ShiftRightI64Immediate { .. }
+        | Kind::RotateRightI64Immediate { .. }
+        | Kind::RotateRightI32Immediate { .. }
+        | Kind::BitwiseAndI64Mask { .. }
+        | Kind::ExactMultiplyI64Immediate { .. }
+        | Kind::WrappingMultiplyI64Immediate { .. }
+        | Kind::BitwiseAndI64Immediate { .. }
+        | Kind::BitwiseOrI64Immediate { .. }
+        | Kind::BitwiseXorI64Immediate { .. } => (&[0], &[1], true),
+        Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => (&[0], &[], true),
+        Kind::CompareI64 => (&[0, 1], &[], true),
+        Kind::ExactDivideU64 { .. } => (&[0, 1, 3], &[2], true),
+        Kind::MultiplyHighU64 | Kind::MultiplyHighI64 | exact_wrapping_divrem_set_pattern!(..) => {
+            (&[0, 1], &[2, 3], true)
+        }
+        Kind::ByteViewAddress
+        | Kind::AddShiftedLeftI64 { .. }
+        | Kind::WrappingAddI64
+        | Kind::ExactAddI64 { .. }
+        | Kind::Bmi2WrappingShiftI64 { .. }
+        | Kind::Bmi2ExactShiftI64 { .. }
+        | Kind::SelectI64 { .. } => (&[0, 1], &[2], false),
+        Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 if alternative.variant == 0 => {
+            (&[], &[2], true)
+        }
+        Kind::WrappingShiftLeftI64
+        | Kind::WrappingShiftRightI64
+        | Kind::WrappingShiftRightU64
+        | exact_shift_i64_pair_pattern!()
+        | Kind::ExactShiftRightU64 { .. }
+        | Kind::ExactSubtractI64 { .. }
+        | Kind::WrappingSubtractI64
+        | Kind::ExactMultiplyI64 { .. }
+        | Kind::WrappingMultiplyI64
+        | Kind::Bmi1AndnI64
+        | Kind::Bmi2BzhiU64
+        | Kind::BitwiseAndI64
+        | Kind::BitwiseOrI64
+        | Kind::BitwiseXorI64 => (&[0, 1], &[2], true),
+        _ => (&[], &[], false),
+    };
+    scratch.clear_effects();
+    scratch
+        .register_reads
+        .extend(reads.iter().map(|&pos| operands[usize::from(pos)]));
+    scratch
+        .register_writes
+        .extend(writes.iter().map(|&pos| operands[usize::from(pos)]));
+    scratch.writes_rflags = writes_rflags;
+    // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match kind {
+        Kind::PortWrite { .. } => {
+            scratch.encoded = super::port_write::effects();
+        }
+        Kind::AtomicFence => {
+            scratch.encoded = MachineEncodedEffects::atomic_fence_v1();
+        }
+        Kind::PrivilegedCrash => {
+            scratch.encoded = MachineEncodedEffects::privileged_stop_v1(
+                &static_units.rip,
+                &static_units.control_flags,
+            );
+        }
+        Kind::Crash => {
+            scratch.encoded = MachineEncodedEffects::crash_v1(&static_units.rip);
+        }
+        Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
+            let rsp = static_units.rsp_view;
+            scratch
+                .encoded
+                .implicit_unit_uses
+                .extend_from_slice(&static_units.rsp);
+            scratch
+                .encoded
+                .implicit_unit_defs
+                .extend_from_slice(&static_units.rsp_and_rip);
+            scratch.encoded.memory = MachineEncodedMemoryEffect::ReadActivationStackV1 {
+                stack_pointer: rsp,
+                byte_count: 8,
+            };
+            scratch.encoded.stack = MachineEncodedStackEffect::PopBytesV1 {
+                stack_pointer: rsp,
+                byte_count: 8,
+            };
+            scratch.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            scratch.encoded.control = MachineEncodedControlEffect::ReturnFromActivationStackV1;
+        }
+        Kind::ConditionalBranchNonZero
+        | Kind::ConditionalBranchZero
+        | Kind::ConditionalBranchU64LessThan
+        | Kind::ConditionalBranchI64LessThan
+        | Kind::ConditionalBranchU64GreaterOrEqual
+        | Kind::ConditionalBranchI64GreaterOrEqual
+        | Kind::ConditionalBranchU64LessOrEqual
+        | Kind::ConditionalBranchU64GreaterThan => {
+            scratch
+                .encoded
+                .implicit_unit_uses
+                .extend_from_slice(&static_units.condition_flags_and_rip);
+            scratch
+                .encoded
+                .implicit_unit_defs
+                .extend_from_slice(&static_units.rip);
+            scratch.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            scratch.encoded.control = MachineEncodedControlEffect::ConditionalRelativeBranchV1;
+        }
+        _ => {
+            scratch
+                .encoded
+                .external_operand_reads
+                .extend_from_slice(reads);
+            scratch
+                .encoded
+                .external_operand_writes
+                .extend_from_slice(writes);
+            if matches!(
+                kind,
+                Kind::CompareI64Zero | Kind::CompareI64 | Kind::CompareI64Immediate { .. }
+            ) {
+                scratch
+                    .encoded
+                    .implicit_unit_defs
+                    .extend_from_slice(&static_units.condition_flags);
+            } else if writes_rflags {
+                scratch
+                    .encoded
+                    .implicit_unit_clobbers
+                    .extend_from_slice(&static_units.condition_flags);
+            }
+            if matches!(
+                kind,
+                Kind::MaterializeBooleanEqual
+                    | Kind::MaterializeBooleanNotEqual
+                    | Kind::MaterializeBooleanU64LessThan
+                    | Kind::MaterializeBooleanI64LessThan
+                    | Kind::MaterializeBooleanU64LessOrEqual
+                    | Kind::MaterializeBooleanI64LessOrEqual
+                    | Kind::SelectI64 { .. }
+            ) {
+                scratch
+                    .encoded
+                    .implicit_unit_uses
+                    .extend_from_slice(&static_units.condition_flags);
+            }
+            if matches!(kind, Kind::CountOnesU64 | Kind::CountOnesU32) {
+                scratch.encoded.implicit_unit_clobbers.clear();
+                scratch
+                    .encoded
+                    .implicit_unit_clobbers
+                    .extend_from_slice(&static_units.rax_rcx_rdx_and_condition_flags);
+            }
+            if matches!(kind, Kind::ExactDivideU64 { .. }) {
+                scratch.encoded.implicit_unit_clobbers.clear();
+                scratch
+                    .encoded
+                    .implicit_unit_clobbers
+                    .extend_from_slice(&static_units.rdx_and_condition_flags);
+                scratch.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            }
+            if matches!(kind, exact_wrapping_divrem_set_pattern!(..)) {
+                scratch.encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            }
+        }
+    }
 }
 
 pub(crate) fn footprint(

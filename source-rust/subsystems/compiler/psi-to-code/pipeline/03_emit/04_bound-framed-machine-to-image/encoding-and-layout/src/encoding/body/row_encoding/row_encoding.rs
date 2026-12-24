@@ -47,9 +47,8 @@ use isa_aarch64::{
 use isa_x86_64::{
     X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET, X86_64CallbackMaterializationDestination,
     X86_64NormalizedForeignCallFixupKind, X86_64NormalizedForeignCallFixupState,
-    X86_64ScalarCallFixupKind, X86_64ScalarCallFixupState, encode_x86_64_selected_form,
-    encode_x86_64_selected_frame_form, encode_x86_64_selected_hosted_exit_process_form,
-    encode_x86_64_selected_hosted_write_byte_form, encode_x86_64_selected_memory_form,
+    X86_64ScalarCallFixupKind, X86_64ScalarCallFixupState,
+    encode_x86_64_selected_hosted_exit_process_form, encode_x86_64_selected_hosted_write_byte_form,
     encode_x86_64_selected_normalized_foreign_call_template,
     encode_x86_64_selected_scalar_call_template,
 };
@@ -264,6 +263,7 @@ pub(super) fn encode_row(
     encoded: &mut SelectedFormEncodedRowStore,
 ) -> Result<SelectedFormEncodingRow, Error> {
     let mut control_forms = ControlFormTable::new();
+    let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
     encode_row_with_control_forms(
         target,
         selected,
@@ -273,6 +273,7 @@ pub(super) fn encode_row(
         address,
         encoded,
         &mut control_forms,
+        &mut x86_64_scratch,
     )
 }
 
@@ -286,6 +287,7 @@ pub(super) fn encode_row_with_control_forms(
     address: Option<ResolvedPhysicalAddress>,
     encoded: &mut SelectedFormEncodedRowStore,
     control_forms: &mut ControlFormTable,
+    x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch,
 ) -> Result<SelectedFormEncodingRow, Error> {
     let alternative = machine.alternative.key;
     let outcome = match route_of(selected.kind, address)? {
@@ -298,6 +300,7 @@ pub(super) fn encode_row_with_control_forms(
             physical,
             address,
             encoded,
+            x86_64_scratch,
         )?,
         RowRoute::InternalCallTemplate => encode_scalar_call(
             target,
@@ -324,6 +327,7 @@ pub(super) fn encode_row_with_control_forms(
             machine,
             physical,
             encoded,
+            x86_64_scratch,
         )?,
         RowRoute::DeferredControlFlow => EncodedRowOutcome::deferred(
             DeferredControlEncodingReason::RequiresResolvedBranchLayout,
@@ -338,6 +342,7 @@ pub(super) fn encode_row_with_control_forms(
             machine,
             physical,
             encoded,
+            x86_64_scratch,
         )?,
     };
     Ok(SelectedFormEncodingRow {
@@ -360,6 +365,7 @@ fn image_address(
     machine: &PostAllocationMachineInstruction,
     physical: &ValidatedPhysicalRegisterModel,
     encoded: &mut SelectedFormEncodedRowStore,
+    x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch,
 ) -> Result<EncodedRowOutcome, Error> {
     let SelectedInstructionKind::ImageAddress { reference } = kind else {
         return Err(Error::ArtifactMismatch);
@@ -373,6 +379,7 @@ fn image_address(
         machine,
         physical,
         encoded,
+        x86_64_scratch,
     )?
     .retagged(SelectedFormEncodingState::UnresolvedImageAddress {
         fixup: Box::new(SelectedFormImageAddressFixup {
