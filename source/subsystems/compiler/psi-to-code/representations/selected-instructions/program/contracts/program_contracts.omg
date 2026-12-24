@@ -140,10 +140,10 @@ machine check_strictly_ordered_abis_slice(
             let next: u64 = abis[i + 1u64].machine_id;
             transition cur >= next {
                 true -> false,
-                _ -> check_strictly_ordered_abis_slice(abis, i + 1u64)
+                false -> check_strictly_ordered_abis_slice(abis, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -159,10 +159,10 @@ machine check_publication_roster_slice(
         true -> {
             transition publication_machines[i] != abis[i].machine_id {
                 true -> false,
-                _ -> check_publication_roster_slice(abis, publication_machines, i + 1u64)
+                false -> check_publication_roster_slice(abis, publication_machines, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -188,10 +188,10 @@ machine check_entry_param_codecs_slice(
             };
             transition valid {
                 false -> false,
-                _ -> check_entry_param_codecs_slice(params, param_start, param_count, i + 1u64)
+                true -> check_entry_param_codecs_slice(params, param_start, param_count, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -219,13 +219,13 @@ machine validate_abi_rows_and_hash_slice(
                         status: CONTRACT_ERR_ENTRY_CODEC_COUNT_MISMATCH,
                         digest: 0u64
                     },
-                _ -> {
+                false -> {
                     transition check_entry_param_codecs(row, 0u64) {
                         false -> AbiValidationResult { status: CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC, digest: 0u64 },
-                        _ -> {
+                        true -> {
                             transition row.has_unclosed_scalar {
                                 true -> AbiValidationResult { status: CONTRACT_ERR_UNCLOSED_SCALAR_TYPE, digest: 0u64 },
-                                _ -> {
+                                false -> {
                                     let d1: u64 = mix_u64(digest, row.machine_id);
                                     let d2: u64 = mix_u64(d1, row.row_digest);
                                     validate_abi_rows_and_hash_slice(abis, i + 1u64, d2)
@@ -236,7 +236,7 @@ machine validate_abi_rows_and_hash_slice(
                 }
             }
         },
-        _ -> AbiValidationResult { status: CONTRACT_OK, digest: digest }
+        false -> AbiValidationResult { status: CONTRACT_OK, digest: digest }
     }
 }
 
@@ -259,7 +259,7 @@ machine bsearch_abi_range(
                     let m: u64 = abis[mid].machine_id;
                     transition m == target_machine {
                         true -> mid,
-                        _ -> {
+                        false -> {
                             transition m < target_machine {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
@@ -269,14 +269,14 @@ machine bsearch_abi_range(
                                         false -> abis.length
                                     }
                                 },
-                                _ -> bsearch_abi_range(abis, low_index, half_span, target_machine)
+                                false -> bsearch_abi_range(abis, low_index, half_span, target_machine)
                             }
                         }
                     }
                 }
             }
         },
-        _ -> abis.length
+        false -> abis.length
     }
 }
 
@@ -293,7 +293,7 @@ machine copy_abi_rows(
             dst[i] = src[i];
             copy_abi_rows(src, dst, i + 1u64, count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -308,39 +308,39 @@ public machine contracts_seal_slice(
 ) -> u8 {
     transition check_strictly_ordered_abis_slice(function_abis, 0u64) {
         false -> CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI,
-        _ -> {
+        true -> {
             transition publication_machines.length != function_abis.length {
                 true -> CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH,
-                _ -> {
+                false -> {
                     transition check_publication_roster_slice(function_abis, publication_machines, 0u64) {
                         false -> CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH,
-                        _ -> {
+                        true -> {
                             // Domain tag for metadata commitment
                             let d0: u64 = mix_u64(0x73656C6563746564u64, 0x6D65746164617461u64);
                             let d1: u64 = match header.has_profile {
                                 true -> mix_u64(mix_u64(d0, 1u64), header.profile_id),
-                                _ -> mix_u64(d0, 0u64)
+                                false -> mix_u64(d0, 0u64)
                             };
                             let d2: u64 = mix_u64(d1, function_abis.length);
                             let row_res: AbiValidationResult = validate_abi_rows_and_hash_slice(function_abis, 0u64, d2);
                             transition row_res.status != CONTRACT_OK {
                                 true -> row_res.status,
-                                _ -> {
+                                false -> {
                                     let is_empty: bool8 = function_abis.length == 0u64;
                                     transition is_empty != !header.has_execution {
                                         true -> CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH,
-                                        _ -> {
+                                        false -> {
                                             let entry_ok: bool8 = match header.has_execution {
                                                 true ->
                                                     bsearch_abi_range(function_abis, 0u64, function_abis.length, header.execution_entry) < function_abis.length,
-                                                _ -> true
+                                                false -> true
                                             };
                                             transition entry_ok {
                                                 false -> CONTRACT_ERR_EXECUTION_ENTRY_MISSING,
-                                                _ -> {
+                                                true -> {
                                                     transition function_abis.length > out_function_abis.length {
                                                         true -> CONTRACT_ERR_CAPACITY,
-                                                        _ -> {
+                                                        false -> {
                                                             out_header.borrowed_storage_layouts_digest = header.borrowed_storage_layouts_digest;
                                                             out_header.has_profile = header.has_profile;
                                                             out_header.profile_id = header.profile_id;
@@ -412,7 +412,7 @@ public machine contracts_seal(
             out.metadata_digest = sealed_header.metadata_digest;
             CONTRACT_OK
         },
-        _ -> status
+        false -> status
     }
 }
 
@@ -426,7 +426,7 @@ public machine contracts_init_empty(
         true -> {
             out.function_count = 0u64;
         },
-        _ -> {
+        false -> {
             out.function_count = 0u64;
         }
     }
@@ -442,7 +442,7 @@ public machine contracts_find_function_abi_slice(
     ensures result <= function_abis.length {
     transition check_strictly_ordered_abis_slice(function_abis, 0u64) {
         true -> bsearch_abi_range(function_abis, 0u64, function_abis.length, machine_id),
-        _ -> function_abis.length
+        false -> function_abis.length
     }
 }
 
@@ -460,10 +460,10 @@ public machine contracts_find_function_abi(
             let found: u64 = contracts_find_function_abi_slice(@contracts.function_abis[0u64..count], machine_id);
             match found < count {
                 true -> found,
-                _ -> MAX_CONTRACT_FUNCTIONS
+                false -> MAX_CONTRACT_FUNCTIONS
             }
         },
-        _ -> MAX_CONTRACT_FUNCTIONS
+        false -> MAX_CONTRACT_FUNCTIONS
     }
 }
 
@@ -612,11 +612,11 @@ public machine contracts_identity_header(
     let d3: u64 = mix_u64(d2, header.publication_digest);
     let d4: u64 = match header.has_execution {
         true -> mix_u64(mix_u64(d3, 1u64), header.execution_digest),
-        _ -> mix_u64(d3, 0u64)
+        false -> mix_u64(d3, 0u64)
     };
     let vec_flag: u64 = match header.allow_opportunistic_vector_registers {
         true -> 1u64,
-        _ -> 0u64
+        false -> 0u64
     };
     mix_u64(d4, vec_flag)
 }
@@ -666,10 +666,10 @@ machine check_strictly_ordered_abis_csr(
             let next: u64 = abis[i + 1u64].machine_id;
             transition cur >= next {
                 true -> false,
-                _ -> check_strictly_ordered_abis_csr(abis, i + 1u64)
+                false -> check_strictly_ordered_abis_csr(abis, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -685,9 +685,9 @@ machine check_publication_roster_csr(
         true ->
             match publication_machines[i] != abis[i].machine_id {
                 true -> false,
-                _ -> check_publication_roster_csr(abis, publication_machines, i + 1u64)
+                false -> check_publication_roster_csr(abis, publication_machines, i + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -745,7 +745,7 @@ machine bsearch_abi_csr_range(
                     let m: u64 = abis[mid].machine_id;
                     match m == target_machine {
                         true -> mid,
-                        _ ->
+                        false ->
                             match m < target_machine {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
@@ -755,13 +755,13 @@ machine bsearch_abi_csr_range(
                                         false -> abis.length
                                     }
                                 },
-                                _ -> bsearch_abi_csr_range(abis, low_index, half_span, target_machine)
+                                false -> bsearch_abi_csr_range(abis, low_index, half_span, target_machine)
                             }
                     }
                 }
             }
         },
-        _ -> abis.length
+        false -> abis.length
     }
 }
 
@@ -778,7 +778,7 @@ machine copy_abi_rows_csr(
             dst[i] = src[i];
             copy_abi_rows_csr(src, dst, i + 1u64, count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -795,38 +795,38 @@ public machine contracts_seal_csr(
 ) -> u8 {
     match check_strictly_ordered_abis_csr(function_abis, 0u64) {
         false -> CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI,
-        _ ->
+        true ->
             match publication_machines.length != function_abis.length {
                 true -> CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH,
-                _ ->
+                false ->
                     match check_publication_roster_csr(function_abis, publication_machines, 0u64) {
                         false -> CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH,
-                        _ -> {
+                        true -> {
                             let d0: u64 = mix_u64(0x73656C6563746564u64, 0x6D65746164617461u64);
                             let d1: u64 = match header.has_profile {
                                 true -> mix_u64(mix_u64(d0, 1u64), header.profile_id),
-                                _ -> mix_u64(d0, 0u64)
+                                false -> mix_u64(d0, 0u64)
                             };
                             let d2: u64 = mix_u64(d1, function_abis.length);
                             let row_res: AbiValidationResult = validate_abi_rows_and_hash_csr(function_abis, params, 0u64, d2);
                             match row_res.status != CONTRACT_OK {
                                 true -> row_res.status,
-                                _ -> {
+                                false -> {
                                     let is_empty: bool8 = function_abis.length == 0u64;
                                     match is_empty != !header.has_execution {
                                         true -> CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH,
-                                        _ -> {
+                                        false -> {
                                             let entry_ok: bool8 = match header.has_execution {
                                                 true ->
                                                     bsearch_abi_csr_range(function_abis, 0u64, function_abis.length, header.execution_entry) < function_abis.length,
-                                                _ -> true
+                                                false -> true
                                             };
                                             match entry_ok {
                                                 false -> CONTRACT_ERR_EXECUTION_ENTRY_MISSING,
-                                                _ ->
+                                                true ->
                                                     match function_abis.length > out_function_abis.length {
                                                         true -> CONTRACT_ERR_CAPACITY,
-                                                        _ -> {
+                                                        false -> {
                                                             out_header.borrowed_storage_layouts_digest = header.borrowed_storage_layouts_digest;
                                                             out_header.has_profile = header.has_profile;
                                                             out_header.profile_id = header.profile_id;
@@ -861,6 +861,6 @@ public machine contracts_find_function_abi_csr(
     ensures result <= function_abis.length {
     match check_strictly_ordered_abis_csr(function_abis, 0u64) {
         true -> bsearch_abi_csr_range(function_abis, 0u64, function_abis.length, machine_id),
-        _ -> function_abis.length
+        false -> function_abis.length
     }
 }

@@ -82,16 +82,16 @@ public machine structural_access_can_supply(
 ) -> bool8 {
     match source == ACCESS_OWNED {
         true -> presented <= ACCESS_WRITE_ONLY_BORROW,
-        _ ->
+        false ->
             match source == ACCESS_SHARED_BORROW {
                 true -> presented == ACCESS_SHARED_BORROW,
-                _ ->
+                false ->
                     match source == ACCESS_MUTABLE_BORROW {
                         true -> presented == ACCESS_SHARED_BORROW || presented == ACCESS_MUTABLE_BORROW || presented == ACCESS_WRITE_ONLY_BORROW,
-                        _ ->
+                        false ->
                             match source == ACCESS_WRITE_ONLY_BORROW {
                                 true -> presented == ACCESS_WRITE_ONLY_BORROW,
-                                _ -> false
+                                false -> false
                             }
                     }
             }
@@ -109,7 +109,7 @@ machine clear_memo_loop(
             memo.loan_free[i] = false;
             clear_memo_loop(memo, i + 1u64)
         },
-        _ -> {
+        false -> {
             memo.computed = false;
         }
     }
@@ -133,9 +133,9 @@ machine find_type_idx_loop(
         true ->
             match types[i].type_id == type_id {
                 true -> i,
-                _ -> find_type_idx_loop(types, type_id, i + 1u64)
+                false -> find_type_idx_loop(types, type_id, i + 1u64)
             },
-        _ -> types.length
+        false -> types.length
     }
 }
 
@@ -221,32 +221,32 @@ machine check_fields_ready(
             let f: LoanFieldDecl = fields[offset + i];
             let ok: bool8 = match f.field_kind == FIELD_SCALAR_OR_ATOMIC {
                 true -> true,
-                _ ->
+                false ->
                     match f.field_kind == FIELD_BYTE_SEQUENCE {
                         true -> !f.is_borrowed,
-                        _ ->
+                        false ->
                             match f.field_kind == FIELD_ERASED {
                                 true -> f.is_erased_relevance,
-                                _ ->
+                                false ->
                                     match f.field_kind == FIELD_STRUCTURAL {
                                         true -> {
                                             let c_idx: u64 = find_type_idx(types, f.child_type_id);
                                             match c_idx < types.length && c_idx < MAX_TYPES {
                                                 true -> memo.loan_free[c_idx],
-                                                _ -> false
+                                                false -> false
                                             }
                                         },
-                                        _ -> false
+                                        false -> false
                                     }
                             }
                     }
             };
             match ok {
                 true -> check_fields_ready(types, fields, offset, count, i + 1u64, memo),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -266,14 +266,14 @@ machine check_cases_ready(
             let c: LoanCaseDecl = cases[offset + i];
             let ok: bool8 = match c.field_offset <= fields.length && c.field_count <= fields.length - c.field_offset {
                 true -> check_fields_ready(types, fields, c.field_offset, c.field_count, 0u64, memo),
-                _ -> false
+                false -> false
             };
             match ok {
                 true -> check_cases_ready(types, fields, cases, offset, count, i + 1u64, memo),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -286,45 +286,45 @@ machine eval_type_loan_free_step(
 ) -> bool8 {
     match decl.shape_kind == SHAPE_PRIMITIVE_OR_ATOMIC {
         true -> true,
-        _ ->
+        false ->
             match decl.shape_kind == SHAPE_BYTE_SEQUENCE {
                 true -> !decl.is_borrowed,
-                _ ->
+                false ->
                     match decl.shape_kind == SHAPE_RECORD {
                         true ->
                             match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
                                 true -> check_fields_ready(types, fields, decl.field_offset, decl.field_count, 0u64, memo),
-                                _ -> false
+                                false -> false
                             },
-                        _ ->
+                        false ->
                             match decl.shape_kind == SHAPE_FIXED_ARRAY {
                                 true -> {
                                     let e_idx: u64 = find_type_idx(types, decl.element_type_id);
                                     match e_idx < types.length && e_idx < MAX_TYPES {
                                         true -> memo.loan_free[e_idx],
-                                        _ -> false
+                                        false -> false
                                     }
                                 },
-                                _ ->
+                                false ->
                                     match decl.shape_kind == SHAPE_SUM {
                                         true ->
                                             match decl.case_offset <= cases.length && decl.case_count <= cases.length - decl.case_offset {
                                                 true -> check_cases_ready(types, fields, cases, decl.case_offset, decl.case_count, 0u64, memo),
-                                                _ -> false
+                                                false -> false
                                             },
-                                        _ ->
+                                        false ->
                                             match decl.shape_kind == SHAPE_MIXED {
                                                 true -> {
                                                     let f_ok: bool8 = match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
                                                         true -> check_fields_ready(types, fields, decl.field_offset, decl.field_count, 0u64, memo),
-                                                        _ -> false
+                                                        false -> false
                                                     };
                                                     match f_ok && decl.case_offset <= cases.length && decl.case_count <= cases.length - decl.case_offset {
                                                         true -> check_cases_ready(types, fields, cases, decl.case_offset, decl.case_count, 0u64, memo),
-                                                        _ -> false
+                                                        false -> false
                                                     }
                                                 },
-                                                _ -> false
+                                                false -> false
                                             }
                                     }
                             }
@@ -353,13 +353,13 @@ machine loan_free_sweep_types(
                             memo.loan_free[i] = true;
                             true
                         },
-                        _ -> changed
+                        false -> changed
                     },
-                _ -> changed
+                false -> changed
             };
             loan_free_sweep_types(types, fields, cases, n, i + 1u64, next_changed, memo)
         },
-        _ -> changed
+        false -> changed
     }
 }
 
@@ -377,9 +377,9 @@ machine loan_free_fixpoint(
         true ->
             match loan_free_sweep_types(types, fields, cases, n, 0u64, false, memo) {
                 true -> loan_free_fixpoint(types, fields, cases, n, rem - 1u64, memo),
-                _ -> {}
+                false -> {}
             },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -396,19 +396,19 @@ public machine storage_cannot_retain_loan(
 ) -> bool8 {
     let n: u64 = match types.length <= MAX_TYPES {
         true -> types.length,
-        _ -> MAX_TYPES
+        false -> MAX_TYPES
     };
     match !memo.computed {
         true -> {
             loan_free_fixpoint(types, fields, cases, n, n + 1u64, memo);
             memo.computed = true;
         },
-        _ -> {}
+        false -> {}
     };
     let idx: u64 = find_type_idx(types, type_id);
     match idx < n {
         true -> memo.loan_free[idx],
-        _ -> false
+        false -> false
     }
 }
 
@@ -428,42 +428,42 @@ machine view_chain_loop(
                 true ->
                     match (node.access == ACCESS_SHARED_BORROW || node.access == ACCESS_MUTABLE_BORROW) && structural_access_can_supply(node.access, required) {
                         true -> OptAccess { some: has_requested, access: requested },
-                        _ -> OptAccess { some: false, access: 0u8 }
+                        false -> OptAccess { some: false, access: 0u8 }
                     },
-                _ ->
+                false ->
                     match node.kind == VIEW_ROOT_BYTE_LITERAL {
                         true ->
                             match required == ACCESS_SHARED_BORROW {
                                 true -> OptAccess { some: has_requested, access: requested },
-                                _ -> OptAccess { some: false, access: 0u8 }
+                                false -> OptAccess { some: false, access: 0u8 }
                             },
-                        _ ->
+                        false ->
                             match node.kind == VIEW_ROOT_MATERIALIZED_OWNED {
                                 true ->
                                     match node.multiplicity == MULT_UNRESTRICTED {
                                         true ->
                                             match structural_access_can_supply(ACCESS_SHARED_BORROW, required) {
                                                 true -> OptAccess { some: has_requested, access: requested },
-                                                _ -> OptAccess { some: false, access: 0u8 }
+                                                false -> OptAccess { some: false, access: 0u8 }
                                             },
-                                        _ ->
+                                        false ->
                                             match node.multiplicity == MULT_AFFINE {
                                                 true ->
                                                     match structural_access_can_supply(ACCESS_MUTABLE_BORROW, required) {
                                                         true -> OptAccess { some: has_requested, access: requested },
-                                                        _ -> OptAccess { some: false, access: 0u8 }
+                                                        false -> OptAccess { some: false, access: 0u8 }
                                                     },
-                                                _ -> OptAccess { some: false, access: 0u8 }
+                                                false -> OptAccess { some: false, access: 0u8 }
                                             }
                                     },
-                                _ ->
+                                false ->
                                     match node.kind == VIEW_STEP_SUBSLICE {
                                         true ->
                                             match !node.has_disallowed_quals && (node.multiplicity == MULT_UNRESTRICTED || node.multiplicity == MULT_AFFINE) {
                                                 true -> {
                                                     let step_access: u8 = match node.multiplicity == MULT_UNRESTRICTED {
                                                         true -> ACCESS_SHARED_BORROW,
-                                                        _ -> ACCESS_MUTABLE_BORROW
+                                                        false -> ACCESS_MUTABLE_BORROW
                                                     };
                                                     match structural_access_can_supply(step_access, required) && structural_access_can_supply(
                                                             node.source_access,
@@ -472,16 +472,16 @@ machine view_chain_loop(
                                                         true -> {
                                                             let next_req: u8 = match has_requested {
                                                                 true -> requested,
-                                                                _ -> step_access
+                                                                false -> step_access
                                                             };
                                                             view_chain_loop(nodes, node.parent_idx, true, next_req, step_access, rem - 1u64)
                                                         },
-                                                        _ -> OptAccess { some: false, access: 0u8 }
+                                                        false -> OptAccess { some: false, access: 0u8 }
                                                     }
                                                 },
-                                                _ -> OptAccess { some: false, access: 0u8 }
+                                                false -> OptAccess { some: false, access: 0u8 }
                                             },
-                                        _ ->
+                                        false ->
                                             match node.kind == VIEW_STEP_ELEMENT_VIEW {
                                                 true -> {
                                                     let pair_ok: bool8 = (node.source_access == ACCESS_SHARED_BORROW && node.multiplicity == MULT_UNRESTRICTED)
@@ -490,21 +490,21 @@ machine view_chain_loop(
                                                         true -> {
                                                             let next_req: u8 = match has_requested {
                                                                 true -> requested,
-                                                                _ -> node.source_access
+                                                                false -> node.source_access
                                                             };
                                                             view_chain_loop(nodes, node.parent_idx, true, next_req, node.source_access, rem - 1u64)
                                                         },
-                                                        _ -> OptAccess { some: false, access: 0u8 }
+                                                        false -> OptAccess { some: false, access: 0u8 }
                                                     }
                                                 },
-                                                _ -> OptAccess { some: false, access: 0u8 }
+                                                false -> OptAccess { some: false, access: 0u8 }
                                             }
                                     }
                             }
                     }
             }
         },
-        _ -> OptAccess { some: false, access: 0u8 }
+        false -> OptAccess { some: false, access: 0u8 }
     }
 }
 
@@ -532,7 +532,7 @@ machine clear_bool_slice(
             buf[i] = false;
             clear_bool_slice(buf, len, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -551,32 +551,32 @@ machine check_fields_ready_slices(
             let f: LoanFieldDecl = fields[offset + i];
             let ok: bool8 = match f.field_kind == FIELD_SCALAR_OR_ATOMIC {
                 true -> true,
-                _ ->
+                false ->
                     match f.field_kind == FIELD_BYTE_SEQUENCE {
                         true -> !f.is_borrowed,
-                        _ ->
+                        false ->
                             match f.field_kind == FIELD_ERASED {
                                 true -> f.is_erased_relevance,
-                                _ ->
+                                false ->
                                     match f.field_kind == FIELD_STRUCTURAL {
                                         true -> {
                                             let c_idx: u64 = find_type_idx(types, f.child_type_id);
                                             match c_idx < types.length {
                                                 true -> loan_free[c_idx],
-                                                _ -> false
+                                                false -> false
                                             }
                                         },
-                                        _ -> false
+                                        false -> false
                                     }
                             }
                     }
             };
             match ok {
                 true -> check_fields_ready_slices(types, fields, offset, count, i + 1u64, loan_free),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -596,14 +596,14 @@ machine check_cases_ready_slices(
             let c: LoanCaseDecl = cases[offset + i];
             let ok: bool8 = match c.field_offset <= fields.length && c.field_count <= fields.length - c.field_offset {
                 true -> check_fields_ready_slices(types, fields, c.field_offset, c.field_count, 0u64, loan_free),
-                _ -> false
+                false -> false
             };
             match ok {
                 true -> check_cases_ready_slices(types, fields, cases, offset, count, i + 1u64, loan_free),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -617,46 +617,46 @@ machine eval_type_loan_free_slices(
     requires types.length <= loan_free.length {
     match decl.shape_kind == SHAPE_PRIMITIVE_OR_ATOMIC {
         true -> true,
-        _ ->
+        false ->
             match decl.shape_kind == SHAPE_BYTE_SEQUENCE {
                 true -> !decl.is_borrowed,
-                _ ->
+                false ->
                     match decl.shape_kind == SHAPE_RECORD {
                         true ->
                             match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
                                 true -> check_fields_ready_slices(types, fields, decl.field_offset, decl.field_count, 0u64, loan_free),
-                                _ -> false
+                                false -> false
                             },
-                        _ ->
+                        false ->
                             match decl.shape_kind == SHAPE_FIXED_ARRAY {
                                 true -> {
                                     let e_idx: u64 = find_type_idx(types, decl.element_type_id);
                                     match e_idx < types.length {
                                         true -> loan_free[e_idx],
-                                        _ -> false
+                                        false -> false
                                     }
                                 },
-                                _ ->
+                                false ->
                                     match decl.shape_kind == SHAPE_SUM {
                                         true ->
                                             match decl.case_offset <= cases.length && decl.case_count <= cases.length - decl.case_offset {
                                                 true -> check_cases_ready_slices(types, fields, cases, decl.case_offset, decl.case_count, 0u64, loan_free),
-                                                _ -> false
+                                                false -> false
                                             },
-                                        _ ->
+                                        false ->
                                             match decl.shape_kind == SHAPE_MIXED {
                                                 true -> {
                                                     let f_ok: bool8 = match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
                                                         true -> check_fields_ready_slices(types, fields, decl.field_offset, decl.field_count, 0u64, loan_free),
-                                                        _ -> false
+                                                        false -> false
                                                     };
                                                     match f_ok && decl.case_offset <= cases.length && decl.case_count <= cases.length - decl.case_offset {
                                                         true ->
                                                             check_cases_ready_slices(types, fields, cases, decl.case_offset, decl.case_count, 0u64, loan_free),
-                                                        _ -> false
+                                                        false -> false
                                                     }
                                                 },
-                                                _ -> false
+                                                false -> false
                                             }
                                     }
                             }
@@ -685,13 +685,13 @@ machine loan_free_sweep_slices(
                             loan_free[i] = true;
                             true
                         },
-                        _ -> changed
+                        false -> changed
                     },
-                _ -> changed
+                false -> changed
             };
             loan_free_sweep_slices(types, fields, cases, n, i + 1u64, next_changed, loan_free)
         },
-        _ -> changed
+        false -> changed
     }
 }
 
@@ -709,9 +709,9 @@ machine loan_free_fixpoint_slices(
         true ->
             match loan_free_sweep_slices(types, fields, cases, n, 0u64, false, loan_free) {
                 true -> loan_free_fixpoint_slices(types, fields, cases, n, rem - 1u64, loan_free),
-                _ -> {}
+                false -> {}
             },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -730,7 +730,7 @@ public machine compute_loan_freedom_slices(
             loan_free_fixpoint_slices(types, fields, cases, n, n + 1u64, loan_free);
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -744,9 +744,9 @@ public machine query_loan_freedom_slices(
             let idx: u64 = find_type_idx(types, type_id);
             match idx < types.length {
                 true -> loan_free[idx],
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }

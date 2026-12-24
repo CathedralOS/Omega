@@ -92,10 +92,10 @@ machine write_lt(
 ) -> bool8 {
     match a.kind != b.kind {
         true -> a.kind < b.kind,
-        _ -> {
+        false -> {
             match a.block_or_op != b.block_or_op {
                 true -> a.block_or_op < b.block_or_op,
-                _ -> a.position < b.position
+                false -> a.position < b.position
             }
         }
     }
@@ -339,7 +339,7 @@ machine clear_visited_loop(
             visited[idx] = false;
             clear_visited_loop(visited, count, idx + 1u64)
         },
-        _ -> count
+        false -> count
     }
 }
 
@@ -355,7 +355,7 @@ machine clear_covered_loop(
             covered[idx] = 0u8;
             clear_covered_loop(covered, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -384,7 +384,7 @@ machine scan_block_backward(
                         true -> {
                             let pos_u32: u32 = match pos <= 4294967295u64 {
                                 true -> pos as u32,
-                                _ -> 4294967295u32
+                                false -> 4294967295u32
                             };
                             BlockScanHit {
                                 stopped: true,
@@ -395,7 +395,7 @@ machine scan_block_backward(
                                 }
                             }
                         },
-                        _ -> {
+                        false -> {
                             match op.invalidates_location && op.location_id == location_id {
                                 true -> {
                                     let w: ReachingWrite = match op.psi_operation != 0u32 {
@@ -404,22 +404,22 @@ machine scan_block_backward(
                                                 block_or_op: op.psi_operation,
                                                 position: 0u32
                                             },
-                                        _ -> ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
+                                        false -> ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
                                     };
                                     BlockScanHit { stopped: true, write: w }
                                 },
-                                _ -> scan_block_backward(ops, op_start, block_idx, location_id, pos)
+                                false -> scan_block_backward(ops, op_start, block_idx, location_id, pos)
                             }
                         }
                     }
                 },
-                _ -> BlockScanHit {
+                false -> BlockScanHit {
                         stopped: false,
                         write: ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
                     }
             }
         },
-        _ -> BlockScanHit {
+        false -> BlockScanHit {
                 stopped: false,
                 write: ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
             }
@@ -497,7 +497,7 @@ machine reaching_writes_loop_slices(
                     let span: BlockSpan = blocks[block_index];
                     let scan_end: u64 = match head == 0u64 {
                         true -> initial_end,
-                        _ -> span.op_count
+                        false -> span.op_count
                     };
                     match span.op_start <= operations.length && scan_end <= operations.length - span.op_start && scan_end <= span.op_count {
                         true -> {
@@ -523,7 +523,7 @@ machine reaching_writes_loop_slices(
                                         next_count
                                     )
                                 },
-                                _ -> {
+                                false -> {
                                     let after_entry: u64 = match block_index == entry_block {
                                         true ->
                                             append_write_compacting_checked(
@@ -532,7 +532,7 @@ machine reaching_writes_loop_slices(
                                                 ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 },
                                                 reached_overflow
                                             ),
-                                        _ -> {
+                                        false -> {
                                             match span.pred_count == 0u64 {
                                                 true ->
                                                     append_write_compacting_checked(
@@ -541,7 +541,7 @@ machine reaching_writes_loop_slices(
                                                         ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 },
                                                         reached_overflow
                                                     ),
-                                                _ -> reached_count
+                                                false -> reached_count
                                             }
                                         }
                                     };
@@ -574,7 +574,7 @@ machine reaching_writes_loop_slices(
                                 }
                             }
                         },
-                        _ -> {
+                        false -> {
                             let next_count: u64 = append_write_compacting_checked(
                                 reached_out,
                                 reached_count,
@@ -600,7 +600,7 @@ machine reaching_writes_loop_slices(
                         }
                     }
                 },
-                _ ->
+                false ->
                     reaching_writes_loop_slices(
                         blocks,
                         operations,
@@ -619,7 +619,7 @@ machine reaching_writes_loop_slices(
                     )
             }
         },
-        _ -> reached_count
+        false -> reached_count
     }
 }
 
@@ -674,7 +674,7 @@ public machine compute_reaching_writes_with_scratch(
             // cycle without a reaching source also has unknown residency.
             let total: u64 = match unresolved_predecessor || count == 0u64 {
                 true -> append_write_compacting_checked(reached_out, count, ReachingWrite { kind: WRITE_UNKNOWN,.. }, @mutable reached_overflow),
-                _ -> count
+                false -> count
             };
             let final_count: u64 = sort_dedup_writes(reached_out, total);
             ReachingWritesOutcome { count: final_count, capacity_exceeded: reached_overflow }
@@ -762,14 +762,14 @@ machine find_unique_event(
                     _ -> {
                         let found: u64 = match operation == claimed {
                             true -> index + 1u64,
-                            _ -> handle
+                            false -> handle
                         };
                         let in_order: bool8 = ordered && (resume || index == 0u64 || events[index - 1u64].psi_operation <= operation);
                         scan(events, claimed, index + 1u64, resume, found, in_order)
                     }
                 }
             },
-            _ -> EventCursor { handle: handle, ordered: ordered }
+            false -> EventCursor { handle: handle, ordered: ordered }
         }
     }
 }
@@ -809,10 +809,10 @@ machine resolve_claimed_write(
                         in_reached: in_reached,
                         reached_index: idx
                     },
-                _ -> ClaimedWriteResult { violation: VIOL_OUTSIDE_MOD_ORDER, .. }
+                false -> ClaimedWriteResult { violation: VIOL_OUTSIDE_MOD_ORDER, .. }
             }
         },
-        _ -> ClaimedWriteResult { violation: VIOL_UNRESOLVED, .. }
+        false -> ClaimedWriteResult { violation: VIOL_UNRESOLVED, .. }
     }
 }
 
@@ -832,7 +832,7 @@ machine sources_strictly_sorted(
                 _ -> sources_strictly_sorted(sources, index + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -860,7 +860,7 @@ machine check_path_alternatives_slices(
             let scratch_invalid: bool8 = reached_invalid || covered_scratch.length < reached_count;
             check_coverage(sources, 0u64, events, EventCursor { .. }, reader_location, reached, reached_count, scratch_invalid, covered_scratch, 0u64, false)
         },
-        _ -> VIOL_INVALID_PATH_ALTERNATIVES
+        false -> VIOL_INVALID_PATH_ALTERNATIVES
     }
 
     machine check_coverage(
@@ -886,14 +886,14 @@ machine check_path_alternatives_slices(
                         let more_writes: bool8 = index + 1u64 < sources.length && sources[index + 1u64].kind == SOURCE_WRITE;
                         find_unique_event(events, source.operation, cursor, more_writes)
                     },
-                    _ -> cursor
+                    false -> cursor
                 };
                 let claim: ClaimedWriteResult = match source.kind == SOURCE_WRITE {
                     true -> resolve_claimed_write(events, writer.handle, reader_location, reached, reached_count),
-                    _ -> {
+                    false -> {
                         let kind: u8 = match source.kind == SOURCE_INITIAL {
                             true -> WRITE_INITIAL,
-                            _ -> WRITE_EFFECT
+                            false -> WRITE_EFFECT
                         };
                         let target: ReachingWrite = ReachingWrite { kind: kind, block_or_op: source.operation, position: 0u32 };
                         let idx: u64 = find_reaching_write_index(@reached[0u64..reached_count], 0u64, reached_count, target);
@@ -931,13 +931,13 @@ machine check_path_alternatives_slices(
                             has_extra || !claim.in_reached
                         )
                     },
-                    _ -> claim.violation
+                    false -> claim.violation
                 }
             },
-            _ ->
+            false ->
                 match !scratch_invalid && !has_extra && unique_covered == reached_count {
                     true -> VIOL_NONE,
-                    _ -> VIOL_INVALID_PATH_ALTERNATIVES
+                    false -> VIOL_INVALID_PATH_ALTERNATIVES
                 }
         }
     }
@@ -981,7 +981,7 @@ public machine residency_edge_violation_with_scratch(
             let expected: ReachingWrite = ReachingWrite { kind: WRITE_INITIAL, .. };
             match !reached_invalid && reached_is_singleton(reached, reached_count, expected) {
                 true -> VIOL_NONE,
-                _ -> VIOL_INITIAL_AFTER_WRITE
+                false -> VIOL_INITIAL_AFTER_WRITE
             }
         },
         edge.kind == EDGE_AFTER_EFFECT -> {
@@ -992,7 +992,7 @@ public machine residency_edge_violation_with_scratch(
             };
             match !reached_invalid && edge.operation != 0u32 && reached_is_singleton(reached, reached_count, expected) {
                 true -> VIOL_NONE,
-                _ -> VIOL_UNRESOLVED
+                false -> VIOL_UNRESOLVED
             }
         },
         edge.kind == EDGE_WRITE -> {
@@ -1177,10 +1177,10 @@ machine find_trace_index(
             let index: u64 = lower_bound_trace_span(trace, operation_id, 0u64, trace.length);
             match index < trace.length && trace[index].operation_id == operation_id {
                 true -> index,
-                _ -> trace.length
+                false -> trace.length
             }
         },
-        _ -> find_first(trace, operation_id, 0u64)
+        false -> find_first(trace, operation_id, 0u64)
     }
 
     machine find_first(
@@ -1227,13 +1227,13 @@ machine walk_publication_chain(
                             let step: u64 = steps + 1u64;
                             let next_checkpoint: u32 = match (step & steps) == 0u64 {
                                 true -> current_id,
-                                _ -> checkpoint
+                                false -> checkpoint
                             };
                             walk_publication_chain(trace, sorted, publisher_id, location_id, entry.reads_from, next_checkpoint, step)
                         }
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -1256,7 +1256,7 @@ public machine publication_synchronizes_with(
             let observer: PublicationTraceRow = active[index];
             match event_receives_publication(observer) {
                 true -> walk_publication_chain(active, sorted, publisher_id, observer.location_id, observer.reads_from, 0u32, 0u64),
-                _ -> false
+                false -> false
             }
         }
     }

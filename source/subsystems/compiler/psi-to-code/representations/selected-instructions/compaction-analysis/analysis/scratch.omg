@@ -42,7 +42,7 @@ machine zero_u32_range(
             values[start_index] = 0u32;
             zero_u32_range(values, start_index + 1u64, end_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -56,16 +56,16 @@ machine next_pow2_clamped_to(
     terminates by limit - current_len {
     transition current_len >= target_len {
         true -> current_len,
-        _ -> {
+        false -> {
             transition current_len <= limit - current_len {
                 true -> {
                     let doubled_len: u64 = current_len + current_len;
                     transition doubled_len > current_len && limit - doubled_len < limit - current_len {
                         true -> next_pow2_clamped_to(target_len, doubled_len, limit),
-                        _ -> limit
+                        false -> limit
                     }
                 },
-                _ -> limit
+                false -> limit
             }
         }
     }
@@ -86,10 +86,10 @@ machine grow_dense_len_into(
                     zero_u32_range(stamps, dense_len, next_len);
                     next_len
                 },
-                _ -> dense_len
+                false -> dense_len
             }
         },
-        _ -> dense_len
+        false -> dense_len
     }
 }
 
@@ -119,10 +119,10 @@ machine probe_overflow_keys_slice(
             let existing: u32 = keys[slot_index];
             match existing == target {
                 true -> OverflowProbeResult { found: true, has_empty: false, slot_index: slot_index },
-                _ ->
+                false ->
                     match existing == 0u32 {
                         true -> OverflowProbeResult { found: false, has_empty: true, slot_index: slot_index },
-                        _ -> {
+                        false -> {
                             let next_slot: u64 = match slot_index + 1u64 < keys.length {
                                 true -> slot_index + 1u64,
                                 false -> 0u64
@@ -132,7 +132,7 @@ machine probe_overflow_keys_slice(
                     }
             }
         },
-        _ -> OverflowProbeResult { found: false, has_empty: false, slot_index: 0u64 }
+        false -> OverflowProbeResult { found: false, has_empty: false, slot_index: 0u64 }
     }
 }
 
@@ -150,7 +150,7 @@ machine backward_shift_overflow_slice(
             let moved_key: u32 = keys[probe_index];
             match moved_key == 0u32 {
                 true -> {},
-                _ -> {
+                false -> {
                     let capacity: u64 = keys.length;
                     let home_index: u64 = overflow_slot_home_mod(moved_key, capacity);
                     let probe_distance: u64 = match probe_index >= home_index {
@@ -172,12 +172,12 @@ machine backward_shift_overflow_slice(
                             keys[probe_index] = 0u32;
                             backward_shift_overflow_slice(keys, values, probe_index, next_probe, remaining_probes - 1u64)
                         },
-                        _ -> backward_shift_overflow_slice(keys, values, hole_index, next_probe, remaining_probes - 1u64)
+                        false -> backward_shift_overflow_slice(keys, values, hole_index, next_probe, remaining_probes - 1u64)
                     }
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -207,7 +207,7 @@ public machine stamp_set_clear_into(
         true -> {
             zero_u32_range(overflow_keys, 0u64, overflow_keys.length);
         },
-        _ -> {}
+        false -> {}
     };
     state.overflow_occupied = 0u64;
     state.exhausted = false;
@@ -217,7 +217,7 @@ public machine stamp_set_clear_into(
             zero_u32_range(stamps, 0u64, dense_len);
             state.generation = 1u32;
         },
-        _ -> {
+        false -> {
             state.generation = state.generation + 1u32;
         }
     }
@@ -232,7 +232,7 @@ public machine stamp_set_prepare_len_into(
     ensures state.dense_len <= stamps.length {
     let clamped_len: u64 = match target_len < stamps.length {
         true -> target_len,
-        _ -> stamps.length
+        false -> stamps.length
     };
     let dense_len: u64 = state.dense_len;
     match dense_len < clamped_len {
@@ -240,7 +240,7 @@ public machine stamp_set_prepare_len_into(
             zero_u32_range(stamps, dense_len, clamped_len);
             state.dense_len = clamped_len;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -258,13 +258,13 @@ public machine stamp_set_insert_into(
             state.dense_len = grow_dense_len_into(stamps, state.dense_len, slot_index);
             match stamps[slot_index] == state.generation {
                 true -> false,
-                _ -> {
+                false -> {
                     stamps[slot_index] = state.generation;
                     true
                 }
             }
         },
-        _ ->
+        false ->
             match overflow_keys.length > 0u64 && id != 0u32 {
                 false -> {
                     state.exhausted = true;
@@ -275,14 +275,14 @@ public machine stamp_set_insert_into(
                     let probe: OverflowProbeResult = probe_overflow_keys_slice(@overflow_keys[..], id, home_index, overflow_keys.length);
                     match probe.found {
                         true -> false,
-                        _ ->
+                        false ->
                             match probe.has_empty && state.overflow_occupied < overflow_keys.length {
                                 true -> {
                                     overflow_keys[probe.slot_index] = id;
                                     state.overflow_occupied = state.overflow_occupied + 1u64;
                                     true
                                 },
-                                _ -> {
+                                false -> {
                                     state.exhausted = true;
                                     false
                                 }
@@ -304,10 +304,10 @@ public machine stamp_set_contains_from(
     let dense_len: u64 = state.dense_len;
     match slot_index < dense_len {
         true -> stamps[slot_index] == state.generation,
-        _ ->
+        false ->
             match slot_index >= stamps.length && state.overflow_occupied > 0u64 && overflow_keys.length > 0u64 && id != 0u32 {
                 true -> probe_overflow_keys_slice(overflow_keys, id, overflow_slot_home_mod(id, overflow_keys.length), overflow_keys.length).found,
-                _ -> false
+                false -> false
             }
     }
 }
@@ -338,14 +338,14 @@ public machine stamp_map_insert_into(
                     values[slot_index] = value;
                     ScratchOptionalU64 { present: true, value: previous_value }
                 },
-                _ -> {
+                false -> {
                     stamps[slot_index] = state.generation;
                     values[slot_index] = value;
                     ScratchOptionalU64 { present: false, value: 0u64 }
                 }
             }
         },
-        _ ->
+        false ->
             match overflow_keys.length > 0u64 && id != 0u32 {
                 false -> {
                     state.exhausted = true;
@@ -360,7 +360,7 @@ public machine stamp_map_insert_into(
                             overflow_vals[probe.slot_index] = value;
                             ScratchOptionalU64 { present: true, value: previous_value }
                         },
-                        _ ->
+                        false ->
                             match probe.has_empty && state.overflow_occupied < overflow_keys.length {
                                 true -> {
                                     overflow_keys[probe.slot_index] = id;
@@ -368,7 +368,7 @@ public machine stamp_map_insert_into(
                                     state.overflow_occupied = state.overflow_occupied + 1u64;
                                     ScratchOptionalU64 { present: false, value: 0u64 }
                                 },
-                                _ -> {
+                                false -> {
                                     state.exhausted = true;
                                     ScratchOptionalU64 { present: false, value: 0u64 }
                                 }
@@ -404,9 +404,9 @@ public machine stamp_map_get_from(
         true ->
             match stamps[slot_index] == state.generation {
                 true -> ScratchOptionalU64 { present: true, value: values[slot_index] },
-                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                false -> ScratchOptionalU64 { present: false, value: 0u64 }
             },
-        _ ->
+        false ->
             match slot_index >= stamps.length && state.overflow_occupied > 0u64 && overflow_keys.length > 0u64 && id != 0u32 {
                 true -> {
                     let probe: OverflowProbeResult = probe_overflow_keys_slice(
@@ -417,10 +417,10 @@ public machine stamp_map_get_from(
                     );
                     match probe.found {
                         true -> ScratchOptionalU64 { present: true, value: overflow_vals[probe.slot_index] },
-                        _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                        false -> ScratchOptionalU64 { present: false, value: 0u64 }
                     }
                 },
-                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                false -> ScratchOptionalU64 { present: false, value: 0u64 }
             }
     }
 }
@@ -442,7 +442,7 @@ public machine stamp_map_get_or_insert_into(
     let existing: ScratchOptionalU64 = stamp_map_get_from(state, @stamps[..], @values[..], @overflow_keys[..], @overflow_vals[..], id);
     match existing.present {
         true -> existing.value,
-        _ -> {
+        false -> {
             _ = stamp_map_insert_into(state, stamps, values, overflow_keys, overflow_vals, id, default_value);
             default_value
         }
@@ -471,9 +471,9 @@ public machine stamp_map_remove_into(
                     stamps[slot_index] = 0u32;
                     ScratchOptionalU64 { present: true, value: values[slot_index] }
                 },
-                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                false -> ScratchOptionalU64 { present: false, value: 0u64 }
             },
-        _ ->
+        false ->
             match slot_index >= stamps.length && state.overflow_occupied > 0u64 && overflow_keys.length > 0u64 && id != 0u32 {
                 true -> {
                     let capacity: u64 = overflow_keys.length;
@@ -490,10 +490,10 @@ public machine stamp_map_remove_into(
                             backward_shift_overflow_slice(overflow_keys, overflow_vals, probe.slot_index, next_probe, capacity - 1u64);
                             ScratchOptionalU64 { present: true, value: previous_value }
                         },
-                        _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                        false -> ScratchOptionalU64 { present: false, value: 0u64 }
                     }
                 },
-                _ -> ScratchOptionalU64 { present: false, value: 0u64 }
+                false -> ScratchOptionalU64 { present: false, value: 0u64 }
             }
     }
 }
@@ -525,7 +525,7 @@ public machine sorted_scratch_push_raw_into(
             cursor.len = item_index + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -540,9 +540,9 @@ machine is_sorted_u64(
         true ->
             match items[item_index] <= items[item_index + 1u64] {
                 true -> is_sorted_u64(items, item_index + 1u64, item_count),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -641,9 +641,9 @@ public machine sorted_scratch_finalize_into(
         true ->
             match is_sorted_u64(@items[..], 0u64, item_count) {
                 true -> {},
-                _ -> sort_u64_heapsort(items, item_count)
+                false -> sort_u64_heapsort(items, item_count)
             },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -659,9 +659,9 @@ machine linear_contains_u64(
         true ->
             match items[item_index] == needle {
                 true -> true,
-                _ -> linear_contains_u64(items, item_index + 1u64, item_count, needle)
+                false -> linear_contains_u64(items, item_index + 1u64, item_count, needle)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -684,16 +684,16 @@ machine binary_search_u64(
                     let candidate_value: u64 = items[mid_index];
                     match candidate_value == needle {
                         true -> true,
-                        _ ->
+                        false ->
                             match candidate_value < needle {
                                 true -> binary_search_u64(items, mid_index + 1u64, span_minus_one - half, needle),
-                                _ -> binary_search_u64(items, low_index, half, needle)
+                                false -> binary_search_u64(items, low_index, half, needle)
                             }
                     }
                 }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -705,6 +705,6 @@ public machine sorted_scratch_contains_from(
     requires item_count <= items.length {
     match item_count <= SCRATCH_LINEAR_THRESHOLD {
         true -> linear_contains_u64(items, 0u64, item_count, needle),
-        _ -> binary_search_u64(items, 0u64, item_count, needle)
+        false -> binary_search_u64(items, 0u64, item_count, needle)
     }
 }

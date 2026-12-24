@@ -91,7 +91,7 @@ public machine next_storage_mutation(
         !(writes_field || writes_whole || writes_path || establishes_borrow || kind == OP_ATOMIC_EVENT) ->
             match start < invocation_arguments.length {
                 true -> next_exclusive(invocation_arguments, start),
-                _ -> StorageMutation { .. }
+                false -> StorageMutation { .. }
             },
         start != 0u64 -> StorageMutation { .. },
         kind == OP_ATOMIC_EVENT && (!operation.joins_modification_order || operation.primary_place_id == 0u64) -> StorageMutation { .. },
@@ -104,7 +104,7 @@ public machine next_storage_mutation(
                 segment_count: operation.primary_segment_count,
                 field_id: match writes_field {
                     true -> operation.field_id,
-                    _ -> 0u64
+                    false -> 0u64
                 },
                 resume_at: 1u64
             }
@@ -128,10 +128,10 @@ public machine next_storage_mutation(
                             field_id: 0u64,
                             resume_at: index + 1u64
                         },
-                    _ -> next_exclusive(arguments, index + 1u64)
+                    false -> next_exclusive(arguments, index + 1u64)
                 }
             },
-            _ -> StorageMutation { .. }
+            false -> StorageMutation { .. }
         }
     }
 }
@@ -150,13 +150,16 @@ machine carrier_paths_may_overlap(
             let comparable: bool8 = left_segment.kind == right_segment.kind && (left_segment.kind == SEGMENT_FIELD || left_segment.kind == SEGMENT_FIXED_INDEX);
             let mixed_indices: bool8 = (left_segment.kind == SEGMENT_FIXED_INDEX && right_segment.kind == SEGMENT_RUNTIME_INDEX) || (left_segment.kind == SEGMENT_RUNTIME_INDEX
                 && right_segment.kind == SEGMENT_FIXED_INDEX);
-            transition {
-                comparable && left_segment.payload != right_segment.payload -> has_referent(@left[1u64..]) || has_referent(@right[1u64..]),
-                comparable || mixed_indices -> carrier_paths_may_overlap(@left[1u64..], @right[1u64..]),
-                _ -> true
+            match comparable && left_segment.payload != right_segment.payload {
+                true -> has_referent(@left[1u64..]) || has_referent(@right[1u64..]),
+                false ->
+                    match comparable || mixed_indices {
+                        true -> carrier_paths_may_overlap(@left[1u64..], @right[1u64..]),
+                        false -> true
+                    }
             }
         },
-        _ -> true
+        false -> true
     }
 
     machine has_referent(
@@ -167,9 +170,9 @@ machine carrier_paths_may_overlap(
             true ->
                 match path[0u64].kind == SEGMENT_REFERENT {
                     true -> true,
-                    _ -> has_referent(@path[1u64..])
+                    false -> has_referent(@path[1u64..])
                 },
-            _ -> false
+            false -> false
         }
     }
 }

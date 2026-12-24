@@ -103,10 +103,10 @@ public machine publishes_parameter_abi(
 ) -> bool8 {
     transition has_result {
         true -> !has_scalar_or_mixed_abi,
-        _ -> {
+        false -> {
             transition scalar_param_count > 0u64 {
                 true -> true,
-                _ -> has_owned(structural_param_accesses, 0u64)
+                false -> has_owned(structural_param_accesses, 0u64)
             }
         }
     }
@@ -121,10 +121,10 @@ public machine publishes_parameter_abi(
             true -> {
                 transition accesses[i] == |ops|::ACCESS_OWNED {
                     true -> true,
-                    _ -> has_owned(accesses, i + 1u64)
+                    false -> has_owned(accesses, i + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -165,13 +165,13 @@ public machine direct_scalar_register(
 ) -> bool8 {
     transition !is_direct_scalar_shape(p.shape) || p.loc_len != 1u64 {
         true -> false,
-        _ -> {
+        false -> {
             transition p.loc_start < locs.length {
                 true -> {
                     let loc: ValueLocationDesc = locs[p.loc_start];
                     loc.kind == VLOC_REGISTER && loc.value_byte_offset == 0u32 && loc.byte_size == p.shape.byte_size
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -184,10 +184,10 @@ public machine direct_scalar_placement(
 ) -> bool8 {
     transition direct_scalar_register(p, locs) {
         true -> true,
-        _ -> {
+        false -> {
             transition !is_direct_scalar_shape(p.shape) || p.loc_len != 1u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     transition p.loc_start < locs.length {
                         true -> {
                             let loc: ValueLocationDesc = locs[p.loc_start];
@@ -197,10 +197,10 @@ public machine direct_scalar_placement(
                                 true -> {
                                     (loc.stack_byte_offset % align32) == 0u32
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
@@ -215,7 +215,7 @@ public machine direct_aggregate_registers(
 ) -> bool8 {
     transition p.shape.class == VCLASS_INTEGER && p.shape.byte_size == 0u32 && p.shape.alignment == 1u16 && p.loc_len == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             transition p.shape.class == VCLASS_VECTOR128 {
                 true -> {
                     transition p.shape.byte_size == 16u32 && p.loc_len == 1u64 && p.loc_start < locs.length {
@@ -223,17 +223,17 @@ public machine direct_aggregate_registers(
                             let loc: ValueLocationDesc = locs[p.loc_start];
                             loc.kind == VLOC_REGISTER && loc.value_byte_offset == 0u32 && loc.byte_size == 16u32
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> {
+                false -> {
                     transition p.shape.class != VCLASS_INTEGER || p.shape.byte_size == 0u32 || p.shape.byte_size > 16u32 || p.loc_len == 0u64
                             || p.loc_len > 2u64 {
                         true -> false,
-                        _ -> {
+                        false -> {
                             transition p.loc_start <= locs.length && p.loc_len <= locs.length - p.loc_start {
                                 true -> check_one_or_two(p, locs[p.loc_start..p.loc_start + p.loc_len]),
-                                _ -> false
+                                false -> false
                             }
                         }
                     }
@@ -251,7 +251,7 @@ public machine direct_aggregate_registers(
                 let l0: ValueLocationDesc = slice[0u64];
                 l0.kind == VLOC_REGISTER && l0.value_byte_offset == 0u32 && l0.byte_size > 0u32 && l0.byte_size <= 8u32 && l0.byte_size == p.shape.byte_size
             },
-            _ -> {
+            false -> {
                 transition slice.length == 2u64 {
                     true -> {
                         let l0: ValueLocationDesc = slice[0u64];
@@ -265,13 +265,13 @@ public machine direct_aggregate_registers(
                                             && l1.register_id != l0.register_id && l1.value_byte_offset == l0.byte_size && l1.byte_size > 0u32
                                             && sum == p.shape.byte_size
                                     },
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -285,13 +285,13 @@ public machine indirect_aggregate_result(
 ) -> bool8 {
     transition p.shape.class != VCLASS_INTEGER || p.shape.byte_size == 0u32 || !is_pow2_u16(p.shape.alignment) || p.loc_len != 1u64 {
         true -> false,
-        _ -> {
+        false -> {
             transition p.loc_start < locs.length {
                 true -> {
                     let loc: ValueLocationDesc = locs[p.loc_start];
                     loc.kind == VLOC_INDIRECT_REG && !loc.has_copy_stack_offset && loc.byte_size == p.shape.byte_size && loc.alignment == p.shape.alignment
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -305,16 +305,16 @@ public machine wide_scalar_argument_placement(
     let w: u32 = p.shape.byte_size;
     transition w <= 8u32 || (w % 8u32) != 0u32 || p.shape.class != VCLASS_INTEGER || p.shape.alignment != 8u16 || p.loc_len == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             transition p.loc_start > locs.length || p.loc_len > locs.length - p.loc_start {
                 true -> false,
-                _ -> {
+                false -> {
                     let slice: @[ValueLocationDesc] = locs[p.loc_start..p.loc_start + p.loc_len];
                     transition slice.length == 1u64 && (slice[0u64].kind == VLOC_INDIRECT_REG || slice[0u64].kind == VLOC_INDIRECT_STACK) {
                         true -> {
                             slice[0u64].byte_size == w && slice[0u64].alignment == 8u16
                         },
-                        _ -> scan_wide(slice, w, 0u64, 0u32)
+                        false -> scan_wide(slice, w, 0u64, 0u32)
                     }
                 }
             }
@@ -336,10 +336,10 @@ public machine wide_scalar_argument_placement(
                     true -> {
                         transition loc.value_byte_offset != offset || loc.byte_size == 0u32 || loc.byte_size > 8u32 || loc.byte_size > 4294967295u32 - offset {
                             true -> false,
-                            _ -> scan_wide(slice, width, i + 1u64, offset + loc.byte_size)
+                            false -> scan_wide(slice, width, i + 1u64, offset + loc.byte_size)
                         }
                     },
-                    _ -> {
+                    false -> {
                         transition loc.kind == VLOC_STACK {
                             true -> {
                                 let align32: u32 = loc.alignment as u32;
@@ -348,15 +348,15 @@ public machine wide_scalar_argument_placement(
                                     && loc.byte_size <= 4294967295u32 - offset;
                                 transition !stack_ok {
                                     true -> false,
-                                    _ -> scan_wide(slice, width, i + 1u64, offset + loc.byte_size)
+                                    false -> scan_wide(slice, width, i + 1u64, offset + loc.byte_size)
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     }
                 }
             },
-            _ -> {
+            false -> {
                 offset == width
             }
         }
@@ -381,10 +381,10 @@ machine receipt_lt(
 ) -> bool8 {
     match a.claim_id != b.claim_id {
         true -> a.claim_id < b.claim_id,
-        _ ->
+        false ->
             match a.argument_index != b.argument_index {
                 true -> a.argument_index < b.argument_index,
-                _ -> a.path_digest < b.path_digest
+                false -> a.path_digest < b.path_digest
             }
     }
 }
@@ -398,18 +398,18 @@ public machine validate_call_completion(
 ) -> u8 {
     let claims_unique: bool8 = match source_claim_ids.length <= 1u64 {
         true -> true,
-        _ ->
+        false ->
             match is_strictly_ascending_u64(source_claim_ids, 1u64) {
                 true -> true,
-                _ -> all_unique_u64(source_claim_ids, 0u64)
+                false -> all_unique_u64(source_claim_ids, 0u64)
             }
     };
     transition !claims_unique {
         true -> SOURCE_ERR_COMPLETION_EVIDENCE,
-        _ -> {
+        false -> {
             transition receipts.length != claim_transfers.length {
                 true -> SOURCE_ERR_COMPLETION_EVIDENCE,
-                _ -> check_receipts(structural_count, receipts, claim_transfers, 0u64)
+                false -> check_receipts(structural_count, receipts, claim_transfers, 0u64)
             }
         }
     }
@@ -424,9 +424,9 @@ public machine validate_call_completion(
             true ->
                 match ids[claim_index - 1u64] < ids[claim_index] {
                     true -> is_strictly_ascending_u64(ids, claim_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -440,10 +440,10 @@ public machine validate_call_completion(
             true -> {
                 transition has_dup(ids, ids[i], i + 1u64) {
                     true -> false,
-                    _ -> all_unique_u64(ids, i + 1u64)
+                    false -> all_unique_u64(ids, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -458,10 +458,10 @@ public machine validate_call_completion(
             true -> {
                 transition ids[j] == target {
                     true -> true,
-                    _ -> has_dup(ids, target, j + 1u64)
+                    false -> has_dup(ids, target, j + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -480,15 +480,15 @@ public machine validate_call_completion(
                 let matches_transfer: bool8 = r.claim_id == t.claim_id && r.argument_index == t.argument_index && r.path_digest == t.path_digest;
                 let order_ok: bool8 = match i > 0u64 {
                     true -> receipt_lt(receipts[i - 1u64], r),
-                    _ -> true
+                    false -> true
                 };
                 let arg_ok: bool8 = (r.argument_index as u64) < structural_count;
                 transition !matches_transfer || !order_ok || !arg_ok {
                     true -> SOURCE_ERR_COMPLETION_EVIDENCE,
-                    _ -> check_receipts(structural_count, receipts, transfers, i + 1u64)
+                    false -> check_receipts(structural_count, receipts, transfers, i + 1u64)
                 }
             },
-            _ -> SOURCE_OK
+            false -> SOURCE_OK
         }
     }
 }

@@ -150,7 +150,7 @@ machine slice_push_u8(
                     out_bytes[n] = b;
                     cursor.len = n + 1u64;
                 },
-                _ -> slice_mark_failed(cursor)
+                false -> slice_mark_failed(cursor)
             }
         }
     }
@@ -212,7 +212,7 @@ machine slice_encode_u16_list(
                 slice_push_u16_le(out_bytes, cursor, buf[i]);
                 emit(out_bytes, cursor, buf, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -404,7 +404,7 @@ public machine encode_stack_effect_slice(
             slice_push_u8(out_bytes, cursor, s.tag);
             match s.tag == STACK_UNCHANGED {
                 true -> {},
-                _ -> {
+                false -> {
                     slice_push_u16_le(out_bytes, cursor, s.stack_pointer);
                     slice_push_u16_le(out_bytes, cursor, s.byte_count);
                 }
@@ -434,7 +434,7 @@ public machine encode_control_effect_slice(
             slice_push_u8(out_bytes, cursor, c.tag);
             match c.tag == CTRL_RETURN_INDIRECT_REGISTER {
                 true -> slice_push_u16_le(out_bytes, cursor, c.target_view),
-                _ -> {}
+                false -> {}
             }
         }
     }

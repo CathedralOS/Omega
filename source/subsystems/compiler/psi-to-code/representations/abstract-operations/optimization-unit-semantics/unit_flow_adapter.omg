@@ -46,11 +46,11 @@ machine check_cohort_machine_ids_strictly_ascending_loop(
                 true ->
                     match cohort_functions[scan_index - 1u64].machine_id < cohort_functions[scan_index].machine_id {
                         true -> check_cohort_machine_ids_strictly_ascending_loop(cohort_functions, scan_index + 1u64),
-                        _ -> false
+                        false -> false
                     },
-                _ -> check_cohort_machine_ids_strictly_ascending_loop(cohort_functions, scan_index + 1u64)
+                false -> check_cohort_machine_ids_strictly_ascending_loop(cohort_functions, scan_index + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -67,7 +67,7 @@ machine copy_cohort_machine_ids_loop(
             scratch.sorted_machine_ids[scan_index] = cohort_functions[scan_index].machine_id;
             copy_cohort_machine_ids_loop(cohort_functions, scratch, scan_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -171,11 +171,11 @@ machine check_sorted_machine_ids_unique_loop(
                 true ->
                     match scratch.sorted_machine_ids[scan_index - 1u64] == scratch.sorted_machine_ids[scan_index] {
                         true -> false,
-                        _ -> check_sorted_machine_ids_unique_loop(scratch, scan_index + 1u64, machine_count)
+                        false -> check_sorted_machine_ids_unique_loop(scratch, scan_index + 1u64, machine_count)
                     },
-                _ -> check_sorted_machine_ids_unique_loop(scratch, scan_index + 1u64, machine_count)
+                false -> check_sorted_machine_ids_unique_loop(scratch, scan_index + 1u64, machine_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -185,20 +185,20 @@ public machine validate_cohort_machine_ids(
 ) -> u8 {
     match cohort_functions.length > |flow_ops|::MAX_COHORT_FUNCTIONS {
         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
-        _ ->
+        false ->
             match check_cohort_machine_ids_strictly_ascending_loop(cohort_functions, 0u64) {
                 true -> |flow_ops|::ADAPT_STATUS_OK,
-                _ -> {
+                false -> {
                     copy_cohort_machine_ids_loop(cohort_functions, scratch, 0u64);
                     match cohort_functions.length > 1u64 {
                         true -> {
                             sort_machine_ids_heapsort(scratch, cohort_functions.length);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     match check_sorted_machine_ids_unique_loop(scratch, 0u64, cohort_functions.length) {
                         true -> |flow_ops|::ADAPT_STATUS_OK,
-                        _ -> |flow_ops|::ADAPT_STATUS_DUPLICATE_MACHINE_ID
+                        false -> |flow_ops|::ADAPT_STATUS_DUPLICATE_MACHINE_ID
                     }
                 }
             }
@@ -215,9 +215,9 @@ machine cohort_has_borrow_at_loop(
         true ->
             match cohort_nodes[scan_index].operation_kind == |flow_ops|::OPERATION_BORROW_AT {
                 true -> true,
-                _ -> cohort_has_borrow_at_loop(cohort_nodes, scan_index + 1u64)
+                false -> cohort_has_borrow_at_loop(cohort_nodes, scan_index + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -247,11 +247,11 @@ machine are_place_declarations_non_decreasing_loop(
                 true ->
                     match declarations[offset + scan_index - 1u64].place_id <= declarations[offset + scan_index].place_id {
                         true -> are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, scan_index + 1u64),
-                        _ -> false
+                        false -> false
                     },
-                _ -> are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, scan_index + 1u64)
+                false -> are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, scan_index + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -272,7 +272,7 @@ machine copy_place_declarations_loop(
             scratch.sorted_place_declarations[scan_index] = declarations[offset + scan_index];
             copy_place_declarations_loop(declarations, offset, declaration_count, scratch, scan_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -373,13 +373,13 @@ public machine prepare_place_declarations_lookup(
     requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES {
     match are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, 0u64) {
         true -> false,
-        _ -> {
+        false -> {
             copy_place_declarations_loop(declarations, offset, declaration_count, scratch, 0u64);
             match declaration_count > 1u64 {
                 true -> {
                     sort_place_declarations_heapsort(scratch, declaration_count);
                 },
-                _ -> {}
+                false -> {}
             };
             true
         }
@@ -412,7 +412,7 @@ machine read_declaration_entry(
     requires entry_index < declaration_count {
     match use_sorted_scratch {
         true -> scratch.sorted_place_declarations[entry_index],
-        _ -> declarations[offset + entry_index]
+        false -> declarations[offset + entry_index]
     }
 }
 
@@ -438,7 +438,7 @@ machine lookup_unique_place_declaration_binary_loop(
                 duplicate_detected: false,
                 declaration: empty_place_declaration()
             },
-        _ -> {
+        false -> {
             let half_span: u64 = remaining_span / 2u64;
             transition half_span < remaining_span && half_span < declaration_count - low_index {
                 false -> PlaceDeclarationLookupResult {
@@ -461,12 +461,12 @@ machine lookup_unique_place_declaration_binary_loop(
                             let has_previous_duplicate: bool8 = match middle_index > 0u64 {
                                 true ->
                                     read_declaration_entry(declarations, offset, declaration_count, scratch, use_sorted_scratch, middle_index - 1u64).place_id == target_place_id,
-                                _ -> false
+                                false -> false
                             };
                             let has_next_duplicate: bool8 = match middle_index + 1u64 < declaration_count {
                                 true ->
                                     read_declaration_entry(declarations, offset, declaration_count, scratch, use_sorted_scratch, middle_index + 1u64).place_id == target_place_id,
-                                _ -> false
+                                false -> false
                             };
                             match has_previous_duplicate || has_next_duplicate {
                                 true -> PlaceDeclarationLookupResult {
@@ -474,14 +474,14 @@ machine lookup_unique_place_declaration_binary_loop(
                                         duplicate_detected: true,
                                         declaration: empty_place_declaration()
                                     },
-                                _ -> PlaceDeclarationLookupResult {
+                                false -> PlaceDeclarationLookupResult {
                                         found: true,
                                         duplicate_detected: false,
                                         declaration: middle_row
                                     }
                             }
                         },
-                        _ ->
+                        false ->
                             match middle_row.place_id < target_place_id {
                                 true -> {
                                     let next_low: u64 = middle_index + 1u64;
@@ -506,7 +506,7 @@ machine lookup_unique_place_declaration_binary_loop(
                                             }
                                     }
                                 },
-                                _ ->
+                                false ->
                                     lookup_unique_place_declaration_binary_loop(
                                         declarations,
                                         offset,
@@ -555,9 +555,9 @@ machine has_registered_place_linear_loop(
         true ->
             match output.places[scan_index].place_id == target_place_id {
                 true -> true,
-                _ -> has_registered_place_linear_loop(output, target_place_id, scan_index + 1u64)
+                false -> has_registered_place_linear_loop(output, target_place_id, scan_index + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -573,7 +573,7 @@ machine append_registered_place(
     ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES {
     match has_registered_place_linear_loop(output, place_id, 0u64) {
         true -> |flow_ops|::ADAPT_STATUS_DUPLICATE_PLACE_REGISTRATION,
-        _ ->
+        false ->
             match output.place_count < |flow_ops|::MAX_UNIT_PLACES {
                 true -> {
                     let write_index: u64 = output.place_count;
@@ -590,7 +590,7 @@ machine append_registered_place(
                     output.place_count = write_index + 1u64;
                     |flow_ops|::ADAPT_STATUS_OK
                 },
-                _ -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED
+                false -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED
             }
     }
 }
@@ -600,7 +600,7 @@ machine lookup_failure_status(
 ) -> u8 {
     match lookup.duplicate_detected {
         true -> |flow_ops|::ADAPT_STATUS_DUPLICATE_PLACE_DECLARATION,
-        _ -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION
+        false -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION
     }
 }
 
@@ -639,10 +639,10 @@ machine register_function_parameters_loop(
             );
             match !lookup.found {
                 true -> lookup_failure_status(lookup),
-                _ ->
+                false ->
                     match lookup.declaration.kind != |flow_ops|::PLACE_KIND_PARAMETER || lookup.declaration.position != parameter.position {
                         true -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
-                        _ ->
+                        false ->
                             match scan_index <= 4294967295u64 {
                                 true -> {
                                     let append_status: u8 = append_registered_place(
@@ -655,7 +655,7 @@ machine register_function_parameters_loop(
                                     );
                                     match append_status != |flow_ops|::ADAPT_STATUS_OK {
                                         true -> append_status,
-                                        _ ->
+                                        false ->
                                             register_function_parameters_loop(
                                                 output,
                                                 declarations,
@@ -670,12 +670,12 @@ machine register_function_parameters_loop(
                                             )
                                     }
                                 },
-                                _ -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED
+                                false -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED
                             }
                     }
             }
         },
-        _ -> |flow_ops|::ADAPT_STATUS_OK
+        false -> |flow_ops|::ADAPT_STATUS_OK
     }
 }
 
@@ -715,14 +715,14 @@ machine register_single_block_parameters_loop(
             );
             match !lookup.found {
                 true -> lookup_failure_status(lookup),
-                _ ->
+                false ->
                     match scan_index > 4294967295u64 {
                         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
-                        _ ->
+                        false ->
                             match lookup.declaration.kind != |flow_ops|::PLACE_KIND_BLOCK_PARAMETER || lookup.declaration.block_id != block_id
                                     || lookup.declaration.position != (scan_index as u32) {
                                 true -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
-                                _ -> {
+                                false -> {
                                     let append_status: u8 = append_registered_place(
                                         output,
                                         parameter.place_id,
@@ -733,7 +733,7 @@ machine register_single_block_parameters_loop(
                                     );
                                     match append_status != |flow_ops|::ADAPT_STATUS_OK {
                                         true -> append_status,
-                                        _ ->
+                                        false ->
                                             register_single_block_parameters_loop(
                                                 output,
                                                 declarations,
@@ -753,7 +753,7 @@ machine register_single_block_parameters_loop(
                     }
             }
         },
-        _ -> |flow_ops|::ADAPT_STATUS_OK
+        false -> |flow_ops|::ADAPT_STATUS_OK
     }
 }
 
@@ -786,20 +786,20 @@ machine register_single_node_place(
             );
             match !lookup.found {
                 true -> lookup_failure_status(lookup),
-                _ -> {
+                false -> {
                     let expected_kind: u8 = match is_byte_literal {
                         true -> |flow_ops|::PLACE_KIND_BYTE_SEQUENCE_LITERAL,
-                        _ -> |flow_ops|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL
+                        false -> |flow_ops|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL
                     };
                     let exact_declaration_matches: bool8 = lookup.declaration.kind == expected_kind && lookup.declaration.structural_type_id == node.result_type_id
                         && lookup.declaration.block_id == node.declared_place_block_id && lookup.declaration.position == node.declared_place_position
                         && lookup.declaration.producer_operation_id == node.declared_place_producer_id;
                     match !exact_declaration_matches {
                         true -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
-                        _ -> {
+                        false -> {
                             let definition_kind: u8 = match is_byte_literal {
                                 true -> |flow_ops|::DESCRIPTOR_DEFINITION_LITERAL,
-                                _ -> |flow_ops|::DESCRIPTOR_DEFINITION_LOCAL
+                                false -> |flow_ops|::DESCRIPTOR_DEFINITION_LOCAL
                             };
                             append_registered_place(output, node.result_place_id, node.result_type_id, definition_kind, 0u32, |storage_access|::ACCESS_OWNED)
                         }
@@ -807,7 +807,7 @@ machine register_single_node_place(
                 }
             }
         },
-        _ ->
+        false ->
             match node.has_structural_result {
                 true -> {
                     let lookup: PlaceDeclarationLookupResult = lookup_unique_place_declaration(
@@ -820,11 +820,11 @@ machine register_single_node_place(
                     );
                     match !lookup.found {
                         true -> lookup_failure_status(lookup),
-                        _ ->
+                        false ->
                             match lookup.declaration.kind != |flow_ops|::PLACE_KIND_OPERATION_RESULT || lookup.declaration.producer_operation_id != node.psi_operation_id
                                     || lookup.declaration.structural_type_id != node.result_type_id {
                                 true -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
-                                _ ->
+                                false ->
                                     append_registered_place(
                                         output,
                                         node.result_place_id,
@@ -836,7 +836,7 @@ machine register_single_node_place(
                             }
                     }
                 },
-                _ -> |flow_ops|::ADAPT_STATUS_OK
+                false -> |flow_ops|::ADAPT_STATUS_OK
             }
     }
 }
@@ -868,7 +868,7 @@ machine register_single_block_node_places_loop(
             let node_status: u8 = register_single_node_place(output, declarations, declaration_offset, declaration_count, scratch, use_sorted_scratch, node);
             match node_status != |flow_ops|::ADAPT_STATUS_OK {
                 true -> node_status,
-                _ ->
+                false ->
                     register_single_block_node_places_loop(
                         output,
                         declarations,
@@ -883,7 +883,7 @@ machine register_single_block_node_places_loop(
                     )
             }
         },
-        _ -> |flow_ops|::ADAPT_STATUS_OK
+        false -> |flow_ops|::ADAPT_STATUS_OK
     }
 }
 
@@ -933,7 +933,7 @@ machine register_blocks_places_loop(
                     );
                     match param_status != |flow_ops|::ADAPT_STATUS_OK {
                         true -> param_status,
-                        _ -> {
+                        false -> {
                             let node_status: u8 = register_single_block_node_places_loop(
                                 output,
                                 declarations,
@@ -948,7 +948,7 @@ machine register_blocks_places_loop(
                             );
                             match node_status != |flow_ops|::ADAPT_STATUS_OK {
                                 true -> node_status,
-                                _ ->
+                                false ->
                                     register_blocks_places_loop(
                                         output,
                                         declarations,
@@ -967,10 +967,10 @@ machine register_blocks_places_loop(
                         }
                     }
                 },
-                _ -> |flow_ops|::ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+                false -> |flow_ops|::ADAPT_STATUS_INVALID_OPERATION_CONTRACT
             }
         },
-        _ -> |flow_ops|::ADAPT_STATUS_OK
+        false -> |flow_ops|::ADAPT_STATUS_OK
     }
 }
 
@@ -994,13 +994,13 @@ machine register_remaining_trivial_affine_locals_loop(
             let declaration: |flow_ops|::StructuralPlaceDeclarationRow = declarations[declaration_offset + scan_index];
             match has_registered_place_linear_loop(output, declaration.place_id, 0u64) {
                 true -> register_remaining_trivial_affine_locals_loop(output, declarations, declaration_offset, declaration_count, types, scan_index + 1u64),
-                _ ->
+                false ->
                     match declaration.kind == |flow_ops|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL {
                         true -> {
                             let type_lookup: |flow_ops|::TypeLookupResult = |flow_ops|::find_structural_type_index(types, declaration.structural_type_id);
                             match !type_lookup.found {
                                 true -> |flow_ops|::ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
-                                _ -> {
+                                false -> {
                                     let append_status: u8 = append_registered_place(
                                         output,
                                         declaration.place_id,
@@ -1011,7 +1011,7 @@ machine register_remaining_trivial_affine_locals_loop(
                                     );
                                     match append_status != |flow_ops|::ADAPT_STATUS_OK {
                                         true -> append_status,
-                                        _ ->
+                                        false ->
                                             register_remaining_trivial_affine_locals_loop(
                                                 output,
                                                 declarations,
@@ -1024,12 +1024,12 @@ machine register_remaining_trivial_affine_locals_loop(
                                 }
                             }
                         },
-                        _ ->
+                        false ->
                             register_remaining_trivial_affine_locals_loop(output, declarations, declaration_offset, declaration_count, types, scan_index + 1u64)
                     }
             }
         },
-        _ -> |flow_ops|::ADAPT_STATUS_OK
+        false -> |flow_ops|::ADAPT_STATUS_OK
     }
 }
 
@@ -1046,11 +1046,11 @@ machine are_registered_places_sorted_loop(
                 true ->
                     match output.places[scan_index - 1u64].place_id <= output.places[scan_index].place_id {
                         true -> are_registered_places_sorted_loop(output, scan_index + 1u64),
-                        _ -> false
+                        false -> false
                     },
-                _ -> are_registered_places_sorted_loop(output, scan_index + 1u64)
+                false -> are_registered_places_sorted_loop(output, scan_index + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1169,7 +1169,7 @@ public machine register_unit_structural_places(
             || parameter_offset > function_parameters.length || parameter_count > function_parameters.length - parameter_offset || block_offset > blocks.length
             || block_count > blocks.length - block_offset {
         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
-        _ -> {
+        false -> {
             let use_sorted_scratch: bool8 = prepare_place_declarations_lookup(declarations, declaration_offset, declaration_count, scratch);
             let pass1_status: u8 = register_function_parameters_loop(
                 output,
@@ -1185,7 +1185,7 @@ public machine register_unit_structural_places(
             );
             match pass1_status != |flow_ops|::ADAPT_STATUS_OK {
                 true -> pass1_status,
-                _ -> {
+                false -> {
                     let pass2_to_4_status: u8 = register_blocks_places_loop(
                         output,
                         declarations,
@@ -1202,7 +1202,7 @@ public machine register_unit_structural_places(
                     );
                     match pass2_to_4_status != |flow_ops|::ADAPT_STATUS_OK {
                         true -> pass2_to_4_status,
-                        _ -> {
+                        false -> {
                             let pass5_status: u8 = register_remaining_trivial_affine_locals_loop(
                                 output,
                                 declarations,
@@ -1213,12 +1213,12 @@ public machine register_unit_structural_places(
                             );
                             match pass5_status != |flow_ops|::ADAPT_STATUS_OK {
                                 true -> pass5_status,
-                                _ -> {
+                                false -> {
                                     match output.place_count > 1u64 && !are_registered_places_sorted_loop(output, 0u64) {
                                         true -> {
                                             sort_registered_places_heapsort(output);
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     |flow_ops|::ADAPT_STATUS_OK
                                 }
@@ -1248,11 +1248,11 @@ machine are_index_literals_sorted_loop(
                 true ->
                     match output.index_literals[scan_index - 1u64].value_id <= output.index_literals[scan_index].value_id {
                         true -> are_index_literals_sorted_loop(output, scan_index + 1u64),
-                        _ -> false
+                        false -> false
                     },
-                _ -> are_index_literals_sorted_loop(output, scan_index + 1u64)
+                false -> are_index_literals_sorted_loop(output, scan_index + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1362,11 +1362,11 @@ machine check_sorted_index_literals_unique_loop(
                 true ->
                     match output.index_literals[scan_index - 1u64].value_id == output.index_literals[scan_index].value_id {
                         true -> false,
-                        _ -> check_sorted_index_literals_unique_loop(output, scan_index + 1u64)
+                        false -> check_sorted_index_literals_unique_loop(output, scan_index + 1u64)
                     },
-                _ -> check_sorted_index_literals_unique_loop(output, scan_index + 1u64)
+                false -> check_sorted_index_literals_unique_loop(output, scan_index + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1379,11 +1379,11 @@ public machine finish_index_literals(
         true -> {
             sort_index_literals_heapsort(output);
         },
-        _ -> {}
+        false -> {}
     };
     match check_sorted_index_literals_unique_loop(output, 0u64) {
         true -> |flow_ops|::ADAPT_STATUS_OK,
-        _ -> |flow_ops|::ADAPT_STATUS_DUPLICATE_INDEX_LITERAL
+        false -> |flow_ops|::ADAPT_STATUS_DUPLICATE_INDEX_LITERAL
     }
 }
 
@@ -1473,7 +1473,7 @@ machine adapt_single_block_nodes_loop(
             );
             match step_status != |flow_ops|::ADAPT_STATUS_OK {
                 true -> step_status,
-                _ ->
+                false ->
                     adapt_single_block_nodes_loop(
                         output,
                         types,
@@ -1502,7 +1502,7 @@ machine adapt_single_block_nodes_loop(
                     )
             }
         },
-        _ -> |flow_ops|::ADAPT_STATUS_OK
+        false -> |flow_ops|::ADAPT_STATUS_OK
     }
 }
 
@@ -1577,7 +1577,7 @@ machine adapt_function_blocks_loop(
                     );
                     match block_status != |flow_ops|::ADAPT_STATUS_OK {
                         true -> block_status,
-                        _ ->
+                        false ->
                             adapt_function_blocks_loop(
                                 output,
                                 types,
@@ -1603,10 +1603,10 @@ machine adapt_function_blocks_loop(
                             )
                     }
                 },
-                _ -> |flow_ops|::ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+                false -> |flow_ops|::ADAPT_STATUS_INVALID_OPERATION_CONTRACT
             }
         },
-        _ -> |flow_ops|::ADAPT_STATUS_OK
+        false -> |flow_ops|::ADAPT_STATUS_OK
     }
 }
 
@@ -1640,10 +1640,10 @@ public machine adapt_function_unit(
             let return_type_lookup: |flow_ops|::TypeLookupResult = |flow_ops|::find_structural_type_index(types, current_function.return_structural_type_id);
             match return_type_lookup.found {
                 true -> |flow_ops|::slot_kind_tracks_returned_value(slot_kind, types[return_type_lookup.type_index]),
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     };
     |flow_ops|::reset_unit_graph_output(output, current_function.machine_id, current_function.entry_block_id, tracks_returns, track_native_address_effects);
     let place_status: u8 = register_unit_structural_places(
@@ -1667,7 +1667,7 @@ public machine adapt_function_unit(
             output.status = place_status;
             place_status
         },
-        _ -> {
+        false -> {
             |flow_ops|::reset_unit_graph_flow_tables(output);
             let flow_status: u8 = adapt_function_blocks_loop(
                 output,
@@ -1697,7 +1697,7 @@ public machine adapt_function_unit(
                     output.status = flow_status;
                     flow_status
                 },
-                _ -> {
+                false -> {
                     let literal_status: u8 = finish_index_literals(output);
                     output.status = literal_status;
                     literal_status
@@ -1774,7 +1774,7 @@ machine adapt_cohort_units_loop(
                     );
                     match unit_status != |flow_ops|::ADAPT_STATUS_OK {
                         true -> unit_status,
-                        _ ->
+                        false ->
                             adapt_cohort_units_loop(
                                 outputs,
                                 scratch,
@@ -1803,10 +1803,10 @@ machine adapt_cohort_units_loop(
                             )
                     }
                 },
-                _ -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED
+                false -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED
             }
         },
-        _ -> |flow_ops|::ADAPT_STATUS_OK
+        false -> |flow_ops|::ADAPT_STATUS_OK
     }
 }
 
@@ -1836,11 +1836,11 @@ public machine adapt_cohort_units(
 ) -> u8 {
     match cohort_functions.length != function_slices.length || cohort_functions.length > outputs.length {
         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
-        _ -> {
+        false -> {
             let cohort_status: u8 = validate_cohort_machine_ids(cohort_functions, scratch);
             match cohort_status != |flow_ops|::ADAPT_STATUS_OK {
                 true -> cohort_status,
-                _ -> {
+                false -> {
                     let track_native_address_effects: bool8 = cohort_tracks_native_address_effects(all_nodes);
                     adapt_cohort_units_loop(
                         outputs,

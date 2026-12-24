@@ -67,15 +67,15 @@ public machine align_u32(
     let a: u32 = alignment as u32;
     transition a == 0u32 {
         true -> OptU32 { some: false, value: 0u32 },
-        _ -> {
+        false -> {
             let rem: u32 = value % a;
             transition rem == 0u32 {
                 true -> OptU32 { some: true, value: value },
-                _ -> {
+                false -> {
                     let pad: u32 = a - rem;
                     transition value > 4294967295u32 - pad {
                         true -> OptU32 { some: false, value: 0u32 },
-                        _ -> OptU32 { some: true, value: value + pad }
+                        false -> OptU32 { some: true, value: value + pad }
                     }
                 }
             }
@@ -90,14 +90,14 @@ public machine stack_pointer_offset(
 ) -> OptU32 {
     transition p.loc_len != 1u64 || p.loc_start >= locs.length {
         true -> OptU32 { some: false, value: 0u32 },
-        _ -> {
+        false -> {
             let loc: |callv|::ValueLocationDesc = locs[p.loc_start];
             transition loc.kind == |callv|::VLOC_STACK && loc.value_byte_offset == 0u32 && loc.byte_size == 8u32 && loc.alignment == 8u16 {
                 true -> OptU32 { some: true, value: loc.stack_byte_offset },
-                _ -> {
+                false -> {
                     transition loc.kind == |callv|::VLOC_INDIRECT_STACK && !loc.has_copy_stack_offset && loc.byte_size == p.shape.byte_size && loc.alignment == p.shape.alignment {
                         true -> OptU32 { some: true, value: loc.stack_byte_offset },
-                        _ -> OptU32 { some: false, value: 0u32 }
+                        false -> OptU32 { some: false, value: 0u32 }
                     }
                 }
             }
@@ -113,7 +113,7 @@ public machine owned_indirect_pointer_valid(
 ) -> bool8 {
     transition access != |ops|::ACCESS_OWNED || p.shape.class != |callv|::VCLASS_INTEGER || p.shape.byte_size == 0u32 || p.loc_len != 1u64 || p.loc_start >= locs.length {
         true -> false,
-        _ -> {
+        false -> {
             let loc: |callv|::ValueLocationDesc = locs[p.loc_start];
             (loc.kind == |callv|::VLOC_INDIRECT_REG || loc.kind == |callv|::VLOC_INDIRECT_STACK) && loc.has_copy_stack_offset && loc.byte_size == p.shape.byte_size
                 && loc.alignment == p.shape.alignment
@@ -128,7 +128,7 @@ public machine runtime_indices_match(
 ) -> bool8 {
     transition indices.length != elements.length {
         true -> false,
-        _ -> scan(indices, elements, 0u64)
+        false -> scan(indices, elements, 0u64)
     }
 
     machine scan(
@@ -145,10 +145,10 @@ public machine runtime_indices_match(
                 let ext_ok: bool8 = idx.has_extent == el.has_extent && (!idx.has_extent || idx.extent == el.extent);
                 transition idx.value != el.index || idx.obligation != el.obligation || idx.stride != el.stride || !ext_ok {
                     true -> false,
-                    _ -> scan(indices, elements, i + 1u64)
+                    false -> scan(indices, elements, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -174,22 +174,22 @@ public machine checked_mul_u64(
         terminates by remaining {
         transition cur_b == 0u64 || remaining == 0u64 {
             true -> MulU64Res { ok: true, value: acc },
-            _ -> {
+            false -> {
                 let odd: bool8 = (cur_b & 1u64) != 0u64;
                 transition odd && cur_a > 18446744073709551615u64 - acc {
                     true -> MulU64Res { ok: false, value: 0u64 },
-                    _ -> {
+                    false -> {
                         let next_acc: u64 = match odd {
                             true -> acc + cur_a,
-                            _ -> acc
+                            false -> acc
                         };
                         let next_b: u64 = cur_b >> 1u64;
                         transition next_b == 0u64 {
                             true -> MulU64Res { ok: true, value: next_acc },
-                            _ -> {
+                            false -> {
                                 transition cur_a > 9223372036854775807u64 {
                                     true -> MulU64Res { ok: false, value: 0u64 },
-                                    _ -> loop (cur_a + cur_a, next_b, next_acc, remaining - 1u64)
+                                    false -> loop (cur_a + cur_a, next_b, next_acc, remaining - 1u64)
                                 }
                             }
                         }
@@ -205,7 +205,7 @@ public machine runtime_reach(
 ) -> RuntimeReachResult {
     transition has_zero_extent(elements, 0u64) {
         true -> RuntimeReachResult { valid: true, is_empty: true, last: 0u64 },
-        _ -> fold_reach(elements, 0u64, 0u64)
+        false -> fold_reach(elements, 0u64, 0u64)
     }
 
     machine has_zero_extent(
@@ -218,10 +218,10 @@ public machine runtime_reach(
             true -> {
                 transition elements[i].has_extent && elements[i].extent == 0u64 {
                     true -> true,
-                    _ -> has_zero_extent(elements, i + 1u64)
+                    false -> has_zero_extent(elements, i + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -237,18 +237,18 @@ public machine runtime_reach(
                 let el: RuntimeElement = elements[i];
                 transition el.has_extent {
                     false -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
-                    _ -> {
+                    true -> {
                         transition el.extent == 0u64 {
                             true -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
-                            _ -> {
+                            false -> {
                                 let span_count: u64 = el.extent - 1u64;
                                 let prod: MulU64Res = checked_mul_u64(span_count, el.stride as u64);
                                 transition prod.ok {
                                     false -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
-                                    _ -> {
+                                    true -> {
                                         transition prod.value > 18446744073709551615u64 - acc {
                                             true -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
-                                            _ -> fold_reach(elements, i + 1u64, acc + prod.value)
+                                            false -> fold_reach(elements, i + 1u64, acc + prod.value)
                                         }
                                     }
                                 }
@@ -257,7 +257,7 @@ public machine runtime_reach(
                     }
                 }
             },
-            _ -> RuntimeReachResult { valid: true, is_empty: false, last: acc }
+            false -> RuntimeReachResult { valid: true, is_empty: false, last: acc }
         }
     }
 }
@@ -272,17 +272,17 @@ public machine runtime_span_within_storage(
     let reach: RuntimeReachResult = runtime_reach(elements);
     transition !reach.valid {
         true -> false,
-        _ -> {
+        false -> {
             transition reach.is_empty {
                 true -> true,
-                _ -> {
+                false -> {
                     transition reach.last > 18446744073709551615u64 - offset {
                         true -> false,
-                        _ -> {
+                        false -> {
                             let end0: u64 = offset + reach.last;
                             transition bytes > 18446744073709551615u64 - end0 {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     end0 + bytes <= storage_bytes
                                 }
                             }
@@ -338,16 +338,16 @@ public machine is_primitive_array_shape(
                     true -> {
                         transition seen {
                             true -> decls.length,
-                            _ -> find_unique_decl(decls, id, i + 1u64, true, i)
+                            false -> find_unique_decl(decls, id, i + 1u64, true, i)
                         }
                     },
-                    _ -> find_unique_decl(decls, id, i + 1u64, seen, found_idx)
+                    false -> find_unique_decl(decls, id, i + 1u64, seen, found_idx)
                 }
             },
-            _ ->
+            false ->
                 match seen {
                     true -> found_idx,
-                    _ -> decls.length
+                    false -> decls.length
                 }
         }
     }
@@ -365,27 +365,27 @@ public machine is_primitive_array_shape(
                 let idx: u64 = find_unique_decl(decls, cur_id, 0u64, false, decls.length);
                 transition idx >= decls.length {
                     true -> false,
-                    _ -> {
+                    false -> {
                         let node: StructuralDeclNode = decls[idx];
                         transition node.shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
                             true -> walk(node.element_id, decls, true, steps + 1u64),
-                            _ -> {
+                            false -> {
                                 transition node.shape_kind == SHAPE_PRIMITIVE_SCALAR && saw_array {
                                     true ->
                                         match node.scalar_kind == |ops|::SCALAR_INTEGER {
                                             true ->
                                                 |arith|::is_fixed_integer_word(node.scalar_int) && node.scalar_int.sign <= |arith|::SIGN_UNSIGNED
                                                     && |ops|::is_atomic_supported_integer_bits(node.scalar_int.bits),
-                                            _ -> node.scalar_kind == |ops|::SCALAR_BOOL || node.scalar_kind == |ops|::SCALAR_FLOAT
+                                            false -> node.scalar_kind == |ops|::SCALAR_BOOL || node.scalar_kind == |ops|::SCALAR_FLOAT
                                         },
-                                    _ -> false
+                                    false -> false
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }

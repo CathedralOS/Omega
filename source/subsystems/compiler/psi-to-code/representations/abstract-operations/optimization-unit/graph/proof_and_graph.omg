@@ -139,7 +139,7 @@ public machine accepted_obligation_fact_identity(
 
     let recv_extra: u64 = match has_scalar_receiving {
         true -> recv_domain.length + receiving_bytes.length,
-        _ -> 0u64
+        false -> 0u64
     };
     // Two fingerprints, vocabulary marker, owner kind and four u64 fields.
     let canonical_len: u64 = fact_domain.length + 32 + 32 + 2 + 1 + 4 * 8 + proposition.length + recv_extra;
@@ -162,7 +162,7 @@ public machine accepted_obligation_fact_identity(
             |de|::dde_raw(enc, @recv_domain[..]);
             |de|::dde_raw(enc, receiving_bytes);
         },
-        _ -> {}
+        false -> {}
     };
     |de|::dde_finish(enc)
 }
@@ -207,13 +207,13 @@ machine fact_key_lt(
 ) -> bool8 {
     match a.machine != b.machine {
         true -> a.machine < b.machine,
-        _ ->
+        false ->
             match a.owner_kind != b.owner_kind {
                 true -> a.owner_kind < b.owner_kind,
-                _ ->
+                false ->
                     match a.owner_id != b.owner_id {
                         true -> a.owner_id < b.owner_id,
-                        _ -> a.obligation < b.obligation
+                        false -> a.obligation < b.obligation
                     }
             }
     }
@@ -304,21 +304,21 @@ machine validate_and_copy_facts(
             let f: AcceptedObligationFactRecord = facts[i];
             match !|fi|::terminal_identity_equals(f.psi, unit_psi) {
                 true -> ATTACH_PSI_MISMATCH,
-                _ ->
+                false ->
                     match f.owner_kind > OWNER_TERMINATOR {
                         true -> ATTACH_INVALID_IDENTITY,
-                        _ -> {
+                        false -> {
                             let prop_ok: bool8 = f.prop_offset <= prop_arena.length && f.prop_len <= prop_arena.length - f.prop_offset && f.prop_len <= 1048576u64;
                             let recv_ok: bool8 = match f.has_scalar_receiving {
                                 true -> f.recv_offset <= recv_arena.length && f.recv_len <= recv_arena.length - f.recv_offset && f.recv_len <= 1048576u64,
-                                _ -> true
+                                false -> true
                             };
                             match prop_ok && recv_ok {
                                 true -> {
                                     let prop_slice: @[u8] = prop_arena[f.prop_offset..f.prop_offset + f.prop_len];
                                     let recv_slice: @[u8] = match f.has_scalar_receiving {
                                         true -> recv_arena[f.recv_offset..f.recv_offset + f.recv_len],
-                                        _ -> recv_arena[0u64..0u64]
+                                        false -> recv_arena[0u64..0u64]
                                     };
                                     let expected_id: [u8; 32] = accepted_obligation_fact_identity(
                                         enc,
@@ -337,16 +337,16 @@ machine validate_and_copy_facts(
                                             out_sorted[i] = f;
                                             validate_and_copy_facts(enc, unit_psi, facts, prop_arena, recv_arena, i + 1u64, n, out_sorted)
                                         },
-                                        _ -> ATTACH_INVALID_IDENTITY
+                                        false -> ATTACH_INVALID_IDENTITY
                                     }
                                 },
-                                _ -> ATTACH_INVALID_IDENTITY
+                                false -> ATTACH_INVALID_IDENTITY
                             }
                         }
                     }
             }
         },
-        _ -> ATTACH_OK
+        false -> ATTACH_OK
     }
 }
 
@@ -367,14 +367,14 @@ machine classify_facts_order(
             let right_fact: AcceptedObligationFactRecord = out_sorted[scan_index + 1u64];
             match fact_key_lt(left_fact, right_fact) {
                 true -> classify_facts_order(out_sorted, scan_index + 1u64, limit),
-                _ ->
+                false ->
                     match fact_key_eq(left_fact, right_fact) {
                         true -> FACTS_ORDER_DUPLICATE,
-                        _ -> FACTS_ORDER_UNSORTED
+                        false -> FACTS_ORDER_UNSORTED
                     }
             }
         },
-        _ -> FACTS_ORDER_STRICTLY_ASCENDING
+        false -> FACTS_ORDER_STRICTLY_ASCENDING
     }
 }
 
@@ -478,9 +478,9 @@ machine check_dup_facts(
         true ->
             match fact_key_eq(out_sorted[d], out_sorted[d + 1u64]) {
                 true -> true,
-                _ -> check_dup_facts(out_sorted, d + 1u64, limit)
+                false -> check_dup_facts(out_sorted, d + 1u64, limit)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -497,11 +497,11 @@ public machine attach_accepted_obligation_facts(
 ) -> u8 {
     match already_attached {
         true -> ATTACH_ALREADY_ATTACHED,
-        _ -> {
+        false -> {
             let n: u64 = facts.length;
             match n > out_sorted.length {
                 true -> ATTACH_CAPACITY_EXCEEDED,
-                _ -> {
+                false -> {
                     let rc: u8 = validate_and_copy_facts(enc, unit_psi, facts, prop_arena, recv_arena, 0u64, n, out_sorted);
                     match rc != ATTACH_OK {
                         true -> rc,
@@ -548,10 +548,10 @@ machine cleanup_key_lt(
 ) -> bool8 {
     match a_machine != b_machine {
         true -> a_machine < b_machine,
-        _ ->
+        false ->
             match a_edge != b_edge {
                 true -> a_edge < b_edge,
-                _ -> a_ord < b_ord
+                false -> a_ord < b_ord
             }
     }
 }
@@ -568,10 +568,10 @@ machine check_cleanup_order(
             let b: SourceOwnedCleanupRow = rows[i + 1u64];
             match !cleanup_key_lt(a.machine, a.edge, a.action_ordinal, b.machine, b.edge, b.action_ordinal) {
                 true -> false,
-                _ -> check_cleanup_order(rows, i + 1u64)
+                false -> check_cleanup_order(rows, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -584,10 +584,10 @@ public machine cleanup_catalog_valid(
 ) -> bool8 {
     match !|fi|::terminal_identity_equals(catalog_psi, unit_psi) {
         true -> false,
-        _ ->
+        false ->
             match rows.length <= 1u64 {
                 true -> true,
-                _ -> check_cleanup_order(rows, 0u64)
+                false -> check_cleanup_order(rows, 0u64)
             }
     }
 }
@@ -610,14 +610,14 @@ machine owns_cleanup_loop(
             let row: SourceOwnedCleanupRow = rows[mid];
             match row.machine == machine_id && row.edge == edge && row.action_ordinal == action_ordinal {
                 true -> bytes32_eq(row.invocation_digest, invocation_digest),
-                _ ->
+                false ->
                     match cleanup_key_lt(row.machine, row.edge, row.action_ordinal, machine_id, edge, action_ordinal) {
                         true -> owns_cleanup_loop(rows, machine_id, edge, action_ordinal, invocation_digest, mid + 1u64, hi, rem - 1u64),
-                        _ -> owns_cleanup_loop(rows, machine_id, edge, action_ordinal, invocation_digest, lo, mid, rem - 1u64)
+                        false -> owns_cleanup_loop(rows, machine_id, edge, action_ordinal, invocation_digest, lo, mid, rem - 1u64)
                     }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -648,12 +648,12 @@ machine check_fn_blocks_sorted(
                 true ->
                     match all_blocks[idx] >= all_blocks[next_idx] {
                         true -> false,
-                        _ -> check_fn_blocks_sorted(all_blocks, offset, count, b_idx + 1u64)
+                        false -> check_fn_blocks_sorted(all_blocks, offset, count, b_idx + 1u64)
                     },
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -669,14 +669,14 @@ machine check_seed_functions_loop(
             let fh: SeedFunctionHeader = functions[f_idx];
             match fh.block_count == 0u64 || fh.block_offset > all_blocks.length || fh.block_count > all_blocks.length - fh.block_offset {
                 true -> SEED_MISSING_BLOCKS,
-                _ ->
+                false ->
                     match fh.block_count > 1u64 && !check_fn_blocks_sorted(all_blocks, fh.block_offset, fh.block_count, 0u64) {
                         true -> SEED_UNORDERED_BLOCK,
-                        _ -> check_seed_functions_loop(functions, all_blocks, f_idx + 1u64)
+                        false -> check_seed_functions_loop(functions, all_blocks, f_idx + 1u64)
                     }
             }
         },
-        _ -> SEED_OK
+        false -> SEED_OK
     }
 }
 
@@ -690,9 +690,9 @@ machine check_machine_order_loop(
         true ->
             match functions[m_idx].machine >= functions[m_idx + 1u64].machine {
                 true -> SEED_UNORDERED_MACHINE,
-                _ -> check_machine_order_loop(functions, m_idx + 1u64)
+                false -> check_machine_order_loop(functions, m_idx + 1u64)
             },
-        _ -> SEED_OK
+        false -> SEED_OK
     }
 }
 
@@ -705,10 +705,10 @@ public machine validate_unit_seed_order(
     let fn_rc: u8 = check_seed_functions_loop(functions, all_blocks, 0u64);
     match fn_rc != SEED_OK {
         true -> fn_rc,
-        _ ->
+        false ->
             match functions.length > 1u64 {
                 true -> check_machine_order_loop(functions, 0u64),
-                _ -> SEED_OK
+                false -> SEED_OK
             }
     }
 }
@@ -723,10 +723,10 @@ public machine validate_unoptimized_admission(
 ) -> u8 {
     match psi_phase_selection_count > 0u64 {
         true -> UNOPT_UNCONSUMED_PSI_PHASE,
-        _ ->
+        false ->
             match !|fi|::terminal_identity_equals(unit_psi, plan_psi) || unit_entry != plan_entry {
                 true -> UNOPT_DETACHED_FROM_PLAN,
-                _ -> UNOPT_OK
+                false -> UNOPT_OK
             }
     }
 }
@@ -743,9 +743,9 @@ machine find_structural_type_loop(
         true ->
             match types[i].type_id == type_id {
                 true -> i,
-                _ -> find_structural_type_loop(types, type_id, i + 1u64)
+                false -> find_structural_type_loop(types, type_id, i + 1u64)
             },
-        _ -> types.length
+        false -> types.length
     }
 }
 
@@ -763,9 +763,9 @@ machine find_structural_field_loop(
         true ->
             match fields[offset + i].field_id == field_id {
                 true -> offset + i,
-                _ -> find_structural_field_loop(fields, offset, count, field_id, i + 1u64)
+                false -> find_structural_field_loop(fields, offset, count, field_id, i + 1u64)
             },
-        _ -> fields.length
+        false -> fields.length
     }
 }
 
@@ -778,7 +778,7 @@ machine find_structural_field(
     ensures result <= fields.length {
     match offset <= fields.length && count <= fields.length - offset {
         true -> find_structural_field_loop(fields, offset, count, field_id, 0u64),
-        _ -> fields.length
+        false -> fields.length
     }
 }
 
@@ -796,9 +796,9 @@ machine find_structural_case_loop(
         true ->
             match cases[offset + i].case_id == case_id {
                 true -> offset + i,
-                _ -> find_structural_case_loop(cases, offset, count, case_id, i + 1u64)
+                false -> find_structural_case_loop(cases, offset, count, case_id, i + 1u64)
             },
-        _ -> cases.length
+        false -> cases.length
     }
 }
 
@@ -811,7 +811,7 @@ machine find_structural_case(
     ensures result <= cases.length {
     match offset <= cases.length && count <= cases.length - offset {
         true -> find_structural_case_loop(cases, offset, count, case_id, 0u64),
-        _ -> cases.length
+        false -> cases.length
     }
 }
 
@@ -839,9 +839,9 @@ machine descend_path_loop(
                                 true ->
                                     match ty.shape_kind == SHAPE_REFERENCE && (ty.access == ACCESS_READ || ty.access == ACCESS_MUTABLE) {
                                         true -> descend_path_loop(POS_TYPE, ty.referent_or_element, path, s + 1u64, types, fields, cases),
-                                        _ -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
+                                        false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                                     },
-                                _ ->
+                                false ->
                                     match seg.kind == SEG_FIELD {
                                         true ->
                                             match ty.shape_kind == SHAPE_RECORD {
@@ -849,51 +849,51 @@ machine descend_path_loop(
                                                     let f_idx: u64 = find_structural_field(fields, ty.member_offset, ty.member_count, seg.id_or_index);
                                                     match f_idx < fields.length && fields[f_idx].is_structural {
                                                         true -> descend_path_loop(POS_TYPE, fields[f_idx].next_type_id, path, s + 1u64, types, fields, cases),
-                                                        _ -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
+                                                        false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                                                     }
                                                 },
-                                                _ -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
+                                                false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                                             },
-                                        _ ->
+                                        false ->
                                             match seg.kind == SEG_FIXED_INDEX {
                                                 true ->
                                                     match ty.shape_kind == SHAPE_FIXED_ARRAY {
                                                         true -> descend_path_loop(POS_TYPE, ty.referent_or_element, path, s + 1u64, types, fields, cases),
-                                                        _ -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
+                                                        false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                                                     },
-                                                _ ->
+                                                false ->
                                                     match seg.kind == SEG_CASE && ty.shape_kind == SHAPE_SUM {
                                                         true -> {
                                                             let c_idx: u64 = find_structural_case(cases, ty.member_offset, ty.member_count, seg.id_or_index);
                                                             match c_idx < cases.length {
                                                                 true -> descend_path_loop(POS_CASE_PAYLOAD, c_idx, path, s + 1u64, types, fields, cases),
-                                                                _ -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
+                                                                false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                                                             }
                                                         },
-                                                        _ -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
+                                                        false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                                                     }
                                             }
                                     }
                             }
                         },
-                        _ -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
+                        false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                     }
                 },
-                _ ->
+                false ->
                     match seg.kind == SEG_FIELD && cur_id < cases.length {
                         true -> {
                             let c_entry: StructuralCaseEntry = cases[cur_id];
                             let f_idx: u64 = find_structural_field(fields, c_entry.field_offset, c_entry.field_count, seg.id_or_index);
                             match f_idx < fields.length && fields[f_idx].is_structural {
                                 true -> descend_path_loop(POS_TYPE, fields[f_idx].next_type_id, path, s + 1u64, types, fields, cases),
-                                _ -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
+                                false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                             }
                         },
-                        _ -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
+                        false -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                     }
             }
         },
-        _ -> DescentResult { found: true, pos_kind: pos_kind, id_or_case_idx: cur_id }
+        false -> DescentResult { found: true, pos_kind: pos_kind, id_or_case_idx: cur_id }
     }
 }
 

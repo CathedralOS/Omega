@@ -49,7 +49,7 @@ machine find_block_pos_span(
     terminates by span {
     transition span == 0u64 {
         true -> DomLookup { found: false, position: 0u64 },
-        _ -> {
+        false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             match half <= span_m1 && half < count - lo {
@@ -59,10 +59,10 @@ machine find_block_pos_span(
                     let val: u64 = blocks[mid];
                     match val == target {
                         true -> DomLookup { found: true, position: mid },
-                        _ ->
+                        false ->
                             match val < target {
                                 true -> find_block_pos_span(blocks, count, target, mid + 1u64, span_m1 - half),
-                                _ -> find_block_pos_span(blocks, count, target, lo, half)
+                                false -> find_block_pos_span(blocks, count, target, lo, half)
                             }
                     }
                 }
@@ -81,13 +81,13 @@ machine find_block_pos(
     ensures !result.found || result.position < count {
     match count == 0u64 {
         true -> DomLookup { found: false, position: 0u64 },
-        _ ->
+        false ->
             match target > 0u64 && target -1u64 < count && blocks[target -1u64] == target {
                 true -> DomLookup { found: true, position: target -1u64 },
-                _ ->
+                false ->
                     match target < count && blocks[target] == target {
                         true -> DomLookup { found: true, position: target },
-                        _ -> find_block_pos_span(blocks, count, target, 0u64, count)
+                        false -> find_block_pos_span(blocks, count, target, 0u64, count)
                     }
             }
     }
@@ -106,9 +106,9 @@ machine check_blocks_sorted_loop(
         true ->
             match blocks[i] >= blocks[i + 1u64] {
                 true -> false,
-                _ -> check_blocks_sorted_loop(blocks, i + 1u64)
+                false -> check_blocks_sorted_loop(blocks, i + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -117,7 +117,7 @@ machine blocks_strictly_sorted(
 ) -> bool8 {
     match blocks.length <= 1u64 {
         true -> true,
-        _ -> check_blocks_sorted_loop(blocks, 0u64)
+        false -> check_blocks_sorted_loop(blocks, 0u64)
     }
 }
 
@@ -132,9 +132,9 @@ machine check_csr_offsets(
         true ->
             match offsets[i] > offsets[i + 1u64] {
                 true -> false,
-                _ -> check_csr_offsets(block_count, offsets, i + 1u64)
+                false -> check_csr_offsets(block_count, offsets, i + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -150,9 +150,9 @@ machine check_csr_edges(
         true ->
             match edges[e] >= block_count {
                 true -> false,
-                _ -> check_csr_edges(block_count, edges, total, e + 1u64)
+                false -> check_csr_edges(block_count, edges, total, e + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -169,12 +169,12 @@ machine validate_csr(
                     let total_edges: u64 = offsets[block_count];
                     match total_edges <= edges.length && total_edges <= MAX_DOM_EDGES {
                         true -> check_csr_edges(block_count, edges, total_edges, 0u64),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -190,7 +190,7 @@ machine zero_out_offsets(
             scratch.out_offsets[i] = 0u64;
             zero_out_offsets(scratch, i + 1u64, limit)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -213,14 +213,14 @@ machine count_pred_edges(
                         true -> {
                             scratch.out_offsets[next_slot] = scratch.out_offsets[next_slot] + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             count_pred_edges(block_count, inc_sources, e + 1u64, end, scratch)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -241,11 +241,11 @@ machine count_all_degrees(
                 true -> {
                     count_pred_edges(block_count, inc_sources, start, end, scratch);
                 },
-                _ -> {}
+                false -> {}
             };
             count_all_degrees(block_count, inc_offsets, inc_sources, target + 1u64, scratch)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -264,11 +264,11 @@ machine prefix_sum_offsets(
             scratch.out_cursor[b] = acc;
             let next_acc: u64 = match deg <= MAX_DOM_EDGES - acc {
                 true -> acc + deg,
-                _ -> MAX_DOM_EDGES
+                false -> MAX_DOM_EDGES
             };
             prefix_sum_offsets(block_count, b + 1u64, next_acc, scratch)
         },
-        _ -> {
+        false -> {
             scratch.out_offsets[block_count] = acc;
         }
     }
@@ -295,14 +295,14 @@ machine scatter_pred_edges(
                             scratch.out_targets[pos] = target;
                             scratch.out_cursor[pred] = pos + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             scatter_pred_edges(block_count, target, inc_sources, e + 1u64, end, scratch)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -323,11 +323,11 @@ machine scatter_all_targets(
                 true -> {
                     scatter_pred_edges(block_count, target, inc_sources, start, end, scratch);
                 },
-                _ -> {}
+                false -> {}
             };
             scatter_all_targets(block_count, inc_offsets, inc_sources, target + 1u64, scratch)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -360,25 +360,25 @@ machine dfs_step_loop(
                                     scratch.stack_edge[sp] = scratch.out_offsets[succ];
                                     dfs_step_loop(block_count, scratch, sp + 1u64, finished, rem - 1u64)
                                 },
-                                _ -> dfs_step_loop(block_count, scratch, sp, finished, rem - 1u64)
+                                false -> dfs_step_loop(block_count, scratch, sp, finished, rem - 1u64)
                             }
                         },
-                        _ -> {
+                        false -> {
                             let next_fin: u64 = match finished < block_count {
                                 true -> {
                                     scratch.order[finished] = node;
                                     finished + 1u64
                                 },
-                                _ -> finished
+                                false -> finished
                             };
                             dfs_step_loop(block_count, scratch, top, next_fin, rem - 1u64)
                         }
                     }
                 },
-                _ -> dfs_step_loop(block_count, scratch, top, finished, rem - 1u64)
+                false -> dfs_step_loop(block_count, scratch, top, finished, rem - 1u64)
             }
         },
-        _ -> finished
+        false -> finished
     }
 }
 
@@ -392,7 +392,7 @@ machine dfs_from_root(
     ensures result <= block_count {
     match scratch.seen[root] {
         true -> finished,
-        _ -> {
+        false -> {
             scratch.seen[root] = true;
             scratch.stack_node[0u64] = root;
             scratch.stack_edge[0u64] = scratch.out_offsets[root];
@@ -414,7 +414,7 @@ machine init_rpo_arrays(
             scratch.order[i] = i;
             init_rpo_arrays(block_count, i + 1u64, scratch)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -432,7 +432,7 @@ machine dfs_all_roots(
             let next_fin: u64 = dfs_from_root(root, block_count, scratch, finished);
             dfs_all_roots(block_count, root + 1u64, next_fin, scratch)
         },
-        _ -> finished
+        false -> finished
     }
 }
 
@@ -450,10 +450,10 @@ machine reverse_order_loop(
             scratch.order[right] = tmp;
             match left + 1u64 < right {
                 true -> reverse_order_loop(scratch, left + 1u64, right - 1u64),
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -478,7 +478,7 @@ machine copy_blocks_loop(
             out.blocks[i] = blocks[i];
             copy_blocks_loop(blocks, n, i + 1u64, out)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -497,14 +497,14 @@ machine init_row_words(
                 true -> {
                     out.rows[base + w] = match w + 1u64 == wc {
                         true -> last_mask,
-                        _ -> U64_ALL_ONES
+                        false -> U64_ALL_ONES
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             init_row_words(base, wc, w + 1u64, last_mask, out)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -524,7 +524,7 @@ machine init_all_rows(
             scratch.dirty[row_i] = true;
             init_all_rows(n, wc, row_i + 1u64, last_mask, scratch, out)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -542,11 +542,11 @@ machine zero_entry_row(
                 true -> {
                     out.rows[ebase + w] = 0u64;
                 },
-                _ -> {}
+                false -> {}
             };
             zero_entry_row(ebase, wc, w + 1u64, out)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -563,11 +563,11 @@ machine copy_row_to_next(
         true -> {
             scratch.next_row[w] = match fbase < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - fbase {
                 true -> out.rows[fbase + w],
-                _ -> 0u64
+                false -> 0u64
             };
             copy_row_to_next(fbase, wc, w + 1u64, out, scratch)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -584,12 +584,12 @@ machine intersect_row_into_next(
         true -> {
             let pword: u64 = match pbase < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - pbase {
                 true -> out.rows[pbase + w],
-                _ -> 0u64
+                false -> 0u64
             };
             scratch.next_row[w] = scratch.next_row[w] & pword;
             intersect_row_into_next(pbase, wc, w + 1u64, out, scratch)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -611,11 +611,11 @@ machine intersect_preds_loop(
                 true -> {
                     intersect_row_into_next(pred * wc, wc, 0u64, out, scratch);
                 },
-                _ -> {}
+                false -> {}
             };
             intersect_preds_loop(n, wc, inc_sources, pe + 1u64, p_end, out, scratch)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -638,13 +638,13 @@ machine commit_next_row(
                             out.rows[pos_base + w] = scratch.next_row[w];
                             true
                         },
-                        _ -> changed
+                        false -> changed
                     },
-                _ -> changed
+                false -> changed
             };
             commit_next_row(pos_base, wc, w + 1u64, did_change, scratch, out)
         },
-        _ -> changed
+        false -> changed
     }
 }
 
@@ -666,14 +666,14 @@ machine mark_succs_dirty(
                     scratch.dirty[succ] = true;
                     match pending < MAX_DOM_BLOCKS {
                         true -> pending + 1u64,
-                        _ -> pending
+                        false -> pending
                     }
                 },
-                _ -> pending
+                false -> pending
             };
             mark_succs_dirty(n, se + 1u64, s_end, next_pending, scratch)
         },
-        _ -> pending
+        false -> pending
     }
 }
 
@@ -692,7 +692,7 @@ machine compute_pred_intersection(
         true -> {
             copy_row_to_next(first_pred * wc, wc, 0u64, out, scratch);
         },
-        _ -> {
+        false -> {
             scratch.next_row[0u64] = 0u64;
             scratch.next_row[1u64] = 0u64;
         }
@@ -721,7 +721,7 @@ machine sweep_order_loop(
                     scratch.dirty[pos] = false;
                     let dec_pending: u64 = match pending > 0u64 {
                         true -> pending - 1u64,
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     let p_start: u64 = inc_offsets[pos];
                     let p_end: u64 = inc_offsets[pos + 1u64];
@@ -731,12 +731,12 @@ machine sweep_order_loop(
                                 true -> {
                                     compute_pred_intersection(n, wc, inc_sources, p_start, p_end, out, scratch);
                                 },
-                                _ -> {
+                                false -> {
                                     scratch.next_row[0u64] = 0u64;
                                     scratch.next_row[1u64] = 0u64;
                                 }
                             },
-                        _ -> {
+                        false -> {
                             scratch.next_row[0u64] = 0u64;
                             scratch.next_row[1u64] = 0u64;
                         }
@@ -747,7 +747,7 @@ machine sweep_order_loop(
                         true -> {
                             scratch.next_row[self_word] = scratch.next_row[self_word] | word_bit(self_bit);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     let changed: bool8 = commit_next_row(pos * wc, wc, 0u64, false, scratch, out);
                     match changed {
@@ -756,17 +756,17 @@ machine sweep_order_loop(
                             let s_end: u64 = scratch.out_offsets[pos + 1u64];
                             match s_start <= s_end && s_end <= MAX_DOM_EDGES {
                                 true -> mark_succs_dirty(n, s_start, s_end, dec_pending, scratch),
-                                _ -> dec_pending
+                                false -> dec_pending
                             }
                         },
-                        _ -> dec_pending
+                        false -> dec_pending
                     }
                 },
-                _ -> pending
+                false -> pending
             };
             sweep_order_loop(n, wc, inc_offsets, inc_sources, ord_i + 1u64, next_pending, scratch, out)
         },
-        _ -> pending
+        false -> pending
     }
 }
 
@@ -787,7 +787,7 @@ machine fixed_point_loop(
             let next_pending: u64 = sweep_order_loop(n, wc, inc_offsets, inc_sources, 0u64, pending, scratch, out);
             fixed_point_loop(n, wc, inc_offsets, inc_sources, next_pending, rem - 1u64, scratch, out)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -811,13 +811,13 @@ public machine dom_solve(
                     out.word_count = 0u64;
                     true
                 },
-                _ -> {
+                false -> {
                     let wc: u64 = (n + 63u64) / 64u64;
                     out.word_count = wc;
                     copy_blocks_loop(blocks, n, 0u64, out);
                     let entry_lookup: DomLookup = match has_entry {
                         true -> find_block_pos(blocks, n, entry_block),
-                        _ -> DomLookup { found: false, position: 0u64 }
+                        false -> DomLookup { found: false, position: 0u64 }
                     };
                     zero_out_offsets(scratch, 0u64, n + 1u64);
                     count_all_degrees(n, inc_offsets, inc_sources, 0u64, scratch);
@@ -826,19 +826,19 @@ public machine dom_solve(
                     init_rpo_arrays(n, 0u64, scratch);
                     let fin0: u64 = match entry_lookup.found && entry_lookup.position < n {
                         true -> dfs_from_root(entry_lookup.position, n, scratch, 0u64),
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     let finished: u64 = dfs_all_roots(n, 0u64, fin0, scratch);
                     match finished > 1u64 && finished <= MAX_DOM_BLOCKS {
                         true -> {
                             reverse_order_loop(scratch, 0u64, finished - 1u64);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     let rem_bits: u64 = n % 64u64;
                     let last_mask: u64 = match rem_bits == 0u64 {
                         true -> U64_ALL_ONES,
-                        _ -> (1u64 << rem_bits) - 1u64
+                        false -> (1u64 << rem_bits) - 1u64
                     };
                     init_all_rows(n, wc, 0u64, last_mask, scratch, out);
                     let init_pending: u64 = match entry_lookup.found && entry_lookup.position < n {
@@ -852,19 +852,19 @@ public machine dom_solve(
                                 true -> {
                                     out.rows[ebase + eword] = word_bit(ebit);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             scratch.dirty[ep] = false;
                             n - 1u64
                         },
-                        _ -> n
+                        false -> n
                     };
                     fixed_point_loop(n, wc, inc_offsets, inc_sources, init_pending, n * n + 4u64, scratch, out);
                     true
                 }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -884,7 +884,7 @@ public machine dom_contains(
                 true -> {
                     let c_res: DomLookup = match candidate_dom == target_block {
                         true -> t_res,
-                        _ -> find_block_pos(@sets.blocks[..], n, candidate_dom)
+                        false -> find_block_pos(@sets.blocks[..], n, candidate_dom)
                     };
                     match c_res.found {
                         true -> {
@@ -893,15 +893,15 @@ public machine dom_contains(
                             let flat_idx: u64 = t_res.position * wc + word_idx;
                             match word_idx < wc && flat_idx < MAX_DOM_MATRIX_WORDS {
                                 true -> (sets.rows[flat_idx] & word_bit(bit_idx)) != 0u64,
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -929,7 +929,7 @@ public machine dom_contains_slices(
                 true -> {
                     let c_res: DomLookup = match candidate_dom == target_block {
                         true -> t_res,
-                        _ -> find_block_pos(blocks, n, candidate_dom)
+                        false -> find_block_pos(blocks, n, candidate_dom)
                     };
                     match c_res.found {
                         true -> {
@@ -939,15 +939,15 @@ public machine dom_contains_slices(
                             let flat_idx: u64 = row_base + word_idx;
                             match word_idx < word_count && flat_idx < rows.length {
                                 true -> (rows[flat_idx] & word_bit(bit_idx)) != 0u64,
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -973,7 +973,7 @@ public machine dom_solve_slices(
     let n: u64 = blocks.length;
     match n == 0u64 {
         true -> true,
-        _ ->
+        false ->
             match n <= 1000000u64 && blocks_strictly_sorted(blocks) && n + 1u64 <= inc_offsets.length && n + 1u64 <= out_offsets.length && n <= out_cursor.length
                     && n <= order.length && n <= seen.length && n <= stack_node.length && n <= stack_edge.length && n <= dirty.length {
                 true -> {
@@ -986,7 +986,7 @@ public machine dom_solve_slices(
                         true -> {
                             let entry_lookup: DomLookup = match has_entry {
                                 true -> find_block_pos(blocks, n, entry_block),
-                                _ -> DomLookup { found: false, position: 0u64 }
+                                false -> DomLookup { found: false, position: 0u64 }
                             };
                             zero_u32_slice(out_offsets, n + 1u64, 0u64);
                             count_degrees_u32(n, inc_sources, total_edges, out_offsets, 0u64);
@@ -1008,19 +1008,19 @@ public machine dom_solve_slices(
                                         0u64,
                                         dfs_budget
                                     ),
-                                _ -> 0u64
+                                false -> 0u64
                             };
                             let finished: u64 = dfs_all_u32(n, 0u64, @out_offsets[..], @out_targets[..], seen, order, stack_node, stack_edge, fin0, dfs_budget);
                             match finished > 1u64 && finished <= n {
                                 true -> {
                                     reverse_u32_loop(order, 0u64, finished - 1u64);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             let rem_bits: u64 = n % 64u64;
                             let last_mask: u64 = match rem_bits == 0u64 {
                                 true -> U64_ALL_ONES,
-                                _ -> (1u64 << rem_bits) - 1u64
+                                false -> (1u64 << rem_bits) - 1u64
                             };
                             init_all_rows_slices(n, wc, last_mask, dirty, rows, 0u64);
                             let init_pending: u64 = match entry_lookup.found && entry_lookup.position < n {
@@ -1031,7 +1031,7 @@ public machine dom_solve_slices(
                                         true -> {
                                             zero_row_slice(rows, ebase, wc, 0u64);
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     let eword: u64 = ep / 64u64;
                                     let ebit: u64 = ep % 64u64;
@@ -1039,12 +1039,12 @@ public machine dom_solve_slices(
                                         true -> {
                                             rows[ebase + eword] = word_bit(ebit);
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     dirty[ep] = false;
                                     n - 1u64
                                 },
-                                _ -> n
+                                false -> n
                             };
                             let fp_budget: u64 = n * n + 4u64;
                             match n <= 64u64 && wc == 1u64 {
@@ -1061,7 +1061,7 @@ public machine dom_solve_slices(
                                         init_pending,
                                         fp_budget
                                     ),
-                                _ ->
+                                false ->
                                     fp_multi_word_u32(
                                         n,
                                         wc,
@@ -1079,10 +1079,10 @@ public machine dom_solve_slices(
                             };
                             true
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
     }
 
@@ -1097,9 +1097,9 @@ public machine dom_solve_slices(
             true ->
                 match offsets[i] > offsets[i + 1u64] {
                     true -> false,
-                    _ -> check_csr_offsets_u32(n, offsets, i + 1u64)
+                    false -> check_csr_offsets_u32(n, offsets, i + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1115,9 +1115,9 @@ public machine dom_solve_slices(
             true ->
                 match (edges[e] as u64) >= n {
                     true -> false,
-                    _ -> check_csr_edges_u32(n, edges, total, e + 1u64)
+                    false -> check_csr_edges_u32(n, edges, total, e + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1133,7 +1133,7 @@ public machine dom_solve_slices(
                 buf[i] = 0u32;
                 zero_u32_slice(buf, limit, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1159,17 +1159,17 @@ public machine dom_solve_slices(
                                     true -> {
                                         out_offsets[slot] = (cur + 1u64) as u32;
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 };
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 count_degrees_u32(n, inc_sources, total, out_offsets, e + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1192,11 +1192,11 @@ public machine dom_solve_slices(
                 out_cursor[b] = acc32;
                 let next_acc: u64 = match deg <= total_edges - acc {
                     true -> acc + deg,
-                    _ -> total_edges
+                    false -> total_edges
                 };
                 prefix_sum_u32(n, total_edges, out_offsets, out_cursor, b + 1u64, next_acc)
             },
-            _ -> {
+            false -> {
                 out_offsets[n] = acc as u32;
             }
         }
@@ -1224,14 +1224,14 @@ public machine dom_solve_slices(
                                 out_targets[pos] = target;
                                 out_cursor[pred] = (pos + 1u64) as u32;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 scatter_row_u32(n, target, inc_sources, e + 1u64, end, out_cursor, out_targets)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1253,11 +1253,11 @@ public machine dom_solve_slices(
                     true -> {
                         scatter_row_u32(n, target as u32, inc_sources, start, end, out_cursor, out_targets);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 scatter_targets_u32(n, inc_offsets, inc_sources, out_cursor, out_targets, target + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1275,7 +1275,7 @@ public machine dom_solve_slices(
                 order[i] = i as u32;
                 init_rpo_u32(n, seen, order, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1315,25 +1315,25 @@ public machine dom_solve_slices(
                                         stack_edge[sp] = out_offsets[succ];
                                         dfs_loop_u32(n, out_offsets, out_targets, seen, order, stack_node, stack_edge, sp + 1u64, finished, rem - 1u64)
                                     },
-                                    _ -> dfs_loop_u32(n, out_offsets, out_targets, seen, order, stack_node, stack_edge, sp, finished, rem - 1u64)
+                                    false -> dfs_loop_u32(n, out_offsets, out_targets, seen, order, stack_node, stack_edge, sp, finished, rem - 1u64)
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 let next_fin: u64 = match finished < n {
                                     true -> {
                                         order[finished] = node as u32;
                                         finished + 1u64
                                     },
-                                    _ -> finished
+                                    false -> finished
                                 };
                                 dfs_loop_u32(n, out_offsets, out_targets, seen, order, stack_node, stack_edge, top, next_fin, rem - 1u64)
                             }
                         }
                     },
-                    _ -> dfs_loop_u32(n, out_offsets, out_targets, seen, order, stack_node, stack_edge, top, finished, rem - 1u64)
+                    false -> dfs_loop_u32(n, out_offsets, out_targets, seen, order, stack_node, stack_edge, top, finished, rem - 1u64)
                 }
             },
-            _ -> finished
+            false -> finished
         }
     }
 
@@ -1355,7 +1355,7 @@ public machine dom_solve_slices(
         ensures result <= n {
         match seen[root] {
             true -> finished,
-            _ -> {
+            false -> {
                 seen[root] = true;
                 stack_node[0u64] = root as u32;
                 stack_edge[0u64] = out_offsets[root];
@@ -1386,7 +1386,7 @@ public machine dom_solve_slices(
                 let next_fin: u64 = dfs_root_u32(root, n, out_offsets, out_targets, seen, order, stack_node, stack_edge, finished, budget);
                 dfs_all_u32(n, root + 1u64, out_offsets, out_targets, seen, order, stack_node, stack_edge, next_fin, budget)
             },
-            _ -> finished
+            false -> finished
         }
     }
 
@@ -1404,10 +1404,10 @@ public machine dom_solve_slices(
                 order[right] = tmp;
                 match left + 1u64 < right {
                     true -> reverse_u32_loop(order, left + 1u64, right - 1u64),
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1424,11 +1424,11 @@ public machine dom_solve_slices(
             true -> {
                 rows[base + w] = match w + 1u64 == wc {
                     true -> last_mask,
-                    _ -> U64_ALL_ONES
+                    false -> U64_ALL_ONES
                 };
                 init_row_slice(rows, base, wc, last_mask, w + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1449,12 +1449,12 @@ public machine dom_solve_slices(
                     true -> {
                         init_row_slice(rows, base, wc, last_mask, 0u64);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 dirty[row_i] = true;
                 init_all_rows_slices(n, wc, last_mask, dirty, rows, row_i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1471,7 +1471,7 @@ public machine dom_solve_slices(
                 rows[base + w] = 0u64;
                 zero_row_slice(rows, base, wc, w + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1494,11 +1494,11 @@ public machine dom_solve_slices(
                         dirty[succ] = true;
                         pending + 1u64
                     },
-                    _ -> pending
+                    false -> pending
                 };
                 mark_succs_dirty_u32(n, out_targets, e + 1u64, end, next_p, dirty)
             },
-            _ -> pending
+            false -> pending
         }
     }
 
@@ -1517,11 +1517,11 @@ public machine dom_solve_slices(
                 let pred: u64 = inc_sources[e] as u64;
                 let next_acc: u64 = match pred < rows.length {
                     true -> acc & rows[pred],
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 intersect_single_word_u32(rows, inc_sources, e + 1u64, end, next_acc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 
@@ -1549,28 +1549,28 @@ public machine dom_solve_slices(
                         dirty[pos] = false;
                         let dec_p: u64 = match pending > 0u64 {
                             true -> pending - 1u64,
-                            _ -> 0u64
+                            false -> 0u64
                         };
                         let pos_next: u64 = pos + 1u64;
                         let p_start: u64 = inc_offsets[pos] as u64;
                         let p_end: u64 = match pos_next < inc_offsets.length {
                             true -> inc_offsets[pos_next] as u64,
-                            _ -> p_start
+                            false -> p_start
                         };
                         let base_acc: u64 = match p_start < p_end && p_end <= inc_sources.length {
                             true -> {
                                 let first: u64 = inc_sources[p_start] as u64;
                                 let init_bits: u64 = match first < rows.length {
                                     true -> rows[first],
-                                    _ -> 0u64
+                                    false -> 0u64
                                 };
                                 let p_next: u64 = p_start + 1u64;
                                 match p_next <= p_end {
                                     true -> intersect_single_word_u32(@rows[..], inc_sources, p_next, p_end, init_bits),
-                                    _ -> init_bits
+                                    false -> init_bits
                                 }
                             },
-                            _ -> 0u64
+                            false -> 0u64
                         };
                         let acc: u64 = base_acc | word_bit(pos);
                         match rows[pos] != acc {
@@ -1579,25 +1579,25 @@ public machine dom_solve_slices(
                                 let s_start: u64 = out_offsets[pos] as u64;
                                 let s_end: u64 = match pos_next < out_offsets.length {
                                     true -> out_offsets[pos_next] as u64,
-                                    _ -> s_start
+                                    false -> s_start
                                 };
                                 match s_start <= s_end && s_end <= out_targets.length {
                                     true -> mark_succs_dirty_u32(n, out_targets, s_start, s_end, dec_p, dirty),
-                                    _ -> dec_p
+                                    false -> dec_p
                                 }
                             },
-                            _ -> dec_p
+                            false -> dec_p
                         }
                     },
-                    _ -> pending
+                    false -> pending
                 };
                 let clamped_pending: u64 = match next_pending <= n {
                     true -> next_pending,
-                    _ -> n
+                    false -> n
                 };
                 sweep_single_word_u32(n, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, rows, ord_i + 1u64, clamped_pending)
             },
-            _ -> pending
+            false -> pending
         }
     }
 
@@ -1621,7 +1621,7 @@ public machine dom_solve_slices(
                 let next_p: u64 = sweep_single_word_u32(n, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, rows, 0u64, pending);
                 fp_single_word_u32(n, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, rows, next_p, rem - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1640,7 +1640,7 @@ public machine dom_solve_slices(
                 next_row[w] = rows[src_base + w];
                 copy_row_to_next(rows, src_base, wc, next_row, w + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1658,7 +1658,7 @@ public machine dom_solve_slices(
                 next_row[w] = next_row[w] & rows[src_base + w];
                 and_row_into_next(rows, src_base, wc, next_row, w + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1674,7 +1674,7 @@ public machine dom_solve_slices(
                 next_row[w] = 0u64;
                 zero_next_row(next_row, wc, w + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1700,14 +1700,14 @@ public machine dom_solve_slices(
                             true -> {
                                 and_row_into_next(rows, pbase, wc, next_row, 0u64);
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 intersect_preds_multi_u32(n, wc, rows, inc_sources, e + 1u64, end, next_row)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1730,10 +1730,10 @@ public machine dom_solve_slices(
                         rows[dst_base + w] = nv;
                         commit_multi_row(dst_base, wc, next_row, rows, w + 1u64, true)
                     },
-                    _ -> commit_multi_row(dst_base, wc, next_row, rows, w + 1u64, changed)
+                    false -> commit_multi_row(dst_base, wc, next_row, rows, w + 1u64, changed)
                 }
             },
-            _ -> changed
+            false -> changed
         }
     }
 
@@ -1764,13 +1764,13 @@ public machine dom_solve_slices(
                         dirty[pos] = false;
                         let dec_p: u64 = match pending > 0u64 {
                             true -> pending - 1u64,
-                            _ -> 0u64
+                            false -> 0u64
                         };
                         let pos_next: u64 = pos + 1u64;
                         let p_start: u64 = inc_offsets[pos] as u64;
                         let p_end: u64 = match pos_next < inc_offsets.length {
                             true -> inc_offsets[pos_next] as u64,
-                            _ -> p_start
+                            false -> p_start
                         };
                         match p_start < p_end && p_end <= inc_sources.length {
                             true -> {
@@ -1786,20 +1786,20 @@ public machine dom_solve_slices(
                                                     true -> {
                                                         intersect_preds_multi_u32(n, wc, @rows[..], inc_sources, p_next, p_end, next_row);
                                                     },
-                                                    _ -> {}
+                                                    false -> {}
                                                 };
                                             },
-                                            _ -> {
+                                            false -> {
                                                 zero_next_row(next_row, wc, 0u64);
                                             }
                                         };
                                     },
-                                    _ -> {
+                                    false -> {
                                         zero_next_row(next_row, wc, 0u64);
                                     }
                                 };
                             },
-                            _ -> {
+                            false -> {
                                 zero_next_row(next_row, wc, 0u64);
                             }
                         };
@@ -1809,37 +1809,37 @@ public machine dom_solve_slices(
                             true -> {
                                 next_row[sw] = next_row[sw] | word_bit(sb);
                             },
-                            _ -> {}
+                            false -> {}
                         };
                         let dst_base: u64 = pos * wc;
                         let changed: bool8 = match dst_base <= rows.length && wc <= rows.length - dst_base {
                             true -> commit_multi_row(dst_base, wc, @next_row[..], rows, 0u64, false),
-                            _ -> false
+                            false -> false
                         };
                         match changed {
                             true -> {
                                 let s_start: u64 = out_offsets[pos] as u64;
                                 let s_end: u64 = match pos_next < out_offsets.length {
                                     true -> out_offsets[pos_next] as u64,
-                                    _ -> s_start
+                                    false -> s_start
                                 };
                                 match s_start <= s_end && s_end <= out_targets.length {
                                     true -> mark_succs_dirty_u32(n, out_targets, s_start, s_end, dec_p, dirty),
-                                    _ -> dec_p
+                                    false -> dec_p
                                 }
                             },
-                            _ -> dec_p
+                            false -> dec_p
                         }
                     },
-                    _ -> pending
+                    false -> pending
                 };
                 let clamped_pending: u64 = match next_pending <= n {
                     true -> next_pending,
-                    _ -> n
+                    false -> n
                 };
                 sweep_multi_word_u32(n, wc, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, next_row, rows, ord_i + 1u64, clamped_pending)
             },
-            _ -> pending
+            false -> pending
         }
     }
 
@@ -1866,7 +1866,7 @@ public machine dom_solve_slices(
                 let next_p: u64 = sweep_multi_word_u32(n, wc, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, next_row, rows, 0u64, pending);
                 fp_multi_word_u32(n, wc, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, next_row, rows, next_p, rem - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

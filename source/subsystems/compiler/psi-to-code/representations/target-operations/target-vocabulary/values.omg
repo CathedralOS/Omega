@@ -138,7 +138,7 @@ public machine case_pointer_slot_index_count(
         true -> {
             slot.index_end - slot.index_start
         },
-        _ -> 0u32
+        false -> 0u32
     }
 }
 
@@ -148,7 +148,7 @@ public machine origin_base_root_place(
 ) -> OptPlaceId {
     transition base.kind == REF_BASE_STORAGE || base.kind == REF_BASE_INCOMING_CONTENTS {
         true -> OptPlaceId { some: true, place: base.root_place },
-        _ -> OptPlaceId { some: false, place: 0u64 }
+        false -> OptPlaceId { some: false, place: 0u64 }
     }
 }
 
@@ -169,7 +169,7 @@ public machine origin_storage_envelope(
     let extent_ok: bool8 = origin.extent == EXTENT_PROJECTED || origin.extent == EXTENT_WITHIN_REGION;
     transition !rp.some || !extent_ok {
         true -> invalid_env,
-        _ -> {
+        false -> {
             transition origin.base.kind == REF_BASE_INCOMING_CONTENTS {
                 true ->
                     StorageEnvelopeResult {
@@ -180,7 +180,7 @@ public machine origin_storage_envelope(
                         exact: false,
                         indirect: true
                     },
-                _ -> {
+                false -> {
                     let p_start: u64 = origin.path_start;
                     let p_len: u64 = origin.path_len;
                     transition p_start <= proj_pool.length {
@@ -191,7 +191,7 @@ public machine origin_storage_envelope(
                                     let path: @[ReferenceOriginProjection] = @proj_pool[p_start..p_end];
                                     transition !all_projections_valid(path, 0u64) {
                                         true -> invalid_env,
-                                        _ -> {
+                                        false -> {
                                             let leading: u64 = count_leading_exact(path, 0u64);
                                             let has_ref: bool8 = contains_referent(path, 0u64);
                                             StorageEnvelopeResult {
@@ -205,10 +205,10 @@ public machine origin_storage_envelope(
                                         }
                                     }
                                 },
-                                _ -> invalid_env
+                                false -> invalid_env
                             }
                         },
-                        _ -> invalid_env
+                        false -> invalid_env
                     }
                 }
             }
@@ -226,10 +226,10 @@ public machine origin_storage_envelope(
                 let k: u8 = path[i].kind;
                 transition k <= PROJ_EXACT_REFERENT || k == PROJ_ELEMENT {
                     false -> false,
-                    _ -> all_projections_valid(path, i + 1u64)
+                    true -> all_projections_valid(path, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -243,10 +243,10 @@ public machine origin_storage_envelope(
             true -> {
                 transition path[i].kind == PROJ_ELEMENT {
                     true -> i,
-                    _ -> count_leading_exact(path, i + 1u64)
+                    false -> count_leading_exact(path, i + 1u64)
                 }
             },
-            _ -> i
+            false -> i
         }
     }
 
@@ -260,10 +260,10 @@ public machine origin_storage_envelope(
             true -> {
                 transition path[i].kind == PROJ_EXACT_REFERENT {
                     true -> true,
-                    _ -> contains_referent(path, i + 1u64)
+                    false -> contains_referent(path, i + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -275,7 +275,7 @@ public machine origin_has_exact_path(
 ) -> bool8 {
     transition origin.base.kind != REF_BASE_STORAGE || origin.extent != EXTENT_PROJECTED {
         true -> false,
-        _ -> {
+        false -> {
             let p_start: u64 = origin.path_start;
             let p_len: u64 = origin.path_len;
             transition p_start <= proj_pool.length {
@@ -285,10 +285,10 @@ public machine origin_has_exact_path(
                             let p_end: u64 = p_start + p_len;
                             all_exact(@proj_pool[p_start..p_end], 0u64)
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -303,10 +303,10 @@ public machine origin_has_exact_path(
             true -> {
                 transition path[i].kind <= PROJ_EXACT_REFERENT {
                     false -> false,
-                    _ -> all_exact(path, i + 1u64)
+                    true -> all_exact(path, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -321,10 +321,10 @@ public machine reference_root_contains_place(
         true -> {
             root.root_place == place
         },
-        _ -> {
+        false -> {
             transition root.kind != ROOT_ALTERNATIVES {
                 true -> false,
-                _ -> {
+                false -> {
                     let s_start: u64 = root.slice_start;
                     let s_len: u64 = root.slice_len;
                     transition s_start <= alternatives.length {
@@ -334,10 +334,10 @@ public machine reference_root_contains_place(
                                     let s_end: u64 = s_start + s_len;
                                     scan_origins(@alternatives[s_start..s_end], place, 0u64)
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
@@ -356,10 +356,10 @@ public machine reference_root_contains_place(
                 let rp: OptPlaceId = origin_base_root_place(origins[i].base);
                 transition rp.some && rp.place == place {
                     true -> true,
-                    _ -> scan_origins(origins, place, i + 1u64)
+                    false -> scan_origins(origins, place, i + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }

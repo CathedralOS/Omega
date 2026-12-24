@@ -67,10 +67,10 @@ public machine live_ranges_overlap_from(
             true -> {
                 transition check_right_fragments(left_fragments[left_index], right_fragments, 0u64, right_count) {
                     true -> true,
-                    _ -> check_left_fragments(left_fragments, right_fragments, left_index + 1u64, left_count, right_count)
+                    false -> check_left_fragments(left_fragments, right_fragments, left_index + 1u64, left_count, right_count)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -86,10 +86,10 @@ public machine live_ranges_overlap_from(
             true -> {
                 transition fragments_overlap(left_fragment, right_fragments[right_index]) {
                     true -> true,
-                    _ -> check_right_fragments(left_fragment, right_fragments, right_index + 1u64, right_count)
+                    false -> check_right_fragments(left_fragment, right_fragments, right_index + 1u64, right_count)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -139,7 +139,7 @@ public machine liveness_plan_push_function_into(
             header.func_len = function_index + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -163,11 +163,11 @@ public machine liveness_plan_total_blocks_from(
                 let block_count: u64 = functions[function_index].block_len;
                 let next_total: u64 = match block_count <= 18446744073709551615u64 - total_blocks {
                     true -> total_blocks + block_count,
-                    _ -> 18446744073709551615u64
+                    false -> 18446744073709551615u64
                 };
                 sum_blocks(functions, function_index + 1u64, limit, next_total)
             },
-            _ -> total_blocks
+            false -> total_blocks
         }
     }
 }
@@ -182,7 +182,7 @@ machine flat_function_liveness_eq(
     let right_valid: bool8 = right.block_start <= right_blocks.length && right.block_len <= right_blocks.length - right.block_start;
     transition !left_valid || !right_valid {
         true -> false,
-        _ -> {
+        false -> {
             // Separate slices carry no proof of shared storage.
             let header_matches: bool8 = left.machine_id == right.machine_id && left.entry_def_count == right.entry_def_count && left.block_len == right.block_len;
             transition header_matches {
@@ -210,10 +210,10 @@ machine flat_function_liveness_eq(
             true -> {
                 transition block_liveness_eq(left_blocks[left_start + block_offset], right_blocks[right_start + block_offset]) {
                     true -> compare_blocks(left_blocks, left_start, right_blocks, right_start, block_offset + 1u64, limit),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -230,7 +230,7 @@ public machine liveness_plan_eq_from(
         && left_header.work_schedule == right_header.work_schedule && left_header.selected_storage_id == right_header.selected_storage_id && left_header.func_len == right_header.func_len;
     transition metadata_matches && left_header.func_len <= left_functions.length && right_header.func_len <= right_functions.length {
         false -> false,
-        _ -> compare_functions(left_functions, left_blocks, right_functions, right_blocks, 0u64, left_header.func_len)
+        true -> compare_functions(left_functions, left_blocks, right_functions, right_blocks, 0u64, left_header.func_len)
     }
 
     machine compare_functions(
@@ -247,10 +247,10 @@ public machine liveness_plan_eq_from(
             true -> {
                 transition flat_function_liveness_eq(left_functions[function_index], left_blocks, right_functions[function_index], right_blocks) {
                     true -> compare_functions(left_functions, left_blocks, right_functions, right_blocks, function_index + 1u64, limit),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -287,6 +287,6 @@ public machine live_range_push_fragment_into(
             cursor.fragment_len = fragment_index + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }

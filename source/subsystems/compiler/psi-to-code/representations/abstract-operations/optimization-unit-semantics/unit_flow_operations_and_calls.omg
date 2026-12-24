@@ -541,16 +541,16 @@ public machine slot_kind_is_slot(
 ) -> bool8 {
     match slot_kind == SLOT_KIND_VIEWS {
         true -> type_row.is_view_descriptor,
-        _ ->
+        false ->
             match slot_kind == SLOT_KIND_REFERENCES {
                 true -> type_row.is_reference,
-                _ ->
+                false ->
                     match slot_kind == SLOT_KIND_BORROWED_STORAGE {
                         true -> type_row.is_borrowed_descriptor || type_row.has_erased_lifetimes,
-                        _ ->
+                        false ->
                             match slot_kind == SLOT_KIND_ACCESS_ORIGINS {
                                 true -> type_row.is_reference || type_row.is_access_record,
-                                _ -> false
+                                false -> false
                             }
                     }
             }
@@ -563,16 +563,16 @@ public machine slot_kind_slot_count_for_type(
 ) -> u64 {
     match slot_kind == SLOT_KIND_VIEWS {
         true -> type_row.view_slot_count,
-        _ ->
+        false ->
             match slot_kind == SLOT_KIND_REFERENCES {
                 true -> type_row.reference_slot_count,
-                _ ->
+                false ->
                     match slot_kind == SLOT_KIND_BORROWED_STORAGE {
                         true -> type_row.borrowed_slot_count,
-                        _ ->
+                        false ->
                             match slot_kind == SLOT_KIND_ACCESS_ORIGINS {
                                 true -> type_row.access_origin_slot_count,
-                                _ -> 0u64
+                                false -> 0u64
                             }
                     }
             }
@@ -592,7 +592,7 @@ machine saturating_add_u64(
 ) -> u64 {
     match right_value <= 18446744073709551615u64 - left_value {
         true -> left_value + right_value,
-        _ -> 18446744073709551615u64
+        false -> 18446744073709551615u64
     }
 }
 
@@ -679,9 +679,9 @@ machine find_structural_type_index_loop(
         true ->
             match types[scan_index].type_id == target_type_id {
                 true -> TypeLookupResult { found: true, type_index: scan_index },
-                _ -> find_structural_type_index_loop(types, target_type_id, scan_index + 1u64)
+                false -> find_structural_type_index_loop(types, target_type_id, scan_index + 1u64)
             },
-        _ -> TypeLookupResult { found: false, type_index: 0u64 }
+        false -> TypeLookupResult { found: false, type_index: 0u64 }
     }
 }
 
@@ -706,7 +706,7 @@ machine find_registered_place_binary_loop(
     terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> PlaceIndexLookupResult { found: false, place_index: 0u64 },
-        _ -> {
+        false -> {
             let half_span: u64 = remaining_span / 2u64;
             transition half_span < remaining_span && half_span < output.place_count - low_index {
                 false -> PlaceIndexLookupResult { found: false, place_index: 0u64 },
@@ -715,7 +715,7 @@ machine find_registered_place_binary_loop(
                     let candidate_place_id: u64 = output.places[middle_index].place_id;
                     match candidate_place_id == target_place_id {
                         true -> PlaceIndexLookupResult { found: true, place_index: middle_index },
-                        _ ->
+                        false ->
                             match candidate_place_id < target_place_id {
                                 true -> {
                                     let next_low: u64 = middle_index + 1u64;
@@ -725,7 +725,7 @@ machine find_registered_place_binary_loop(
                                         false -> PlaceIndexLookupResult { found: false, place_index: 0u64 }
                                     }
                                 },
-                                _ -> find_registered_place_binary_loop(output, target_place_id, low_index, half_span)
+                                false -> find_registered_place_binary_loop(output, target_place_id, low_index, half_span)
                             }
                     }
                 }
@@ -760,11 +760,11 @@ machine find_unique_function_loop(
                 true ->
                     match match_count == 0u64 {
                         true -> find_unique_function_loop(cohort_functions, target_machine_id, scan_index + 1u64, 1u64, scan_index),
-                        _ -> FunctionLookupResult { match_count: 2u64, function_index: matched_index }
+                        false -> FunctionLookupResult { match_count: 2u64, function_index: matched_index }
                     },
-                _ -> find_unique_function_loop(cohort_functions, target_machine_id, scan_index + 1u64, match_count, matched_index)
+                false -> find_unique_function_loop(cohort_functions, target_machine_id, scan_index + 1u64, match_count, matched_index)
             },
-        _ -> FunctionLookupResult { match_count: match_count, function_index: matched_index }
+        false -> FunctionLookupResult { match_count: match_count, function_index: matched_index }
     }
 }
 
@@ -797,11 +797,11 @@ machine find_unique_block_loop(
                 true ->
                     match match_count == 0u64 {
                         true -> find_unique_block_loop(blocks, target_block_id, scan_index + 1u64, 1u64, scan_index),
-                        _ -> BlockLookupResult { match_count: 2u64, block_index: matched_index }
+                        false -> BlockLookupResult { match_count: 2u64, block_index: matched_index }
                     },
-                _ -> find_unique_block_loop(blocks, target_block_id, scan_index + 1u64, match_count, matched_index)
+                false -> find_unique_block_loop(blocks, target_block_id, scan_index + 1u64, match_count, matched_index)
             },
-        _ -> BlockLookupResult { match_count: match_count, block_index: matched_index }
+        false -> BlockLookupResult { match_count: match_count, block_index: matched_index }
     }
 }
 
@@ -831,11 +831,11 @@ machine find_unique_boundary_loop(
                 true ->
                     match match_count == 0u64 {
                         true -> find_unique_boundary_loop(boundaries, target_boundary_id, scan_index + 1u64, 1u64, scan_index),
-                        _ -> BoundaryLookupResult { match_count: 2u64, boundary_index: matched_index }
+                        false -> BoundaryLookupResult { match_count: 2u64, boundary_index: matched_index }
                     },
-                _ -> find_unique_boundary_loop(boundaries, target_boundary_id, scan_index + 1u64, match_count, matched_index)
+                false -> find_unique_boundary_loop(boundaries, target_boundary_id, scan_index + 1u64, match_count, matched_index)
             },
-        _ -> BoundaryLookupResult { match_count: match_count, boundary_index: matched_index }
+        false -> BoundaryLookupResult { match_count: match_count, boundary_index: matched_index }
     }
 }
 
@@ -860,9 +860,9 @@ machine has_flow_step_at_loop(
         true ->
             match output.flow_steps[scan_index].block_id == block_id && output.flow_steps[scan_index].node_index == node_index {
                 true -> true,
-                _ -> has_flow_step_at_loop(output, block_id, node_index, scan_index + 1u64)
+                false -> has_flow_step_at_loop(output, block_id, node_index, scan_index + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -888,9 +888,9 @@ machine has_call_entry_at_loop(
         true ->
             match output.calls[scan_index].block_id == block_id && output.calls[scan_index].node_index == node_index {
                 true -> true,
-                _ -> has_call_entry_at_loop(output, block_id, node_index, scan_index + 1u64)
+                false -> has_call_entry_at_loop(output, block_id, node_index, scan_index + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -916,9 +916,9 @@ machine has_normal_exit_at_loop(
         true ->
             match output.normal_exits[scan_index].block_id == block_id && output.normal_exits[scan_index].node_index == node_index {
                 true -> true,
-                _ -> has_normal_exit_at_loop(output, block_id, node_index, scan_index + 1u64)
+                false -> has_normal_exit_at_loop(output, block_id, node_index, scan_index + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -944,9 +944,9 @@ machine has_unresolved_write_at_loop(
         true ->
             match output.unresolved_contents_writes[scan_index].block_id == block_id && output.unresolved_contents_writes[scan_index].node_index == node_index {
                 true -> true,
-                _ -> has_unresolved_write_at_loop(output, block_id, node_index, scan_index + 1u64)
+                false -> has_unresolved_write_at_loop(output, block_id, node_index, scan_index + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -967,7 +967,7 @@ public machine append_origination(
             output.origination_count = write_index + 1u64;
             ADAPT_STATUS_OK
         },
-        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+        false -> ADAPT_STATUS_CAPACITY_EXCEEDED
     }
 }
 
@@ -991,13 +991,13 @@ machine strip_self_originations_loop(
             let is_matching_whole_self: bool8 = entry.block_id == block_id && entry.node_index == node_index && entry.place_id == place_id && entry.path_hash == 0u64;
             match is_matching_whole_self {
                 true -> strip_self_originations_loop(output, block_id, node_index, place_id, read_index + 1u64, write_index, initial_count),
-                _ -> {
+                false -> {
                     output.originations[write_index] = entry;
                     strip_self_originations_loop(output, block_id, node_index, place_id, read_index + 1u64, write_index + 1u64, initial_count)
                 }
             }
         },
-        _ -> {
+        false -> {
             output.origination_count = write_index;
         }
     }
@@ -1028,7 +1028,7 @@ public machine append_case_constructor(
             output.case_constructor_count = write_index + 1u64;
             ADAPT_STATUS_OK
         },
-        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+        false -> ADAPT_STATUS_CAPACITY_EXCEEDED
     }
 }
 
@@ -1045,7 +1045,7 @@ public machine append_case_successor(
             output.case_successor_count = write_index + 1u64;
             ADAPT_STATUS_OK
         },
-        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+        false -> ADAPT_STATUS_CAPACITY_EXCEEDED
     }
 }
 
@@ -1062,7 +1062,7 @@ public machine append_storage_derivation(
             output.storage_derivation_count = write_index + 1u64;
             ADAPT_STATUS_OK
         },
-        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+        false -> ADAPT_STATUS_CAPACITY_EXCEEDED
     }
 }
 
@@ -1080,7 +1080,7 @@ public machine append_normal_exit(
             output.normal_exit_count = write_index + 1u64;
             ADAPT_STATUS_OK
         },
-        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+        false -> ADAPT_STATUS_CAPACITY_EXCEEDED
     }
 }
 
@@ -1103,7 +1103,7 @@ public machine append_return_row(
             output.return_count = write_index + 1u64;
             ADAPT_STATUS_OK
         },
-        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+        false -> ADAPT_STATUS_CAPACITY_EXCEEDED
     }
 }
 
@@ -1121,7 +1121,7 @@ public machine append_index_literal(
             output.index_literal_count = write_index + 1u64;
             ADAPT_STATUS_OK
         },
-        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+        false -> ADAPT_STATUS_CAPACITY_EXCEEDED
     }
 }
 
@@ -1134,7 +1134,7 @@ public machine record_unresolved_contents_write(
     ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
     match has_unresolved_write_at_loop(output, block_id, node_index, 0u64) {
         true -> ADAPT_STATUS_OK,
-        _ ->
+        false ->
             match output.unresolved_contents_write_count < MAX_UNRESOLVED_WRITES {
                 true -> {
                     let write_index: u64 = output.unresolved_contents_write_count;
@@ -1142,7 +1142,7 @@ public machine record_unresolved_contents_write(
                     output.unresolved_contents_write_count = write_index + 1u64;
                     ADAPT_STATUS_OK
                 },
-                _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+                false -> ADAPT_STATUS_CAPACITY_EXCEEDED
             }
     }
 }
@@ -1160,7 +1160,7 @@ public machine append_flow_edge(
             output.flow_edge_count = write_index + 1u64;
             ADAPT_STATUS_OK
         },
-        _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+        false -> ADAPT_STATUS_CAPACITY_EXCEEDED
     }
 }
 
@@ -1180,16 +1180,16 @@ public machine invocation_row_comes_before(
 ) -> bool8 {
     match left_row.block_id != right_row.block_id {
         true -> left_row.block_id < right_row.block_id,
-        _ ->
+        false ->
             match left_row.node_index != right_row.node_index {
                 true -> left_row.node_index < right_row.node_index,
-                _ ->
+                false ->
                     match left_row.owner_kind != right_row.owner_kind {
                         true -> left_row.owner_kind < right_row.owner_kind,
-                        _ ->
+                        false ->
                             match left_row.owner_id != right_row.owner_id {
                                 true -> left_row.owner_id < right_row.owner_id,
-                                _ -> left_row.action_ordinal < right_row.action_ordinal
+                                false -> left_row.action_ordinal < right_row.action_ordinal
                             }
                     }
             }
@@ -1211,20 +1211,20 @@ machine validate_invocation_slot_conflicts_loop(
                 true ->
                     match !existing.represented {
                         true -> ADAPT_STATUS_INVALID_INVOCATION_OWNER,
-                        _ ->
+                        false ->
                             match invocation_owner_is_direct(incoming.owner_kind) || invocation_owner_is_direct(existing.owner_kind) {
                                 true -> ADAPT_STATUS_INVALID_INVOCATION_OWNER,
-                                _ ->
+                                false ->
                                     match existing.owner_kind == incoming.owner_kind && existing.owner_id == incoming.owner_id && existing.action_ordinal == incoming.action_ordinal {
                                         true -> ADAPT_STATUS_INVALID_INVOCATION_OWNER,
-                                        _ -> validate_invocation_slot_conflicts_loop(output, incoming, scan_index + 1u64)
+                                        false -> validate_invocation_slot_conflicts_loop(output, incoming, scan_index + 1u64)
                                     }
                             }
                     },
-                _ -> validate_invocation_slot_conflicts_loop(output, incoming, scan_index + 1u64)
+                false -> validate_invocation_slot_conflicts_loop(output, incoming, scan_index + 1u64)
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -1241,9 +1241,9 @@ machine find_invocation_insert_index_loop(
         true ->
             match invocation_row_comes_before(output.calls[scan_index], incoming) {
                 true -> find_invocation_insert_index_loop(output, incoming, scan_index + 1u64),
-                _ -> scan_index
+                false -> scan_index
             },
-        _ -> scan_index
+        false -> scan_index
     }
 }
 
@@ -1262,7 +1262,7 @@ machine shift_invocations_right_loop(
             output.calls[shift_index] = output.calls[shift_index - 1u64];
             shift_invocations_right_loop(output, insert_index, shift_index - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1289,7 +1289,7 @@ public machine insert_invocation(
     let conflict_status: u8 = validate_invocation_slot_conflicts_loop(output, incoming, 0u64);
     match conflict_status != ADAPT_STATUS_OK {
         true -> conflict_status,
-        _ ->
+        false ->
             match output.call_count < MAX_CALL_ENTRIES {
                 true -> {
                     let insert_index: u64 = find_invocation_insert_index_loop(output, incoming, 0u64);
@@ -1299,7 +1299,7 @@ public machine insert_invocation(
                     output.call_count = current_count + 1u64;
                     ADAPT_STATUS_OK
                 },
-                _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+                false -> ADAPT_STATUS_CAPACITY_EXCEEDED
             }
     }
 }
@@ -1313,7 +1313,7 @@ public machine insert_unrepresented_call_sentinel(
     ensures output.call_count <= MAX_CALL_ENTRIES {
     match has_call_entry_at(output, block_id, node_index) {
         true -> ADAPT_STATUS_OK,
-        _ ->
+        false ->
             match output.call_count < MAX_CALL_ENTRIES {
                 true -> {
                     let sentinel: DescriptorInvocationRow = DescriptorInvocationRow {
@@ -1332,7 +1332,7 @@ public machine insert_unrepresented_call_sentinel(
                     output.call_count = current_count + 1u64;
                     ADAPT_STATUS_OK
                 },
-                _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+                false -> ADAPT_STATUS_CAPACITY_EXCEEDED
             }
     }
 }
@@ -1359,13 +1359,13 @@ public machine classify_payload_query(
 ) -> u8 {
     match has_field {
         true -> PAYLOAD_QUERY_EXACT,
-        _ ->
+        false ->
             match tip_shape_kind == PAYLOAD_SHAPE_ELEMENT_VIEW {
                 true -> PAYLOAD_QUERY_ANY_ELEMENT,
-                _ ->
+                false ->
                     match tip_shape_kind == PAYLOAD_SHAPE_BYTE_SEQUENCE && tip_is_descriptor {
                         true -> PAYLOAD_QUERY_OPAQUE_REFUSED,
-                        _ -> PAYLOAD_QUERY_EXACT
+                        false -> PAYLOAD_QUERY_EXACT
                     }
             }
     }
@@ -1380,17 +1380,17 @@ public machine classify_call_argument_invalidation(
 ) -> u8 {
     match shared_mutation_kind == SHARED_MUTATION_UNBOUNDED {
         true -> INVALIDATION_OPAQUE,
-        _ ->
+        false ->
             match argument_access == |storage_access|::ACCESS_SHARED_BORROW && shared_mutation_kind == SHARED_MUTATION_NONE {
                 true -> INVALIDATION_SKIP,
-                _ -> {
+                false -> {
                     let query_class: u8 = classify_payload_query(false, tip_shape_kind, tip_is_descriptor);
                     match query_class == PAYLOAD_QUERY_OPAQUE_REFUSED {
                         true -> INVALIDATION_OPAQUE,
-                        _ ->
+                        false ->
                             match query_class == PAYLOAD_QUERY_ANY_ELEMENT {
                                 true -> INVALIDATION_QUERY_ANY_ELEMENT,
-                                _ -> INVALIDATION_QUERY_EXACT
+                                false -> INVALIDATION_QUERY_EXACT
                             }
                     }
                 }
@@ -1419,11 +1419,11 @@ public machine record_structural_result(
     let place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, result_place_id);
     match !place_lookup.found {
         true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
-        _ -> {
+        false -> {
             let place_index: u64 = place_lookup.place_index;
             match output.places[place_index].has_producer {
                 true -> ADAPT_STATUS_DUPLICATE_PRODUCER,
-                _ -> {
+                false -> {
                     output.places[place_index].has_producer = true;
                     output.places[place_index].producer_block_id = block_id;
                     output.places[place_index].producer_node_index = node_index;
@@ -1431,7 +1431,7 @@ public machine record_structural_result(
                     let type_lookup: TypeLookupResult = find_structural_type_index(types, result_type_id);
                     match !type_lookup.found {
                         true -> ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
-                        _ -> {
+                        false -> {
                             let type_row: StructuralTypeMetadataRow = types[type_lookup.type_index];
                             match !type_row.is_descriptor && !slot_kind_is_slot(slot_kind, type_row) {
                                 true ->
@@ -1447,7 +1447,7 @@ public machine record_structural_result(
                                             origin_place_id: result_place_id
                                         }
                                     ),
-                                _ -> ADAPT_STATUS_OK
+                                false -> ADAPT_STATUS_OK
                             }
                         }
                     }
@@ -1482,7 +1482,7 @@ machine scalar_arguments_match_formals_loop(
             let formal: ScalarParameterTypeRow = formal_parameters[formal_offset + scan_index];
             match actual.value_id == result_value_id || actual.scalar_type_id != formal.scalar_type_id {
                 true -> false,
-                _ ->
+                false ->
                     scalar_arguments_match_formals_loop(
                         formal_parameters,
                         formal_offset,
@@ -1494,7 +1494,7 @@ machine scalar_arguments_match_formals_loop(
                     )
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1511,13 +1511,13 @@ public machine validate_scalar_call_guarantees(
     let callee_lookup: FunctionLookupResult = find_unique_function_by_machine_id(cohort_functions, callee_machine_id);
     match callee_lookup.match_count != 1u64 {
         true -> false,
-        _ -> {
+        false -> {
             let callee: FunctionSummaryInputRow = cohort_functions[callee_lookup.function_index];
             let contract_header_valid: bool8 = callee.has_verified_contract && callee.has_scalar_result && callee.return_scalar_type_id == result_scalar_type_id
                 && callee.scalar_parameter_count == actual_count && callee.erased_scalar_formal_count == 0u64 && callee.erased_proof_formal_count == 0u64;
             match !contract_header_valid {
                 true -> false,
-                _ ->
+                false ->
                     match callee.scalar_parameter_offset <= formal_scalar_parameters.length && actual_count <= formal_scalar_parameters.length - callee.scalar_parameter_offset
                             && actual_offset <= actual_scalar_arguments.length && actual_count <= actual_scalar_arguments.length - actual_offset {
                         true ->
@@ -1530,7 +1530,7 @@ public machine validate_scalar_call_guarantees(
                                 result_value_id,
                                 0u64
                             ),
-                        _ -> false
+                        false -> false
                     }
             }
         }
@@ -1565,11 +1565,11 @@ machine record_call_argument_invalidations_loop(
                 true -> {
                     step_state.has_payload_invalidation = true;
                 },
-                _ -> {}
+                false -> {}
             };
             record_call_argument_invalidations_loop(call_arguments, argument_offset, argument_count, scan_index + 1u64, step_state)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1591,11 +1591,11 @@ machine accumulate_writable_argument_slots_loop(
                 true -> {
                     step_state.definition_count = saturating_add_u64(step_state.definition_count, argument.writable_slot_count);
                 },
-                _ -> {}
+                false -> {}
             };
             accumulate_writable_argument_slots_loop(call_arguments, argument_offset, argument_count, scan_index + 1u64, step_state)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1613,9 +1613,9 @@ machine any_call_argument_writes_indirect_contents_loop(
         true ->
             match call_arguments[argument_offset + scan_index].may_write_indirect_contents {
                 true -> true,
-                _ -> any_call_argument_writes_indirect_contents_loop(call_arguments, argument_offset, argument_count, scan_index + 1u64)
+                false -> any_call_argument_writes_indirect_contents_loop(call_arguments, argument_offset, argument_count, scan_index + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1634,10 +1634,10 @@ machine all_call_arguments_closed_loop(
             let argument: CallArgumentInputRow = call_arguments[argument_offset + scan_index];
             match argument.access == |storage_access|::ACCESS_SHARED_BORROW || argument.storage_is_closed {
                 true -> all_call_arguments_closed_loop(call_arguments, argument_offset, argument_count, scan_index + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1660,7 +1660,7 @@ machine record_escaped_invocation(
             step_state.has_unresolved_contents_write = true;
             record_unresolved_contents_write(output, block_id, node_index)
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -1684,13 +1684,13 @@ public machine adapt_callable_call_flow(
                     let write_status: u8 = record_unresolved_contents_write(output, node.block_id, node.node_index);
                     match write_status != ADAPT_STATUS_OK {
                         true -> write_status,
-                        _ -> insert_invocation(output, node.block_id, node.node_index, INVOCATION_OWNER_OPERATION, node.psi_operation_id, 0u32, 0u64)
+                        false -> insert_invocation(output, node.block_id, node.node_index, INVOCATION_OWNER_OPERATION, node.psi_operation_id, 0u32, 0u64)
                     }
                 },
-                _ -> insert_invocation(output, node.block_id, node.node_index, INVOCATION_OWNER_OPERATION, node.psi_operation_id, 0u32, 0u64)
+                false -> insert_invocation(output, node.block_id, node.node_index, INVOCATION_OWNER_OPERATION, node.psi_operation_id, 0u32, 0u64)
             }
         },
-        _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+        false -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
     }
 }
 
@@ -1710,13 +1710,13 @@ public machine adapt_module_call_flow(
             let callee_lookup: FunctionLookupResult = find_unique_function_by_machine_id(cohort_functions, node.callee_machine_id);
             match callee_lookup.match_count > 1u64 {
                 true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
-                _ ->
+                false ->
                     match callee_lookup.match_count == 1u64 {
                         true -> {
                             let callee: FunctionSummaryInputRow = cohort_functions[callee_lookup.function_index];
                             match callee.structural_parameter_count != node.call_argument_count || callee.scalar_parameter_count != node.scalar_argument_count {
                                 true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
-                                _ -> {
+                                false -> {
                                     let insert_status: u8 = insert_invocation(
                                         output,
                                         node.block_id,
@@ -1728,7 +1728,7 @@ public machine adapt_module_call_flow(
                                     );
                                     match insert_status != ADAPT_STATUS_OK {
                                         true -> insert_status,
-                                        _ ->
+                                        false ->
                                             match !node.call_arguments_all_exact {
                                                 true -> {
                                                     step_state.may_escape = true;
@@ -1742,13 +1742,13 @@ public machine adapt_module_call_flow(
                                                         step_state
                                                     )
                                                 },
-                                                _ -> ADAPT_STATUS_OK
+                                                false -> ADAPT_STATUS_OK
                                             }
                                     }
                                 }
                             }
                         },
-                        _ -> {
+                        false -> {
                             let storage_is_closed: bool8 = !node.has_structural_result && !node.has_claim_transfers && all_call_arguments_closed_loop(
                                 call_arguments,
                                 node.call_argument_offset,
@@ -1759,7 +1759,7 @@ public machine adapt_module_call_flow(
                                 true -> {
                                     step_state.may_escape = true;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             record_escaped_invocation(
                                 output,
@@ -1774,7 +1774,7 @@ public machine adapt_module_call_flow(
                     }
             }
         },
-        _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+        false -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
     }
 }
 
@@ -1813,27 +1813,27 @@ machine record_resident_slice_derivation(
                     let source_place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, source_place_id);
                     match !source_place_lookup.found {
                         true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
-                        _ ->
+                        false ->
                             match node.fixed_runtime_alternatives_count > 0u64 {
                                 true -> {
                                     step_state.derivation_count = saturating_add_u64(step_state.derivation_count, node.fixed_runtime_alternatives_count);
                                     ADAPT_STATUS_OK
                                 },
-                                _ ->
+                                false ->
                                     match node.source_exact_location || node.source_has_runtime_index_prefix {
                                         true -> {
                                             step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
                                             ADAPT_STATUS_OK
                                         },
-                                        _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+                                        false -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
                                     }
                             }
                     }
                 },
-                _ -> ADAPT_STATUS_OK
+                false -> ADAPT_STATUS_OK
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -1921,7 +1921,7 @@ machine record_boundary_escape_if_unpreserved(
             step_state.may_escape = true;
             record_escaped_invocation(output, call_arguments, argument_offset, argument_count, block_id, node_index, step_state)
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -1967,11 +1967,11 @@ public machine adapt_boundary_call_flow(
             let slice_status: u8 = record_resident_slice_derivation(output, types, boundaries, boundary_lookup, slot_kind, node, call_arguments, step_state);
             match slice_status != ADAPT_STATUS_OK {
                 true -> slice_status,
-                _ -> {
+                false -> {
                     let origin_status: u8 = record_boundary_access_origination(output, types, boundaries, boundary_lookup, slot_kind, node);
                     match origin_status != ADAPT_STATUS_OK {
                         true -> origin_status,
-                        _ -> {
+                        false -> {
                             let execution: u8 = match boundary_found {
                                 true -> boundaries[boundary_lookup.boundary_index].execution_kind,
                                 false -> BOUNDARY_EXECUTION_OTHER
@@ -1992,7 +1992,7 @@ public machine adapt_boundary_call_flow(
                             );
                             match escape_status != ADAPT_STATUS_OK {
                                 true -> escape_status,
-                                _ ->
+                                false ->
                                     match boundary_unique {
                                         true ->
                                             record_boundary_provider_invocation(
@@ -2002,7 +2002,7 @@ public machine adapt_boundary_call_flow(
                                                 is_resident_slice,
                                                 node
                                             ),
-                                        _ -> ADAPT_STATUS_OK
+                                        false -> ADAPT_STATUS_OK
                                     }
                             }
                         }
@@ -2010,7 +2010,7 @@ public machine adapt_boundary_call_flow(
                 }
             }
         },
-        _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+        false -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
     }
 }
 
@@ -2029,7 +2029,7 @@ public machine validate_owned_cleanup_action(
     let type_lookup: TypeLookupResult = find_structural_type_index(types, action.declared_structural_type_id);
     match !type_lookup.found {
         true -> false,
-        _ -> {
+        false -> {
             let type_row: StructuralTypeMetadataRow = types[type_lookup.type_index];
             let nominal_valid: bool8 = type_row.has_nominal_cleanup && type_row.cleanup_declaration_identity == type_row.identity_index && type_row.cleanup_machine_id == action.cleanup_machine_id;
             // Invariant 4-6: owned access, no Referent segment, no nonzero claim transfers.
@@ -2043,7 +2043,7 @@ public machine validate_owned_cleanup_action(
             let callee_lookup: FunctionLookupResult = find_unique_function_by_machine_id(cohort_functions, action.cleanup_machine_id);
             match !(nominal_valid && subject_valid && tip_valid && callee_lookup.match_count == 1u64) {
                 true -> false,
-                _ -> {
+                false -> {
                     let callee: FunctionSummaryInputRow = cohort_functions[callee_lookup.function_index];
                     callee.is_unit_result && callee.scalar_parameter_count == 0u64 && callee.structural_parameter_count == 1u64 && callee.first_structural_param_position == 0u32
                         && callee.first_structural_param_type_id == action.declared_structural_type_id && callee.first_structural_param_access == |storage_access|::ACCESS_OWNED
@@ -2091,10 +2091,10 @@ machine adapt_cleanup_slice_loop(
                         scan_index + 1u64,
                         step_state
                     ),
-                _ ->
+                false ->
                     match !validate_owned_cleanup_action(action, types, cohort_functions, output) {
                         true -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION,
-                        _ -> {
+                        false -> {
                             step_state.input_count = saturating_add_u64(step_state.input_count, 1u64);
                             let insert_status: u8 = insert_invocation(
                                 output,
@@ -2107,7 +2107,7 @@ machine adapt_cleanup_slice_loop(
                             );
                             match insert_status != ADAPT_STATUS_OK {
                                 true -> insert_status,
-                                _ ->
+                                false ->
                                     adapt_cleanup_slice_loop(
                                         output,
                                         types,
@@ -2125,7 +2125,7 @@ machine adapt_cleanup_slice_loop(
                     }
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -2169,7 +2169,7 @@ machine adapt_successor_edge_cleanups_loop(
                     );
                     match slice_status != ADAPT_STATUS_OK {
                         true -> slice_status,
-                        _ ->
+                        false ->
                             adapt_successor_edge_cleanups_loop(
                                 output,
                                 types,
@@ -2185,10 +2185,10 @@ machine adapt_successor_edge_cleanups_loop(
                             )
                     }
                 },
-                _ -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION
+                false -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -2224,11 +2224,11 @@ public machine adapt_cleanup_rosters_for_node(
                                 0u64,
                                 step_state
                             ),
-                        _ -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION
+                        false -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION
                     },
-                _ -> ADAPT_STATUS_OK
+                false -> ADAPT_STATUS_OK
             },
-        _ ->
+        false ->
             match node.successor_offset <= successor_edges.length && node.successor_count <= successor_edges.length - node.successor_offset {
                 true ->
                     adapt_successor_edge_cleanups_loop(
@@ -2244,7 +2244,7 @@ public machine adapt_cleanup_rosters_for_node(
                         0u64,
                         step_state
                     ),
-                _ -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION
+                false -> ADAPT_STATUS_INVALID_CLEANUP_INVOCATION
             }
     }
 }
@@ -2271,17 +2271,17 @@ machine record_normal_exit_handbacks_loop(
                     let type_lookup: TypeLookupResult = find_structural_type_index(types, parameter.structural_type_id);
                     match !type_lookup.found {
                         true -> ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
-                        _ -> {
+                        false -> {
                             let handback_slots: u64 = slot_kind_slot_count_for_type(slot_kind, types[type_lookup.type_index]);
                             step_state.input_count = saturating_add_u64(step_state.input_count, handback_slots);
                             record_normal_exit_handbacks_loop(function_structural_parameters, types, slot_kind, scan_index + 1u64, step_state)
                         }
                     }
                 },
-                _ -> record_normal_exit_handbacks_loop(function_structural_parameters, types, slot_kind, scan_index + 1u64, step_state)
+                false -> record_normal_exit_handbacks_loop(function_structural_parameters, types, slot_kind, scan_index + 1u64, step_state)
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -2332,9 +2332,9 @@ machine find_unique_case_successor_loop(
                                 1u64,
                                 absolute_index
                             ),
-                        _ -> CaseSuccessorLookupResult { match_count: 2u64, case_index: matched_index }
+                        false -> CaseSuccessorLookupResult { match_count: 2u64, case_index: matched_index }
                     },
-                _ ->
+                false ->
                     find_unique_case_successor_loop(
                         case_successors,
                         case_offset,
@@ -2347,7 +2347,7 @@ machine find_unique_case_successor_loop(
                     )
             }
         },
-        _ -> CaseSuccessorLookupResult { match_count: match_count, case_index: matched_index }
+        false -> CaseSuccessorLookupResult { match_count: match_count, case_index: matched_index }
     }
 }
 
@@ -2381,7 +2381,7 @@ machine adapt_case_successors_loop(
             );
             match case_lookup.match_count != 1u64 {
                 true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
-                _ -> {
+                false -> {
                     let matched_case: CaseSuccessorInputRow = case_successors[case_lookup.case_index];
                     let append_status: u8 = append_case_successor(
                         output,
@@ -2398,12 +2398,12 @@ machine adapt_case_successors_loop(
                     );
                     match append_status != ADAPT_STATUS_OK {
                         true -> append_status,
-                        _ -> adapt_case_successors_loop(output, node, successor_edges, case_successors, scan_index + 1u64)
+                        false -> adapt_case_successors_loop(output, node, successor_edges, case_successors, scan_index + 1u64)
                     }
                 }
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -2419,11 +2419,11 @@ public machine adapt_case_successors_for_node(
     let source_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.source_place_id);
     match !source_lookup.found {
         true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
-        _ ->
+        false ->
             match node.successor_offset <= successor_edges.length && node.successor_count <= successor_edges.length - node.successor_offset && node.case_successor_offset <= case_successors.length
                     && node.case_successor_count <= case_successors.length - node.case_successor_offset {
                 true -> adapt_case_successors_loop(output, node, successor_edges, case_successors, 0u64),
-                _ -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING
+                false -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING
             }
     }
 }
@@ -2459,9 +2459,9 @@ machine find_unique_structural_binding_loop(
                                 1u64,
                                 absolute_index
                             ),
-                        _ -> StructuralBindingLookupResult { match_count: 2u64, binding_index: matched_index }
+                        false -> StructuralBindingLookupResult { match_count: 2u64, binding_index: matched_index }
                     },
-                _ ->
+                false ->
                     find_unique_structural_binding_loop(
                         structural_bindings,
                         binding_offset,
@@ -2473,7 +2473,7 @@ machine find_unique_structural_binding_loop(
                     )
             }
         },
-        _ -> StructuralBindingLookupResult { match_count: match_count, binding_index: matched_index }
+        false -> StructuralBindingLookupResult { match_count: match_count, binding_index: matched_index }
     }
 }
 
@@ -2495,9 +2495,9 @@ machine path_has_runtime_index(
         true ->
             match binding_indices[cursor] != 0u64 {
                 true -> true,
-                _ -> path_has_runtime_index(binding_indices, cursor + 1u64, end)
+                false -> path_has_runtime_index(binding_indices, cursor + 1u64, end)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -2541,7 +2541,7 @@ machine verify_edge_structural_bindings_loop(
                         definition_count: definition_count,
                         has_runtime_index_capture: has_runtime_index_capture
                     },
-                _ -> {
+                false -> {
                     let binding: StructuralBindingInputRow = structural_bindings[binding_lookup.binding_index];
                     let place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, binding.argument_place_id);
                     let start: u64 = binding.argument_path_offset;
@@ -2553,17 +2553,17 @@ machine verify_edge_structural_bindings_loop(
                                 definition_count: definition_count,
                                 has_runtime_index_capture: has_runtime_index_capture
                             },
-                        _ -> {
+                        false -> {
                             step_state.input_count = saturating_add_u64(step_state.input_count, 1u64);
                             match !binding.argument_exact_location {
                                 true -> {
                                     step_state.may_escape = true;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             let next_definitions: u64 = match parameter.access == |storage_access|::ACCESS_OWNED && parameter.multiplicity != |storage_access|::MULT_UNRESTRICTED {
                                 true -> saturating_add_u64(definition_count, 1u64),
-                                _ -> definition_count
+                                false -> definition_count
                             };
                             let next_capture: bool8 = has_runtime_index_capture || (!binding.argument_exact_location && path_has_runtime_index(
                                 binding_indices,
@@ -2589,7 +2589,7 @@ machine verify_edge_structural_bindings_loop(
                 }
             }
         },
-        _ -> EdgeBindingCheckOutcome {
+        false -> EdgeBindingCheckOutcome {
                 status: ADAPT_STATUS_OK,
                 definition_count: definition_count,
                 has_runtime_index_capture: has_runtime_index_capture
@@ -2614,10 +2614,10 @@ machine verify_edge_cleanup_places_loop(
             let place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, cleanup_actions[cleanup_offset + scan_index].subject_place_id);
             match !place_lookup.found {
                 true -> false,
-                _ -> verify_edge_cleanup_places_loop(output, cleanup_actions, cleanup_offset, cleanup_count, scan_index + 1u64)
+                false -> verify_edge_cleanup_places_loop(output, cleanup_actions, cleanup_offset, cleanup_count, scan_index + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -2647,11 +2647,11 @@ machine adapt_explicit_successors_loop(
             let block_lookup: BlockLookupResult = find_unique_block_by_id(blocks, edge.target_block_id);
             match block_lookup.match_count != 1u64 {
                 true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
-                _ -> {
+                false -> {
                     let target_block: BlockSummaryInputRow = blocks[block_lookup.block_index];
                     match target_block.structural_parameter_count != edge.structural_binding_count {
                         true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
-                        _ -> {
+                        false -> {
                             let scalar_bindings_valid: bool8 = match node.operation_kind == OPERATION_STRUCTURAL_CASE {
                                 true ->
                                     match node.case_successor_offset <= case_successors.length && node.case_successor_count <= case_successors.length - node.case_successor_offset {
@@ -2668,20 +2668,20 @@ machine adapt_explicit_successors_loop(
                                             );
                                             match case_lookup.match_count != 1u64 {
                                                 true -> false,
-                                                _ -> {
+                                                false -> {
                                                     let matched_case: CaseSuccessorInputRow = case_successors[case_lookup.case_index];
                                                     edge.scalar_binding_count == 0u64 && matched_case.payload_count == target_block.scalar_parameter_count
                                                         && matched_case.payloads_match_target_scalars
                                                 }
                                             }
                                         },
-                                        _ -> false
+                                        false -> false
                                     },
-                                _ -> edge.scalar_binding_count == target_block.scalar_parameter_count && edge.scalar_bindings_match_target
+                                false -> edge.scalar_binding_count == target_block.scalar_parameter_count && edge.scalar_bindings_match_target
                             };
                             match !scalar_bindings_valid {
                                 true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
-                                _ ->
+                                false ->
                                     match target_block.structural_parameter_offset <= block_structural_parameters.length && target_block.structural_parameter_count <= block_structural_parameters.length - target_block.structural_parameter_offset
                                             && edge.structural_binding_offset <= structural_bindings.length && edge.structural_binding_count <= structural_bindings.length - edge.structural_binding_offset
                                             && edge.cleanup_offset <= cleanup_actions.length && edge.cleanup_count <= cleanup_actions.length - edge.cleanup_offset {
@@ -2702,7 +2702,7 @@ machine adapt_explicit_successors_loop(
                                             );
                                             match binding_outcome.status != ADAPT_STATUS_OK {
                                                 true -> binding_outcome.status,
-                                                _ ->
+                                                false ->
                                                     match !verify_edge_cleanup_places_loop(
                                                             output,
                                                             cleanup_actions,
@@ -2711,7 +2711,7 @@ machine adapt_explicit_successors_loop(
                                                             0u64
                                                         ) {
                                                         true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
-                                                        _ -> {
+                                                        false -> {
                                                             let append_status: u8 = append_flow_edge(
                                                                 output,
                                                                 DescriptorFlowEdgeRow {
@@ -2728,7 +2728,7 @@ machine adapt_explicit_successors_loop(
                                                             );
                                                             match append_status != ADAPT_STATUS_OK {
                                                                 true -> append_status,
-                                                                _ ->
+                                                                false ->
                                                                     adapt_explicit_successors_loop(
                                                                         output,
                                                                         blocks,
@@ -2747,7 +2747,7 @@ machine adapt_explicit_successors_loop(
                                                     }
                                             }
                                         },
-                                        _ -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING
+                                        false -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING
                                     }
                             }
                         }
@@ -2755,7 +2755,7 @@ machine adapt_explicit_successors_loop(
                 }
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -2793,10 +2793,10 @@ public machine adapt_node_successors(
                             has_runtime_index_capture: false
                         }
                     ),
-                _ -> ADAPT_STATUS_OK
+                false -> ADAPT_STATUS_OK
             }
         },
-        _ ->
+        false ->
             match node.successor_offset <= successor_edges.length && node.successor_count <= successor_edges.length - node.successor_offset {
                 true ->
                     adapt_explicit_successors_loop(
@@ -2812,7 +2812,7 @@ public machine adapt_node_successors(
                         0u64,
                         step_state
                     ),
-                _ -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING
+                false -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING
             }
     }
 }
@@ -2855,7 +2855,7 @@ machine append_zeroed_case_constructors_loop(
             );
             match append_status != ADAPT_STATUS_OK {
                 true -> append_status,
-                _ ->
+                false ->
                     append_zeroed_case_constructors_loop(
                         output,
                         zeroed_case_templates,
@@ -2868,7 +2868,7 @@ machine append_zeroed_case_constructors_loop(
                     )
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -2907,7 +2907,7 @@ machine append_zeroed_slot_originations_loop(
                     );
                     match append_status != ADAPT_STATUS_OK {
                         true -> append_status,
-                        _ ->
+                        false ->
                             append_zeroed_slot_originations_loop(
                                 output,
                                 sum_case_slots,
@@ -2920,7 +2920,7 @@ machine append_zeroed_slot_originations_loop(
                             )
                     }
                 },
-                _ ->
+                false ->
                     append_zeroed_slot_originations_loop(
                         output,
                         sum_case_slots,
@@ -2933,7 +2933,7 @@ machine append_zeroed_slot_originations_loop(
                     )
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -2952,9 +2952,9 @@ machine validate_sum_case_exists_loop(
         true ->
             match sum_case_slots[sum_offset + scan_index].case_id == selected_case_id {
                 true -> true,
-                _ -> validate_sum_case_exists_loop(sum_case_slots, sum_offset, sum_count, selected_case_id, scan_index + 1u64)
+                false -> validate_sum_case_exists_loop(sum_case_slots, sum_offset, sum_count, selected_case_id, scan_index + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -2994,7 +2994,7 @@ machine append_establish_case_other_slot_originations_loop(
                     );
                     match append_status != ADAPT_STATUS_OK {
                         true -> append_status,
-                        _ ->
+                        false ->
                             append_establish_case_other_slot_originations_loop(
                                 output,
                                 sum_case_slots,
@@ -3008,7 +3008,7 @@ machine append_establish_case_other_slot_originations_loop(
                             )
                     }
                 },
-                _ ->
+                false ->
                     append_establish_case_other_slot_originations_loop(
                         output,
                         sum_case_slots,
@@ -3022,7 +3022,7 @@ machine append_establish_case_other_slot_originations_loop(
                     )
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -3053,9 +3053,9 @@ machine record_zeroed_slot_originations(
                         node.result_place_id,
                         0u64
                     ),
-                _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+                false -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
             },
-        _ ->
+        false ->
             match slot_kind_slot_count_for_type(slot_kind, type_row) > 0u64 {
                 true ->
                     append_origination(
@@ -3070,7 +3070,7 @@ machine record_zeroed_slot_originations(
                             origin_place_id: 0u64
                         }
                     ),
-                _ -> ADAPT_STATUS_OK
+                false -> ADAPT_STATUS_OK
             }
     }
 }
@@ -3094,7 +3094,7 @@ machine adapt_reference_or_view_derivation(
             step_state.derivation_count = saturating_add_u64(step_state.derivation_count, node.fixed_runtime_alternatives_count);
             ADAPT_STATUS_OK
         },
-        _ ->
+        false ->
             match node.source_exact_location {
                 true -> {
                     step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
@@ -3114,16 +3114,16 @@ machine adapt_reference_or_view_derivation(
                                     coordinates_preserved: node.coordinates_preserved
                                 }
                             ),
-                        _ -> ADAPT_STATUS_OK
+                        false -> ADAPT_STATUS_OK
                     }
                 },
-                _ ->
+                false ->
                     match operation_kind == OPERATION_ESTABLISH_REFERENCE && node.source_has_runtime_index_prefix {
                         true -> {
                             step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
                             ADAPT_STATUS_OK
                         },
-                        _ -> {
+                        false -> {
                             step_state.may_escape = true;
                             ADAPT_STATUS_OK
                         }
@@ -3144,7 +3144,7 @@ machine maybe_strip_transport_self_originations(
         true -> {
             strip_self_originations(output, node.block_id, node.node_index, node.result_place_id);
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -3170,7 +3170,7 @@ machine maybe_record_erased_lifetimes_empty_origin(
                     origin_place_id: 0u64
                 }
             ),
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -3190,7 +3190,7 @@ machine maybe_record_establish_case_effects(
                 true ->
                     match !validate_sum_case_exists_loop(sum_case_slots, type_row.sum_case_offset, type_row.sum_case_count, node.result_case_id, 0u64) {
                         true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
-                        _ -> {
+                        false -> {
                             let other_slots_status: u8 = append_establish_case_other_slot_originations_loop(
                                 output,
                                 sum_case_slots,
@@ -3204,7 +3204,7 @@ machine maybe_record_establish_case_effects(
                             );
                             match other_slots_status != ADAPT_STATUS_OK {
                                 true -> other_slots_status,
-                                _ ->
+                                false ->
                                     append_case_constructor(
                                         output,
                                         DescriptorCasePredicateRow {
@@ -3221,9 +3221,9 @@ machine maybe_record_establish_case_effects(
                             }
                         }
                     },
-                _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+                false -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
             },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -3241,10 +3241,10 @@ machine maybe_append_tracked_return_row(
             let source_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.source_place_id);
             match !source_lookup.found || !current_function.has_structural_result || output.places[source_lookup.place_index].structural_type_id != current_function.return_structural_type_id {
                 true -> ADAPT_STATUS_RETURN_TYPE_MISMATCH,
-                _ -> append_return_row(output, node.block_id, node.node_index, node.source_place_id)
+                false -> append_return_row(output, node.block_id, node.node_index, node.source_place_id)
             }
         },
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -3283,11 +3283,11 @@ machine adapt_operation_body(
         true ->
             match node.source_access != |storage_access|::ACCESS_OWNED || node.source_has_referent {
                 true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
-                _ -> {
+                false -> {
                     let source_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.source_place_id);
                     match !source_lookup.found || !node.source_exact_location {
                         true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
-                        _ -> {
+                        false -> {
                             step_state.input_count = 1u64;
                             step_state.observed_input_place_id = node.source_place_id;
                             ADAPT_STATUS_OK
@@ -3295,26 +3295,26 @@ machine adapt_operation_body(
                     }
                 }
             },
-        _ ->
+        false ->
             match operation_kind == OPERATION_RELEASE_REFERENCE {
                 true ->
                     match !node.source_exact_location {
                         true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
-                        _ -> {
+                        false -> {
                             step_state.input_count = 1u64;
                             step_state.observed_input_place_id = node.source_place_id;
                             step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
                             ADAPT_STATUS_OK
                         }
                     },
-                _ ->
+                false ->
                     match operation_kind == OPERATION_BYTE_OR_ELEMENT_LENGTH {
                         true -> {
                             step_state.input_count = 1u64;
                             step_state.observed_input_place_id = node.source_place_id;
                             ADAPT_STATUS_OK
                         },
-                        _ ->
+                        false ->
                             match operation_kind == OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL {
                                 true -> {
                                     step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
@@ -3331,7 +3331,7 @@ machine adapt_operation_body(
                                         }
                                     )
                                 },
-                                _ ->
+                                false ->
                                     match operation_kind == OPERATION_ESTABLISH_NATIVE_CODE_LAYOUT {
                                         true ->
                                             match slot_kind_tracks_views(slot_kind) {
@@ -3350,15 +3350,15 @@ machine adapt_operation_body(
                                                         }
                                                     )
                                                 },
-                                                _ -> ADAPT_STATUS_OK
+                                                false -> ADAPT_STATUS_OK
                                             },
-                                        _ ->
+                                        false ->
                                             match operation_kind == OPERATION_ESTABLISH_ZEROED_STRUCTURAL {
                                                 true -> {
                                                     let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
                                                     match !type_lookup.found {
                                                         true -> ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
-                                                        _ -> {
+                                                        false -> {
                                                             let type_row: StructuralTypeMetadataRow = types[type_lookup.type_index];
                                                             let origin_status: u8 = record_zeroed_slot_originations(
                                                                 output,
@@ -3369,7 +3369,7 @@ machine adapt_operation_body(
                                                             );
                                                             match origin_status != ADAPT_STATUS_OK {
                                                                 true -> origin_status,
-                                                                _ ->
+                                                                false ->
                                                                     match type_row.zeroed_case_offset <= zeroed_case_templates.length && type_row.zeroed_case_count <= zeroed_case_templates.length - type_row.zeroed_case_offset {
                                                                         true ->
                                                                             append_zeroed_case_constructors_loop(
@@ -3382,13 +3382,13 @@ machine adapt_operation_body(
                                                                                 node.result_place_id,
                                                                                 0u64
                                                                             ),
-                                                                        _ -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
+                                                                        false -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT
                                                                     }
                                                             }
                                                         }
                                                     }
                                                 },
-                                                _ ->
+                                                false ->
                                                     match operation_kind == OPERATION_ESTABLISH_ACCESS_REFERENCE {
                                                         true ->
                                                             match slot_kind_tracks_references(slot_kind) {
@@ -3405,9 +3405,9 @@ machine adapt_operation_body(
                                                                             origin_place_id: node.result_place_id
                                                                         }
                                                                     ),
-                                                                _ -> ADAPT_STATUS_OK
+                                                                false -> ADAPT_STATUS_OK
                                                             },
-                                                        _ ->
+                                                        false ->
                                                             adapt_operation_body_second_half(
                                                                 output,
                                                                 types,
@@ -3463,19 +3463,19 @@ machine adapt_operation_body_second_half(
             let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
             let guarded_active: bool8 = match node.has_element_count {
                 true -> type_lookup.found && slot_kind_is_slot(slot_kind, types[type_lookup.type_index]),
-                _ -> slot_kind_tracks_references(slot_kind)
+                false -> slot_kind_tracks_references(slot_kind)
             };
             match !guarded_active {
                 true -> ADAPT_STATUS_OK,
-                _ ->
+                false ->
                     match node.is_native_borrow_expired {
                         true -> ADAPT_STATUS_INVALID_OPERATION_CONTRACT,
-                        _ -> {
+                        false -> {
                             match node.source_exact_location {
                                 true -> {
                                     step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
                                 },
-                                _ -> {
+                                false -> {
                                     step_state.may_escape = true;
                                 }
                             };
@@ -3484,7 +3484,7 @@ machine adapt_operation_body_second_half(
                     }
             }
         },
-        _ ->
+        false ->
             match operation_kind == OPERATION_UPGRADE_MUTABILITY {
                 true -> {
                     let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
@@ -3493,16 +3493,16 @@ machine adapt_operation_body_second_half(
                             step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
                             ADAPT_STATUS_OK
                         },
-                        _ -> ADAPT_STATUS_OK
+                        false -> ADAPT_STATUS_OK
                     }
                 },
-                _ ->
+                false ->
                     match operation_kind == OPERATION_ESTABLISH_ELEMENT_VIEW || operation_kind == OPERATION_ESTABLISH_REFERENCE {
                         true -> {
                             let source_place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.source_place_id);
                             match !source_place_lookup.found {
                                 true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
-                                _ -> {
+                                false -> {
                                     let derive_status: u8 = adapt_reference_or_view_derivation(
                                         output,
                                         types,
@@ -3516,7 +3516,7 @@ machine adapt_operation_body_second_half(
                                 }
                             }
                         },
-                        _ ->
+                        false ->
                             match operation_kind == OPERATION_VIEW_OR_BYTE_SUBSLICE {
                                 true -> {
                                     step_state.input_count = 1u64;
@@ -3524,7 +3524,7 @@ machine adapt_operation_body_second_half(
                                     step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
                                     ADAPT_STATUS_OK
                                 },
-                                _ ->
+                                false ->
                                     match operation_kind == OPERATION_STRUCTURAL_TRANSPORT {
                                         true -> {
                                             match node.source_exact_location {
@@ -3533,18 +3533,18 @@ machine adapt_operation_body_second_half(
                                                     step_state.observed_input_place_id = node.source_place_id;
                                                     step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
                                                 },
-                                                _ ->
+                                                false ->
                                                     match !node.is_selected_copy {
                                                         true -> {
                                                             step_state.may_escape = true;
                                                         },
-                                                        _ -> {}
+                                                        false -> {}
                                                     }
                                             };
                                             maybe_strip_transport_self_originations(output, types, node);
                                             ADAPT_STATUS_OK
                                         },
-                                        _ ->
+                                        false ->
                                             match operation_kind == OPERATION_FIELD_READ {
                                                 true -> {
                                                     match node.source_exact_location {
@@ -3552,13 +3552,13 @@ machine adapt_operation_body_second_half(
                                                             step_state.input_count = 1u64;
                                                             step_state.observed_input_place_id = node.source_place_id;
                                                         },
-                                                        _ -> {
+                                                        false -> {
                                                             step_state.may_escape = true;
                                                         }
                                                     };
                                                     ADAPT_STATUS_OK
                                                 },
-                                                _ ->
+                                                false ->
                                                     match operation_kind == OPERATION_MOVE_STRUCTURAL_FIELD {
                                                         true -> {
                                                             match node.source_exact_location {
@@ -3568,13 +3568,13 @@ machine adapt_operation_body_second_half(
                                                                     step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
                                                                     step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
                                                                 },
-                                                                _ -> {
+                                                                false -> {
                                                                     step_state.may_escape = true;
                                                                 }
                                                             };
                                                             ADAPT_STATUS_OK
                                                         },
-                                                        _ ->
+                                                        false ->
                                                             adapt_operation_body_third_half(
                                                                 output,
                                                                 types,
@@ -3635,7 +3635,7 @@ machine adapt_operation_body_third_half(
                             let dest_place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.destination_place_id);
                             match !dest_place_lookup.found {
                                 true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
-                                _ -> {
+                                false -> {
                                     let dest_type_id: u64 = output.places[dest_place_lookup.place_index].structural_type_id;
                                     let dest_type_lookup: TypeLookupResult = find_structural_type_index(types, dest_type_id);
                                     match dest_type_lookup.found && !types[dest_type_lookup.type_index].is_descriptor && !slot_kind_is_slot(
@@ -3655,21 +3655,21 @@ machine adapt_operation_body_third_half(
                                                     origin_place_id: node.destination_place_id
                                                 }
                                             ),
-                                        _ -> ADAPT_STATUS_OK
+                                        false -> ADAPT_STATUS_OK
                                     }
                                 }
                             }
                         },
-                        _ -> ADAPT_STATUS_OK
+                        false -> ADAPT_STATUS_OK
                     }
                 },
-                _ -> {
+                false -> {
                     step_state.definition_count = saturating_add_u64(step_state.definition_count, node.overwritten_slot_count);
                     step_state.may_escape = true;
                     ADAPT_STATUS_OK
                 }
             },
-        _ ->
+        false ->
             match operation_kind == OPERATION_STRUCTURAL_BYTE_VIEW_FIELD_STORE {
                 true -> {
                     step_state.has_payload_invalidation = true;
@@ -3679,16 +3679,16 @@ machine adapt_operation_body_third_half(
                             step_state.may_escape = true;
                             record_unresolved_contents_write(output, node.block_id, node.node_index)
                         },
-                        _ -> ADAPT_STATUS_OK
+                        false -> ADAPT_STATUS_OK
                     }
                 },
-                _ ->
+                false ->
                     match operation_kind == OPERATION_ESTABLISH_STRUCTURAL_ARRAY {
                         true -> {
                             let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
                             match !type_lookup.found {
                                 true -> ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
-                                _ ->
+                                false ->
                                     match types[type_lookup.type_index].is_owned_element_sequence {
                                         true -> {
                                             step_state.definition_count = saturating_add_u64(step_state.definition_count, 1u64);
@@ -3705,7 +3705,7 @@ machine adapt_operation_body_third_half(
                                                 }
                                             )
                                         },
-                                        _ -> {
+                                        false -> {
                                             step_state.derivation_count = saturating_add_u64(
                                                 step_state.derivation_count,
                                                 node.exact_structural_initializer_count
@@ -3714,29 +3714,29 @@ machine adapt_operation_body_third_half(
                                                 true -> {
                                                     step_state.may_escape = true;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             ADAPT_STATUS_OK
                                         }
                                     }
                             }
                         },
-                        _ ->
+                        false ->
                             match operation_kind == OPERATION_ESTABLISH_RECORD || operation_kind == OPERATION_ESTABLISH_CASE {
                                 true -> {
                                     let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
                                     match !type_lookup.found {
                                         true -> ADAPT_STATUS_UNKNOWN_STRUCTURAL_TYPE,
-                                        _ -> {
+                                        false -> {
                                             let type_row: StructuralTypeMetadataRow = types[type_lookup.type_index];
                                             let erased_status: u8 = maybe_record_erased_lifetimes_empty_origin(output, slot_kind, type_row, node);
                                             match erased_status != ADAPT_STATUS_OK {
                                                 true -> erased_status,
-                                                _ -> {
+                                                false -> {
                                                     let case_status: u8 = maybe_record_establish_case_effects(output, sum_case_slots, type_row, node);
                                                     match case_status != ADAPT_STATUS_OK {
                                                         true -> case_status,
-                                                        _ -> {
+                                                        false -> {
                                                             step_state.derivation_count = saturating_add_u64(
                                                                 step_state.derivation_count,
                                                                 node.exact_structural_initializer_count
@@ -3745,7 +3745,7 @@ machine adapt_operation_body_third_half(
                                                                 true -> {
                                                                     step_state.may_escape = true;
                                                                 },
-                                                                _ -> {}
+                                                                false -> {}
                                                             };
                                                             ADAPT_STATUS_OK
                                                         }
@@ -3755,23 +3755,23 @@ machine adapt_operation_body_third_half(
                                         }
                                     }
                                 },
-                                _ ->
+                                false ->
                                     match operation_kind == OPERATION_CALL_CALLABLE {
                                         true -> adapt_callable_call_flow(output, node, call_arguments, step_state),
-                                        _ ->
+                                        false ->
                                             match operation_kind == OPERATION_CALL_MODULE || (operation_kind == OPERATION_CALL_SCALAR && output.track_native_address_effects) {
                                                 true -> adapt_module_call_flow(output, cohort_functions, node, call_arguments, step_state),
-                                                _ ->
+                                                false ->
                                                     match operation_kind == OPERATION_BOUNDARY_CALL {
                                                         true -> adapt_boundary_call_flow(output, types, boundaries, slot_kind, node, call_arguments, step_state),
-                                                        _ ->
+                                                        false ->
                                                             match operation_kind == OPERATION_INVOKE_NO_NORMAL {
                                                                 true -> {
                                                                     step_state.input_count = node.call_argument_count;
                                                                     step_state.may_escape = true;
                                                                     ADAPT_STATUS_OK
                                                                 },
-                                                                _ ->
+                                                                false ->
                                                                     match operation_kind == OPERATION_RETURN_STRUCTURAL {
                                                                         true -> {
                                                                             let return_status: u8 = maybe_append_tracked_return_row(
@@ -3781,16 +3781,16 @@ machine adapt_operation_body_third_half(
                                                                             );
                                                                             match return_status != ADAPT_STATUS_OK {
                                                                                 true -> return_status,
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     step_state.may_escape = true;
                                                                                     append_normal_exit(output, node.block_id, node.node_index)
                                                                                 }
                                                                             }
                                                                         },
-                                                                        _ ->
+                                                                        false ->
                                                                             match operation_kind == OPERATION_RETURN_SCALAR_OR_UNIT {
                                                                                 true -> append_normal_exit(output, node.block_id, node.node_index),
-                                                                                _ -> ADAPT_STATUS_OK
+                                                                                false -> ADAPT_STATUS_OK
                                                                             }
                                                                     }
                                                             }
@@ -3811,7 +3811,7 @@ machine maybe_append_node_index_literal(
     ensures output.index_literal_count <= MAX_INDEX_LITERALS {
     match node.operation_kind == OPERATION_INTEGER_CONSTANT_UNSIGNED {
         true -> append_index_literal(output, node.unsigned_value_id, node.unsigned_literal_value),
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -3828,7 +3828,7 @@ machine maybe_record_node_structural_result(
     ensures output.origination_count <= MAX_ORIGINATIONS {
     match node.has_structural_result && node.operation_kind != OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL && node.operation_kind != OPERATION_ESTABLISH_TRIVIAL_AFFINE_LOCAL {
         true -> record_structural_result(output, types, slot_kind, node.block_id, node.node_index, node.result_place_id, node.result_type_id, step_state),
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -3842,7 +3842,7 @@ machine maybe_insert_node_unrepresented_call_sentinel(
         || node.operation_kind == OPERATION_BOUNDARY_CALL || node.operation_kind == OPERATION_INVOKE_NO_NORMAL;
     match is_call_operation {
         true -> insert_unrepresented_call_sentinel(output, node.block_id, node.node_index),
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -3858,7 +3858,7 @@ machine maybe_adapt_node_case_successors(
     ensures output.case_successor_count <= MAX_CASE_SUCCESSORS {
     match node.operation_kind == OPERATION_STRUCTURAL_CASE {
         true -> adapt_case_successors_for_node(output, node, successor_edges, case_successors),
-        _ -> ADAPT_STATUS_OK
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -3936,19 +3936,19 @@ public machine adapt_operation_flow_step(
                 node.scalar_argument_count
             );
         },
-        _ -> {}
+        false -> {}
     };
 
     // 2. Scalar observation: unsigned integer index literals.
     let literal_status: u8 = maybe_append_node_index_literal(output, node);
     match literal_status != ADAPT_STATUS_OK {
         true -> literal_status,
-        _ -> {
+        false -> {
             // 3. Structural result registration (`operations.rs:51-53`).
             let result_status: u8 = maybe_record_node_structural_result(output, types, slot_kind, node, @mutable step_state);
             match result_status != ADAPT_STATUS_OK {
                 true -> result_status,
-                _ -> {
+                false -> {
                     // 4. Call argument payload invalidations (`operations.rs:763-798`).
                     match (node.operation_kind == OPERATION_CALL_CALLABLE || node.operation_kind == OPERATION_CALL_MODULE || node.operation_kind == OPERATION_BOUNDARY_CALL)
                             && node.call_argument_offset <= call_arguments.length && node.call_argument_count <= call_arguments.length - node.call_argument_offset {
@@ -3961,7 +3961,7 @@ public machine adapt_operation_flow_step(
                                 @mutable step_state
                             );
                         },
-                        _ -> {}
+                        false -> {}
                     };
 
                     // 5. Operation-specific flow rules.
@@ -3980,23 +3980,23 @@ public machine adapt_operation_flow_step(
                     );
                     match body_status != ADAPT_STATUS_OK {
                         true -> body_status,
-                        _ -> {
+                        false -> {
                             // 6. Unrepresented call sentinel (`operations.rs:439-448`).
                             let sentinel_status: u8 = maybe_insert_node_unrepresented_call_sentinel(output, node);
                             match sentinel_status != ADAPT_STATUS_OK {
                                 true -> sentinel_status,
-                                _ -> {
+                                false -> {
                                     // 7. Case successors (`operations.rs:469-477`).
                                     let case_succ_status: u8 = maybe_adapt_node_case_successors(output, node, successor_edges, case_successors);
                                     match case_succ_status != ADAPT_STATUS_OK {
                                         true -> case_succ_status,
-                                        _ -> {
+                                        false -> {
                                             // 8. Authority derivations (`operations.rs:478-489`).
                                             match operation_copies_authority_derivations(node.operation_kind) {
                                                 true -> {
                                                     step_state.authority_derivation_count = step_state.derivation_count;
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     step_state.authority_derivation_count = 0u64;
                                                 }
                                             };
@@ -4013,16 +4013,16 @@ public machine adapt_operation_flow_step(
                                             );
                                             match cleanup_status != ADAPT_STATUS_OK {
                                                 true -> cleanup_status,
-                                                _ -> {
+                                                false -> {
                                                     // 10. Normal exit handbacks (`operations.rs:491-493`).
                                                     let handback_status: u8 = match has_normal_exit_at(output, node.block_id, node.node_index) {
                                                         true ->
                                                             record_normal_exit_handbacks(function_structural_parameters, types, slot_kind, @mutable step_state),
-                                                        _ -> ADAPT_STATUS_OK
+                                                        false -> ADAPT_STATUS_OK
                                                     };
                                                     match handback_status != ADAPT_STATUS_OK {
                                                         true -> handback_status,
-                                                        _ -> {
+                                                        false -> {
                                                             // 11. Successors (`operations.rs:494`).
                                                             let edge_start: u64 = output.flow_edge_count;
                                                             let successor_status: u8 = adapt_node_successors(
@@ -4040,17 +4040,17 @@ public machine adapt_operation_flow_step(
                                                             );
                                                             match successor_status != ADAPT_STATUS_OK {
                                                                 true -> successor_status,
-                                                                _ -> {
+                                                                false -> {
                                                                     // 12. Flow map insertion with duplicate-position check.
                                                                     match has_flow_step_at(output, node.block_id, node.node_index) {
                                                                         true -> ADAPT_STATUS_DUPLICATE_FLOW_POSITION,
-                                                                        _ ->
+                                                                        false ->
                                                                             match output.flow_step_count < MAX_FLOW_STEPS {
                                                                                 true -> {
                                                                                     let step_index: u64 = output.flow_step_count;
                                                                                     let edge_count: u64 = match output.flow_edge_count >= edge_start {
                                                                                         true -> output.flow_edge_count - edge_start,
-                                                                                        _ -> 0u64
+                                                                                        false -> 0u64
                                                                                     };
                                                                                     output.flow_steps[step_index] = DescriptorFlowStepRow {
                                                                                         block_id: node.block_id,
@@ -4071,7 +4071,7 @@ public machine adapt_operation_flow_step(
                                                                                     output.flow_step_count = step_index + 1u64;
                                                                                     ADAPT_STATUS_OK
                                                                                 },
-                                                                                _ -> ADAPT_STATUS_CAPACITY_EXCEEDED
+                                                                                false -> ADAPT_STATUS_CAPACITY_EXCEEDED
                                                                             }
                                                                     }
                                                                 }

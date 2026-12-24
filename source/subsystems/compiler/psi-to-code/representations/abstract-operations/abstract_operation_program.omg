@@ -379,12 +379,8 @@ public machine contains_arguments(
     span: CallArgumentSpan
 ) -> bool8
     ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start) {
-    transition {
-        span.start > table.values.length || span.count > table.values.length - span.start -> false,
-        table.count > table.values.length || span.start > table.count || span.count > table.count - span.start -> false,
-        span.count > MAX_ABSTRACT_CALL_ARGS -> false,
-        _ -> true
-    }
+    span.start <= table.values.length && span.count <= table.values.length - span.start && table.count <= table.values.length && span.start <= table.count
+        && span.count <= table.count - span.start && span.count <= MAX_ABSTRACT_CALL_ARGS
 }
 
 public machine copy_call_arguments(
