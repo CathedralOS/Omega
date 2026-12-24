@@ -671,8 +671,11 @@ public machine validate_unknown_packet(
             !origin.is_exact_location && (!origin.is_copyable || !origin.all_steps_inline_or_element) -> ERR_UNKNOWN_INDEXED_NONCOPY,
             !origin.carries_hidden_contents -> ERR_UNKNOWN_NO_ACCESS,
             origin.is_copyable && !origin.shared_accessible -> ERR_UNKNOWN_NO_ACCESS,
-            !origin.is_copyable && !origin.mutable_accessible -> ERR_UNKNOWN_NO_ACCESS,
-            _ -> ERR_OK
+            _ ->
+                match !origin.is_copyable && !origin.mutable_accessible {
+                    true -> ERR_UNKNOWN_NO_ACCESS,
+                    false -> ERR_OK
+                }
         }
     }
 }
@@ -729,8 +732,11 @@ public machine validate_reference_origin_access_and_escape(
         !crosses_reference && !parameter_admits -> ERR_ORIGIN_EXCEEDS_ACCESS,
         projected && input.parameter_access == ACCESS_OWNED && !crosses_reference && !input.path_has_referent -> ERR_ORIGIN_ESCAPES_OWNED,
         !parameter_admits || !input.path_accessible -> ERR_ORIGIN_PATH_INACCESSIBLE,
-        crosses_reference && !|caps|::access_tag_admits(ACCESS_SHARED_BORROW, input.parameter_access) -> ERR_ORIGIN_PATH_INACCESSIBLE,
-        _ -> ERR_OK
+        _ ->
+            match crosses_reference && !|caps|::access_tag_admits(ACCESS_SHARED_BORROW, input.parameter_access) {
+                true -> ERR_ORIGIN_PATH_INACCESSIBLE,
+                false -> ERR_OK
+            }
     }
 }
 

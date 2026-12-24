@@ -75,7 +75,7 @@ machine path_relation(
                     _ -> compare(left, right, index + 1u64)
                 }
             },
-            _ -> PathRelation { overlap: true, strictly_before: left.length < right.length }
+            false -> PathRelation { overlap: true, strictly_before: left.length < right.length }
         }
     }
 }
@@ -110,7 +110,7 @@ public machine catalogue_has_overlap(
 ) -> bool8 {
     transition paths.length > 1u64 {
         true -> check_paths(paths, segments, 1u64, true),
-        _ -> false
+        false -> false
     }
 
     // Prefixes are adjacent to their first descendant in sorted order.
@@ -133,7 +133,7 @@ public machine catalogue_has_overlap(
                     _ -> check_paths(paths, segments, index + 1u64, still_ordered)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -266,7 +266,7 @@ machine setup_claim_marks(
                 }
             }
         },
-        _ -> ClaimSetupResult { valid: true, required_count: required_count }
+        false -> ClaimSetupResult { valid: true, required_count: required_count }
     }
 }
 
@@ -338,7 +338,7 @@ machine return_matches_with_marks(
                 }
             }
         },
-        _ -> seen_required == required_count
+        false -> seen_required == required_count
     }
 }
 
@@ -365,12 +365,12 @@ machine check_returns_with_marks(
                     let selected: @[ReturnClaimBinding] = @bindings[span.start..span.start + span.len];
                     transition return_matches_with_marks(catalogue, segments, selected, claim_marks, required_count, 0u64, 0u64) {
                         true -> check_returns_with_marks(catalogue, segments, returns, bindings, claim_marks, required_count, return_cursor + 1u64),
-                        _ -> false
+                        false -> false
                     }
                 }
             }
         },
-        _ -> true
+        false -> true
     }
 }
 

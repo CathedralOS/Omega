@@ -567,7 +567,7 @@ public machine verify_mathematical_proof_evidence(
                             next_level_len: sort_len,
                             budget: sr.budget
                         },
-                    _ ->
+                    false ->
                         check_ctx(
                             term_info,
                             intern_slots,
@@ -596,7 +596,7 @@ public machine verify_mathematical_proof_evidence(
                         )
                 }
             },
-            _ -> {
+            false -> {
                 // Verify `expected` forms a sort, then check `term : expected`.
                 mutable sort_len: u32 = level_len;
                 let esr: |tc|::SortCheckResult = |tc|::infer_sort(
@@ -633,7 +633,7 @@ public machine verify_mathematical_proof_evidence(
                             next_level_len: sort_len,
                             budget: esr.budget
                         },
-                    _ -> {
+                    false -> {
                         let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
                             term_info,
                             intern_slots,
@@ -662,7 +662,7 @@ public machine verify_mathematical_proof_evidence(
                             status: chk.status,
                             failed_stage: match chk.status == |tc|::TYPE_OK {
                                 true -> STAGE_NONE,
-                                _ -> STAGE_TERM
+                                false -> STAGE_TERM
                             },
                             failed_index: 0u64,
                             next_term_len: chk.next_term_len,
@@ -694,16 +694,16 @@ public machine proof_evidence_type_signature_prefix(
 ) -> PrefixTrimResult {
     let eff: u64 = match (term_len as u64) <= terms.length {
         true -> term_len as u64,
-        _ -> terms.length
+        false -> terms.length
     };
     let pending_cap: u64 = pending.length;
     match ctx.length >= pending_cap || pending_cap > 4294967294u64 || eff > 4294967294u64 {
         true -> PrefixTrimResult { status: |tc|::TYPE_ERR_STACK_OVERFLOW, required_prefix: 0u64 },
-        _ -> {
+        false -> {
             let words_needed_raw: u64 = (eff + 63u64) / 64u64;
             match words_needed_raw > visited.length {
                 true -> PrefixTrimResult { status: |tc|::TYPE_ERR_STACK_OVERFLOW, required_prefix: 0u64 },
-                _ -> {
+                false -> {
                     zero_u64(visited, words_needed_raw, 0u64);
                     let top0: u64 = copy_roots(ctx, pending, pending_cap, 0u64);
                     pending[top0] = expected;
@@ -725,7 +725,7 @@ public machine proof_evidence_type_signature_prefix(
                 buf[slot_index] = 0u64;
                 zero_u64(buf, count, slot_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -743,7 +743,7 @@ public machine proof_evidence_type_signature_prefix(
                 dst[root_index] = src[root_index];
                 copy_roots(src, dst, dst_cap, root_index + 1u64)
             },
-            _ -> root_index
+            false -> root_index
         }
     }
 
@@ -753,7 +753,7 @@ public machine proof_evidence_type_signature_prefix(
     ) -> u64 {
         match a >= b {
             true -> a,
-            _ -> b
+            false -> b
         }
     }
 
@@ -775,9 +775,9 @@ public machine proof_evidence_type_signature_prefix(
                         pending[top] = |tw|::term_child_at(n, child_index);
                         push_children(n, child_index + 1u64, cc, pending, pending_cap, top + 1u64)
                     },
-                    _ -> top
+                    false -> top
                 },
-            _ -> top
+            false -> top
         }
     }
 
@@ -796,13 +796,13 @@ public machine proof_evidence_type_signature_prefix(
         terminates by (((pending_cap + 1u64) * rem_unvisited) + top) {
         match top == 0u64 {
             true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
-            _ -> {
+            false -> {
                 let nt: u64 = top - 1u64;
                 let h: u32 = pending[nt];
                 let hi: u64 = h as u64;
                 match hi >= eff {
                     true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
-                    _ -> {
+                    false -> {
                         let word: u64 = hi / 64u64;
                         let bit: u64 = 1u64 << (hi % 64u64);
                         match word >= visited.length {
@@ -810,22 +810,22 @@ public machine proof_evidence_type_signature_prefix(
                                     status: |tc|::TYPE_ERR_STACK_OVERFLOW,
                                     required_prefix: required
                                 },
-                            _ ->
+                            false ->
                                 match (visited[word] & bit) != 0u64 {
                                     true -> walk(terms, eff, decls, pending, pending_cap, nt, visited, required, rem_unvisited),
-                                    _ ->
+                                    false ->
                                         match rem_unvisited == 0u64 {
                                             true -> PrefixTrimResult {
                                                     status: |tc|::TYPE_ERR_STEP_CEILING,
                                                     required_prefix: required
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 let next_rem: u64 = rem_unvisited - 1u64;
                                                 visited[word] = visited[word] | bit;
                                                 let node: |tw|::TermNode = terms[hi];
                                                 match node.tag == |tw|::TERM_DUMMY {
                                                     true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
-                                                    _ ->
+                                                    false ->
                                                         match node.tag == |tw|::TERM_CONSTANT {
                                                             true -> {
                                                                 let di: u64 = node.payload as u64;
@@ -834,7 +834,7 @@ public machine proof_evidence_type_signature_prefix(
                                                                             status: |tc|::TYPE_ERR_UNKNOWN_DECL,
                                                                             required_prefix: required
                                                                         },
-                                                                    _ -> {
+                                                                    false -> {
                                                                         let row: |tw|::Declaration = decls[di];
                                                                         let group: |groups|::Group = |groups|::containing(decls, di);
                                                                         let req2: u64 = max_u64(required, group.end);
@@ -847,7 +847,7 @@ public machine proof_evidence_type_signature_prefix(
                                                                                             status: |tc|::TYPE_ERR_STACK_OVERFLOW,
                                                                                             required_prefix: req2
                                                                                         },
-                                                                                    _ -> {
+                                                                                    false -> {
                                                                                         pending[nt] = row.ty;
                                                                                         pending[nt + 1u64] = row.body;
                                                                                         let new_top: u64 = nt + 2u64;
@@ -857,7 +857,7 @@ public machine proof_evidence_type_signature_prefix(
                                                                                                     status: |tc|::TYPE_ERR_STACK_OVERFLOW,
                                                                                                     required_prefix: req2
                                                                                                 },
-                                                                                            _ ->
+                                                                                            true ->
                                                                                                 walk(
                                                                                                     terms,
                                                                                                     eff,
@@ -881,7 +881,7 @@ public machine proof_evidence_type_signature_prefix(
                                                                                             status: |tc|::TYPE_ERR_STACK_OVERFLOW,
                                                                                             required_prefix: req2
                                                                                         },
-                                                                                    _ ->
+                                                                                    true ->
                                                                                         walk(
                                                                                             terms,
                                                                                             eff,
@@ -899,7 +899,7 @@ public machine proof_evidence_type_signature_prefix(
                                                                     }
                                                                 }
                                                             },
-                                                            _ -> {
+                                                            false -> {
                                                                 let cc: u64 = |tw|::term_child_count(node.tag);
                                                                 match cc > pending_cap - nt {
                                                                     true ->
@@ -907,7 +907,7 @@ public machine proof_evidence_type_signature_prefix(
                                                                             status: |tc|::TYPE_ERR_STACK_OVERFLOW,
                                                                             required_prefix: required
                                                                         },
-                                                                    _ -> {
+                                                                    false -> {
                                                                         let new_top: u64 = push_children(node, 0u64, cc, pending, pending_cap, nt);
                                                                         match (pending_cap + 1u64) * next_rem + new_top < (pending_cap + 1u64) * rem_unvisited + top {
                                                                             false ->
@@ -915,7 +915,7 @@ public machine proof_evidence_type_signature_prefix(
                                                                                     status: |tc|::TYPE_ERR_STACK_OVERFLOW,
                                                                                     required_prefix: required
                                                                                 },
-                                                                            _ ->
+                                                                            true ->
                                                                                 walk(
                                                                                     terms,
                                                                                     eff,
@@ -968,7 +968,7 @@ public machine quotient_family_law(
     );
     match c.status != |tw|::KERNEL_OK {
         true -> c,
-        _ -> {
+        false -> {
             let a1: |tw|::TermOpResult = |tw|::term_push(
                 terms,
                 c.next_len,
@@ -983,7 +983,7 @@ public machine quotient_family_law(
             );
             match a1.status != |tw|::KERNEL_OK {
                 true -> a1,
-                _ -> {
+                false -> {
                     let a2: |tw|::TermOpResult = |tw|::term_push(
                         terms,
                         a1.next_len,
@@ -998,7 +998,7 @@ public machine quotient_family_law(
                     );
                     match a2.status != |tw|::KERNEL_OK {
                         true -> a2,
-                        _ -> apply_rest(terms, a2.next_len, a2.handle, args, 0u64)
+                        false -> apply_rest(terms, a2.next_len, a2.handle, args, 0u64)
                     }
                 }
             }
@@ -1030,10 +1030,10 @@ public machine quotient_family_law(
                 );
                 match nxt.status != |tw|::KERNEL_OK {
                     true -> nxt,
-                    _ -> apply_rest(terms, nxt.next_len, nxt.handle, args, arg_index + 1u64)
+                    false -> apply_rest(terms, nxt.next_len, nxt.handle, args, arg_index + 1u64)
                 }
             },
-            _ -> |tw|::TermOpResult {
+            false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
                     handle: head,
                     next_len: term_len,

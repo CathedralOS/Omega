@@ -152,9 +152,9 @@ public machine types_are_dense(
             true ->
                 match types[idx].id == idx + 1u64 {
                     true -> check_loop(types, idx + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -169,16 +169,16 @@ public machine lookup_structural_type(
     ensures result <= types.length {
     match target == 0u64 {
         true -> types.length,
-        _ ->
+        false ->
             match dense {
                 true -> {
                     let idx: u64 = target -1u64;
                     match idx < types.length {
                         true -> idx,
-                        _ -> types.length
+                        false -> types.length
                     }
                 },
-                _ -> scan_unique(types, target, 0u64, types.length)
+                false -> scan_unique(types, target, 0u64, types.length)
             }
     }
 
@@ -195,13 +195,13 @@ public machine lookup_structural_type(
             true ->
                 match types[idx].id == target {
                     false -> scan_unique(types, target, idx + 1u64, found),
-                    _ ->
+                    true ->
                         match found == types.length {
                             true -> scan_unique(types, target, idx + 1u64, idx),
-                            _ -> types.length
+                            false -> types.length
                         }
                 },
-            _ -> found
+            false -> found
         }
     }
 }
@@ -460,7 +460,7 @@ public machine named_invocation_path(
 ) -> NamedPathHeader {
     match path_len > path.length || path_len > out_steps.length {
         true -> NamedPathHeader { found: false, len: 0u64 },
-        _ -> step_loop(types, dense, fields, cases, path, path_len, out_steps, 0u64, root, false, 0u64, 0u64)
+        false -> step_loop(types, dense, fields, cases, path, path_len, out_steps, 0u64, root, false, 0u64, 0u64)
     }
 
     machine step_loop(
@@ -483,36 +483,36 @@ public machine named_invocation_path(
             false ->
                 match in_case {
                     true -> NamedPathHeader { found: false, len: 0u64 },
-                    _ -> NamedPathHeader { found: true, len: path_len }
+                    false -> NamedPathHeader { found: true, len: path_len }
                 },
             true -> {
                 let part: PathStep = path[step_idx];
                 let type_index: u64 = lookup_structural_type(types, dense, current);
                 match type_index < types.length {
                     false -> NamedPathHeader { found: false, len: 0u64 },
-                    _ -> {
+                    true -> {
                         let owner: StructuralTypeDecl = types[type_index];
                         match part.kind == STEP_FIELD {
                             true -> {
                                 let fields_start: u64 = match in_case {
                                     true -> payload_start,
-                                    _ -> owner.fields_start
+                                    false -> owner.fields_start
                                 };
                                 let fields_length: u64 = match in_case {
                                     true -> payload_length,
-                                    _ -> owner.fields_len
+                                    false -> owner.fields_len
                                 };
                                 let has_fields: bool8 = match in_case {
                                     true -> true,
-                                    _ -> has_direct_fields(owner.shape)
+                                    false -> has_direct_fields(owner.shape)
                                 };
                                 match has_fields {
                                     false -> NamedPathHeader { found: false, len: 0u64 },
-                                    _ -> {
+                                    true -> {
                                         let field_handle: u64 = unique_field_handle(fields, fields_start, fields_length, part.id_or_name, false, false);
                                         match field_handle > 0u64 && field_handle <= fields.length {
                                             false -> NamedPathHeader { found: false, len: 0u64 },
-                                            _ -> {
+                                            true -> {
                                                 let field: StructuralFieldDecl = fields[field_handle - 1u64];
                                                 out_steps[step_idx] = PathStep {
                                                     kind: STEP_FIELD,
@@ -521,7 +521,7 @@ public machine named_invocation_path(
                                                 };
                                                 let next_type: u64 = match field.field_kind == FIELD_STRUCTURAL {
                                                     true -> field.structural_target,
-                                                    _ -> 0u64
+                                                    false -> 0u64
                                                 };
                                                 step_loop(types, dense, fields, cases, path, path_len, out_steps, step_idx + 1u64, next_type, false, 0u64, 0u64)
                                             }
@@ -529,19 +529,19 @@ public machine named_invocation_path(
                                     }
                                 }
                             },
-                            _ ->
+                            false ->
                                 match in_case {
                                     true -> NamedPathHeader { found: false, len: 0u64 },
-                                    _ ->
+                                    false ->
                                         match part.kind == STEP_CASE {
                                             true ->
                                                 match has_cases(owner.shape) {
                                                     false -> NamedPathHeader { found: false, len: 0u64 },
-                                                    _ -> {
+                                                    true -> {
                                                         let case_handle: u64 = unique_case_handle(cases, owner, part.id_or_name, false);
                                                         match case_handle > 0u64 && case_handle <= cases.length {
                                                             false -> NamedPathHeader { found: false, len: 0u64 },
-                                                            _ -> {
+                                                            true -> {
                                                                 let variant: StructuralCaseDecl = cases[case_handle - 1u64];
                                                                 out_steps[step_idx] = PathStep {
                                                                     kind: STEP_CASE,
@@ -566,12 +566,12 @@ public machine named_invocation_path(
                                                         }
                                                     }
                                                 },
-                                            _ ->
+                                            false ->
                                                 match part.kind == STEP_FIXED_INDEX {
                                                     true ->
                                                         match owner.shape == SHAPE_FIXED_ARRAY && part.index < owner.array_length {
                                                             false -> NamedPathHeader { found: false, len: 0u64 },
-                                                            _ -> {
+                                                            true -> {
                                                                 out_steps[step_idx] = PathStep { kind: STEP_FIXED_INDEX, id_or_name: 0u64, index: part.index };
                                                                 step_loop(
                                                                     types,
@@ -589,12 +589,12 @@ public machine named_invocation_path(
                                                                 )
                                                             }
                                                         },
-                                                    _ ->
+                                                    false ->
                                                         match part.kind == STEP_REFERENT {
                                                             true ->
                                                                 match owner.shape == SHAPE_REFERENCE {
                                                                     false -> NamedPathHeader { found: false, len: 0u64 },
-                                                                    _ -> {
+                                                                    true -> {
                                                                         out_steps[step_idx] = PathStep { kind: STEP_REFERENT, id_or_name: 0u64, index: 0u64 };
                                                                         step_loop(
                                                                             types,
@@ -612,12 +612,12 @@ public machine named_invocation_path(
                                                                         )
                                                                     }
                                                                 },
-                                                            _ ->
+                                                            false ->
                                                                 match part.kind == STEP_ELEMENT {
                                                                     true ->
                                                                         match owner.shape == SHAPE_FIXED_ARRAY || owner.shape == SHAPE_ELEMENT_VIEW {
                                                                             false -> NamedPathHeader { found: false, len: 0u64 },
-                                                                            _ -> {
+                                                                            true -> {
                                                                                 out_steps[step_idx] = PathStep {
                                                                                     kind: STEP_ELEMENT,
                                                                                     id_or_name: 0u64,
@@ -639,7 +639,7 @@ public machine named_invocation_path(
                                                                                 )
                                                                             }
                                                                         },
-                                                                    _ -> NamedPathHeader { found: false, len: 0u64 }
+                                                                    false -> NamedPathHeader { found: false, len: 0u64 }
                                                                 }
                                                         }
                                                 }
@@ -1013,7 +1013,7 @@ machine invocations_strictly_sorted(
 ) -> bool8 {
     match invocations.length <= 1u64 {
         true -> true,
-        _ -> scan(invocations, pool, 0u64)
+        false -> scan(invocations, pool, 0u64)
     }
 
     machine scan(
@@ -1029,7 +1029,7 @@ machine invocations_strictly_sorted(
                     PathOrder::Less -> scan(invocations, pool, idx + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -1114,9 +1114,9 @@ machine find_domain_carrier(
             true ->
                 match domains[idx].id == domain_id {
                     true -> domains[idx].carrier,
-                    _ -> scan(domains, domain_id, idx + 1u64)
+                    false -> scan(domains, domain_id, idx + 1u64)
                 },
-            _ -> 0u64
+            false -> 0u64
         }
     }
 }
@@ -1350,10 +1350,13 @@ public machine validate_envelope(
                             order[position] == PARAM_STRUCTURAL -> ENV_OK,
                             _ -> {
                                 let lane: u64 = position - cursor.structural_count;
-                                match {
-                                    lane >= scalar_kinds.length -> ENV_ERR_FORMAL_ESCAPE,
-                                    scalar_kinds[lane] != SCALAR_CALLABLE -> ENV_ERR_NON_CALLABLE_SCALAR,
-                                    _ -> ENV_OK
+                                match lane >= scalar_kinds.length {
+                                    true -> ENV_ERR_FORMAL_ESCAPE,
+                                    false ->
+                                        match scalar_kinds[lane] != SCALAR_CALLABLE {
+                                            true -> ENV_ERR_NON_CALLABLE_SCALAR,
+                                            false -> ENV_OK
+                                        }
                                 }
                             }
                         },
@@ -1449,25 +1452,25 @@ public machine callable_envelope_refines(
 ) -> u32 {
     match services_subset(req_services, sel_services) {
         false -> REFINE_ERR_SERVICE_CEILING,
-        _ ->
+        true ->
             match invocations_subset(req_invocations, req_inv_pool, sel_invocations, sel_inv_pool) {
                 false -> REFINE_ERR_INVOCATION_CEILING,
-                _ ->
+                true ->
                     match sel_flags.suspends && !req_flags.suspends {
                         true -> REFINE_ERR_SUSPENDS,
-                        _ ->
+                        false ->
                             match sel_flags.blocks && !req_flags.blocks {
                                 true -> REFINE_ERR_BLOCKS,
-                                _ ->
+                                false ->
                                     match req_flags.terminates {
                                         false -> ENV_OK,
-                                        _ ->
+                                        true ->
                                             match sel_flags.terminates {
                                                 false -> REFINE_ERR_TERMINATION,
-                                                _ ->
+                                                true ->
                                                     match premises_subset(req_premises, req_prem_pool, sel_premises, sel_prem_pool, 0u64) {
                                                         false -> REFINE_ERR_PREMISE,
-                                                        _ -> ENV_OK
+                                                        true -> ENV_OK
                                                     }
                                             }
                                     }
@@ -1636,7 +1639,8 @@ public machine callable_envelope_refines(
     ) -> bool8 {
         match invocation {
             TerminalCallableInvocation::Service { service } -> service != 0u64,
-            _ -> true
+            TerminalCallableInvocation::Parameter { position as _ } -> true,
+            TerminalCallableInvocation::ProjectedParameter { parameter as _, path_start as _, path_len as _ } -> true
         }
     }
 
@@ -1678,7 +1682,7 @@ public machine callable_envelope_refines(
                     PathOrder::Equal -> true,
                     _ -> contains_invocation(required, required_paths, target, selected_paths, index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 

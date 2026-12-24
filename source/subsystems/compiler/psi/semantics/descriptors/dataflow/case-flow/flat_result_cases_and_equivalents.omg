@@ -185,7 +185,7 @@ machine fact_shift_right_slice(
             facts[cursor] = facts[cursor - 1u64];
             fact_shift_right_slice(facts, position, cursor - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -208,10 +208,10 @@ public machine flat_result_cases_get_fact_slices(
                         false -> missing
                     }
                 },
-                _ -> missing
+                false -> missing
             }
         },
-        _ -> missing
+        false -> missing
     }
 }
 
@@ -228,26 +228,26 @@ public machine flat_result_cases_insert_fact_slices(
             let position: u64 = fact_lower_bound(@facts[0u64..len], 0u64, len, path);
             let hit: bool8 = match position < len {
                 true -> compact_path_cmp(facts[position].path, path) == 0i8,
-                _ -> false
+                false -> false
             };
             transition hit {
                 true -> {
                     facts[position].case_mask = case_mask;
                     FactInsertSliceResult { ok: true, next_len: len }
                 },
-                _ -> {
+                false -> {
                     transition len < facts.length && position <= len {
                         true -> {
                             fact_shift_right_slice(facts, position, len);
                             facts[position] = ResultFactEntry { path: path, case_mask: case_mask };
                             FactInsertSliceResult { ok: true, next_len: len + 1u64 }
                         },
-                        _ -> FactInsertSliceResult { ok: false, next_len: len }
+                        false -> FactInsertSliceResult { ok: false, next_len: len }
                     }
                 }
             }
         },
-        _ -> FactInsertSliceResult { ok: false, next_len: len }
+        false -> FactInsertSliceResult { ok: false, next_len: len }
     }
 }
 

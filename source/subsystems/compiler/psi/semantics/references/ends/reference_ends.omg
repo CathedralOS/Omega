@@ -139,7 +139,7 @@ machine reset_blocks(
             unsafe_block[slot] = false;
             reset_blocks(visits, in_cycle, unsafe_block, count, slot + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -199,7 +199,7 @@ machine index_edges(
             };
             index_edges(block_ids, dense, edges, visits, successors, in_cycle, unsafe_block, edge_index + 1u64, all_known && known)
         },
-        _ -> all_known
+        false -> all_known
     }
 }
 
@@ -222,10 +222,10 @@ machine finish_component(
             in_cycle[member] = in_cycle[member] || multiple;
             transition head == root {
                 true -> previous,
-                _ -> finish_component(visits, in_cycle, root, previous, multiple, remaining - 1u64)
+                false -> finish_component(visits, in_cycle, root, previous, multiple, remaining - 1u64)
             }
         },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -285,7 +285,7 @@ machine visit_blocks(
                     };
                     visit_blocks(visits, successors, in_cycle, next_block, component_head, number, steps - 1u64)
                 },
-                _ -> {
+                false -> {
                     let parent: u64 = visits[block].parent;
                     let lowlink: u64 = visits[block].lowlink;
                     let remaining_head: u64 = match lowlink == visits[block].discovery {
@@ -307,7 +307,7 @@ machine visit_blocks(
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -331,7 +331,7 @@ machine mark_block_cycles(
             };
             mark_block_cycles(visits, successors, in_cycle, count, start + 1u64, steps)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -417,7 +417,7 @@ machine clear_live_slots(
             slots[count - 1u64] = LiveSlot { first_parent: 0u64, next_child: 0u64 };
             clear_live_slots(slots, count - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -456,7 +456,7 @@ machine index_live_parents(
             };
             index_live_parents(dependencies, live, count, slots, previous_parent, edge_index + 1u64, next_head)
         },
-        _ -> head
+        false -> head
     }
 }
 
@@ -504,10 +504,10 @@ machine visit_live_parents(
                     };
                     visit_live_parents(dependencies, live, count, slots, previous_parent, next_head, remaining - 1u64)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -917,7 +917,7 @@ machine clear_release_slots(
             slots[count - 1u64] = ReleaseSlot { first_parent: 0u64, remaining_children: 0u64 };
             clear_release_slots(slots, count - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -961,7 +961,7 @@ machine index_release_parents(
             };
             index_release_parents(count, selected, dependencies, slots, previous_parent, edge_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -990,10 +990,10 @@ machine seed_release_heap(
                     ready_heap[heap_size] = slot;
                     seed_release_heap(count, selected, slots, ready_heap, slot + 1u64, heap_size + 1u64)
                 },
-                _ -> seed_release_heap(count, selected, slots, ready_heap, slot + 1u64, heap_size)
+                false -> seed_release_heap(count, selected, slots, ready_heap, slot + 1u64, heap_size)
             }
         },
-        _ -> heap_size
+        false -> heap_size
     }
 }
 
@@ -1059,10 +1059,10 @@ machine update_release_parents(
             let previous: u64 = previous_parent[edge_index];
             transition previous < link {
                 true -> update_release_parents(count, selected, dependencies, slots, previous_parent, ready_heap, next_size, released, previous),
-                _ -> next_size
+                false -> next_size
             }
         },
-        _ -> heap_size
+        false -> heap_size
     }
 }
 
@@ -1121,10 +1121,10 @@ machine emit_ready_releases(
                         remaining_steps - 1u64
                     )
                 },
-                _ -> emitted_count
+                false -> emitted_count
             }
         },
-        _ -> emitted_count
+        false -> emitted_count
     }
 }
 
@@ -1239,16 +1239,16 @@ machine candidate_lower_bound(
                             let remaining: u64 = span - half;
                             transition remaining > 0u64 && middle + 1u64 <= entries.length && remaining - 1u64 <= entries.length - (middle + 1u64) {
                                 true -> candidate_lower_bound(entries, target, middle + 1u64, remaining - 1u64),
-                                _ -> start
+                                false -> start
                             }
                         },
-                        _ -> candidate_lower_bound(entries, target, start, half)
+                        false -> candidate_lower_bound(entries, target, start, half)
                     }
                 },
-                _ -> start
+                false -> start
             }
         },
-        _ -> start
+        false -> start
     }
 }
 
@@ -1319,10 +1319,10 @@ machine move_candidate_tail(
                     releases[destination + offset] = releases[source + offset];
                     move_candidate_tail(releases, source, destination, count, cursor + 1u64)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1338,7 +1338,7 @@ machine write_candidates(
             destination[index] = group[index];
             write_candidates(destination, group, index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1359,7 +1359,7 @@ machine candidate_ends_monotonic_bounded(
                 false -> candidate_ends_monotonic_bounded(entries, count, index + 1u64, end, max_end)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1392,7 +1392,7 @@ machine rebase_candidate_ends(
             };
             rebase_candidate_ends(entries, count, index + 1u64, removed, added, max_end)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1409,15 +1409,15 @@ machine candidate_write_position(
             let order: i32 = position_compare(entries[tail].position, target);
             transition order < 0i32 {
                 true -> PositionLookup { found: false, entry_index: count },
-                _ -> {
+                false -> {
                     transition order == 0i32 {
                         true -> PositionLookup { found: true, entry_index: tail },
-                        _ -> candidates_find_position(entries, count, target)
+                        false -> candidates_find_position(entries, count, target)
                     }
                 }
             }
         },
-        _ -> PositionLookup { found: false, entry_index: 0u64 }
+        false -> PositionLookup { found: false, entry_index: 0u64 }
     }
 }
 

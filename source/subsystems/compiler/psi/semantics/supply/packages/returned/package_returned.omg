@@ -123,7 +123,7 @@ machine zero_bool_prefix(
             buf[idx] = false;
             zero_bool_prefix(buf, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -139,7 +139,7 @@ machine zero_u32_prefix(
             buf[idx] = 0u32;
             zero_u32_prefix(buf, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -160,22 +160,22 @@ public machine uses_any_witness_into(
 ) -> WitnessReachOut {
     match witnesses.length == 0u64 || field_kind == FIELD_PRIMITIVE {
         true -> WitnessReachOut { ok: true, uses_witness: false },
-        _ -> {
+        false -> {
             let stack_cap: u64 = match stack.length <= MAX_UNBOUNDED_WORK {
                 true -> stack.length,
-                _ -> MAX_UNBOUNDED_WORK
+                false -> MAX_UNBOUNDED_WORK
             };
             let st_cap: u64 = match seen_types.length <= MAX_UNBOUNDED_WORK {
                 true -> seen_types.length,
-                _ -> MAX_UNBOUNDED_WORK
+                false -> MAX_UNBOUNDED_WORK
             };
             let sc_cap: u64 = match seen_calls.length <= MAX_UNBOUNDED_WORK {
                 true -> seen_calls.length,
-                _ -> MAX_UNBOUNDED_WORK
+                false -> MAX_UNBOUNDED_WORK
             };
             match stack_cap == 0u64 {
                 true -> WitnessReachOut { ok: false, uses_witness: true },
-                _ -> {
+                false -> {
                     stack[0u64] = WorkItem { is_callable: field_kind == FIELD_CALLABLE, id: field_target };
                     witness_dfs(
                         types,
@@ -217,18 +217,18 @@ public machine field_needs_opening_into(
     let sidx: u64 = find_schema(schemas, record_type, 0u64);
     match sidx < schemas.length {
         false -> FieldOpeningOut { ok: true, needs_opening: false },
-        _ -> {
+        true -> {
             let s: PackageSchemaSpec = schemas[sidx];
             match s.witnesses_start <= witness_pool.length && s.witnesses_len <= witness_pool.length - s.witnesses_start {
                 false -> FieldOpeningOut { ok: false, needs_opening: true },
-                _ -> {
+                true -> {
                     let wslice: @[u64] = witness_pool[s.witnesses_start..s.witnesses_start + s.witnesses_len];
                     match field.kind == FIELD_CALLABLE {
                         true -> {
                             let cidx: u64 = find_callable(callables, field.target_id, 0u64);
                             match cidx >= callables.length {
                                 true -> FieldOpeningOut { ok: true, needs_opening: true },
-                                _ -> {
+                                false -> {
                                     let w: WitnessReachOut = uses_any_witness_into(
                                         types,
                                         fields_pool,
@@ -245,17 +245,17 @@ public machine field_needs_opening_into(
                                 }
                             }
                         },
-                        _ ->
+                        false ->
                             match field.kind == FIELD_STRUCTURAL {
                                 true -> {
                                     let tidx: u64 = find_type(types, field.target_id, 0u64);
                                     match tidx >= types.length {
                                         true -> FieldOpeningOut { ok: true, needs_opening: true },
-                                        _ -> {
+                                        false -> {
                                             let row: TypeSpec = types[tidx];
                                             match !row.is_copyable && row.shape != SHAPE_REFERENCE {
                                                 true -> FieldOpeningOut { ok: true, needs_opening: true },
-                                                _ -> {
+                                                false -> {
                                                     let w: WitnessReachOut = uses_any_witness_into(
                                                         types,
                                                         fields_pool,
@@ -274,7 +274,7 @@ public machine field_needs_opening_into(
                                         }
                                     }
                                 },
-                                _ -> FieldOpeningOut { ok: true, needs_opening: false }
+                                false -> FieldOpeningOut { ok: true, needs_opening: false }
                             }
                     }
                 }
@@ -309,11 +309,11 @@ public machine find_hidden_reference_field_into(
     let fidx: u64 = find_type(types, final_ty, 0u64);
     match fidx < types.length {
         false -> HiddenRefIntoOut { ok: true, hidden: none },
-        _ -> {
+        true -> {
             let final_row: TypeSpec = types[fidx];
             match final_row.shape != SHAPE_REFERENCE {
                 true -> HiddenRefIntoOut { ok: true, hidden: none },
-                _ ->
+                false ->
                     scan_hidden_owner_into(
                         types,
                         fields_pool,
@@ -347,10 +347,10 @@ public machine resolve_lender_referent_into(
 ) -> LenderResolveIntoOut {
     match visited.length < nodes.length || queue.length < nodes.length {
         true -> LenderResolveIntoOut { ok: false, resolved: false, referent_ty: 0u64 },
-        _ ->
+        false ->
             match nodes.length == 0u64 || root_lender >= nodes.length {
                 true -> LenderResolveIntoOut { ok: true, resolved: false, referent_ty: 0u64 },
-                _ -> {
+                false -> {
                     zero_bool_prefix(visited, nodes.length, 0u64);
                     visited[root_lender] = true;
                     queue[0u64] = root_lender;
@@ -385,21 +385,21 @@ machine bsearch_referent(
     let miss: ReferentLookupOut = ReferentLookupOut { found: false, referent_ty: 0u64 };
     match span == 0u64 {
         true -> miss,
-        _ -> {
+        false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             match half <= span_m1 && half < rows.length - lo {
                 false -> miss,
-                _ -> {
+                true -> {
                     let mid: u64 = lo + half;
                     let r: ReturnedReferentRow = rows[mid];
                     let cmp: u8 = cmp_row_key(r.field_key, r.parameter, r.path_key, field_key, parameter, path_key);
                     match cmp == 1u8 {
                         true -> ReferentLookupOut { found: true, referent_ty: r.referent_ty },
-                        _ ->
+                        false ->
                             match cmp == 0u8 {
                                 true -> bsearch_referent(rows, field_key, parameter, path_key, mid + 1u64, span_m1 - half),
-                                _ -> bsearch_referent(rows, field_key, parameter, path_key, lo, half)
+                                false -> bsearch_referent(rows, field_key, parameter, path_key, lo, half)
                             }
                     }
                 }
@@ -421,23 +421,23 @@ machine cmp_row_key(
         true ->
             match af < bf {
                 true -> 0u8,
-                _ -> 2u8
+                false -> 2u8
             },
-        _ ->
+        false ->
             match ap != bp {
                 true ->
                     match ap < bp {
                         true -> 0u8,
-                        _ -> 2u8
+                        false -> 2u8
                     },
-                _ ->
+                false ->
                     match ak != bk {
                         true ->
                             match ak < bk {
                                 true -> 0u8,
-                                _ -> 2u8
+                                false -> 2u8
                             },
-                        _ -> 1u8
+                        false -> 1u8
                     }
             }
     }
@@ -457,25 +457,25 @@ machine lender_bfs(
     terminates by nodes.length - q_idx {
     match q_idx >= q_len {
         true -> LenderResolveOut { resolved: has_ty, referent_ty: found_ty },
-        _ -> {
+        false -> {
             let cur: u64 = queue[q_idx];
             match cur >= nodes.length {
                 true -> LenderResolveOut { resolved: false, referent_ty: 0u64 },
-                _ -> {
+                false -> {
                     let n: LenderNode = nodes[cur];
                     let conflict: bool8 = n.has_fixed_ty && has_ty && n.fixed_ty != found_ty;
                     match conflict {
                         true -> LenderResolveOut { resolved: false, referent_ty: 0u64 },
-                        _ -> {
+                        false -> {
                             let next_has: bool8 = has_ty || n.has_fixed_ty;
                             let next_ty: u64 = match n.has_fixed_ty {
                                 true -> n.fixed_ty,
-                                _ -> found_ty
+                                false -> found_ty
                             };
                             // Dead end with neither initializer nor dependencies -> unresolved
                             match !n.has_fixed_ty && n.deps_len == 0u64 {
                                 true -> LenderResolveOut { resolved: false, referent_ty: 0u64 },
-                                _ -> {
+                                false -> {
                                     let dlen: u64 = n.deps_len;
                                     let next_qlen: u64 = push_deps(nodes.length, dep_edges, n.deps_start, dlen, visited, queue, q_len, 0u64);
                                     lender_bfs(nodes, dep_edges, visited, queue, q_idx + 1u64, next_qlen, next_has, next_ty)
@@ -504,10 +504,10 @@ machine push_deps(
     terminates by len - off {
     match off >= len {
         true -> q_len,
-        _ ->
+        false ->
             match start <= dep_edges.length && off < dep_edges.length - start {
                 false -> q_len,
-                _ -> {
+                true -> {
                     let dst: u64 = dep_edges[start + off];
                     match dst < num_nodes {
                         true ->
@@ -517,9 +517,9 @@ machine push_deps(
                                     queue[q_len] = dst;
                                     push_deps(num_nodes, dep_edges, start, len, visited, queue, q_len + 1u64, off + 1u64)
                                 },
-                                _ -> push_deps(num_nodes, dep_edges, start, len, visited, queue, q_len, off + 1u64)
+                                false -> push_deps(num_nodes, dep_edges, start, len, visited, queue, q_len, off + 1u64)
                             },
-                        _ -> push_deps(num_nodes, dep_edges, start, len, visited, queue, q_len, off + 1u64)
+                        false -> push_deps(num_nodes, dep_edges, start, len, visited, queue, q_len, off + 1u64)
                     }
                 }
             }
@@ -587,7 +587,7 @@ machine witness_dfs(
                                 sc_cap,
                                 sc_len
                             ),
-                        _ ->
+                        false ->
                             match sc_len < sc_cap {
                                 false -> WitnessReachOut { ok: false, uses_witness: true },
                                 true -> {
@@ -622,7 +622,7 @@ machine witness_dfs(
                                                     }
                                             }
                                         },
-                                        _ -> PushWorkResult { ok: true, sp: next_sp }
+                                        false -> PushWorkResult { ok: true, sp: next_sp }
                                     };
                                     match pushed.ok && pushed.sp <= stack_cap && stride * ((st_cap - st_len) + (sc_cap - new_sc)) + pushed.sp < cur_measure {
                                         false -> WitnessReachOut { ok: false, uses_witness: true },
@@ -648,7 +648,7 @@ machine witness_dfs(
                                 }
                             }
                     },
-                _ ->
+                false ->
                     match contains_u64(seen_types, st_len, item.id, 0u64) {
                         true ->
                             witness_dfs(
@@ -668,7 +668,7 @@ machine witness_dfs(
                                 sc_cap,
                                 sc_len
                             ),
-                        _ ->
+                        false ->
                             match st_len < st_cap {
                                 false -> WitnessReachOut { ok: false, uses_witness: true },
                                 true -> {
@@ -677,7 +677,7 @@ machine witness_dfs(
                                     let tidx: u64 = find_type(types, item.id, 0u64);
                                     let nominal_w: u64 = match tidx < types.length {
                                         true -> types[tidx].nominal_uses_witness,
-                                        _ -> 0u64
+                                        false -> 0u64
                                     };
                                     match contains_u64(witnesses, witnesses.length, item.id, 0u64) || (nominal_w != 0u64 && contains_u64(
                                             witnesses,
@@ -686,7 +686,7 @@ machine witness_dfs(
                                             0u64
                                         )) {
                                         true -> WitnessReachOut { ok: true, uses_witness: true },
-                                        _ -> {
+                                        false -> {
                                             let pushed: PushWorkResult = match tidx < types.length {
                                                 true -> {
                                                     let row: TypeSpec = types[tidx];
@@ -695,10 +695,11 @@ machine witness_dfs(
                                                             stack[next_sp] = WorkItem { is_callable: false, id: row.child_type };
                                                             PushWorkResult { ok: true, sp: next_sp + 1u64 }
                                                         },
-                                                        _ -> push_record_fields(fields_pool, row.fields_start, row.fields_len, stack, stack_cap, next_sp, 0u64)
+                                                        false ->
+                                                            push_record_fields(fields_pool, row.fields_start, row.fields_len, stack, stack_cap, next_sp, 0u64)
                                                     }
                                                 },
-                                                _ -> PushWorkResult { ok: true, sp: next_sp }
+                                                false -> PushWorkResult { ok: true, sp: next_sp }
                                             };
                                             match pushed.ok && pushed.sp <= stack_cap && stride * ((st_cap - new_st) + (sc_cap - sc_len)) + pushed.sp < cur_measure {
                                                 false -> WitnessReachOut { ok: false, uses_witness: true },
@@ -745,13 +746,13 @@ machine push_callable_params(
     terminates by len - off {
     match off >= len {
         true -> PushWorkResult { ok: true, sp: sp },
-        _ ->
+        false ->
             match sp >= stack_cap {
                 true -> PushWorkResult { ok: false, sp: sp },
-                _ ->
+                false ->
                     match start <= params.length && off < params.length - start {
                         false -> PushWorkResult { ok: false, sp: sp },
-                        _ -> {
+                        true -> {
                             stack[sp] = WorkItem { is_callable: false, id: params[start + off] };
                             push_callable_params(params, start, len, stack, stack_cap, sp + 1u64, off + 1u64)
                         }
@@ -774,17 +775,17 @@ machine push_record_fields(
     terminates by len - off {
     match off >= len {
         true -> PushWorkResult { ok: true, sp: sp },
-        _ ->
+        false ->
             match start <= fields_pool.length && off < fields_pool.length - start {
                 false -> PushWorkResult { ok: false, sp: sp },
-                _ -> {
+                true -> {
                     let f: FieldSpec = fields_pool[start + off];
                     match f.kind == FIELD_PRIMITIVE {
                         true -> push_record_fields(fields_pool, start, len, stack, stack_cap, sp, off + 1u64),
-                        _ ->
+                        false ->
                             match sp >= stack_cap {
                                 true -> PushWorkResult { ok: false, sp: sp },
-                                _ -> {
+                                false -> {
                                     stack[sp] = WorkItem { is_callable: f.kind == FIELD_CALLABLE, id: f.target_id };
                                     push_record_fields(fields_pool, start, len, stack, stack_cap, sp + 1u64, off + 1u64)
                                 }
@@ -823,18 +824,18 @@ machine scan_hidden_owner_into(
     };
     match pos >= path_identities.length {
         true -> HiddenRefIntoOut { ok: true, hidden: none },
-        _ -> {
+        false -> {
             let ident: u64 = path_identities[pos];
             let tidx: u64 = find_type(types, cur_type, 0u64);
             match tidx < types.length {
                 false -> HiddenRefIntoOut { ok: true, hidden: none },
-                _ -> {
+                true -> {
                     let row: TypeSpec = types[tidx];
                     let flen: u64 = row.fields_len;
                     let fpos: u64 = find_field_by_identity(fields_pool, row.fields_start, flen, ident, 0u64);
                     match fpos < fields_pool.length {
                         false -> HiddenRefIntoOut { ok: true, hidden: none },
-                        _ -> {
+                        true -> {
                             let f: FieldSpec = fields_pool[fpos];
                             let sidx: u64 = find_schema(schemas, cur_type, 0u64);
                             let open_res: FieldOpeningOut = match sidx < schemas.length && !f.is_erased {
@@ -852,11 +853,11 @@ machine scan_hidden_owner_into(
                                         seen_types,
                                         seen_calls
                                     ),
-                                _ -> FieldOpeningOut { ok: true, needs_opening: false }
+                                false -> FieldOpeningOut { ok: true, needs_opening: false }
                             };
                             match !open_res.ok {
                                 true -> HiddenRefIntoOut { ok: false, hidden: none },
-                                _ ->
+                                false ->
                                     match open_res.needs_opening {
                                         true -> {
                                             let s: PackageSchemaSpec = schemas[sidx];
@@ -868,7 +869,7 @@ machine scan_hidden_owner_into(
                                                         ref_referent,
                                                         0u64
                                                     ),
-                                                _ -> false
+                                                false -> false
                                             };
                                             match has_w {
                                                 true ->
@@ -883,10 +884,10 @@ machine scan_hidden_owner_into(
                                                             referent: ref_referent
                                                         }
                                                     },
-                                                _ -> HiddenRefIntoOut { ok: true, hidden: none }
+                                                false -> HiddenRefIntoOut { ok: true, hidden: none }
                                             }
                                         },
-                                        _ ->
+                                        false ->
                                             match f.kind == FIELD_STRUCTURAL {
                                                 true ->
                                                     scan_hidden_owner_into(
@@ -905,7 +906,7 @@ machine scan_hidden_owner_into(
                                                         seen_types,
                                                         seen_calls
                                                     ),
-                                                _ -> HiddenRefIntoOut { ok: true, hidden: none }
+                                                false -> HiddenRefIntoOut { ok: true, hidden: none }
                                             }
                                     }
                             }
@@ -928,11 +929,11 @@ machine walk_type_path(
     terminates by path_identities.length - pos {
     match pos >= path_identities.length {
         true -> cur_type,
-        _ -> {
+        false -> {
             let tidx: u64 = find_type(types, cur_type, 0u64);
             match tidx < types.length {
                 false -> 0u64,
-                _ -> {
+                true -> {
                     let row: TypeSpec = types[tidx];
                     let flen: u64 = row.fields_len;
                     let fpos: u64 = find_field_by_identity(fields_pool, row.fields_start, flen, path_identities[pos], 0u64);
@@ -940,9 +941,9 @@ machine walk_type_path(
                         true ->
                             match fields_pool[fpos].kind == FIELD_STRUCTURAL {
                                 true -> walk_type_path(types, fields_pool, fields_pool[fpos].target_id, path_identities, pos + 1u64),
-                                _ -> 0u64
+                                false -> 0u64
                             },
-                        _ -> 0u64
+                        false -> 0u64
                     }
                 }
             }
@@ -961,13 +962,13 @@ machine find_field_by_identity(
     terminates by len - off {
     match off >= len {
         true -> fields_pool.length,
-        _ ->
+        false ->
             match start <= fields_pool.length && off < fields_pool.length - start {
                 false -> fields_pool.length,
-                _ ->
+                true ->
                     match fields_pool[start + off].identity == ident {
                         true -> start + off,
-                        _ -> find_field_by_identity(fields_pool, start, len, ident, off + 1u64)
+                        false -> find_field_by_identity(fields_pool, start, len, ident, off + 1u64)
                     }
             }
     }
@@ -982,10 +983,10 @@ machine find_type(
     terminates by types.length - idx {
     match idx >= types.length {
         true -> types.length,
-        _ ->
+        false ->
             match types[idx].id == id {
                 true -> idx,
-                _ -> find_type(types, id, idx + 1u64)
+                false -> find_type(types, id, idx + 1u64)
             }
     }
 }
@@ -999,10 +1000,10 @@ machine find_callable(
     terminates by callables.length - idx {
     match idx >= callables.length {
         true -> callables.length,
-        _ ->
+        false ->
             match callables[idx].id == id {
                 true -> idx,
-                _ -> find_callable(callables, id, idx + 1u64)
+                false -> find_callable(callables, id, idx + 1u64)
             }
     }
 }
@@ -1016,10 +1017,10 @@ machine find_schema(
     terminates by schemas.length - idx {
     match idx >= schemas.length {
         true -> schemas.length,
-        _ ->
+        false ->
             match schemas[idx].record_type == record_type {
                 true -> idx,
-                _ -> find_schema(schemas, record_type, idx + 1u64)
+                false -> find_schema(schemas, record_type, idx + 1u64)
             }
     }
 }
@@ -1034,10 +1035,10 @@ machine contains_u64(
     terminates by len - idx {
     match idx >= len {
         true -> false,
-        _ ->
+        false ->
             match arr[idx] == target {
                 true -> true,
-                _ -> contains_u64(arr, len, target, idx + 1u64)
+                false -> contains_u64(arr, len, target, idx + 1u64)
             }
     }
 }

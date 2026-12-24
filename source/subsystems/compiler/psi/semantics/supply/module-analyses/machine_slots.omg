@@ -147,10 +147,10 @@ machine first_duplicate(
         true -> {
             transition index > 0 && entries[index - 1].id == entries[index].id {
                 true -> index,
-                _ -> first_duplicate(entries, index + 1)
+                false -> first_duplicate(entries, index + 1)
             }
         },
-        _ -> entries.length
+        false -> entries.length
     }
 }
 
@@ -166,7 +166,7 @@ machine clear_dense_handles(
             handles[index] = 0u32;
             clear_dense_handles(handles, index + 1)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -184,11 +184,11 @@ machine fill_dense_handles(
                 true -> {
                     handles[identity] = (slot + 1) as u32;
                 },
-                _ -> {}
+                false -> {}
             };
             fill_dense_handles(machine_ids, handles, slot + 1)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -210,13 +210,13 @@ public machine build_machine_slots(
                 max_id: 0,
                 duplicate_id: 0
             },
-        _ -> {
+        false -> {
             let sorted: bool8 = copy_ids_loop(machine_ids, 0, by_id, true, 0);
             match !sorted && count > 1 {
                 true -> {
                     sort_machine_slots_heapsort(by_id, count);
                 },
-                _ -> {}
+                false -> {}
             };
             let duplicate_index: u64 = first_duplicate(@by_id[0..count], 0);
             match duplicate_index < count {
@@ -227,10 +227,10 @@ public machine build_machine_slots(
                         max_id: 0,
                         duplicate_id: by_id[duplicate_index].id
                     },
-                _ -> {
+                false -> {
                     let max_id: u64 = match count > 0 {
                         true -> by_id[count - 1].id,
-                        _ -> 0
+                        false -> 0
                     };
                     let dense_len: u64 = match count > 0 && count <= 4294967295u64 && max_id < dense_handles.length && max_id <= count * 4u64 + 64u64 {
                         true -> {
@@ -238,7 +238,7 @@ public machine build_machine_slots(
                             fill_dense_handles(machine_ids, @mutable dense_handles[0..max_id + 1], 0);
                             max_id + 1
                         },
-                        _ -> 0
+                        false -> 0
                     };
                     MachineSlotsBuildResult {
                         status: BUILD_OK,
@@ -264,7 +264,7 @@ machine binary_search_slot_loop(
     let missing: SlotLookup = SlotLookup { found: false, slot: 0 };
     match remaining == 0 {
         true -> missing,
-        _ -> {
+        false -> {
             let half: u64 = remaining / 2u64;
             let last: u64 = remaining - 1;
             match half <= last && half < by_id.length - start {
@@ -273,15 +273,15 @@ machine binary_search_slot_loop(
                     let entry: MachineSlotEntry = by_id[middle];
                     match entry.id == target {
                         true -> SlotLookup { found: true, slot: entry.slot },
-                        _ -> {
+                        false -> {
                             transition entry.id < target {
                                 true -> binary_search_slot_loop(by_id, target, middle + 1, last - half),
-                                _ -> binary_search_slot_loop(by_id, target, start, half)
+                                false -> binary_search_slot_loop(by_id, target, start, half)
                             }
                         }
                     }
                 },
-                _ -> missing
+                false -> missing
             }
         }
     }
@@ -327,35 +327,35 @@ public machine lookup_machine_slot(
         true ->
             match count == 0u64 || !entries_strictly_sorted(by_id, count) {
                 true -> SlotLookup { found: false, slot: 0u64 },
-                _ -> {
+                false -> {
                     let first: MachineSlotEntry = by_id[0u64];
                     match target <= first.id {
                         true ->
                             match target == first.id {
                                 true -> SlotLookup { found: true, slot: first.slot },
-                                _ -> SlotLookup { found: false, slot: 0u64 }
+                                false -> SlotLookup { found: false, slot: 0u64 }
                             },
-                        _ -> {
+                        false -> {
                             let last_index: u64 = count - 1u64;
                             let last: MachineSlotEntry = by_id[last_index];
                             match target >= last.id {
                                 true ->
                                     match target == last.id {
                                         true -> SlotLookup { found: true, slot: last.slot },
-                                        _ -> SlotLookup { found: false, slot: 0u64 }
+                                        false -> SlotLookup { found: false, slot: 0u64 }
                                     },
-                                _ ->
+                                false ->
                                     match last_index <= 1u64 {
                                         true -> SlotLookup { found: false, slot: 0u64 },
-                                        _ -> {
+                                        false -> {
                                             let offset: u64 = target -first.id;
                                             match offset < last_index && offset < by_id.length {
                                                 true ->
                                                     match by_id[offset].id == target {
                                                         true -> SlotLookup { found: true, slot: by_id[offset].slot },
-                                                        _ -> binary_search_slot_loop(by_id, target, 1u64, last_index - 1u64)
+                                                        false -> binary_search_slot_loop(by_id, target, 1u64, last_index - 1u64)
                                                     },
-                                                _ -> binary_search_slot_loop(by_id, target, 1u64, last_index - 1u64)
+                                                false -> binary_search_slot_loop(by_id, target, 1u64, last_index - 1u64)
                                             }
                                         }
                                     }
@@ -364,14 +364,14 @@ public machine lookup_machine_slot(
                     }
                 }
             },
-        _ -> {
+        false -> {
             let handle: u64 = match target < dense_handles.length {
                 true -> dense_handles[target] as u64,
-                _ -> 0
+                false -> 0
             };
             match handle > 0 && handle <= count {
                 true -> SlotLookup { found: true, slot: handle - 1 },
-                _ -> SlotLookup { found: false, slot: 0 }
+                false -> SlotLookup { found: false, slot: 0 }
             }
         }
     }

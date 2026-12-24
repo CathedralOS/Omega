@@ -102,7 +102,7 @@ machine zero_u32_prefix(
             buf[idx] = 0u32;
             zero_u32_prefix(buf, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -118,7 +118,7 @@ machine zero_bool_prefix(
             buf[idx] = false;
             zero_bool_prefix(buf, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -134,7 +134,7 @@ machine zero_u64_prefix(
             buf[idx] = 0u64;
             zero_u64_prefix(buf, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -153,9 +153,9 @@ public machine types_are_dense(
             true ->
                 match types[idx].id == idx + 1u64 {
                     true -> scan(types, idx + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -172,15 +172,15 @@ public machine find_type_position(
         true ->
             match id >= 1u64 {
                 false -> types.length,
-                _ -> {
+                true -> {
                     let idx: u64 = id - 1u64;
                     match idx < types.length {
                         true -> idx,
-                        _ -> types.length
+                        false -> types.length
                     }
                 }
             },
-        _ -> scan(types, id, 0u64)
+        false -> scan(types, id, 0u64)
     }
 
     machine scan(
@@ -195,9 +195,9 @@ public machine find_type_position(
             true ->
                 match types[idx].id == id {
                     true -> idx,
-                    _ -> scan(types, id, idx + 1u64)
+                    false -> scan(types, id, idx + 1u64)
                 },
-            _ -> types.length
+            false -> types.length
         }
     }
 }
@@ -212,10 +212,10 @@ machine is_reference_type(
             let pos: u64 = find_type_position(types, true, id);
             match pos < types.length {
                 true -> types[pos].shape == SHAPE_REFERENCE,
-                _ -> false
+                false -> false
             }
         },
-        _ -> scan(types, id, 0u64)
+        false -> scan(types, id, 0u64)
     }
 
     machine scan(
@@ -229,9 +229,9 @@ machine is_reference_type(
             true ->
                 match types[idx].id == id && types[idx].shape == SHAPE_REFERENCE {
                     true -> true,
-                    _ -> scan(types, id, idx + 1u64)
+                    false -> scan(types, id, idx + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -246,10 +246,10 @@ machine is_byte_element_type(
             let pos: u64 = find_type_position(types, true, id);
             match pos < types.length {
                 true -> types[pos].shape == SHAPE_PRIMITIVE_SCALAR && types[pos].is_byte_scalar,
-                _ -> false
+                false -> false
             }
         },
-        _ -> scan(types, id, 0u64)
+        false -> scan(types, id, 0u64)
     }
 
     machine scan(
@@ -263,9 +263,9 @@ machine is_byte_element_type(
             true ->
                 match types[idx].id == id && types[idx].shape == SHAPE_PRIMITIVE_SCALAR && types[idx].is_byte_scalar {
                     true -> true,
-                    _ -> scan(types, id, idx + 1u64)
+                    false -> scan(types, id, idx + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -313,7 +313,7 @@ machine push_zeroed_fields(
         true ->
             match start <= fields.length && offset < fields.length - start {
                 false -> PushFieldsResult { ok: true, valid: false, sp: sp },
-                _ -> {
+                true -> {
                     let f: ZeroedFieldDesc = fields[start + offset];
                     let skip_ref: bool8 = f.kind == FIELD_STRUCTURAL && modulo_references && is_reference_type(types, dense, f.structural_target);
                     let ok_scalar: bool8 = f.kind == FIELD_SCALAR && f.scalar_accepts_zero;
@@ -406,7 +406,7 @@ machine step_zeroed_composite(
     let is_mixed: bool8 = decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
     match (!is_record && !is_sum && !is_mixed) || ((is_sum || is_mixed) && !decl.has_zero_case) {
         true -> zeroed_dfs_done(true, false),
-        _ -> {
+        false -> {
             state [pos] = STATE_ACTIVE;
             stack_kind[top] = FRAME_FINISH;
             stack_val[top] = pos;
@@ -427,7 +427,7 @@ machine step_zeroed_composite(
                         top + 1u64,
                         0u64
                     ),
-                _ -> PushFieldsResult { ok: true, valid: true, sp: top + 1u64 }
+                false -> PushFieldsResult { ok: true, valid: true, sp: top + 1u64 }
             };
             let p2: PushFieldsResult = match p1.ok && p1.valid && (is_sum || is_mixed) {
                 true ->
@@ -446,7 +446,7 @@ machine step_zeroed_composite(
                         p1.sp,
                         0u64
                     ),
-                _ -> p1
+                false -> p1
             };
             match {
                 !p2.ok -> zeroed_dfs_done(false, false),
@@ -485,7 +485,7 @@ machine step_zeroed_enter(
     let pos: u64 = find_type_position(types, dense, val);
     match pos < types.length {
         false -> zeroed_dfs_done(true, false),
-        _ -> {
+        true -> {
             let st: u32 = state [pos];
             match {
                 st == STATE_COMPLETE -> ZeroedDfsStep {
@@ -540,7 +540,7 @@ machine step_zeroed_enter(
                         decl.shape == SHAPE_FIXED_ARRAY && decl.has_literal_length && decl.array_length == 0u64 ->
                             match find_type_position(types, dense, decl.element_type) < types.length {
                                 false -> zeroed_dfs_done(true, false),
-                                _ -> {
+                                true -> {
                                     state [pos] = STATE_COMPLETE;
                                     ZeroedDfsStep {
                                         done: false,
@@ -605,15 +605,15 @@ public machine zeroed_declaration_graph_into(
 ) -> ZeroedGraphResult {
     let cap_pair: u64 = match stack_kind.length <= stack_val.length {
         true -> stack_kind.length,
-        _ -> stack_val.length
+        false -> stack_val.length
     };
     let stack_cap: u64 = match cap_pair <= MAX_UNBOUNDED_STACK {
         true -> cap_pair,
-        _ -> MAX_UNBOUNDED_STACK
+        false -> MAX_UNBOUNDED_STACK
     };
     match types.length > MAX_UNBOUNDED_TYPES || state.length < types.length || stack_cap == 0u64 {
         true -> ZeroedGraphResult { ok: false, valid: false },
-        _ -> {
+        false -> {
             let dense: bool8 = types_are_dense(types);
             zero_u32_prefix(state, types.length, 0u64);
             stack_kind[0u64] = FRAME_ENTER;
@@ -788,7 +788,7 @@ machine accum_zeroed_fields(
         true ->
             match start <= fields.length && offset < fields.length - start {
                 false -> zeroed_sum_invalid(),
-                _ -> {
+                true -> {
                     let f: ZeroedFieldDesc = fields[start + offset];
                     let ok_leaf: bool8 = (f.kind == FIELD_SCALAR && f.scalar_accepts_zero) || (f.kind == FIELD_BYTE_SEQ && f.byte_zero_valid);
                     match {
@@ -797,12 +797,12 @@ machine accum_zeroed_fields(
                             let mpos: u64 = find_type_position(types, dense, f.structural_target);
                             match mpos < types.length && done[mpos] && ok_buf[mpos] {
                                 false -> zeroed_sum_invalid(),
-                                _ -> {
+                                true -> {
                                     let mc: u64 = cells_arr[mpos];
                                     let ml: u64 = leaves_arr[mpos];
                                     match mc <= MAX_ZEROED_LEAVES - acc_cells && ml <= MAX_ZEROED_LEAVES - acc_leaves {
                                         false -> zeroed_sum_invalid(),
-                                        _ ->
+                                        true ->
                                             accum_zeroed_fields(
                                                 types,
                                                 dense,
@@ -899,7 +899,7 @@ machine try_eval_fixed_array_node(
                             ok_buf[pos] = false;
                             true
                         },
-                        _ -> {
+                        true -> {
                             let prod_c: u64 = decl.array_length * ec;
                             let prod_l: u64 = decl.array_length * el;
                             match prod_c <= MAX_ZEROED_LEAVES - base_cells && prod_l <= MAX_ZEROED_LEAVES {
@@ -908,7 +908,7 @@ machine try_eval_fixed_array_node(
                                     ok_buf[pos] = false;
                                     true
                                 },
-                                _ -> {
+                                true -> {
                                     done[pos] = true;
                                     ok_buf[pos] = true;
                                     cells_arr[pos] = base_cells + prod_c;
@@ -963,7 +963,7 @@ machine try_eval_sum_or_mixed_node(
                 1u64,
                 true
             ),
-        _ -> ZeroedSumSummary {
+        false -> ZeroedSumSummary {
                 valid: true,
                 cells: base_cells,
                 leaves: 1u64,
@@ -972,7 +972,7 @@ machine try_eval_sum_or_mixed_node(
     };
     match r1.valid && r1.cells <= MAX_ZEROED_LEAVES && r1.leaves <= MAX_ZEROED_LEAVES {
         false -> false,
-        _ -> {
+        true -> {
             let r2: ZeroedSumSummary = accum_zeroed_fields(
                 types,
                 dense,
@@ -991,7 +991,7 @@ machine try_eval_sum_or_mixed_node(
             );
             match r2.valid {
                 false -> false,
-                _ -> {
+                true -> {
                     done[pos] = true;
                     ok_buf[pos] = true;
                     cells_arr[pos] = r2.cells;
@@ -1024,7 +1024,7 @@ public machine zeroed_sum_summary_into(
     match types.length > MAX_UNBOUNDED_TYPES || done.length < types.length || ok_buf.length < types.length || cells_arr.length < types.length
             || leaves_arr.length < types.length || sel_arr.length < types.length {
         true -> ZeroedSumSummaryResult { ok: false, summary: invalid },
-        _ -> {
+        false -> {
             let g: ZeroedGraphResult = zeroed_declaration_graph_into(types, fields, root, false, false, false, state, stack_kind, stack_val);
             let dense: bool8 = types_are_dense(types);
             let root_pos: u64 = find_type_position(types, dense, root);
@@ -1049,7 +1049,7 @@ public machine zeroed_sum_summary_into(
                                     has_selection: sel_arr[root_pos]
                                 }
                             },
-                        _ -> ZeroedSumSummaryResult { ok: true, summary: invalid }
+                        false -> ZeroedSumSummaryResult { ok: true, summary: invalid }
                     }
                 }
             }
@@ -1075,11 +1075,11 @@ public machine zeroed_sum_summary_into(
             && types.length <= sel_arr.length {
         match done[pos] {
             true -> false,
-            _ -> {
+            false -> {
                 let decl: ZeroedTypeDesc = types[pos];
                 let base_cells: u64 = match decl.shape == SHAPE_PRIMITIVE_SCALAR {
                     true -> 0u64,
-                    _ -> 1u64
+                    false -> 1u64
                 };
                 match {
                     decl.shape == SHAPE_PRIMITIVE_SCALAR || decl.shape == SHAPE_ATOMIC_CELL || decl.shape == SHAPE_ELEMENT_VIEW -> {
@@ -1111,7 +1111,7 @@ public machine zeroed_sum_summary_into(
                         );
                         match r.valid {
                             false -> false,
-                            _ -> {
+                            true -> {
                                 done[pos] = true;
                                 ok_buf[pos] = true;
                                 cells_arr[pos] = r.cells;
@@ -1153,7 +1153,7 @@ public machine zeroed_sum_summary_into(
                 let c: bool8 = try_eval_node(types, dense, fields, idx, done, ok_buf, cells_arr, leaves_arr, sel_arr);
                 sweep(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, idx + 1u64, changed || c)
             },
-            _ -> changed
+            false -> changed
         }
     }
 
@@ -1179,10 +1179,10 @@ public machine zeroed_sum_summary_into(
                 let changed: bool8 = sweep(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, 0u64, false);
                 match changed {
                     true -> rounds(types, dense, fields, done, ok_buf, cells_arr, leaves_arr, sel_arr, remaining - 1u64),
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1208,19 +1208,19 @@ public machine zeroed_byte_array_predicates_hold(
                 let p: u32 = predicates[idx];
                 let holds: bool8 = match p == BPRED_VALID_UTF8 || p == BPRED_ASCII_ONLY {
                     true -> true,
-                    _ ->
+                    false ->
                         match p == BPRED_NO_NUL {
                             true -> array_length == 0u64,
-                            _ ->
+                            false ->
                                 match p == BPRED_NON_EMPTY {
                                     true -> array_length != 0u64,
-                                    _ -> false
+                                    false -> false
                                 }
                         }
                 };
                 match holds {
                     true -> scan(predicates, array_length, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
             }
         }

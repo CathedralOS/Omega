@@ -35,7 +35,7 @@ machine resolve_services(
             };
             resolve_services(services, slot + 1u64, next)
         },
-        _ -> resolved
+        false -> resolved
     }
 }
 
@@ -54,10 +54,10 @@ machine check_dependencies(
             let next: u64 = resolve_services(services, 0u64, resolved);
             transition next != resolved {
                 true -> check_dependencies(services, all_services, next, remaining - 1u64),
-                _ -> BS_ERR_INHERITANCE_CYCLE
+                false -> BS_ERR_INHERITANCE_CYCLE
             }
         },
-        _ -> {
+        false -> {
             match resolved == all_services {
                 true -> BS_OK,
                 false -> BS_ERR_INHERITANCE_CYCLE
@@ -89,10 +89,10 @@ machine validate_declarations(
             let service: ServiceDeclRow = services[slot];
             transition service.service_id == 0u32 || (slot > 0u64 && services[slot - 1u64].service_id >= service.service_id) {
                 true -> BS_ERR_NON_CANONICAL_IDS,
-                _ -> validate_declarations(services, all_services, slot + 1u64, referenced | service.parents_mask)
+                false -> validate_declarations(services, all_services, slot + 1u64, referenced | service.parents_mask)
             }
         },
-        _ -> {
+        false -> {
             match (referenced & all_services) == referenced {
                 true -> BS_OK,
                 false -> BS_ERR_BAD_CONTRACT_ROW
@@ -112,10 +112,10 @@ public machine validate_service_hierarchy(
             let status: u8 = validate_declarations(@services[0u64..services_len], all_services, 0u64, 0u64);
             transition status == BS_OK {
                 true -> check_dependencies(@services[0u64..services_len], all_services, 0u64, services_len),
-                _ -> status
+                false -> status
             }
         },
-        _ -> BS_ERR_CAPACITY
+        false -> BS_ERR_CAPACITY
     }
 }
 
@@ -133,10 +133,10 @@ machine check_row_parents(
             let parents: u64 = services[slot].parents_mask;
             transition (row_mask & (1u64 << slot)) != 0u64 && (row_mask & parents) != parents {
                 true -> BS_ERR_MISSING_PARENT,
-                _ -> check_row_parents(services, row_mask, slot + 1u64)
+                false -> check_row_parents(services, row_mask, slot + 1u64)
             }
         },
-        _ -> BS_OK
+        false -> BS_OK
     }
 }
 
@@ -150,10 +150,10 @@ public machine validate_service_contract_mask(
         true -> {
             transition (row_mask & service_mask(services_len)) == row_mask {
                 true -> check_row_parents(@services[0u64..services_len], row_mask, 0u64),
-                _ -> BS_ERR_BAD_CONTRACT_ROW
+                false -> BS_ERR_BAD_CONTRACT_ROW
             }
         },
-        _ -> BS_ERR_CAPACITY
+        false -> BS_ERR_CAPACITY
     }
 }
 
@@ -186,7 +186,7 @@ machine propagate_call_edges(
             };
             propagate_call_edges(edges, rows, slot + 1u64, changed || updated)
         },
-        _ -> changed
+        false -> changed
     }
 }
 
@@ -200,7 +200,7 @@ machine propagate_service_paths(
     terminates by remaining {
     transition remaining > 0u64 && propagate_call_edges(edges, rows, 0u64, false) {
         true -> propagate_service_paths(edges, rows, remaining - 1u64),
-        _ -> BS_OK
+        false -> BS_OK
     }
 }
 
@@ -219,6 +219,6 @@ public machine propagate_body_service_reaches(
             };
             propagate_service_paths(@edges[0u64..edge_count], @mutable rows[0u64..machine_count], passes)
         },
-        _ -> BS_OK
+        false -> BS_OK
     }
 }

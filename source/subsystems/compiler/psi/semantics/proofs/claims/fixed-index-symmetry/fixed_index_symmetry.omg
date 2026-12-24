@@ -44,7 +44,7 @@ public machine bit_u64(
 ) -> u64 {
     match idx < 64u64 {
         true -> 1u64 << idx,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -66,11 +66,11 @@ public machine popcount_u64(
             true -> {
                 let inc: u64 = match (m & bit_u64(bit)) != 0u64 {
                     true -> 1u64,
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 count(m, bit + 1u64, acc + inc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -82,15 +82,15 @@ public machine range_mask(
 ) -> u64 {
     let lo: u64 = match start < 64u64 {
         true -> start,
-        _ -> 64u64
+        false -> 64u64
     };
     let hi: u64 = match end < 64u64 {
         true -> end,
-        _ -> 64u64
+        false -> 64u64
     };
     match lo >= hi {
         true -> 0u64,
-        _ -> fill(lo, hi, 0u64)
+        false -> fill(lo, hi, 0u64)
     }
 
     machine fill(
@@ -102,7 +102,7 @@ public machine range_mask(
         terminates by hi - i {
         transition i < hi {
             true -> fill(i + 1u64, hi, acc | bit_u64(i)),
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -114,13 +114,13 @@ public machine access_bits(
     ensures result <= 3u32 {
     match access == ACCESS_SHARED_BORROW {
         true -> 1u32,
-        _ ->
+        false ->
             match access == ACCESS_MUTABLE_BORROW {
                 true -> 2u32,
-                _ ->
+                false ->
                     match access == ACCESS_WRITE_ONLY_BORROW {
                         true -> 3u32,
-                        _ -> 0u32
+                        false -> 0u32
                     }
             }
     }
@@ -134,10 +134,10 @@ public machine binding_tag(
 ) -> u32 {
     let sk: u32 = match source_kind == SOURCE_LOCATION {
         true -> 1u32,
-        _ ->
+        false ->
             match source_kind == SOURCE_CONTENTS {
                 true -> 2u32,
-                _ -> 3u32
+                false -> 3u32
             }
     };
     access_bits(access) | (access_bits(source_access) * 4u32) | (sk * 16u32)
@@ -155,7 +155,7 @@ public machine refine_mask(
     ensures result <= MAX_CLASSES {
     match mask == 0u64 || mask == ~0u64 || class_count == MAX_CLASSES {
         true -> class_count,
-        _ -> sweep(classes, class_count, class_count, mask, 0u64)
+        false -> sweep(classes, class_count, class_count, mask, 0u64)
     }
 
     machine sweep(
@@ -178,10 +178,10 @@ public machine refine_mask(
                         classes[count] = c & ~mask;
                         sweep(classes, existing, count + 1u64, mask, idx + 1u64)
                     },
-                    _ -> sweep(classes, existing, count, mask, idx + 1u64)
+                    false -> sweep(classes, existing, count, mask, idx + 1u64)
                 }
             },
-            _ -> count
+            false -> count
         }
     }
 }
@@ -196,7 +196,7 @@ public machine split_singletons(
     ensures result <= MAX_CLASSES {
     match mask == 0u64 || class_count == MAX_CLASSES {
         true -> class_count,
-        _ -> walk_classes(classes, class_count, class_count, mask, 0u64)
+        false -> walk_classes(classes, class_count, class_count, mask, 0u64)
     }
 
     machine first_set_bit(
@@ -210,10 +210,10 @@ public machine split_singletons(
                 let candidate_bit: u64 = bit_u64(bit_index);
                 match (bits & candidate_bit) != 0u64 {
                     true -> candidate_bit,
-                    _ -> first_set_bit(bits, bit_index + 1u64)
+                    false -> first_set_bit(bits, bit_index + 1u64)
                 }
             },
-            _ -> 0u64
+            false -> 0u64
         }
     }
 
@@ -234,10 +234,10 @@ public machine split_singletons(
                         classes[current_count] = candidate_bit;
                         append_singleton_bits(classes, current_count + 1u64, remaining_bits ^ candidate_bit, bit_index + 1u64)
                     },
-                    _ -> append_singleton_bits(classes, current_count, remaining_bits, bit_index + 1u64)
+                    false -> append_singleton_bits(classes, current_count, remaining_bits, bit_index + 1u64)
                 }
             },
-            _ -> current_count
+            false -> current_count
         }
     }
 
@@ -258,14 +258,14 @@ public machine split_singletons(
                 let singletons_in_class: u64 = class_mask & singleton_mask;
                 match has_multiple && singletons_in_class != 0u64 {
                     false -> walk_classes(classes, existing_count, current_count, singleton_mask, class_index + 1u64),
-                    _ -> {
+                    true -> {
                         let remainder_mask: u64 = class_mask & ~singleton_mask;
                         let tail_singletons: u64 = match remainder_mask != 0u64 {
                             true -> {
                                 classes[class_index] = remainder_mask;
                                 singletons_in_class
                             },
-                            _ -> {
+                            false -> {
                                 let lowest_bit: u64 = first_set_bit(singletons_in_class, 0u64);
                                 classes[class_index] = lowest_bit;
                                 singletons_in_class ^ lowest_bit
@@ -276,7 +276,7 @@ public machine split_singletons(
                     }
                 }
             },
-            _ -> current_count
+            false -> current_count
         }
     }
 }
@@ -304,11 +304,11 @@ public machine build_class_of(
                     true -> {
                         class_of[bit] = cid;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 fill_bits(mask, cid, class_of, bit + 1u64)
             },
-            _ -> bit
+            false -> bit
         }
     }
 
@@ -325,7 +325,7 @@ public machine build_class_of(
                 let _f: u64 = fill_bits(classes[cid], cid as u32, class_of, 0u64);
                 walk_classes(classes, class_count, class_of, cid + 1u64)
             },
-            _ -> cid
+            false -> cid
         }
     }
 }
@@ -356,18 +356,18 @@ public machine swap_fixed_index_path(
                     true ->
                         match seg.value == a {
                             true -> PathSeg { kind: SEG_FIXED_INDEX, value: b },
-                            _ ->
+                            false ->
                                 match seg.value == b {
                                     true -> PathSeg { kind: SEG_FIXED_INDEX, value: a },
-                                    _ -> seg
+                                    false -> seg
                                 }
                         },
-                    _ -> seg
+                    false -> seg
                 };
                 dst[i] = out_seg;
                 copy(src, dst, a, b, i + 1u64)
             },
-            _ -> i
+            false -> i
         }
     }
 }
@@ -408,7 +408,7 @@ public machine classify_segment_scan(
                             touched_large_flag: touched_large_flag,
                             singleton_split_mask: 0u64
                         },
-                    _ ->
+                    false ->
                         match index_count == 1u64 && !has_range {
                             true ->
                                 SegmentScanOutcome {
@@ -419,7 +419,7 @@ public machine classify_segment_scan(
                                     touched_large_flag: touched_large_flag,
                                     singleton_split_mask: 0u64
                                 },
-                            _ ->
+                            false ->
                                 SegmentScanOutcome {
                                     scan_kind: SCAN_KIND_COMPLEX,
                                     single_index: 0u32,
@@ -440,15 +440,15 @@ public machine classify_segment_scan(
                                 let index_bit: u64 = bit_u64(fixed_value);
                                 let next_single_index: u32 = match index_count == 0u64 {
                                     true -> fixed_value as u32,
-                                    _ -> single_index
+                                    false -> single_index
                                 };
                                 let next_single_offset: u64 = match index_count == 0u64 {
                                     true -> segment_index,
-                                    _ -> single_offset
+                                    false -> single_offset
                                 };
                                 let next_count: u64 = match index_count < 2u64 {
                                     true -> index_count + 1u64,
-                                    _ -> 2u64
+                                    false -> 2u64
                                 };
                                 walk(
                                     segment_kinds,
@@ -463,7 +463,7 @@ public machine classify_segment_scan(
                                     has_range
                                 )
                             },
-                            _ ->
+                            false ->
                                 walk(
                                     segment_kinds,
                                     segment_starts,
@@ -478,7 +478,7 @@ public machine classify_segment_scan(
                                 )
                         }
                     },
-                    _ ->
+                    false ->
                         match kind == SEG_FIXED_RANGE {
                             true -> {
                                 let range_start: u64 = segment_starts[segment_index];
@@ -497,7 +497,7 @@ public machine classify_segment_scan(
                                     true
                                 )
                             },
-                            _ ->
+                            false ->
                                 walk(
                                     segment_kinds,
                                     segment_starts,

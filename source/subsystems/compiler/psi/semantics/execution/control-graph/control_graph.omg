@@ -14,7 +14,7 @@ public machine bit_u64(
 ) -> u64 {
     match idx < 64u64 {
         true -> 1u64 << idx,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -80,26 +80,26 @@ public machine validate_control_graph(
     requires count <= MAX_BLOCKS && count <= sorted_block_ids.length && count <= succ_masks.length {
     let dup: bool8 = match count < 2u64 {
         true -> false,
-        _ -> has_duplicate(sorted_block_ids, count, 1u64)
+        false -> has_duplicate(sorted_block_ids, count, 1u64)
     };
     match dup {
         true -> ERR_DUPLICATE_BLOCK,
-        _ -> {
+        false -> {
             let entry_index: u64 = find_sorted_block_id(sorted_block_ids, entry_id, 0u64, count);
             match entry_index >= count {
                 true -> ERR_MISSING_ENTRY,
-                _ ->
+                false ->
                     match has_unknown_target(succ_masks, count, 0u64) {
                         true -> ERR_UNKNOWN_TARGET,
-                        _ -> {
+                        false -> {
                             let reached: u64 = reach_from(succ_masks, count, bit_u64(entry_index));
                             let all_mask: u64 = match count == 64u64 {
                                 true -> 18446744073709551615u64,
-                                _ -> (1u64 << count) - 1u64
+                                false -> (1u64 << count) - 1u64
                             };
                             match reached == all_mask {
                                 true -> ERR_OK,
-                                _ -> ERR_UNREACHABLE_BLOCK
+                                false -> ERR_UNREACHABLE_BLOCK
                             }
                         }
                     }
@@ -118,9 +118,9 @@ public machine validate_control_graph(
             true ->
                 match ids[block_index - 1u64] == ids[block_index] {
                     true -> true,
-                    _ -> has_duplicate(ids, count, block_index + 1u64)
+                    false -> has_duplicate(ids, count, block_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -175,14 +175,14 @@ public machine validate_control_graph(
             true -> {
                 let valid_mask: u64 = match count == 64u64 {
                     true -> 18446744073709551615u64,
-                    _ -> (1u64 << count) - 1u64
+                    false -> (1u64 << count) - 1u64
                 };
                 match (succ_masks[i] & ~valid_mask) != 0u64 {
                     true -> true,
-                    _ -> has_unknown_target(succ_masks, count, i + 1u64)
+                    false -> has_unknown_target(succ_masks, count, i + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -680,7 +680,7 @@ public machine csr_reachable_avoiding(
                 true -> {
                     reached[excluded] = true;
                 },
-                _ -> {}
+                false -> {}
             };
             reached[entry_index] = true;
             pending_stack[0u64] = entry_index;
@@ -689,7 +689,7 @@ public machine csr_reachable_avoiding(
                 true -> {
                     reached[excluded] = false;
                 },
-                _ -> {}
+                false -> {}
             };
             count
         }

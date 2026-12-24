@@ -46,7 +46,7 @@ public machine bit_u64(
 ) -> u64 {
     match index < 64u64 {
         true -> 1u64 << index,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -88,10 +88,10 @@ public machine is_partial_affine_path_syntax(
                 let kind: u32 = segments[path.start + depth].kind;
                 transition kind == SEG_FIELD || kind == SEG_FIXED_INDEX || kind == SEG_CASE {
                     true -> check_segments(segments, path, depth + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -203,10 +203,10 @@ public machine is_prefix_free_sorted(
                 let comparison: PathComparison = compare_paths(segments, paths[path_index - 1u64], paths[path_index]);
                 transition comparison.order < 0i8 && !comparison.prefix_overlap {
                     true -> scan(segments, paths, path_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -358,10 +358,10 @@ public machine next_cleanup_field_slices(
             let field: RecordFieldDesc = fields[index];
             transition field.is_erased || (field.has_structural_child && !mask_bit_set(moved_words, index)) {
                 true -> position,
-                _ -> next_cleanup_field_slices(fields, index, moved_words, has_regions, region_words)
+                false -> next_cleanup_field_slices(fields, index, moved_words, has_regions, region_words)
             }
         },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -380,7 +380,7 @@ public machine record_field_residuals_slices(
     reaches none {
     match field_count == 0u64 {
         true -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
-        _ -> emit_fields(fields, moved_words, has_regions, region_words, max_residuals, output, field_count, 0u64)
+        false -> emit_fields(fields, moved_words, has_regions, region_words, max_residuals, output, field_count, 0u64)
     }
 
     machine emit_fields(

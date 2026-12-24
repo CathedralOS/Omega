@@ -74,7 +74,7 @@ machine payment_try_pay(
 ) -> bool8 {
     transition p.bounded && p.available_units < units {
         true -> false,
-        _ -> {
+        false -> {
             transition p.bounded {
                 true -> {
                     p.available_units = p.available_units - units;
@@ -83,16 +83,16 @@ machine payment_try_pay(
                             p.charged_units = p.charged_units + units;
                             true
                         },
-                        _ -> true
+                        false -> true
                     }
                 },
-                _ -> {
+                false -> {
                     transition p.charged_units <= MAX_U64 - units {
                         true -> {
                             p.charged_units = p.charged_units + units;
                             true
                         },
-                        _ -> true
+                        false -> true
                     }
                 }
             }
@@ -167,11 +167,11 @@ public machine work_usage_write(
     let s1: |lim|::RecordStatus = |rw|::rw_write_nonzero_u64(w, out, u.schedule.marker);
     transition s1.code != |lim|::REC_OK {
         true -> s1,
-        _ -> {
+        false -> {
             let s2: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, u.total_units);
             transition s2.code != |lim|::REC_OK {
                 true -> s2,
-                _ -> |attr|::attr_map_write(@u.attribution, w, out)
+                false -> |attr|::attr_map_write(@u.attribution, w, out)
             }
         }
     }
@@ -185,17 +185,17 @@ public machine work_usage_read(
     let sched_r: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(r, bytes);
     transition sched_r.status.code != |lim|::REC_OK {
         true -> WORK_ERR_RECORD,
-        _ -> {
+        false -> {
             let total_r: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
             transition total_r.status.code != |lim|::REC_OK {
                 true -> WORK_ERR_RECORD,
-                _ -> {
+                false -> {
                     u.schedule = |sch|::work_schedule_identity_new(sched_r.value);
                     u.total_units = total_r.value;
                     let attr_res: u8 = |attr|::attr_map_read(@mutable u.attribution, r, bytes);
                     match attr_res == |attr|::ATTR_OK {
                         true -> WORK_OK,
-                        _ -> WORK_ERR_RECORD
+                        false -> WORK_ERR_RECORD
                     }
                 }
             }
@@ -247,10 +247,10 @@ public machine meter_replenish(
 ) -> u8 {
     transition !m.has_budget {
         true -> WORK_OK,
-        _ -> {
+        false -> {
             transition m.work_remaining > MAX_U64 - additional_units {
                 true -> WORK_ERR_BUDGET_OVERFLOW,
-                _ -> {
+                false -> {
                     m.work_remaining = m.work_remaining + additional_units;
                     WORK_OK
                 }
@@ -278,7 +278,7 @@ public machine meter_charge_terminator(
 ) -> ChargeOutcome {
     transition !|sch|::terminator_is_single_edge(term_kind) {
         true -> outcome_err(WORK_ERR_CONDITIONAL_EDGE_NOT_SELECTED, |sch|::site_edge(single_edge_id)),
-        _ -> {
+        false -> {
             let units: u64 = |sch|::schedule_terminator_units(m.schedule, term_kind);
             meter_charge_site(m, |sch|::site_edge(single_edge_id), units)
         }
@@ -294,7 +294,7 @@ public machine meter_charge_edge(
 ) -> ChargeOutcome {
     transition !contains_edge(owned_edges, edge_id, 0u64) {
         true -> outcome_err(WORK_ERR_EDGE_NOT_OWNED, |sch|::site_edge(edge_id)),
-        _ -> {
+        false -> {
             let units: u64 = |sch|::schedule_terminator_units(m.schedule, term_kind);
             meter_charge_site(m, |sch|::site_edge(edge_id), units)
         }
@@ -311,10 +311,10 @@ public machine meter_charge_edge(
             true -> {
                 transition edges[edge_index] == target {
                     true -> true,
-                    _ -> contains_edge(edges, target, edge_index + 1u64)
+                    false -> contains_edge(edges, target, edge_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -328,7 +328,7 @@ public machine meter_charge_site(
 ) -> ChargeOutcome {
     transition !|sch|::site_is_valid(site) || site.id == 0u64 {
         true -> outcome_err(WORK_ERR_INVALID_SITE, site),
-        _ -> {
+        false -> {
             transition m.has_budget && m.work_remaining < units {
                 true ->
                     ChargeOutcome {
@@ -342,13 +342,13 @@ public machine meter_charge_site(
                         },
                         failed_site: site
                     },
-                _ -> {
+                false -> {
                     transition m.usage.total_units > MAX_U64 - units {
                         true -> outcome_err(WORK_ERR_ACCOUNTING_OVERFLOW, site),
-                        _ -> {
+                        false -> {
                             transition m.usage.attribution.populated >= 1000000u64 {
                                 true -> outcome_err(WORK_ERR_CAPACITY, site),
-                                _ -> {
+                                false -> {
                                     let new_total: u64 = m.usage.total_units + units;
                                     let raw: u64 = site.id - 1u64;
                                     let attr_err: u8 = match {
@@ -362,7 +362,7 @@ public machine meter_charge_site(
                                     };
                                     transition attr_err != WORK_OK {
                                         true -> outcome_err(attr_err, site),
-                                        _ -> {
+                                        false -> {
                                             m.usage.total_units = new_total;
                                             maybe_deduct_budget(m, units);
                                             outcome_ok()
@@ -385,7 +385,7 @@ public machine meter_charge_site(
             true -> {
                 m.work_remaining = m.work_remaining - units;
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -403,10 +403,10 @@ public machine meter_charge_site(
                         let cur: |sch|::WorkAttribution = m.usage.attribution.operations[raw];
                         transition cur.executions == MAX_U64 || cur.units > MAX_U64 - units {
                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
-                            _ -> {
+                            false -> {
                                 transition !payment_try_pay(@mutable m.payment, units) {
                                     true -> WORK_ERR_PAYMENT_REFUSED,
-                                    _ -> {
+                                    false -> {
                                         m.usage.attribution.operations[raw] = |sch|::WorkAttribution {
                                             executions: cur.executions + 1u64,
                                             units: cur.units + units
@@ -417,11 +417,11 @@ public machine meter_charge_site(
                             }
                         }
                     },
-                    _ -> {
+                    false -> {
                         let next_pop: u64 = m.usage.attribution.populated + 1u64;
                         transition !payment_try_pay(@mutable m.payment, units) {
                             true -> WORK_ERR_PAYMENT_REFUSED,
-                            _ -> {
+                            false -> {
                                 _ = grow_op_dense(m, raw + 1u64);
                                 m.usage.attribution.operations[raw] = |sch|::WorkAttribution { executions: 1u64, units: units };
                                 m.usage.attribution.populated = next_pop;
@@ -431,7 +431,7 @@ public machine meter_charge_site(
                     }
                 }
             },
-            _ -> charge_sparse_op(m, id, units)
+            false -> charge_sparse_op(m, id, units)
         }
     }
 
@@ -446,7 +446,7 @@ public machine meter_charge_site(
                 m.usage.attribution.op_len = needed;
                 0u8
             },
-            _ -> 0u8
+            false -> 0u8
         }
     }
 
@@ -459,13 +459,13 @@ public machine meter_charge_site(
         let len: u64 = m.usage.attribution.sparse_op_len;
         transition len > |attr|::SPARSE_SITE_CAP {
             true -> WORK_ERR_CAPACITY,
-            _ -> {
+            false -> {
                 transition len == 0u64 {
                     true -> {
                         let next_pop: u64 = m.usage.attribution.populated + 1u64;
                         transition !payment_try_pay(@mutable m.payment, units) {
                             true -> WORK_ERR_PAYMENT_REFUSED,
-                            _ -> {
+                            false -> {
                                 m.usage.attribution.sparse_ops[0u64] = |attr|::SparseAttributionEntry {
                                     id: id,
                                     row: |sch|::WorkAttribution { executions: 1u64, units: units }
@@ -476,22 +476,22 @@ public machine meter_charge_site(
                             }
                         }
                     },
-                    _ -> {
+                    false -> {
                         let tail_index: u64 = len - 1u64;
                         transition m.usage.attribution.sparse_ops[tail_index].id == id {
                             true -> {
                                 let cur: |sch|::WorkAttribution = m.usage.attribution.sparse_ops[tail_index].row;
                                 transition cur.executions >= MAX_U64 {
                                     true -> WORK_ERR_ACCOUNTING_OVERFLOW,
-                                    _ -> {
+                                    false -> {
                                         transition cur.units > MAX_U64 - units {
                                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
-                                            _ -> {
+                                            false -> {
                                                 let next_exec: u64 = cur.executions + 1u64;
                                                 let next_units: u64 = cur.units + units;
                                                 transition !payment_try_pay(@mutable m.payment, units) {
                                                     true -> WORK_ERR_PAYMENT_REFUSED,
-                                                    _ -> {
+                                                    false -> {
                                                         m.usage.attribution.sparse_ops[tail_index].row = |sch|::WorkAttribution {
                                                             executions: next_exec,
                                                             units: next_units
@@ -504,16 +504,16 @@ public machine meter_charge_site(
                                     }
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition m.usage.attribution.sparse_ops[tail_index].id < id {
                                     true -> {
                                         transition len >= |attr|::SPARSE_SITE_CAP {
                                             true -> WORK_ERR_CAPACITY,
-                                            _ -> {
+                                            false -> {
                                                 let next_pop: u64 = m.usage.attribution.populated + 1u64;
                                                 transition !payment_try_pay(@mutable m.payment, units) {
                                                     true -> WORK_ERR_PAYMENT_REFUSED,
-                                                    _ -> {
+                                                    false -> {
                                                         m.usage.attribution.sparse_ops[len] = |attr|::SparseAttributionEntry {
                                                             id: id,
                                                             row: |sch|::WorkAttribution { executions: 1u64, units: units }
@@ -526,11 +526,11 @@ public machine meter_charge_site(
                                             }
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         let slot: u64 = |attr|::sparse_lower_bound(@m.usage.attribution.sparse_ops[..], len, id);
                                         let found_existing: bool8 = match slot < len && slot < |attr|::SPARSE_SITE_CAP {
                                             true -> m.usage.attribution.sparse_ops[slot].id == id,
-                                            _ -> false
+                                            false -> false
                                         };
                                         transition found_existing {
                                             true -> {
@@ -539,15 +539,15 @@ public machine meter_charge_site(
                                                         let cur: |sch|::WorkAttribution = m.usage.attribution.sparse_ops[slot].row;
                                                         transition cur.executions >= MAX_U64 {
                                                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
-                                                            _ -> {
+                                                            false -> {
                                                                 transition cur.units > MAX_U64 - units {
                                                                     true -> WORK_ERR_ACCOUNTING_OVERFLOW,
-                                                                    _ -> {
+                                                                    false -> {
                                                                         let next_exec: u64 = cur.executions + 1u64;
                                                                         let next_units: u64 = cur.units + units;
                                                                         transition !payment_try_pay(@mutable m.payment, units) {
                                                                             true -> WORK_ERR_PAYMENT_REFUSED,
-                                                                            _ -> {
+                                                                            false -> {
                                                                                 m.usage.attribution.sparse_ops[slot].row = |sch|::WorkAttribution {
                                                                                     executions: next_exec,
                                                                                     units: next_units
@@ -560,17 +560,17 @@ public machine meter_charge_site(
                                                             }
                                                         }
                                                     },
-                                                    _ -> WORK_ERR_CAPACITY
+                                                    false -> WORK_ERR_CAPACITY
                                                 }
                                             },
-                                            _ -> {
+                                            false -> {
                                                 transition len >= |attr|::SPARSE_SITE_CAP {
                                                     true -> WORK_ERR_CAPACITY,
-                                                    _ -> {
+                                                    false -> {
                                                         let next_pop: u64 = m.usage.attribution.populated + 1u64;
                                                         transition !payment_try_pay(@mutable m.payment, units) {
                                                             true -> WORK_ERR_PAYMENT_REFUSED,
-                                                            _ -> {
+                                                            false -> {
                                                                 |attr|::sparse_shift_right(@mutable m.usage.attribution.sparse_ops[..], slot, len);
                                                                 m.usage.attribution.sparse_ops[slot] = |attr|::SparseAttributionEntry {
                                                                     id: id,
@@ -609,10 +609,10 @@ public machine meter_charge_site(
                         let cur: |sch|::WorkAttribution = m.usage.attribution.edges[raw];
                         transition cur.executions == MAX_U64 || cur.units > MAX_U64 - units {
                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
-                            _ -> {
+                            false -> {
                                 transition !payment_try_pay(@mutable m.payment, units) {
                                     true -> WORK_ERR_PAYMENT_REFUSED,
-                                    _ -> {
+                                    false -> {
                                         m.usage.attribution.edges[raw] = |sch|::WorkAttribution { executions: cur.executions + 1u64, units: cur.units + units };
                                         WORK_OK
                                     }
@@ -620,11 +620,11 @@ public machine meter_charge_site(
                             }
                         }
                     },
-                    _ -> {
+                    false -> {
                         let next_pop: u64 = m.usage.attribution.populated + 1u64;
                         transition !payment_try_pay(@mutable m.payment, units) {
                             true -> WORK_ERR_PAYMENT_REFUSED,
-                            _ -> {
+                            false -> {
                                 _ = grow_edge_dense(m, raw + 1u64);
                                 m.usage.attribution.edges[raw] = |sch|::WorkAttribution { executions: 1u64, units: units };
                                 m.usage.attribution.populated = next_pop;
@@ -634,7 +634,7 @@ public machine meter_charge_site(
                     }
                 }
             },
-            _ -> charge_sparse_ed(m, id, units)
+            false -> charge_sparse_ed(m, id, units)
         }
     }
 
@@ -649,7 +649,7 @@ public machine meter_charge_site(
                 m.usage.attribution.edge_len = needed;
                 0u8
             },
-            _ -> 0u8
+            false -> 0u8
         }
     }
 
@@ -662,13 +662,13 @@ public machine meter_charge_site(
         let len: u64 = m.usage.attribution.sparse_edge_len;
         transition len > |attr|::SPARSE_SITE_CAP {
             true -> WORK_ERR_CAPACITY,
-            _ -> {
+            false -> {
                 transition len == 0u64 {
                     true -> {
                         let next_pop: u64 = m.usage.attribution.populated + 1u64;
                         transition !payment_try_pay(@mutable m.payment, units) {
                             true -> WORK_ERR_PAYMENT_REFUSED,
-                            _ -> {
+                            false -> {
                                 m.usage.attribution.sparse_edges[0u64] = |attr|::SparseAttributionEntry {
                                     id: id,
                                     row: |sch|::WorkAttribution { executions: 1u64, units: units }
@@ -679,22 +679,22 @@ public machine meter_charge_site(
                             }
                         }
                     },
-                    _ -> {
+                    false -> {
                         let tail_index: u64 = len - 1u64;
                         transition m.usage.attribution.sparse_edges[tail_index].id == id {
                             true -> {
                                 let cur: |sch|::WorkAttribution = m.usage.attribution.sparse_edges[tail_index].row;
                                 transition cur.executions >= MAX_U64 {
                                     true -> WORK_ERR_ACCOUNTING_OVERFLOW,
-                                    _ -> {
+                                    false -> {
                                         transition cur.units > MAX_U64 - units {
                                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
-                                            _ -> {
+                                            false -> {
                                                 let next_exec: u64 = cur.executions + 1u64;
                                                 let next_units: u64 = cur.units + units;
                                                 transition !payment_try_pay(@mutable m.payment, units) {
                                                     true -> WORK_ERR_PAYMENT_REFUSED,
-                                                    _ -> {
+                                                    false -> {
                                                         m.usage.attribution.sparse_edges[tail_index].row = |sch|::WorkAttribution {
                                                             executions: next_exec,
                                                             units: next_units
@@ -707,16 +707,16 @@ public machine meter_charge_site(
                                     }
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition m.usage.attribution.sparse_edges[tail_index].id < id {
                                     true -> {
                                         transition len >= |attr|::SPARSE_SITE_CAP {
                                             true -> WORK_ERR_CAPACITY,
-                                            _ -> {
+                                            false -> {
                                                 let next_pop: u64 = m.usage.attribution.populated + 1u64;
                                                 transition !payment_try_pay(@mutable m.payment, units) {
                                                     true -> WORK_ERR_PAYMENT_REFUSED,
-                                                    _ -> {
+                                                    false -> {
                                                         m.usage.attribution.sparse_edges[len] = |attr|::SparseAttributionEntry {
                                                             id: id,
                                                             row: |sch|::WorkAttribution { executions: 1u64, units: units }
@@ -729,11 +729,11 @@ public machine meter_charge_site(
                                             }
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         let slot: u64 = |attr|::sparse_lower_bound(@m.usage.attribution.sparse_edges[..], len, id);
                                         let found_existing: bool8 = match slot < len && slot < |attr|::SPARSE_SITE_CAP {
                                             true -> m.usage.attribution.sparse_edges[slot].id == id,
-                                            _ -> false
+                                            false -> false
                                         };
                                         transition found_existing {
                                             true -> {
@@ -742,15 +742,15 @@ public machine meter_charge_site(
                                                         let cur: |sch|::WorkAttribution = m.usage.attribution.sparse_edges[slot].row;
                                                         transition cur.executions >= MAX_U64 {
                                                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
-                                                            _ -> {
+                                                            false -> {
                                                                 transition cur.units > MAX_U64 - units {
                                                                     true -> WORK_ERR_ACCOUNTING_OVERFLOW,
-                                                                    _ -> {
+                                                                    false -> {
                                                                         let next_exec: u64 = cur.executions + 1u64;
                                                                         let next_units: u64 = cur.units + units;
                                                                         transition !payment_try_pay(@mutable m.payment, units) {
                                                                             true -> WORK_ERR_PAYMENT_REFUSED,
-                                                                            _ -> {
+                                                                            false -> {
                                                                                 m.usage.attribution.sparse_edges[slot].row = |sch|::WorkAttribution {
                                                                                     executions: next_exec,
                                                                                     units: next_units
@@ -763,17 +763,17 @@ public machine meter_charge_site(
                                                             }
                                                         }
                                                     },
-                                                    _ -> WORK_ERR_CAPACITY
+                                                    false -> WORK_ERR_CAPACITY
                                                 }
                                             },
-                                            _ -> {
+                                            false -> {
                                                 transition len >= |attr|::SPARSE_SITE_CAP {
                                                     true -> WORK_ERR_CAPACITY,
-                                                    _ -> {
+                                                    false -> {
                                                         let next_pop: u64 = m.usage.attribution.populated + 1u64;
                                                         transition !payment_try_pay(@mutable m.payment, units) {
                                                             true -> WORK_ERR_PAYMENT_REFUSED,
-                                                            _ -> {
+                                                            false -> {
                                                                 |attr|::sparse_shift_right(@mutable m.usage.attribution.sparse_edges[..], slot, len);
                                                                 m.usage.attribution.sparse_edges[slot] = |attr|::SparseAttributionEntry {
                                                                     id: id,

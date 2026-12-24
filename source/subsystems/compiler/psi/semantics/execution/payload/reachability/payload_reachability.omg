@@ -52,7 +52,7 @@ public machine bit_u64(
 ) -> u64 {
     match idx < 64u64 {
         true -> 1u64 << idx,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -69,13 +69,13 @@ public machine require_term(
 ) -> BoolConds {
     match !conds.feasible {
         true -> conds,
-        _ ->
+        false ->
             match term.kind {
                 0u32 -> conds,
                 1u32 ->
                     match term.const_val == polarity {
                         true -> conds,
-                        _ -> BoolConds { feasible: false, present: 0u64, values: 0u64 }
+                        false -> BoolConds { feasible: false, present: 0u64, values: 0u64 }
                     },
                 2u32 -> require_var_term(conds, term.var_bit, polarity),
                 3u32 -> require_var_term(conds, term.var_bit, !polarity),
@@ -90,16 +90,16 @@ public machine require_term(
     ) -> BoolConds {
         match var_bit >= 64u64 {
             true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
-            _ -> {
+            false -> {
                 let bit: u64 = bit_u64(var_bit);
                 let already: bool8 = (conds.present & bit) != 0u64;
                 let prev_val: bool8 = (conds.values & bit) != 0u64;
                 match already && prev_val != req_val {
                     true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
-                    _ -> {
+                    false -> {
                         let next_vals: u64 = match req_val {
                             true -> conds.values | bit,
-                            _ -> conds.values & (0xFFFF_FFFF_FFFF_FFFFu64 ^ bit)
+                            false -> conds.values & (0xFFFF_FFFF_FFFF_FFFFu64 ^ bit)
                         };
                         BoolConds {
                             feasible: true,
@@ -121,7 +121,7 @@ public machine meet_conds(
 ) -> BoolConds {
     match !a.feasible || !b.feasible {
         true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
-        _ -> {
+        false -> {
             let common: u64 = a.present & b.present & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (a.values ^ b.values));
             BoolConds { feasible: true, present: common, values: a.values & common }
         }
@@ -138,11 +138,11 @@ public machine before_edge(
     let bad_bindings: bool8 = edge.dst_is_block_entry && (edge.bindings_start > bindings.length || edge.bindings_len > bindings.length - edge.bindings_start);
     match !after.feasible || edge.src >= positions.length || edge.dst >= positions.length || bad_bindings {
         true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
-        _ -> {
+        false -> {
             let dst_params: u64 = positions[edge.dst].param_mask;
             let cleared_mask: u64 = match edge.dst_is_block_entry {
                 true -> after.present & (0xFFFF_FFFF_FFFF_FFFFu64 ^ dst_params),
-                _ -> after.present
+                false -> after.present
             };
             let base: BoolConds = BoolConds {
                 feasible: true,
@@ -151,15 +151,15 @@ public machine before_edge(
             };
             let after_binds: BoolConds = match edge.dst_is_block_entry {
                 true -> apply_bindings(bindings, edge.bindings_start, edge.bindings_len, after, base, 0u64),
-                _ -> base
+                false -> base
             };
             let after_pred: BoolConds = match after_binds.feasible && edge.has_predicate {
                 true -> require_term(after_binds, edge.pred_term, edge.pred_polarity),
-                _ -> after_binds
+                false -> after_binds
             };
             match !after_pred.feasible {
                 true -> after_pred,
-                _ -> {
+                false -> {
                     let src_defs: u64 = positions[edge.src].def_mask;
                     let final_mask: u64 = after_pred.present & (0xFFFF_FFFF_FFFF_FFFFu64 ^ src_defs);
                     BoolConds {
@@ -187,18 +187,18 @@ public machine before_edge(
             true ->
                 match !acc.feasible {
                     true -> acc,
-                    _ ->
+                    false ->
                         match start > bindings.length || offset >= bindings.length - start {
                             true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
-                            _ -> {
+                            false -> {
                                 let b: EdgeBinding = bindings[start + offset];
                                 match b.param_bit >= 64u64 {
                                     true -> BoolConds { feasible: false, present: 0u64, values: 0u64 },
-                                    _ -> {
+                                    false -> {
                                         let pbit: u64 = bit_u64(b.param_bit);
                                         let next_acc: BoolConds = match (after.present & pbit) != 0u64 {
                                             true -> require_term(acc, b.actual, (after.values & pbit) != 0u64),
-                                            _ -> acc
+                                            false -> acc
                                         };
                                         apply_bindings(bindings, start, len, after, next_acc, offset + 1u64)
                                     }
@@ -216,7 +216,7 @@ public machine bitset_words_needed(
 ) -> u64 {
     match count == 0u64 {
         true -> 0u64,
-        _ -> ((count - 1u64) / 64u64) + 1u64
+        false -> ((count - 1u64) / 64u64) + 1u64
     }
 }
 
@@ -336,7 +336,7 @@ public machine predecessors_backward(
             true ->
                 match edges[idx].has_predicate {
                     true -> true,
-                    _ -> edges_have_predicate(edges, idx + 1u64)
+                    false -> edges_have_predicate(edges, idx + 1u64)
                 }
         }
     }
@@ -353,13 +353,13 @@ public machine predecessors_backward(
         ensures result <= n {
         match !in_queue[node] && count < n {
             false -> count,
-            _ -> {
+            true -> {
                 in_queue[node] = true;
                 match count < n - head {
                     true -> {
                         queue[head + count] = node;
                     },
-                    _ -> {
+                    false -> {
                         let wrapped: u64 = count - (n - head);
                         queue[wrapped] = node;
                     }
@@ -554,11 +554,11 @@ public machine compatible_frontier(
         || prev_edge_bits.length < edge_words;
     match bad_dims || !edges_endpoints_valid(edges, pos_count, 0u64) {
         true -> false,
-        _ -> {
+        false -> {
             let stray: bool8 = has_stray_bits(cur_edge_bits, edges.length, 0u64) || has_stray_bits(prev_edge_bits, edges.length, 0u64);
             match stray || !edges_compatible(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, prev_edge_bits, 0u64) {
                 true -> false,
-                _ -> {
+                false -> {
                     clear_u64_prefix(out_frontier_bits, pos_words, 0u64);
                     collect_frontier(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, out_frontier_bits, 0u64);
                     true
@@ -580,7 +580,7 @@ public machine compatible_frontier(
                 let e: FlowEdgeDesc = edges[idx];
                 match e.src < pos_count && e.dst < pos_count {
                     true -> edges_endpoints_valid(edges, pos_count, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -600,15 +600,15 @@ public machine compatible_frontier(
                 let rem_bits: u64 = valid_count % 64u64;
                 let invalid_mask: u64 = match word_idx < full_words {
                     true -> 0u64,
-                    _ ->
+                    false ->
                         match word_idx == full_words && rem_bits > 0u64 {
                             true -> 0xFFFF_FFFF_FFFF_FFFFu64 ^ ((1u64 << rem_bits) - 1u64),
-                            _ -> 0xFFFF_FFFF_FFFF_FFFFu64
+                            false -> 0xFFFF_FFFF_FFFF_FFFFu64
                         }
                 };
                 match (words[word_idx] & invalid_mask) != 0u64 {
                     true -> true,
-                    _ -> has_stray_bits(words, valid_count, word_idx + 1u64)
+                    false -> has_stray_bits(words, valid_count, word_idx + 1u64)
                 }
             }
         }
@@ -634,7 +634,7 @@ public machine compatible_frontier(
                 let prev_has_t: bool8 = |incoming|::bitset_test_bit(prev_pos_bits, e.dst);
                 match (cur_has_e && prev_has_t && !prev_has_e) || (prev_has_e && cur_has_t && !cur_has_e) {
                     true -> false,
-                    _ -> edges_compatible(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, prev_edge_bits, idx + 1u64)
+                    false -> edges_compatible(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, prev_edge_bits, idx + 1u64)
                 }
             }
         }
@@ -660,7 +660,7 @@ public machine compatible_frontier(
                     true -> {
                         _ = |incoming|::bitset_set_bit(out_frontier_bits, e.src);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 collect_frontier(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, out_frontier_bits, idx + 1u64)
             }

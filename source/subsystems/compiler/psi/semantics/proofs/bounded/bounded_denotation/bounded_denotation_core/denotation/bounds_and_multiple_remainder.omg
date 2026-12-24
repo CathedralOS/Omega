@@ -214,7 +214,7 @@ public machine u128_naf_weight(
                     }
                 }
             },
-            _ -> weight
+            false -> weight
         }
     }
 }
@@ -424,7 +424,7 @@ public machine validate_chain_witness_arity(
                 };
                 count_present(flags, idx + 1u64, next_acc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -599,7 +599,7 @@ public machine known_divisible_get(
                     false -> scan(entries, limit, type_id, value_id, idx + 1u64)
                 }
             },
-            _ -> KnownDivisibleLookup { found: false, ty_handle: 0u32, ev_handle: 0u32, slot: 0u64 }
+            false -> KnownDivisibleLookup { found: false, ty_handle: 0u32, ev_handle: 0u32, slot: 0u64 }
         }
     }
 }
@@ -708,7 +708,7 @@ public machine poly_term_is_divisible(
                     true -> true,
                     false -> scan_factors(var_types, var_ids, known, idx + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -756,7 +756,7 @@ public machine poly_all_terms_divisible(
                     false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

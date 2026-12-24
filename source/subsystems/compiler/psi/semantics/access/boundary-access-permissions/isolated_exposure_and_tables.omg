@@ -129,7 +129,7 @@ machine exposed_slice_shift_right(
             positions[cur] = positions[cur - 1u64];
             exposed_slice_shift_right(positions, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -142,7 +142,7 @@ public machine exposed_contains_slice(
     reaches none {
     transition len > 0u64 && len <= positions.length {
         true -> sorted_u64_contains(@positions[0u64..len], pos_id),
-        _ -> false
+        false -> false
     }
 }
 
@@ -164,25 +164,25 @@ public machine exposed_insert_slice(
                     let pos: u64 = u64_lower_bound(@positions[0u64..len], 0u64, len, pos_id);
                     let hit: bool8 = match pos < len {
                         true -> positions[pos] == pos_id,
-                        _ -> false
+                        false -> false
                     };
                     transition hit {
                         true -> unchanged,
-                        _ -> {
+                        false -> {
                             transition len < positions.length && pos <= len {
                                 true -> {
                                     exposed_slice_shift_right(positions, pos, len);
                                     positions[pos] = pos_id;
                                     ExposedInsertSliceResult { inserted: true, next_len: len + 1u64 }
                                 },
-                                _ -> unchanged
+                                false -> unchanged
                             }
                         }
                     }
                 }
             }
         },
-        _ -> unchanged
+        false -> unchanged
     }
 }
 
@@ -403,7 +403,7 @@ machine visit_slice_shift_right(
             rows[cur] = rows[cur - 1u64];
             visit_slice_shift_right(rows, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -436,33 +436,33 @@ public machine visit_enter_slice(
                                     };
                                     VisitEnterSliceResult { status: st, next_len: len }
                                 },
-                                _ -> {
+                                false -> {
                                     transition len < rows.length {
                                         true -> {
                                             visit_slice_shift_right(rows, pos, len);
                                             rows[pos] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
                                             VisitEnterSliceResult { status: VISIT_NEW, next_len: len + 1u64 }
                                         },
-                                        _ -> full
+                                        false -> full
                                     }
                                 }
                             }
                         },
-                        _ -> {
+                        false -> {
                             transition len < rows.length && pos <= len {
                                 true -> {
                                     visit_slice_shift_right(rows, pos, len);
                                     rows[pos] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
                                     VisitEnterSliceResult { status: VISIT_NEW, next_len: len + 1u64 }
                                 },
-                                _ -> full
+                                false -> full
                             }
                         }
                     }
                 }
             }
         },
-        _ -> full
+        false -> full
     }
 }
 
@@ -486,15 +486,15 @@ public machine visit_complete_slice(
                                     rows[pos].completed = true;
                                     true
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 

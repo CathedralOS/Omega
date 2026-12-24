@@ -122,10 +122,14 @@ public machine verify_return_claims(
         seen.length < paths.length -> |catalog|::CAT_ERR_LIMIT,
         _ -> {
             clear_seen(@mutable seen[..paths.length], 0u64);
-            transition {
-                !mark_bindings(pool, @paths[..], bindings, seen, 0u64) -> |catalog|::CAT_ERR_RETURN,
-                !required_paths_seen(pool, @paths[..], @seen[..], 0u64) -> |catalog|::CAT_ERR_RETURN,
-                _ -> |catalog|::CAT_OK
+            transition !mark_bindings(pool, @paths[..], bindings, seen, 0u64) {
+                true -> |catalog|::CAT_ERR_RETURN,
+                false -> {
+                    transition !required_paths_seen(pool, @paths[..], @seen[..], 0u64) {
+                        true -> |catalog|::CAT_ERR_RETURN,
+                        false -> |catalog|::CAT_OK
+                    }
+                }
             }
         }
     }

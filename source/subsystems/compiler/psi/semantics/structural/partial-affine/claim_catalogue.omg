@@ -65,10 +65,14 @@ public machine canonicalize_claim_catalogue(
         paths.length > maximum -> CAT_ERR_LIMIT,
         _ -> {
             let status: u8 = order_paths(pool, paths, 0u64);
-            transition {
-                status != CAT_OK -> status,
-                !|partial_core|::is_prefix_free_sorted(pool, @paths[..]) -> CAT_ERR_OVERLAP,
-                _ -> CAT_OK
+            transition status != CAT_OK {
+                true -> status,
+                false -> {
+                    transition !|partial_core|::is_prefix_free_sorted(pool, @paths[..]) {
+                        true -> CAT_ERR_OVERLAP,
+                        false -> CAT_OK
+                    }
+                }
             }
         }
     }

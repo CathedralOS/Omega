@@ -77,7 +77,7 @@ machine fill_bool_prefix(
             buf[idx] = value;
             fill_bool_prefix(buf, count, value, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -93,7 +93,7 @@ machine zero_u64_prefix(
             buf[idx] = 0u64;
             zero_u64_prefix(buf, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -108,13 +108,13 @@ public machine identify_join_blocks_into(
     let n: u64 = is_join.length;
     match counts.length < n {
         true -> JoinCountResult { ok: false, count: 0u64 },
-        _ -> {
+        false -> {
             zero_u64_prefix(counts, n, 0u64);
             match entry_block < n {
                 true -> {
                     counts[entry_block] = 1u64;
                 },
-                _ -> {}
+                false -> {}
             };
             _ = count_targets_bounded(edge_targets, counts, n, 0u64);
             let jc: u64 = mark_joins_bounded(@counts[..], is_join, n, 0u64, 0u64);
@@ -136,7 +136,7 @@ public machine identify_join_blocks(
         true -> {
             counts[entry_block] = 1u64;
         },
-        _ -> {}
+        false -> {}
     };
     _ = count_targets_bounded(edge_targets, @mutable counts[..], 16u64, 0u64);
     mark_joins_bounded(@counts[..], is_join, is_join.length, 0u64, 0u64)
@@ -151,7 +151,7 @@ public machine filter_case_declared_roots(
     let count: u64 = filter_case_loop(facts, out, 0u64, 0u64);
     match count <= 1u64 || count > out.length {
         true -> count,
-        _ -> {
+        false -> {
             _ = sort_declared(out, count, 1u64);
             count
         }
@@ -248,7 +248,7 @@ public machine run_membership_dataflow_into(
             0u64
         ) {
         true -> invalid_result,
-        _ -> {
+        false -> {
             fill_bool_prefix(visited, n, false, 0u64);
             fill_bool_prefix(in_worklist, n, false, 0u64);
             fill_bool_prefix(is_join, n, false, 0u64);
@@ -311,7 +311,7 @@ public machine run_membership_dataflow(
     };
     match nodes.length == 0u64 || nodes.length > MAX_NODES {
         true -> invalid_result,
-        _ -> {
+        false -> {
             mutable visited: [bool8; 16] = zero_value::<[bool8; 16]>();
             mutable in_worklist: [bool8; 16] = zero_value::<[bool8; 16]>();
             mutable is_join: [bool8; 16] = zero_value::<[bool8; 16]>();
@@ -359,7 +359,7 @@ machine popcount16(
     let d: u64 = (c & 0x00FFu64) + ((c >> 8u64) & 0x00FFu64);
     match d <= 16u64 {
         true -> d,
-        _ -> 16u64
+        false -> 16u64
     }
 }
 
@@ -481,15 +481,15 @@ machine fixpoint_loop(
     terminates by pot {
     let next_pos: u64 = match has_carry {
         true -> carry_node,
-        _ -> pop_first_pending(in_worklist, nodes.length, 0u64)
+        false -> pop_first_pending(in_worklist, nodes.length, 0u64)
     };
     match next_pos >= nodes.length {
         true ->
             finalize_result(nodes.length, @call_failed[..], @call_fail[..], @ret_visited[..], @ret_ok[..], has_uncovered, uncovered_site, iters, straight_steps),
-        _ -> {
+        false -> {
             let incoming: u64 = match has_carry {
                 true -> carry_facts,
-                _ -> {
+                false -> {
                     in_worklist[next_pos] = false;
                     before[next_pos]
                 }
@@ -505,10 +505,10 @@ machine fixpoint_loop(
                     call_failed[next_pos] = missing;
                     call_fail[next_pos] = match missing {
                         true -> node.required_site,
-                        _ -> 0u64
+                        false -> 0u64
                     };
                 },
-                _ -> {}
+                false -> {}
             };
 
             // Check termination premises if the machine promises termination
@@ -516,7 +516,7 @@ machine fixpoint_loop(
             let next_has_uncovered: bool8 = has_uncovered || premise_missing;
             let next_uncovered: u64 = match premise_missing {
                 true -> node.premise_site,
-                _ -> uncovered_site
+                false -> uncovered_site
             };
 
             // Compute transfers from incoming state, then apply invalidation + transfers
@@ -524,9 +524,9 @@ machine fixpoint_loop(
                 true ->
                     match (incoming & (1u64 << node.transfer_src_bit)) != 0u64 {
                         true -> 1u64 << node.transfer_dst_bit,
-                        _ -> 0u64
+                        false -> 0u64
                     },
-                _ -> 0u64
+                false -> 0u64
             };
             let after: u64 = (incoming ^ (incoming & node.invalidate_mask)) | transferred_bit;
 
@@ -536,7 +536,7 @@ machine fixpoint_loop(
                     ret_visited[next_pos] = true;
                     ret_ok[next_pos] = (after & return_promise_mask) == return_promise_mask;
                 },
-                _ -> {}
+                false -> {}
             };
 
             // Propagate along outgoing edges
@@ -544,11 +544,11 @@ machine fixpoint_loop(
             let carry: StepCarry = propagate_edges(nodes, edges, node.succ_start, slen, node.produced_mask, after, is_join, visited, in_worklist, before, 0u64);
             let next_iters: u64 = match iters < 1000000u64 {
                 true -> iters + 1u64,
-                _ -> iters
+                false -> iters
             };
             let next_straight: u64 = match straight_steps < 1000000u64 && carry.straight_inc <= 1u64 {
                 true -> straight_steps + carry.straight_inc,
-                _ -> straight_steps
+                false -> straight_steps
             };
             let next_chain: u64 = match carry.has_carry {
                 true ->
@@ -626,14 +626,14 @@ machine propagate_edges(
     };
     match off >= succ_len {
         true -> no_carry,
-        _ ->
+        false ->
             match succ_start <= edges.length && off < edges.length - succ_start {
                 false -> no_carry,
-                _ -> {
+                true -> {
                     let e: FlowEdge = edges[succ_start + off];
                     match e.target >= nodes.length {
                         true -> propagate_edges(nodes, edges, succ_start, succ_len, produced_mask, after, is_join, visited, in_worklist, before, off + 1u64),
-                        _ -> {
+                        false -> {
                             let next_facts: u64 = (after ^ (after & e.kill_mask)) | e.gen_mask | produced_mask;
                             let target_node: FlowNode = nodes[e.target];
                             // Straight-line fast path: single successor that is not a block entry / join
@@ -644,14 +644,14 @@ machine propagate_edges(
                                         next_facts: next_facts,
                                         straight_inc: 1u64
                                     },
-                                _ -> {
+                                false -> {
                                     let changed: bool8 = match visited[e.target] {
                                         false -> {
                                             visited[e.target] = true;
                                             before[e.target] = next_facts;
                                             true
                                         },
-                                        _ -> {
+                                        true -> {
                                             let prev: u64 = before[e.target];
                                             let met: u64 = prev & next_facts;
                                             before[e.target] = met;
@@ -662,7 +662,7 @@ machine propagate_edges(
                                         true -> {
                                             in_worklist[e.target] = true;
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     propagate_edges(nodes, edges, succ_start, succ_len, produced_mask, after, is_join, visited, in_worklist, before, off + 1u64)
                                 }
@@ -695,7 +695,7 @@ machine finalize_result(
                 iterations: iters,
                 straight_line_steps: straight_steps
             },
-        _ ->
+        false ->
             match has_uncovered {
                 true -> DataflowResult {
                         status: STATUS_UNCOVERED_PREMISE,
@@ -703,7 +703,7 @@ machine finalize_result(
                         iterations: iters,
                         straight_line_steps: straight_steps
                     },
-                _ ->
+                false ->
                     match any_return_failed(ret_visited, ret_ok, num_nodes, 0u64) {
                         true -> DataflowResult {
                                 status: STATUS_UNMET_RESULT,
@@ -711,7 +711,7 @@ machine finalize_result(
                                 iterations: iters,
                                 straight_line_steps: straight_steps
                             },
-                        _ -> DataflowResult {
+                        false -> DataflowResult {
                                 status: STATUS_OK,
                                 blamed_site: 0u64,
                                 iterations: iters,
@@ -731,10 +731,10 @@ machine pop_first_pending(
     terminates by len - idx {
     match idx >= len {
         true -> len,
-        _ ->
+        false ->
             match in_worklist[idx] {
                 true -> idx,
-                _ -> pop_first_pending(in_worklist, len, idx + 1u64)
+                false -> pop_first_pending(in_worklist, len, idx + 1u64)
             }
     }
 }
@@ -749,10 +749,10 @@ machine find_first_failed_call(
     terminates by node_count - node_index {
     match node_index >= node_count {
         true -> node_count,
-        _ ->
+        false ->
             match call_failed[node_index] {
                 true -> node_index,
-                _ -> find_first_failed_call(call_failed, node_count, node_index + 1u64)
+                false -> find_first_failed_call(call_failed, node_count, node_index + 1u64)
             }
     }
 }
@@ -767,10 +767,10 @@ machine any_return_failed(
     terminates by len - idx {
     match idx >= len {
         true -> false,
-        _ ->
+        false ->
             match visited[idx] && !ok[idx] {
                 true -> true,
-                _ -> any_return_failed(visited, ok, len, idx + 1u64)
+                false -> any_return_failed(visited, ok, len, idx + 1u64)
             }
     }
 }
@@ -785,7 +785,7 @@ machine count_targets_bounded(
     terminates by targets.length - idx {
     match idx >= targets.length {
         true -> 0u64,
-        _ -> {
+        false -> {
             let t: u64 = targets[idx];
             match t < limit {
                 true -> {
@@ -794,10 +794,10 @@ machine count_targets_bounded(
                         true -> {
                             counts[t] = prev + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             count_targets_bounded(targets, counts, limit, idx + 1u64)
         }
@@ -814,7 +814,7 @@ machine count_edge_arrivals_bounded(
     terminates by edges.length - idx {
     match idx >= edges.length {
         true -> 0u64,
-        _ -> {
+        false -> {
             let t: u64 = edges[idx].target;
             match t < limit {
                 true -> {
@@ -823,10 +823,10 @@ machine count_edge_arrivals_bounded(
                         true -> {
                             counts[t] = prev + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             count_edge_arrivals_bounded(edges, counts, limit, idx + 1u64)
         }
@@ -844,15 +844,15 @@ machine mark_joins_bounded(
     terminates by limit - idx {
     match idx >= limit {
         true -> join_count,
-        _ -> {
+        false -> {
             let j: bool8 = match idx < counts.length {
                 true -> counts[idx] > 1u64,
-                _ -> false
+                false -> false
             };
             is_join[idx] = j;
             let next_count: u64 = match j && join_count < limit {
                 true -> join_count + 1u64,
-                _ -> join_count
+                false -> join_count
             };
             mark_joins_bounded(counts, is_join, limit, idx + 1u64, next_count)
         }
@@ -869,14 +869,14 @@ machine filter_case_loop(
     terminates by facts.length - idx {
     match idx >= facts.length {
         true -> count,
-        _ -> {
+        false -> {
             let f: DeclaredFact = facts[idx];
             match f.has_case_projection && count < out.length {
                 true -> {
                     out[count] = f;
                     filter_case_loop(facts, out, idx + 1u64, count + 1u64)
                 },
-                _ -> filter_case_loop(facts, out, idx + 1u64, count)
+                false -> filter_case_loop(facts, out, idx + 1u64, count)
             }
         }
     }
@@ -1005,7 +1005,7 @@ machine capture_dep_loop(
     terminates by deps.length - idx {
     match idx >= deps.length {
         true -> count,
-        _ -> {
+        false -> {
             let d: ReturnDep = deps[idx];
             let drop: bool8 = d.fact_in_source && d.dep_kind == DEP_VALUE_IMAGE && d.dep_in_source;
             match !drop && count < out.length {
@@ -1013,7 +1013,7 @@ machine capture_dep_loop(
                     out[count] = d;
                     capture_dep_loop(deps, out, idx + 1u64, count + 1u64)
                 },
-                _ -> capture_dep_loop(deps, out, idx + 1u64, count)
+                false -> capture_dep_loop(deps, out, idx + 1u64, count)
             }
         }
     }
@@ -1065,16 +1065,16 @@ public machine position_key_cmp(
 ) -> i8 {
     match a.block_id < b.block_id {
         true -> -1i8,
-        _ ->
+        false ->
             match a.block_id > b.block_id {
                 true -> 1i8,
-                _ ->
+                false ->
                     match a.op_index < b.op_index {
                         true -> -1i8,
-                        _ ->
+                        false ->
                             match a.op_index > b.op_index {
                                 true -> 1i8,
-                                _ -> 0i8
+                                false -> 0i8
                             }
                     }
             }
@@ -1091,17 +1091,17 @@ public machine pending_slice_insert(
 ) -> PendingSliceInsertResult {
     match len > heap.length {
         true -> PendingSliceInsertResult { ok: false, inserted: false, new_len: len },
-        _ ->
+        false ->
             match contains_pos_slice(@heap[..], pos, len, 0u64) {
                 true -> PendingSliceInsertResult { ok: true, inserted: false, new_len: len },
-                _ ->
+                false ->
                     match len < heap.length {
                         true -> {
                             heap[len] = pos;
                             sift_up_slice(heap, len);
                             PendingSliceInsertResult { ok: true, inserted: true, new_len: len + 1u64 }
                         },
-                        _ -> PendingSliceInsertResult { ok: false, inserted: false, new_len: len }
+                        false -> PendingSliceInsertResult { ok: false, inserted: false, new_len: len }
                     }
             }
     }
@@ -1116,10 +1116,10 @@ public machine pending_slice_insert(
         terminates by n - idx {
         transition idx < n {
             false -> false,
-            _ ->
+            true ->
                 match position_key_cmp(heap[idx], needle) == 0i8 {
                     true -> true,
-                    _ -> contains_pos_slice(heap, needle, n, idx + 1u64)
+                    false -> contains_pos_slice(heap, needle, n, idx + 1u64)
                 }
         }
     }
@@ -1132,7 +1132,7 @@ public machine pending_slice_insert(
         terminates by idx {
         transition idx > 0u64 {
             false -> {},
-            _ -> {
+            true -> {
                 let parent: u64 = (idx - 1u64) / 2u64;
                 match position_key_cmp(heap[idx], heap[parent]) < 0i8 {
                     true -> {
@@ -1141,10 +1141,10 @@ public machine pending_slice_insert(
                         heap[idx] = tmp;
                         match parent < idx {
                             true -> sift_up_slice(heap, parent),
-                            _ -> {}
+                            false -> {}
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 }
             }
         }
@@ -1159,7 +1159,7 @@ public machine pending_slice_pop_first(
     let empty: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
     match len == 0u64 || len > heap.length {
         true -> PendingSlicePopResult { found: false, position: empty, new_len: len },
-        _ -> {
+        false -> {
             let min_pos: PositionKey = heap[0u64];
             let next_len: u64 = len - 1u64;
             match next_len > 0u64 {
@@ -1167,7 +1167,7 @@ public machine pending_slice_pop_first(
                     heap[0u64] = heap[next_len];
                     sift_down_slice(heap, 0u64, next_len);
                 },
-                _ -> {}
+                false -> {}
             };
             PendingSlicePopResult { found: true, position: min_pos, new_len: next_len }
         }
@@ -1191,10 +1191,10 @@ public machine pending_slice_pop_first(
                         let right_child: u64 = heap_size - (tail_count - 1u64);
                         match position_key_cmp(heap[right_child], heap[left_child]) < 0i8 {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 transition heap_size - smallest_child < heap_size - root_index && position_key_cmp(heap[smallest_child], heap[root_index]) < 0i8 {
                     true -> {
@@ -1203,7 +1203,7 @@ public machine pending_slice_pop_first(
                         heap[smallest_child] = saved_root;
                         sift_down_slice(heap, smallest_child, heap_size)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             }
         }
@@ -1222,7 +1222,7 @@ public machine pending_queue_insert(
             q.len = res.new_len;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1237,7 +1237,7 @@ public machine pending_queue_pop_first(
             q.len = res.new_len;
             PendingPopResult { found: true, position: res.position }
         },
-        _ -> PendingPopResult { found: false, position: res.position }
+        false -> PendingPopResult { found: false, position: res.position }
     }
 }
 
@@ -1250,7 +1250,7 @@ public machine min_unsatisfied_call_site(
     let empty_pos: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
     match count <= entries.length {
         true -> scan(entries, count, 0u64, false, empty_pos, 0u64),
-        _ -> UnsatisfiedCallLookup { found: false, site: 0u64 }
+        false -> UnsatisfiedCallLookup { found: false, site: 0u64 }
     }
 
     machine scan(
@@ -1265,14 +1265,14 @@ public machine min_unsatisfied_call_site(
         terminates by count - idx {
         transition idx < count {
             false -> UnsatisfiedCallLookup { found: has_best, site: best_site },
-            _ -> {
+            true -> {
                 let row: UnsatisfiedCallEntry = entries[idx];
                 match row.has_missing {
                     false -> scan(entries, count, idx + 1u64, has_best, best_pos, best_site),
-                    _ ->
+                    true ->
                         match !has_best || position_key_cmp(row.position, best_pos) < 0i8 {
                             true -> scan(entries, count, idx + 1u64, true, row.position, row.site),
-                            _ -> scan(entries, count, idx + 1u64, has_best, best_pos, best_site)
+                            false -> scan(entries, count, idx + 1u64, has_best, best_pos, best_site)
                         }
                 }
             }
@@ -1292,25 +1292,25 @@ public machine merge_sorted_dependencies_u64(
 ) -> u64 {
     match left_len <= left_deps.length && right_len <= right_deps.length {
         false -> 0u64,
-        _ ->
+        true ->
             match left_len == 0u64 {
                 true -> copy_tail(right_deps, right_len, 0u64, output_deps, 0u64),
-                _ ->
+                false ->
                     match right_len == 0u64 {
                         true -> copy_tail(left_deps, left_len, 0u64, output_deps, 0u64),
-                        _ ->
+                        false ->
                             match left_deps[left_len - 1u64] < right_deps[0u64] {
                                 true -> {
                                     let after_left: u64 = copy_tail(left_deps, left_len, 0u64, output_deps, 0u64);
                                     copy_tail(right_deps, right_len, 0u64, output_deps, after_left)
                                 },
-                                _ ->
+                                false ->
                                     match right_deps[right_len - 1u64] < left_deps[0u64] {
                                         true -> {
                                             let after_right: u64 = copy_tail(right_deps, right_len, 0u64, output_deps, 0u64);
                                             copy_tail(left_deps, left_len, 0u64, output_deps, after_right)
                                         },
-                                        _ -> merge_two_pointer(left_deps, left_len, right_deps, right_len, output_deps, 0u64, 0u64, 0u64)
+                                        false -> merge_two_pointer(left_deps, left_len, right_deps, right_len, output_deps, 0u64, 0u64, 0u64)
                                     }
                             }
                     }
@@ -1330,7 +1330,7 @@ public machine merge_sorted_dependencies_u64(
         terminates by source_len - source_cursor {
         transition source_cursor < source_len && write_cursor < output_deps.length {
             false -> write_cursor,
-            _ -> {
+            true -> {
                 output_deps[write_cursor] = source_deps[source_cursor];
                 copy_tail(source_deps, source_len, source_cursor + 1u64, output_deps, write_cursor + 1u64)
             }
@@ -1353,13 +1353,13 @@ public machine merge_sorted_dependencies_u64(
         terminates by output_deps.length - write_cursor {
         transition write_cursor < output_deps.length {
             false -> write_cursor,
-            _ ->
+            true ->
                 match left_cursor < left_len {
                     false -> copy_tail(right_deps, right_len, right_cursor, output_deps, write_cursor),
-                    _ ->
+                    true ->
                         match right_cursor < right_len {
                             false -> copy_tail(left_deps, left_len, left_cursor, output_deps, write_cursor),
-                            _ -> {
+                            true -> {
                                 let left_dep: u64 = left_deps[left_cursor];
                                 let right_dep: u64 = right_deps[right_cursor];
                                 match left_dep < right_dep {
@@ -1376,7 +1376,7 @@ public machine merge_sorted_dependencies_u64(
                                             write_cursor + 1u64
                                         )
                                     },
-                                    _ ->
+                                    false ->
                                         match right_dep < left_dep {
                                             true -> {
                                                 output_deps[write_cursor] = right_dep;
@@ -1391,7 +1391,7 @@ public machine merge_sorted_dependencies_u64(
                                                     write_cursor + 1u64
                                                 )
                                             },
-                                            _ -> {
+                                            false -> {
                                                 output_deps[write_cursor] = left_dep;
                                                 merge_two_pointer(
                                                     left_deps,
@@ -1424,7 +1424,7 @@ public machine retain_observed_bodies_u64(
 ) -> u64 {
     match body_len <= bodies.length && observed_len <= observed.length {
         false -> 0u64,
-        _ -> compact_bodies(bodies, body_len, observed, observed_len, 0u64, 0u64, 0u64)
+        true -> compact_bodies(bodies, body_len, observed, observed_len, 0u64, 0u64, 0u64)
     }
 
     machine advance_observed_cursor(
@@ -1438,10 +1438,10 @@ public machine retain_observed_bodies_u64(
         terminates by observed_len - observed_cursor {
         transition observed_cursor < observed_len {
             false -> observed_cursor,
-            _ ->
+            true ->
                 match observed[observed_cursor] < target_body {
                     true -> advance_observed_cursor(observed, observed_len, observed_cursor + 1u64, target_body),
-                    _ -> observed_cursor
+                    false -> observed_cursor
                 }
         }
     }
@@ -1460,7 +1460,7 @@ public machine retain_observed_bodies_u64(
         terminates by body_len - read_cursor {
         transition read_cursor < body_len {
             false -> write_cursor,
-            _ -> {
+            true -> {
                 let body_id: u64 = bodies[read_cursor];
                 let next_observed: u64 = advance_observed_cursor(observed, observed_len, observed_cursor, body_id);
                 match next_observed < observed_len && observed[next_observed] == body_id {
@@ -1468,7 +1468,7 @@ public machine retain_observed_bodies_u64(
                         bodies[write_cursor] = body_id;
                         compact_bodies(bodies, body_len, observed, observed_len, read_cursor + 1u64, write_cursor + 1u64, next_observed)
                     },
-                    _ -> compact_bodies(bodies, body_len, observed, observed_len, read_cursor + 1u64, write_cursor, next_observed)
+                    false -> compact_bodies(bodies, body_len, observed, observed_len, read_cursor + 1u64, write_cursor, next_observed)
                 }
             }
         }

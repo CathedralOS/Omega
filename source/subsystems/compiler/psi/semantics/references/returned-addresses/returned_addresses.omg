@@ -142,7 +142,7 @@ machine clamp_u64(
     ensures result <= lim {
     match v > lim {
         true -> lim,
-        _ -> v
+        false -> v
     }
 }
 
@@ -154,7 +154,7 @@ machine path_eq(
 ) -> bool8 {
     match a_len != b_len || a_len > a.length || a_len > b.length {
         true -> false,
-        _ -> cmp(a, b, a_len, 0)
+        false -> cmp(a, b, a_len, 0)
     }
 
     machine cmp(
@@ -169,9 +169,9 @@ machine path_eq(
             true ->
                 match a[i] == b[i] {
                     true -> cmp(a, b, n, i + 1),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -189,7 +189,7 @@ machine return_inputs_eq(
 ) -> bool8 {
     match a.parameter_count > MAX_FORMALS || b.parameter_count > MAX_FORMALS || a.storage_count > MAX_STORAGE_INPUTS || b.storage_count > MAX_STORAGE_INPUTS {
         true -> false,
-        _ ->
+        false ->
             a.expired == b.expired && a.exact == b.exact && a.opaque == b.opaque && a.parameter_count == b.parameter_count && a.storage_count == b.storage_count
                 && params_eq(@a.parameters[..], @b.parameters[..], a.parameter_count, 0) && storages_eq(@a.storage[..], @b.storage[..], a.storage_count, 0)
     }
@@ -206,9 +206,9 @@ machine return_inputs_eq(
             true ->
                 match pa[i] == pb[i] {
                     true -> params_eq(pa, pb, n, i + 1),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -224,9 +224,9 @@ machine return_inputs_eq(
             true ->
                 match storage_input_eq(sa[i], sb[i]) {
                     true -> storages_eq(sa, sb, n, i + 1),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -247,7 +247,7 @@ public machine project_storage(
                     out.exact = false;
                     out
                 },
-                _ -> {
+                false -> {
                     append_path(@mutable out.path[..], base.path_len, suffix, suffix_len, 0);
                     out.path_len = base.path_len + suffix_len;
                     out
@@ -276,7 +276,7 @@ public machine project_storage(
                 dst[bl + i] = suffix[i];
                 append_path(dst, bl, suffix, sl, i + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -293,21 +293,21 @@ machine join_storage_input(
     let n: u64 = $count;
     match n > dst.length || path_len > MAX_PATH_LEN || path_len > path.length {
         true -> false,
-        _ -> {
+        false -> {
             mutable cand: StorageInput;
             cand.ordinal = ordinal;
             cand.path_len = path_len;
             copy_path(@mutable cand.path[..], path, path_len, 0);
             match has_entry(@dst[..], n, cand, 0) {
                 true -> true,
-                _ ->
+                false ->
                     match n < dst.length {
                         true -> {
                             dst[n] = cand;
                             $count = n + 1;
                             true
                         },
-                        _ -> false
+                        false -> false
                     }
             }
         }
@@ -326,7 +326,7 @@ machine join_storage_input(
                 dst[i] = src[i];
                 copy_path(dst, src, n, i + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -342,9 +342,9 @@ machine join_storage_input(
             true ->
                 match storage_input_eq(items[i], cand) {
                     true -> true,
-                    _ -> has_entry(items, n, cand, i + 1)
+                    false -> has_entry(items, n, cand, i + 1)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -357,11 +357,11 @@ machine insert_sorted_u64_8(
     let n: u64 = $count;
     match n > arr.length {
         true -> false,
-        _ -> {
+        false -> {
             let pos: u64 = pp(@arr[..], 0, n, value);
             transition pos < n && arr[pos] == value {
                 true -> true,
-                _ ->
+                false ->
                     match n < arr.length {
                         true -> {
                             shift_right(arr, n, pos);
@@ -369,7 +369,7 @@ machine insert_sorted_u64_8(
                             $count = n + 1;
                             true
                         },
-                        _ -> false
+                        false -> false
                     }
             }
         }
@@ -391,12 +391,12 @@ machine insert_sorted_u64_8(
                     true ->
                         match arr[mid] < target {
                             true -> pp(arr, mid + 1, hi, target),
-                            _ -> pp(arr, lo, mid, target)
+                            false -> pp(arr, lo, mid, target)
                         },
-                    _ -> lo
+                    false -> lo
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 
@@ -412,7 +412,7 @@ machine insert_sorted_u64_8(
                 arr[j] = arr[j - 1];
                 shift_right(arr, j - 1, stop)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -425,7 +425,7 @@ public machine normalize_body(
     body.def_count = dc;
     match dc > 1 && !defs_sorted(@body.definitions[..], dc) {
         true -> sort_defs(@mutable body.definitions[..], dc),
-        _ -> {}
+        false -> {}
     }
 
     machine defs_sorted(
@@ -435,7 +435,7 @@ public machine normalize_body(
         requires n <= defs.length {
         match n <= 1 {
             true -> true,
-            _ -> walk(defs, n, 1)
+            false -> walk(defs, n, 1)
         }
 
         machine walk(
@@ -451,10 +451,10 @@ public machine normalize_body(
                     let curr_def: AddressDefinition = defs[i];
                     match prev_def.value_id <= curr_def.value_id {
                         true -> walk(defs, n, i + 1),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> true
+                false -> true
             }
         }
     }
@@ -469,7 +469,7 @@ public machine normalize_body(
                 build_heap(defs, n, n / 2u64);
                 drain_heap(defs, n)
             },
-            _ -> {}
+            false -> {}
         }
 
         machine sift_down(
@@ -489,10 +489,10 @@ public machine normalize_body(
                             let right: u64 = heap_count - (rem_after_left - 1u64);
                             match defs[left].value_id < defs[right].value_id {
                                 true -> right,
-                                _ -> left
+                                false -> left
                             }
                         },
-                        _ -> left
+                        false -> left
                     };
                     match best > root_index && heap_count - best < heap_count - root_index && defs[root_index].value_id < defs[best].value_id {
                         true -> {
@@ -501,10 +501,10 @@ public machine normalize_body(
                             defs[best] = tmp;
                             sift_down(defs, heap_count, best)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         }
 
@@ -521,7 +521,7 @@ public machine normalize_body(
                     sift_down(defs, heap_count, next_root);
                     build_heap(defs, heap_count, next_root)
                 },
-                _ -> {}
+                false -> {}
             }
         }
 
@@ -540,7 +540,7 @@ public machine normalize_body(
                     sift_down(defs, last, 0u64);
                     drain_heap(defs, last)
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -555,7 +555,7 @@ machine find_def_slot(
     let pos: u64 = pp(body, 0, dc, value_id);
     match pos < dc && body.definitions[pos].value_id == value_id {
         true -> pos,
-        _ -> MAX_VALUES
+        false -> MAX_VALUES
     }
 
     machine pp(
@@ -574,12 +574,12 @@ machine find_def_slot(
                     true ->
                         match body.definitions[mid].value_id < target {
                             true -> pp(body, mid + 1, hi, target),
-                            _ -> pp(body, lo, mid, target)
+                            false -> pp(body, lo, mid, target)
                         },
-                    _ -> lo
+                    false -> lo
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 }
@@ -753,7 +753,7 @@ public machine substitute_summary(
     transition !has_summary || summary.parameter_count > MAX_FORMALS || summary.storage_count > MAX_STORAGE_INPUTS || call.scalar_count > MAX_FORMALS
             || call.storage_count > MAX_STORAGE_ARGS {
         true -> out,
-        _ -> {
+        false -> {
             out.exact = summary.exact;
             out.opaque = summary.opaque;
             out.expired = summary.expired;
@@ -784,20 +784,20 @@ public machine substitute_summary(
                                 out.values[vc] = call.scalars[ord];
                                 out.value_count = vc + 1;
                             },
-                            _ -> {
+                            false -> {
                                 out.opaque = true;
                                 out.exact = false;
                             }
                         }
                     },
-                    _ -> {
+                    false -> {
                         out.opaque = true;
                         out.exact = false;
                     }
                 };
                 sub_params(summary, pc, call, call_sc, i + 1, out)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -823,7 +823,7 @@ public machine substitute_summary(
                                 out.opaque = true;
                                 out.exact = false;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                         let oc: u64 = out.storage_count;
                         match oc < MAX_STORAGE_INPUTS {
@@ -831,20 +831,20 @@ public machine substitute_summary(
                                 out.storage[oc] = proj;
                                 out.storage_count = oc + 1;
                             },
-                            _ -> {
+                            false -> {
                                 out.opaque = true;
                                 out.exact = false;
                             }
                         }
                     },
-                    _ -> {
+                    false -> {
                         out.opaque = true;
                         out.exact = false;
                     }
                 };
                 sub_storage(summary, sc, call, call_st, i + 1, out)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -864,7 +864,7 @@ machine trace_local_value(
             out.expired = false;
             out
         },
-        _ -> {
+        false -> {
             out.exact = true;
             out.opaque = false;
             out.expired = false;
@@ -888,7 +888,7 @@ machine trace_local_value(
                 stack[t] = v;
                 $top = t + 1;
             },
-            _ -> {
+            false -> {
                 out.opaque = true;
                 out.exact = false;
             }
@@ -909,14 +909,14 @@ machine trace_local_value(
             true -> {
                 match def.incoming_has_value[i] {
                     true -> push_stack(stack, top, def.incoming_values[i], out),
-                    _ -> {
+                    false -> {
                         out.opaque = true;
                         out.exact = false;
                     }
                 };
                 push_incoming(def, ic, i + 1, stack, top, out)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -935,7 +935,7 @@ machine trace_local_value(
                 push_stack(stack, top, act.values[i], out);
                 push_actuals(act, vc, i + 1, stack, top, out)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -955,14 +955,14 @@ machine trace_local_value(
                         out.sources[oc] = act.storage[i];
                         out.source_count = oc + 1;
                     },
-                    _ -> {
+                    false -> {
                         out.opaque = true;
                         out.exact = false;
                     }
                 };
                 push_sources(act, sc, i + 1, out)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -992,13 +992,13 @@ machine trace_local_value(
                         let next_top: u64 = clamp_u64(top, stack_len);
                         walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
                     },
-                    _ ->
+                    false ->
                         match visited[dslot] {
                             true -> {
                                 let next_top: u64 = clamp_u64(top, stack_len);
                                 walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
                             },
-                            _ -> {
+                            false -> {
                                 visited[dslot] = true;
                                 let def: AddressDefinition = body.definitions[dslot];
                                 match {
@@ -1009,7 +1009,7 @@ machine trace_local_value(
                                                 out.opaque = true;
                                                 out.exact = false;
                                             },
-                                            _ -> {}
+                                            false -> {}
                                         }
                                     },
                                     def.kind == DEF_FORWARD -> push_stack(stack, @mutable top, def.arg0, out),
@@ -1024,12 +1024,12 @@ machine trace_local_value(
                                                 out.opaque = true;
                                                 out.exact = false;
                                             },
-                                            _ -> {
+                                            false -> {
                                                 match def.incoming_count > 1 {
                                                     true -> {
                                                         out.exact = false;
                                                     },
-                                                    _ -> {}
+                                                    false -> {}
                                                 };
                                                 push_incoming(@def, def.incoming_count, 0, stack, @mutable top, out);
                                             }
@@ -1040,7 +1040,7 @@ machine trace_local_value(
                                         mutable empty_sum: ReturnInputs;
                                         let act: ReturnedActuals = match sslot < summaries.length {
                                             true -> substitute_summary(true, @summaries[sslot].inputs, @def.call),
-                                            _ -> substitute_summary(false, @empty_sum, @def.call)
+                                            false -> substitute_summary(false, @empty_sum, @def.call)
                                         };
                                         out.opaque = out.opaque || act.opaque;
                                         out.expired = out.expired || act.expired;
@@ -1050,7 +1050,7 @@ machine trace_local_value(
                                                 out.opaque = true;
                                                 out.exact = false;
                                             },
-                                            _ -> {
+                                            false -> {
                                                 push_actuals(@act, act.value_count, 0, stack, @mutable top, out);
                                                 push_sources(@act, act.storage_count, 0, out);
                                             }
@@ -1063,7 +1063,7 @@ machine trace_local_value(
                                                 out.sources[oc] = def.storage;
                                                 out.source_count = oc + 1;
                                             },
-                                            _ -> {
+                                            false -> {
                                                 out.opaque = true;
                                                 out.exact = false;
                                             }
@@ -1080,13 +1080,13 @@ machine trace_local_value(
                         }
                 }
             },
-            _ -> {
+            false -> {
                 match top_in > 0 {
                     true -> {
                         out.opaque = true;
                         out.exact = false;
                     },
-                    _ -> {}
+                    false -> {}
                 }
             }
         }
@@ -1107,7 +1107,7 @@ machine compute_body_inputs(
             out.opaque = true;
             out
         },
-        _ -> {
+        false -> {
             let rc: u64 = body.result_count;
             let fc: u64 = body.formal_count;
             out.exact = true;
@@ -1133,9 +1133,9 @@ machine compute_body_inputs(
             true ->
                 match body.formals[i] == vid {
                     true -> i,
-                    _ -> find_formal_pos(body, fc, vid, i + 1)
+                    false -> find_formal_pos(body, fc, vid, i + 1)
                 },
-            _ -> MAX_FORMALS
+            false -> MAX_FORMALS
         }
     }
 
@@ -1158,7 +1158,7 @@ machine compute_body_inputs(
                                 out.opaque = true;
                                 out.exact = false;
                             },
-                            _ -> {
+                            false -> {
                                 out.exact = out.exact && s.exact;
                             }
                         }
@@ -1172,7 +1172,7 @@ machine compute_body_inputs(
                 };
                 merge_sources(origin, sc, i + 1, out)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1197,16 +1197,16 @@ machine compute_body_inputs(
                                 out.opaque = true;
                                 out.exact = false;
                             },
-                            _ -> {}
+                            false -> {}
                         }
                     },
-                    _ -> {
+                    false -> {
                         out.opaque = true;
                     }
                 };
                 merge_params(body, fc, origin, pc, i + 1, out)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1233,14 +1233,14 @@ machine compute_body_inputs(
                         out.opaque = true;
                         out.exact = false;
                     },
-                    _ -> {
+                    false -> {
                         merge_sources(@origin, origin.source_count, 0, out);
                         merge_params(body, fc, @origin, origin.param_count, 0, out);
                     }
                 };
                 walk_results(body, summary_header, summaries, slots, rc, fc, i + 1, out)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1258,7 +1258,7 @@ public machine upsert_summary_slice(
     let sc: u64 = header.summary_count;
     transition sc > summaries.length {
         true -> false,
-        _ -> {
+        false -> {
             let existing_slot: u64 = find_summary_slot_slice(header, @summaries[..], @slots[..], machine_id);
             match existing_slot < sc {
                 true ->
@@ -1342,19 +1342,19 @@ public machine resolve_returned_actuals_slice(
     transition summary_header.summary_count > summaries.length || active.length < bodies.length || active_slots.length < bodies.length || in_work.length < bodies.length
             || discover.length == 0u64 || queue.length == 0u64 || edges.length > 1048576u64 {
         true -> substitute_summary(false, @empty_sum, call),
-        _ -> {
+        false -> {
             let callee_id: u64 = call.callee_id;
             let solved_ok: bool8 = match find_summary_slot_slice(summary_header, @summaries[..], @slots[..], callee_id) >= summaries.length {
                 true -> solve_component_slice(summary_header, summaries, slots, bodies, callee_id, active, active_slots, edges, discover, in_work, queue),
-                _ -> true
+                false -> true
             };
             transition !solved_ok {
                 true -> substitute_summary(false, @empty_sum, call),
-                _ -> {
+                false -> {
                     let sslot: u64 = find_summary_slot_slice(summary_header, @summaries[..], @slots[..], callee_id);
                     match sslot < summaries.length {
                         true -> substitute_summary(true, @summaries[sslot].inputs, call),
-                        _ -> substitute_summary(false, @empty_sum, call)
+                        false -> substitute_summary(false, @empty_sum, call)
                     }
                 }
             }
@@ -1373,7 +1373,7 @@ public machine resolve_returned_actuals_slice(
                 buf[idx] = false;
                 clear_bools(buf, count, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1389,9 +1389,9 @@ public machine resolve_returned_actuals_slice(
             true ->
                 match bodies[i].machine_id == machine_id {
                     true -> i,
-                    _ -> find_catalog_slot_slice(bodies, machine_id, i + 1u64)
+                    false -> find_catalog_slot_slice(bodies, machine_id, i + 1u64)
                 },
-            _ -> bodies.length
+            false -> bodies.length
         }
     }
 
@@ -1513,14 +1513,14 @@ public machine resolve_returned_actuals_slice(
                             }
                         }
                 },
-            _ -> {}
+            false -> {}
         };
         match overflowed {
             true -> {
                 taint_active_slice(summary_header, summaries, slots, bodies, @active_slots[..], ac, 0u64);
                 false
             },
-            _ -> true
+            false -> true
         }
 
         machine taint_active_slice(
@@ -1545,11 +1545,11 @@ public machine resolve_returned_actuals_slice(
                             opaque_sum.expired = false;
                             _ = upsert_summary_slice(summary_header, summaries, slots, bodies[cslot].machine_id, opaque_sum);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     taint_active_slice(summary_header, summaries, slots, bodies, active_slots, ac, i + 1u64)
                 },
-                _ -> {}
+                false -> {}
             }
         }
 
@@ -1581,21 +1581,21 @@ public machine resolve_returned_actuals_slice(
                                             discover[cur_top] = def.call.callee_id;
                                             $dtop = cur_top + 1u64;
                                         },
-                                        _ -> {
+                                        false -> {
                                             $overflowed = true;
                                         }
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     $overflowed = true;
                                 }
                             }
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     collect_edges_slice(body, dc, i + 1u64, discover, dtop, edges, ec, overflowed)
                 },
-                _ -> {}
+                false -> {}
             }
         }
 
@@ -1631,7 +1631,7 @@ public machine resolve_returned_actuals_slice(
                                     active_slots[ac_cur] = cslot;
                                     $active_count = ac_cur + 1u64;
                                 },
-                                _ -> {
+                                false -> {
                                     $overflowed = true;
                                 }
                             };
@@ -1639,12 +1639,12 @@ public machine resolve_returned_actuals_slice(
                                 true -> {
                                     $overflowed = true;
                                 },
-                                _ -> {
+                                false -> {
                                     collect_edges_slice(@bodies[cslot], bodies[cslot].def_count, 0u64, discover, @mutable dtop, edges, edge_count, overflowed);
                                 }
                             }
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     let next_dtop: u64 = clamp_u64(dtop, discover.length);
                     discover_loop_slice(
@@ -1664,12 +1664,12 @@ public machine resolve_returned_actuals_slice(
                         overflowed
                     )
                 },
-                _ -> {
+                false -> {
                     match dtop_in > 0u64 {
                         true -> {
                             $overflowed = true;
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 }
             }
@@ -1699,14 +1699,14 @@ public machine resolve_returned_actuals_slice(
                                 true -> {
                                     $overflowed = true;
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     leaf_pass_slice(summary_header, summaries, slots, bodies, active_slots, ac, i + 1u64, overflowed)
                 },
-                _ -> {}
+                false -> {}
             }
         }
 
@@ -1763,7 +1763,7 @@ public machine resolve_returned_actuals_slice(
                             }
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         }
 
@@ -1787,7 +1787,7 @@ public machine resolve_returned_actuals_slice(
                     };
                     init_work_slice(queue, in_work, use_mask, ac, i + 1u64)
                 },
-                _ -> {}
+                false -> {}
             }
         }
 
@@ -1806,10 +1806,10 @@ public machine resolve_returned_actuals_slice(
                     let cslot: u64 = active_slots[i];
                     match cslot < bodies.length && bodies[cslot].machine_id == caller_id {
                         true -> i,
-                        _ -> find_active_row_slice(bodies, active_slots, ac, caller_id, i + 1u64)
+                        false -> find_active_row_slice(bodies, active_slots, ac, caller_id, i + 1u64)
                     }
                 },
-                _ -> ac
+                false -> ac
             }
         }
 
@@ -1889,18 +1889,18 @@ public machine resolve_returned_actuals_slice(
                                             queue[qt] = row;
                                             $qtail = qt + 1u64;
                                         },
-                                        _ -> {
+                                        false -> {
                                             $overflowed = true;
                                         }
                                     },
-                                _ -> {}
+                                false -> {}
                             }
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     enqueue_callers_resolved_slice(ac, edges, ec, target_row, i + 1u64, queue, qtail, use_mask, in_work_mask, in_work, overflowed)
                 },
-                _ -> {}
+                false -> {}
             }
         }
 
@@ -1949,7 +1949,7 @@ public machine resolve_returned_actuals_slice(
                                         true -> {
                                             $overflowed = true;
                                         },
-                                        _ ->
+                                        false ->
                                             match changed && ec > 0u64 {
                                                 true ->
                                                     enqueue_callers_resolved_slice(
@@ -1965,14 +1965,14 @@ public machine resolve_returned_actuals_slice(
                                                         in_work,
                                                         overflowed
                                                     ),
-                                                _ -> {}
+                                                false -> {}
                                             }
                                     }
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     let next_qtail: u64 = clamp_u64(qtail, queue.length);
                     fixpoint_loop_slice(
@@ -1993,12 +1993,12 @@ public machine resolve_returned_actuals_slice(
                         overflowed
                     )
                 },
-                _ -> {
+                false -> {
                     match qhead < qtail_in {
                         true -> {
                             $overflowed = true;
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 }
             }
@@ -2016,7 +2016,7 @@ public machine resolve_returned_actuals(
     mutable empty_sum: ReturnInputs;
     transition sources.summary_count > MAX_SUMMARIES || catalog.body_count > MAX_MACHINES {
         true -> substitute_summary(false, @empty_sum, call),
-        _ -> {
+        false -> {
             mutable header: SummaryTableHeader = SummaryTableHeader {
                 summary_count: sources.summary_count,
                 using_open_slots: sources.using_open_slots

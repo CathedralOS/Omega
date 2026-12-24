@@ -76,7 +76,7 @@ machine cat_shift_right(
             entries[write_cursor] = entries[write_cursor - 1u64];
             cat_shift_right(entries, insert_position, write_cursor - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

@@ -67,10 +67,10 @@ machine u64_cmp(
     reaches none {
     transition a < b {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition a > b {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         }
     }
@@ -84,11 +84,11 @@ public machine cast_cmp(
     let c0: i8 = u64_cmp(a.edge, b.edge);
     transition c0 != 0i8 {
         true -> c0,
-        _ -> {
+        false -> {
             let c1: i8 = u64_cmp(a.place, b.place);
             transition c1 != 0i8 {
                 true -> c1,
-                _ -> u64_cmp(a.domain, b.domain)
+                false -> u64_cmp(a.domain, b.domain)
             }
         }
     }
@@ -102,7 +102,7 @@ public machine arrival_cmp(
     let c0: i8 = u64_cmp(a.edge, b.edge);
     transition c0 != 0i8 {
         true -> c0,
-        _ -> u64_cmp(a.place, b.place)
+        false -> u64_cmp(a.place, b.place)
     }
 }
 
@@ -114,7 +114,7 @@ public machine order_pair_cmp(
     let c0: i8 = u64_cmp(a.lower, b.lower);
     transition c0 != 0i8 {
         true -> c0,
-        _ -> u64_cmp(a.upper, b.upper)
+        false -> u64_cmp(a.upper, b.upper)
     }
 }
 
@@ -218,7 +218,7 @@ machine casts_shift_right(
             casts.rows[cur] = casts.rows[cur - 1u64];
             casts_shift_right(casts, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -241,7 +241,7 @@ public machine casts_contains(
                     }
                 }
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -277,11 +277,11 @@ public machine casts_insert(
                                             let pos: u64 = casts_lower_bound(@casts.rows[0u64..len], 0u64, len, item);
                                             let hit: bool8 = match pos < len {
                                                 true -> cast_cmp(casts.rows[pos], item) == 0i8,
-                                                _ -> false
+                                                false -> false
                                             };
                                             transition hit {
                                                 true -> true,
-                                                _ -> {
+                                                false -> {
                                                     transition len < PC_MAX_CASTS && pos <= len {
                                                         true -> {
                                                             casts_shift_right(casts, pos, len);
@@ -289,7 +289,7 @@ public machine casts_insert(
                                                             casts.len = len + 1u64;
                                                             true
                                                         },
-                                                        _ -> false
+                                                        false -> false
                                                     }
                                                 }
                                             }
@@ -305,7 +305,7 @@ public machine casts_insert(
                 }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -531,7 +531,7 @@ machine lost_shift_right(
             lost.rows[cur] = lost.rows[cur - 1u64];
             lost_shift_right(lost, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -553,7 +553,7 @@ public machine lost_contains(
                     }
                 }
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -594,11 +594,11 @@ public machine lost_insert(
                                             let pos: u64 = lost_lower_bound(@lost.rows[0u64..len], 0u64, len, key);
                                             let hit: bool8 = match pos < len {
                                                 true -> arrival_cmp(lost.rows[pos], key) == 0i8,
-                                                _ -> false
+                                                false -> false
                                             };
                                             transition hit {
                                                 true -> true,
-                                                _ -> {
+                                                false -> {
                                                     transition len < PC_MAX_ARRIVALS && pos <= len {
                                                         true -> {
                                                             lost_shift_right(lost, pos, len);
@@ -606,7 +606,7 @@ public machine lost_insert(
                                                             lost.len = len + 1u64;
                                                             true
                                                         },
-                                                        _ -> {
+                                                        false -> {
                                                             lost.overflowed = true;
                                                             false
                                                         }
@@ -625,7 +625,7 @@ public machine lost_insert(
                 }
             }
         },
-        _ -> {
+        false -> {
             lost.overflowed = true;
             false
         }
@@ -650,10 +650,10 @@ machine find_origin_domain(
             let row: OriginDomainRow = origins[idx];
             transition row.origin == origin {
                 true -> OriginDomainLookup { found: true, domain: row.domain },
-                _ -> find_origin_domain(origins, origin, idx + 1u64)
+                false -> find_origin_domain(origins, origin, idx + 1u64)
             }
         },
-        _ -> OriginDomainLookup { found: false, domain: 0u64 }
+        false -> OriginDomainLookup { found: false, domain: 0u64 }
     }
 }
 
@@ -676,13 +676,13 @@ machine classify_arrivals_loop(
                     _ = casts_insert(retained, CastEntry { edge: row.arrival.edge, place: row.arrival.place, domain: dom.domain });
                     classify_arrivals_loop(arrivals, origins, idx + 1u64, retained, lost)
                 },
-                _ -> {
+                false -> {
                     _ = lost_insert(lost, row.arrival);
                     classify_arrivals_loop(arrivals, origins, idx + 1u64, retained, lost)
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -800,7 +800,7 @@ machine order_shift_right(
             b.orders[cur] = b.orders[cur - 1u64];
             order_shift_right(b, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -845,7 +845,7 @@ machine equal_shift_right(
             b.equal[cur] = b.equal[cur - 1u64];
             equal_shift_right(b, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -860,17 +860,17 @@ machine bounds_rep_loop(
     terminates by steps {
     transition steps == 0u64 || len == 0u64 {
         true -> cur,
-        _ -> {
+        false -> {
             let pos: u64 = equal_lower_bound(@b.equal[0u64..len], 0u64, len, cur);
             transition pos < len {
                 true -> {
                     let row: EqualAlias = b.equal[pos];
                     transition row.alias == cur {
                         true -> bounds_rep_loop(b, row.rep, len, steps - 1u64),
-                        _ -> cur
+                        false -> cur
                     }
                 },
-                _ -> cur
+                false -> cur
             }
         }
     }
@@ -884,7 +884,7 @@ public machine bounds_representative(
     let len: u64 = b.equal_len;
     transition len <= PC_MAX_EQUAL {
         true -> bounds_rep_loop(b, atom, len, PC_MAX_EQUAL),
-        _ -> atom
+        false -> atom
     }
 }
 
@@ -902,7 +902,7 @@ machine bounds_insert_equal_at(
             b.equal[pos] = EqualAlias { alias: alias, rep: rep };
             b.equal_len = len + 1u64;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -922,13 +922,13 @@ machine bounds_set_equal(
                         true -> {
                             b.equal[pos] = EqualAlias { alias: alias, rep: rep };
                         },
-                        _ -> bounds_insert_equal_at(b, pos, len, alias, rep)
+                        false -> bounds_insert_equal_at(b, pos, len, alias, rep)
                     }
                 },
-                _ -> bounds_insert_equal_at(b, pos, len, alias, rep)
+                false -> bounds_insert_equal_at(b, pos, len, alias, rep)
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -942,7 +942,7 @@ public machine bounds_order(
     reaches none {
     transition lower == upper {
         true -> {},
-        _ -> {
+        false -> {
             let olen: u64 = b.order_len;
             transition olen <= PC_MAX_ORDERS {
                 true -> {
@@ -950,7 +950,7 @@ public machine bounds_order(
                     let rev_pos: u64 = order_lower_bound(@b.orders[0u64..olen], 0u64, olen, rev);
                     let has_rev: bool8 = match rev_pos < olen {
                         true -> order_pair_cmp(b.orders[rev_pos], rev) == 0i8,
-                        _ -> false
+                        false -> false
                     };
                     match has_rev {
                         true -> {
@@ -976,7 +976,7 @@ public machine bounds_order(
                     let pos: u64 = order_lower_bound(@b.orders[0u64..olen], 0u64, olen, fwd);
                     let dup: bool8 = match pos < olen {
                         true -> order_pair_cmp(b.orders[pos], fwd) == 0i8,
-                        _ -> false
+                        false -> false
                     };
                     transition (!dup) && olen < PC_MAX_ORDERS && pos <= olen {
                         true -> {
@@ -984,10 +984,10 @@ public machine bounds_order(
                             b.orders[pos] = fwd;
                             b.order_len = olen + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }

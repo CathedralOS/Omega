@@ -817,7 +817,7 @@ machine reset_caller_slots(
             };
             reset_caller_slots(slots_by_machine, count - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -868,10 +868,10 @@ machine seed_edits(
                     };
                     seed_edits(machines, count - 1u64, propagate, by_id, slot_count, dense_handles, slots_by_machine, walk)
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -903,10 +903,10 @@ machine index_callees(
                     walk.link_count = index + 1u64;
                     index_callees(caller_slot, callee_pool, position + 1u64, remaining - 1u64, by_id, slot_count, dense_handles, slots_by_machine, links, walk)
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> {
+        false -> {
             remaining == 0u64 && position <= callee_pool.length
         }
     }
@@ -940,10 +940,10 @@ machine index_warm_rows(
             transition valid {
                 true ->
                     index_warm_rows(slot + 1u64, slot_count, rows, has_blocks_and_borrowed, callee_pool, by_id, dense_handles, slots_by_machine, links, walk),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -958,7 +958,7 @@ machine enqueue_callers(
     let link: u64 = handle as u64;
     transition link == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             transition link <= links.length && remaining > 0u64 {
                 true -> {
                     let entry: CallerLink = links[link - 1u64];
@@ -968,10 +968,10 @@ machine enqueue_callers(
                             enqueue_caller(slots_by_machine, walk, slot);
                             enqueue_callers(entry.previous, links, slots_by_machine, walk, remaining - 1u64)
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -989,17 +989,17 @@ machine reach_callers(
     let pending: u64 = walk.pending as u64;
     transition pending == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             transition budget > 0u64 && pending <= slots_by_machine.length {
                 true -> {
                     let target: CallerSlot = slots_by_machine[pending - 1u64];
                     walk.pending = target.next_pending;
                     transition enqueue_callers(target.first_caller, links, slots_by_machine, walk, links.length) {
                         true -> reach_callers(slots_by_machine, links, walk, budget - 1u64),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -1029,16 +1029,16 @@ machine emit_affected(
                                     affected[count] = entry.id;
                                     emit_affected(by_id, slot_count, index + 1u64, slots_by_machine, affected, count + 1u64)
                                 },
-                                _ -> full_scan()
+                                false -> full_scan()
                             }
                         },
-                        _ -> emit_affected(by_id, slot_count, index + 1u64, slots_by_machine, affected, count)
+                        false -> emit_affected(by_id, slot_count, index + 1u64, slots_by_machine, affected, count)
                     }
                 },
-                _ -> full_scan()
+                false -> full_scan()
             }
         },
-        _ -> AffectedMachinesOutcome { exact: true, count: count }
+        false -> AffectedMachinesOutcome { exact: true, count: count }
     }
 }
 
@@ -1096,19 +1096,19 @@ public machine reference_end_affected_machines(
                                         true -> {
                                             transition reach_callers(slots_by_machine, @links[..], @mutable walk, slot_count) {
                                                 true -> emit_affected(by_id, slot_count, 0u64, @slots_by_machine[..], affected_out, 0u64),
-                                                _ -> full_scan()
+                                                false -> full_scan()
                                             }
                                         },
-                                        _ -> full_scan()
+                                        false -> full_scan()
                                     }
                                 },
-                                _ -> full_scan()
+                                false -> full_scan()
                             }
                         },
-                        _ -> full_scan()
+                        false -> full_scan()
                     }
                 },
-                _ -> full_scan()
+                false -> full_scan()
             }
         }
     }

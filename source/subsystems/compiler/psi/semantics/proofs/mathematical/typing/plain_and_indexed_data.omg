@@ -122,7 +122,7 @@ machine checked_add_u32(
     let sum: u64 = (left as u64) + (right as u64);
     match sum <= (|lv|::U32_MAX as u64) {
         true -> PlainIndexResult { ok: true, index: sum as u32 },
-        _ -> PlainIndexResult { ok: false, index: 0u32 }
+        false -> PlainIndexResult { ok: false, index: 0u32 }
     }
 }
 
@@ -144,7 +144,7 @@ machine validate_plain_fields(
                 1u8 ->
                     match f.member_or_param < member_count && f.member_or_param != own_member {
                         true -> validate_plain_fields(fields, offset + 1u64, end_offset, own_member, member_count, has_payload),
-                        _ ->
+                        false ->
                             PlainBlockValidation {
                                 status: PLAIN_DATA_ERR_BAD_MEMBER_REF,
                                 member_count: 0u32,
@@ -157,7 +157,7 @@ machine validate_plain_fields(
                 3u8 ->
                     match f.member_or_param < member_count {
                         true -> validate_plain_fields(fields, offset + 1u64, end_offset, own_member, member_count, true),
-                        _ ->
+                        false ->
                             PlainBlockValidation {
                                 status: PLAIN_DATA_ERR_BAD_MEMBER_REF,
                                 member_count: 0u32,
@@ -176,7 +176,7 @@ machine validate_plain_fields(
                     }
             }
         },
-        _ ->
+        false ->
             PlainBlockValidation {
                 status: PLAIN_DATA_OK,
                 member_count: member_count,
@@ -209,10 +209,10 @@ machine validate_plain_member_cases(
                     let fv: PlainBlockValidation = validate_plain_fields(fields, f_start, f_end, own_member, member_count, has_payload);
                     match fv.status == PLAIN_DATA_OK {
                         true -> validate_plain_member_cases(cases, fields, case_offset + 1u64, case_end, own_member, member_count, fv.has_payload),
-                        _ -> fv
+                        false -> fv
                     }
                 },
-                _ ->
+                false ->
                     PlainBlockValidation {
                         status: PLAIN_DATA_ERR_INVALID_SPAN,
                         member_count: 0u32,
@@ -222,7 +222,7 @@ machine validate_plain_member_cases(
                     }
             }
         },
-        _ ->
+        false ->
             PlainBlockValidation {
                 status: PLAIN_DATA_OK,
                 member_count: member_count,
@@ -247,7 +247,7 @@ public machine validate_plain_data_block(
                 has_payload: false,
                 is_mutual: false
             },
-        _ ->
+        false ->
             match members.length >(|lv|::U32_MAX as u64) {
                 true ->
                     PlainBlockValidation {
@@ -257,7 +257,7 @@ public machine validate_plain_data_block(
                         has_payload: false,
                         is_mutual: false
                     },
-                _ -> scan_members(members, cases, fields, 0u64, members.length as u32, 0u32, false)
+                false -> scan_members(members, cases, fields, 0u64, members.length as u32, 0u32, false)
             }
     }
 
@@ -285,7 +285,7 @@ public machine validate_plain_data_block(
                             has_payload: false,
                             is_mutual: false
                         },
-                    _ -> {
+                    false -> {
                         let c_start: u64 = ms.case_start as u64;
                         let c_count: u64 = ms.case_count as u64;
                         match c_start <= cases.length && c_count <= cases.length - c_start {
@@ -305,10 +305,10 @@ public machine validate_plain_data_block(
                                         );
                                         match mv.status == PLAIN_DATA_OK {
                                             true -> scan_members(members, cases, fields, member_idx + 1u64, member_count, sum_ctors.index, mv.has_payload),
-                                            _ -> mv
+                                            false -> mv
                                         }
                                     },
-                                    _ ->
+                                    false ->
                                         PlainBlockValidation {
                                             status: PLAIN_DATA_ERR_OVERFLOW,
                                             member_count: 0u32,
@@ -318,7 +318,7 @@ public machine validate_plain_data_block(
                                         }
                                 }
                             },
-                            _ ->
+                            false ->
                                 PlainBlockValidation {
                                     status: PLAIN_DATA_ERR_INVALID_SPAN,
                                     member_count: 0u32,
@@ -330,7 +330,7 @@ public machine validate_plain_data_block(
                     }
                 }
             },
-            _ ->
+            false ->
                 PlainBlockValidation {
                     status: PLAIN_DATA_OK,
                     member_count: member_count,
@@ -356,7 +356,7 @@ public machine validate_generic_plain_data(
                 has_payload: false,
                 is_mutual: false
             },
-        _ ->
+        false ->
             match cases.length == 0u64 {
                 true ->
                     PlainBlockValidation {
@@ -366,7 +366,7 @@ public machine validate_generic_plain_data(
                         has_payload: false,
                         is_mutual: false
                     },
-                _ ->
+                false ->
                     match cases.length >(|lv|::U32_MAX as u64) {
                         true ->
                             PlainBlockValidation {
@@ -376,7 +376,7 @@ public machine validate_generic_plain_data(
                                 has_payload: false,
                                 is_mutual: false
                             },
-                        _ -> scan_generic_cases(parameter_count, cases, fields, 0u64, false)
+                        false -> scan_generic_cases(parameter_count, cases, fields, 0u64, false)
                     }
             }
     }
@@ -398,7 +398,7 @@ public machine validate_generic_plain_data(
                     1u8 ->
                         match f.member_or_param < parameter_count {
                             true -> scan_generic_fields(parameter_count, fields, offset + 1u64, end_offset, true),
-                            _ ->
+                            false ->
                                 PlainBlockValidation {
                                     status: PLAIN_DATA_ERR_BAD_PARAM,
                                     member_count: 0u32,
@@ -418,7 +418,7 @@ public machine validate_generic_plain_data(
                         }
                 }
             },
-            _ -> PlainBlockValidation {
+            false -> PlainBlockValidation {
                     status: PLAIN_DATA_OK,
                     member_count: 1u32,
                     total_constructors: 0u32,
@@ -449,10 +449,10 @@ public machine validate_generic_plain_data(
                         let fv: PlainBlockValidation = scan_generic_fields(parameter_count, fields, f_start, f_end, has_payload);
                         match fv.status == PLAIN_DATA_OK {
                             true -> scan_generic_cases(parameter_count, cases, fields, case_idx + 1u64, fv.has_payload),
-                            _ -> fv
+                            false -> fv
                         }
                     },
-                    _ ->
+                    false ->
                         PlainBlockValidation {
                             status: PLAIN_DATA_ERR_INVALID_SPAN,
                             member_count: 0u32,
@@ -462,7 +462,7 @@ public machine validate_generic_plain_data(
                         }
                 }
             },
-            _ ->
+            false ->
                 PlainBlockValidation {
                     status: PLAIN_DATA_OK,
                     member_count: 1u32,
@@ -493,7 +493,7 @@ public machine plain_data_case_hypotheses(
             let end_offset: u64 = start + count;
             count_rec(fields, start, end_offset, 0u32)
         },
-        _ -> 0u32
+        false -> 0u32
     }
 
     machine count_rec(
@@ -508,11 +508,11 @@ public machine plain_data_case_hypotheses(
             true -> {
                 let next_acc: u32 = match plain_field_is_recursive(fields[offset]) && acc < |lv|::U32_MAX {
                     true -> acc + 1u32,
-                    _ -> acc
+                    false -> acc
                 };
                 count_rec(fields, offset + 1u64, end_offset, next_acc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -538,7 +538,7 @@ public machine plain_data_field_member(
                 _ -> PlainFieldMemberResult { has_member: false, member: 0u32 }
             }
         },
-        _ -> PlainFieldMemberResult { has_member: false, member: 0u32 }
+        false -> PlainFieldMemberResult { has_member: false, member: 0u32 }
     }
 }
 
@@ -554,10 +554,10 @@ public machine plain_data_constructor_position(
             let ms: PlainMemberSpan = members[member_u64];
             match case_index < ms.case_count {
                 true -> sum_before(members, 0u64, member_u64, 0u32, case_index),
-                _ -> PlainIndexResult { ok: false, index: 0u32 }
+                false -> PlainIndexResult { ok: false, index: 0u32 }
             }
         },
-        _ -> PlainIndexResult { ok: false, index: 0u32 }
+        false -> PlainIndexResult { ok: false, index: 0u32 }
     }
 
     machine sum_before(
@@ -574,10 +574,10 @@ public machine plain_data_constructor_position(
                 let next_sum: PlainIndexResult = checked_add_u32(acc, members[idx].case_count);
                 match next_sum.ok {
                     true -> sum_before(members, idx + 1u64, target, next_sum.index, case_index),
-                    _ -> PlainIndexResult { ok: false, index: 0u32 }
+                    false -> PlainIndexResult { ok: false, index: 0u32 }
                 }
             },
-            _ -> checked_add_u32(acc, case_index)
+            false -> checked_add_u32(acc, case_index)
         }
     }
 }
@@ -591,7 +591,7 @@ public machine plain_data_constructor_entry(
     let base: PlainIndexResult = checked_add_u32(first, member_count);
     match base.ok {
         true -> checked_add_u32(base.index, ctor_position),
-        _ -> PlainIndexResult { ok: false, index: 0u32 }
+        false -> PlainIndexResult { ok: false, index: 0u32 }
     }
 }
 
@@ -608,10 +608,10 @@ public machine plain_data_induction_entry(
             let s2: PlainIndexResult = checked_add_u32(s1.index, total_constructors);
             match s2.ok {
                 true -> checked_add_u32(s2.index, member),
-                _ -> PlainIndexResult { ok: false, index: 0u32 }
+                false -> PlainIndexResult { ok: false, index: 0u32 }
             }
         },
-        _ -> PlainIndexResult { ok: false, index: 0u32 }
+        false -> PlainIndexResult { ok: false, index: 0u32 }
     }
 }
 
@@ -628,10 +628,10 @@ public machine plain_data_field_db_index(
             let s1: PlainIndexResult = checked_add_u32(inner, hypotheses);
             match s1.ok {
                 true -> checked_add_u32(s1.index, tail),
-                _ -> PlainIndexResult { ok: false, index: 0u32 }
+                false -> PlainIndexResult { ok: false, index: 0u32 }
             }
         },
-        _ -> PlainIndexResult { ok: false, index: 0u32 }
+        false -> PlainIndexResult { ok: false, index: 0u32 }
     }
 }
 
@@ -651,9 +651,9 @@ public machine plain_data_hypothesis_db_index(
         true ->
             match plain_field_is_recursive(fields[target]) {
                 true -> count_rec_positions(fields, start, target, end_offset, 0u32, 0u32, inner),
-                _ -> PlainIndexResult { ok: false, index: 0u32 }
+                false -> PlainIndexResult { ok: false, index: 0u32 }
             },
-        _ -> PlainIndexResult { ok: false, index: 0u32 }
+        false -> PlainIndexResult { ok: false, index: 0u32 }
     }
 
     machine count_rec_positions(
@@ -674,21 +674,21 @@ public machine plain_data_hypothesis_db_index(
                 let can_inc: bool8 = is_rec && total_rec < |lv|::U32_MAX;
                 let next_total: u32 = match can_inc {
                     true -> total_rec + 1u32,
-                    _ -> total_rec
+                    false -> total_rec
                 };
                 let next_before: u32 = match offset < target && can_inc {
                     true -> before_rec + 1u32,
-                    _ -> before_rec
+                    false -> before_rec
                 };
                 count_rec_positions(fields, offset + 1u64, target, end_offset, next_before, next_total, inner)
             },
-            _ ->
+            false ->
                 match total_rec > before_rec {
                     true -> {
                         let tail: u32 = (total_rec - 1u32) - before_rec;
                         checked_add_u32(inner, tail)
                     },
-                    _ -> PlainIndexResult { ok: false, index: 0u32 }
+                    false -> PlainIndexResult { ok: false, index: 0u32 }
                 }
         }
     }
@@ -741,10 +741,10 @@ machine apply_argument_slice(
                     let app: |tw|::TermOpResult = push_binary(nodes, len, |tw|::TERM_APPLY, head, arg);
                     match app.status == |tw|::KERNEL_OK {
                         true -> apply_argument_slice(nodes, app.next_len, app.handle, args, idx + 1u64),
-                        _ -> app
+                        false -> app
                     }
                 },
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                         handle: 0u32,
                         next_len: len,
@@ -752,7 +752,7 @@ machine apply_argument_slice(
                     }
             }
         },
-        _ -> |tw|::TermOpResult {
+        false -> |tw|::TermOpResult {
                 status: |tw|::KERNEL_OK,
                 handle: head,
                 next_len: len,
@@ -774,7 +774,7 @@ public machine build_plain_field_type(
             let decl: PlainIndexResult = checked_add_u32(first, own_member);
             match decl.ok {
                 true -> push_const(nodes, len, decl.index),
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_OVERFLOW,
                         handle: 0u32,
                         next_len: len,
@@ -786,7 +786,7 @@ public machine build_plain_field_type(
             let decl: PlainIndexResult = checked_add_u32(first, field.member_or_param);
             match decl.ok {
                 true -> push_const(nodes, len, decl.index),
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_OVERFLOW,
                         handle: 0u32,
                         next_len: len,
@@ -802,7 +802,7 @@ public machine build_plain_field_type(
                         next_len: len,
                         budget: |tw|::budget_default()
                     },
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                         handle: 0u32,
                         next_len: len,
@@ -818,10 +818,10 @@ public machine build_plain_field_type(
                             let child: |tw|::TermOpResult = push_const(nodes, len, decl.index);
                             match child.status == |tw|::KERNEL_OK {
                                 true -> push_binary(nodes, child.next_len, |tw|::TERM_PI, field.type_handle, child.handle),
-                                _ -> child
+                                false -> child
                             }
                         },
-                        _ -> |tw|::TermOpResult {
+                        false -> |tw|::TermOpResult {
                                 status: |tw|::KERNEL_ERR_OVERFLOW,
                                 handle: 0u32,
                                 next_len: len,
@@ -829,7 +829,7 @@ public machine build_plain_field_type(
                             }
                     }
                 },
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                         handle: 0u32,
                         next_len: len,
@@ -865,10 +865,10 @@ public machine build_plain_constructor_type(
                     let result_ty: |tw|::TermOpResult = push_const(nodes, len, own_decl.index);
                     match result_ty.status == |tw|::KERNEL_OK {
                         true -> fold_fields_rev(nodes, result_ty.next_len, first, own_member, fields, start, start + count, result_ty.handle),
-                        _ -> result_ty
+                        false -> result_ty
                     }
                 },
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_OVERFLOW,
                         handle: 0u32,
                         next_len: len,
@@ -876,7 +876,7 @@ public machine build_plain_constructor_type(
                     }
             }
         },
-        _ -> |tw|::TermOpResult {
+        false -> |tw|::TermOpResult {
                 status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                 handle: 0u32,
                 next_len: len,
@@ -906,13 +906,13 @@ public machine build_plain_constructor_type(
                         let pi_res: |tw|::TermOpResult = push_binary(nodes, dom.next_len, |tw|::TERM_PI, dom.handle, codomain);
                         match pi_res.status == |tw|::KERNEL_OK {
                             true -> fold_fields_rev(nodes, pi_res.next_len, first, own_member, fields, start, prev_end, pi_res.handle),
-                            _ -> pi_res
+                            false -> pi_res
                         }
                     },
-                    _ -> dom
+                    false -> dom
                 }
             },
-            _ -> |tw|::TermOpResult {
+            false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
                     handle: codomain,
                     next_len: len,
@@ -934,7 +934,7 @@ public machine build_plain_case_value(
     let head: |tw|::TermOpResult = push_const(nodes, len, ctor_entry);
     match head.status == |tw|::KERNEL_OK {
         true -> apply_fields(nodes, head.next_len, head.handle, 0u32, arity, hypotheses, inner),
-        _ -> head
+        false -> head
     }
 
     machine apply_fields(
@@ -959,13 +959,13 @@ public machine build_plain_case_value(
                                 let app: |tw|::TermOpResult = push_binary(nodes, v.next_len, |tw|::TERM_APPLY, acc, v.handle);
                                 match app.status == |tw|::KERNEL_OK {
                                     true -> apply_fields(nodes, app.next_len, app.handle, field_idx + 1u32, arity, hypotheses, inner),
-                                    _ -> app
+                                    false -> app
                                 }
                             },
-                            _ -> v
+                            false -> v
                         }
                     },
-                    _ -> |tw|::TermOpResult {
+                    false -> |tw|::TermOpResult {
                             status: |tw|::KERNEL_ERR_OVERFLOW,
                             handle: 0u32,
                             next_len: len,
@@ -973,7 +973,7 @@ public machine build_plain_case_value(
                         }
                 }
             },
-            _ -> |tw|::TermOpResult {
+            false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
                     handle: acc,
                     next_len: len,
@@ -1057,22 +1057,22 @@ public machine build_plain_case_hypothesis_binder(
                                                                                         field.type_handle,
                                                                                         body.handle
                                                                                     ),
-                                                                                _ -> body
+                                                                                false -> body
                                                                             }
                                                                         },
-                                                                        _ -> child
+                                                                        false -> child
                                                                     }
                                                                 },
-                                                                _ -> arg_var
+                                                                false -> arg_var
                                                             }
                                                         },
-                                                        _ -> fn_var
+                                                        false -> fn_var
                                                     }
                                                 },
-                                                _ -> m_shifted
+                                                false -> m_shifted
                                             }
                                         },
-                                        _ ->
+                                        false ->
                                             |tw|::TermOpResult {
                                                 status: |tw|::KERNEL_ERR_OVERFLOW,
                                                 handle: 0u32,
@@ -1081,14 +1081,15 @@ public machine build_plain_case_hypothesis_binder(
                                             }
                                     }
                                 },
-                                _ -> |tw|::TermOpResult {
+                                false ->
+                                    |tw|::TermOpResult {
                                         status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                                         handle: 0u32,
                                         next_len: len,
                                         budget: |tw|::budget_default()
                                     }
                             },
-                        _ -> {
+                        false -> {
                             let m_shifted: |tw|::TermOpResult = |tw|::shift(
                                 @|tw|::NO_SUMMARIES[..],
                                 nodes,
@@ -1106,15 +1107,15 @@ public machine build_plain_case_hypothesis_binder(
                                     let val_var: |tw|::TermOpResult = push_var(nodes, m_shifted.next_len, val_db as u32);
                                     match val_var.status == |tw|::KERNEL_OK {
                                         true -> push_binary(nodes, val_var.next_len, |tw|::TERM_APPLY, m_shifted.handle, val_var.handle),
-                                        _ -> val_var
+                                        false -> val_var
                                     }
                                 },
-                                _ -> m_shifted
+                                false -> m_shifted
                             }
                         }
                     }
                 },
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_OVERFLOW,
                         handle: 0u32,
                         next_len: len,
@@ -1122,7 +1123,7 @@ public machine build_plain_case_hypothesis_binder(
                     }
             }
         },
-        _ -> |tw|::TermOpResult {
+        false -> |tw|::TermOpResult {
                 status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                 handle: 0u32,
                 next_len: len,
@@ -1150,14 +1151,14 @@ public machine build_plain_analysis_motive(
                         next_len: len,
                         budget: |tw|::budget_default()
                     },
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                         handle: 0u32,
                         next_len: len,
                         budget: |tw|::budget_default()
                     }
             },
-        _ -> {
+        false -> {
             let decl: PlainIndexResult = checked_add_u32(first, target_member);
             match decl.ok {
                 true -> {
@@ -1178,13 +1179,13 @@ public machine build_plain_analysis_motive(
                             );
                             match two.status == |tw|::KERNEL_OK {
                                 true -> push_binary(nodes, two.next_len, |tw|::TERM_LAMBDA, dom.handle, two.handle),
-                                _ -> two
+                                false -> two
                             }
                         },
-                        _ -> dom
+                        false -> dom
                     }
                 },
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_OVERFLOW,
                         handle: 0u32,
                         next_len: len,
@@ -1215,16 +1216,16 @@ public machine build_plain_induct_in(
                             let with_b: |tw|::TermOpResult = apply_argument_slice(nodes, with_m.next_len, with_m.handle, branches, 0u64);
                             match with_b.status == |tw|::KERNEL_OK {
                                 true -> push_binary(nodes, with_b.next_len, |tw|::TERM_APPLY, with_b.handle, subject),
-                                _ -> with_b
+                                false -> with_b
                             }
                         },
-                        _ -> with_m
+                        false -> with_m
                     }
                 },
-                _ -> head
+                false -> head
             }
         },
-        _ -> |tw|::TermOpResult {
+        false -> |tw|::TermOpResult {
                 status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                 handle: 0u32,
                 next_len: len,
@@ -1257,11 +1258,11 @@ public machine indexed_field_position(
                     true ->
                         match idx <= (|lv|::U32_MAX as u64) {
                             true -> PlainIndexResult { ok: true, index: idx as u32 },
-                            _ -> PlainIndexResult { ok: false, index: 0u32 }
+                            false -> PlainIndexResult { ok: false, index: 0u32 }
                         },
-                    _ -> scan(fields, idx + 1u64, target_name)
+                    false -> scan(fields, idx + 1u64, target_name)
                 },
-            _ -> PlainIndexResult { ok: false, index: 0u32 }
+            false -> PlainIndexResult { ok: false, index: 0u32 }
         }
     }
 }
@@ -1293,11 +1294,11 @@ public machine indexed_count_uniform_parameters(
             true -> {
                 let next_acc: u32 = match indexed_param_is_uniform(parameters[idx].name, fields) && acc < |lv|::U32_MAX {
                     true -> acc + 1u32,
-                    _ -> acc
+                    false -> acc
                 };
                 count(parameters, fields, idx + 1u64, next_acc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -1712,9 +1713,9 @@ public machine validate_indexed_data_spec(
             true ->
                 match indexed_field_position(fields, indices[idx]).ok {
                     true -> check_indices(fields, indices, idx + 1u64, cases, payloads, child_indices_len),
-                    _ -> INDEXED_ERR_UNKNOWN_INDEX_FIELD
+                    false -> INDEXED_ERR_UNKNOWN_INDEX_FIELD
                 },
-            _ -> check_cases(fields, cases, payloads, child_indices_len, 0u64)
+            false -> check_cases(fields, cases, payloads, child_indices_len, 0u64)
         }
     }
 
@@ -1739,13 +1740,13 @@ public machine validate_indexed_data_spec(
                         let p_end: u64 = p_start + p_count;
                         match slice_has_duplicate_field_name(payloads, p_start, p_end) || payload_collides_with_fields(fields, payloads, p_start, p_end) {
                             true -> INDEXED_ERR_DUPLICATE_PAYLOAD,
-                            _ -> check_cases(fields, cases, payloads, child_indices_len, case_idx + 1u64)
+                            false -> check_cases(fields, cases, payloads, child_indices_len, case_idx + 1u64)
                         }
                     },
-                    _ -> INDEXED_ERR_INVALID_SPAN
+                    false -> INDEXED_ERR_INVALID_SPAN
                 }
             },
-            _ -> INDEXED_OK
+            false -> INDEXED_OK
         }
     }
 }
@@ -1778,7 +1779,7 @@ public machine compute_indexed_block_layout(
                 recursor_decl: 0u32,
                 total_declarations: 0u32
             },
-        _ ->
+        false ->
             match parameters.length >(|lv|::U32_MAX as u64) || cases.length >(|lv|::U32_MAX as u64) {
                 true ->
                     IndexedBlockLayout {
@@ -1791,13 +1792,13 @@ public machine compute_indexed_block_layout(
                         recursor_decl: 0u32,
                         total_declarations: 0u32
                     },
-                _ -> {
+                false -> {
                     let param_count: u32 = parameters.length as u32;
                     let case_count: u32 = cases.length as u32;
                     let uniform_count: u32 = indexed_count_uniform_parameters(parameters, fields);
                     let non_uniform: u32 = match uniform_count <= param_count {
                         true -> param_count - uniform_count,
-                        _ -> 0u32
+                        false -> 0u32
                     };
                     let ind_decl: PlainIndexResult = checked_add_u32(first_decl, 1u32);
                     let ctor_decl: PlainIndexResult = checked_add_u32(first_decl, 2u32);
@@ -1817,7 +1818,7 @@ public machine compute_indexed_block_layout(
                                         recursor_decl: rec_decl.index,
                                         total_declarations: total_decl.index
                                     },
-                                _ ->
+                                false ->
                                     IndexedBlockLayout {
                                         status: INDEXED_ERR_OVERFLOW,
                                         uniform_param_count: 0u32,
@@ -1830,7 +1831,7 @@ public machine compute_indexed_block_layout(
                                     }
                             }
                         },
-                        _ ->
+                        false ->
                             IndexedBlockLayout {
                                 status: INDEXED_ERR_OVERFLOW,
                                 uniform_param_count: 0u32,
@@ -1858,10 +1859,10 @@ public machine indexed_constructor_decl(
             let base: PlainIndexResult = checked_add_u32(inductive_decl, 1u32);
             match base.ok {
                 true -> checked_add_u32(base.index, case_index),
-                _ -> PlainIndexResult { ok: false, index: 0u32 }
+                false -> PlainIndexResult { ok: false, index: 0u32 }
             }
         },
-        _ -> PlainIndexResult { ok: false, index: 0u32 }
+        false -> PlainIndexResult { ok: false, index: 0u32 }
     }
 }
 
@@ -1903,10 +1904,10 @@ public machine build_indexed_unit_type(
                             c3: 0u32
                         }
                     ),
-                _ -> arrow
+                false -> arrow
             }
         },
-        _ -> empty
+        false -> empty
     }
 }
 
@@ -1927,16 +1928,16 @@ public machine build_indexed_unit_value(
                             let id_fn: |tw|::TermOpResult = push_binary(nodes, v0.next_len, |tw|::TERM_LAMBDA, empty.handle, v0.handle);
                             match id_fn.status == |tw|::KERNEL_OK {
                                 true -> push_binary(nodes, id_fn.next_len, |tw|::TERM_BOX_INTRO, arrow.handle, id_fn.handle),
-                                _ -> id_fn
+                                false -> id_fn
                             }
                         },
-                        _ -> v0
+                        false -> v0
                     }
                 },
-                _ -> arrow
+                false -> arrow
             }
         },
-        _ -> empty
+        false -> empty
     }
 }
 
@@ -1951,12 +1952,12 @@ public machine build_indexed_sigma_type(
 ) -> |tw|::TermOpResult {
     match domains.length == 0u64 {
         true -> build_indexed_unit_type(nodes, len),
-        _ -> {
+        false -> {
             let last_idx: u64 = domains.length - 1u64;
             let last_dom: u32 = domains[last_idx];
             match last_dom < len && (last_dom as u64) < nodes.length {
                 true -> fold_sigma_rev(nodes, len, domains, last_idx, last_dom),
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                         handle: 0u32,
                         next_len: len,
@@ -1984,10 +1985,10 @@ public machine build_indexed_sigma_type(
                         let sig: |tw|::TermOpResult = push_binary(nodes, len, |tw|::TERM_SIGMA, dom, acc);
                         match sig.status == |tw|::KERNEL_OK {
                             true -> fold_sigma_rev(nodes, sig.next_len, domains, next_rem, sig.handle),
-                            _ -> sig
+                            false -> sig
                         }
                     },
-                    _ -> |tw|::TermOpResult {
+                    false -> |tw|::TermOpResult {
                             status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                             handle: 0u32,
                             next_len: len,
@@ -1995,7 +1996,7 @@ public machine build_indexed_sigma_type(
                         }
                 }
             },
-            _ -> |tw|::TermOpResult {
+            false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
                     handle: acc,
                     next_len: len,
@@ -2016,12 +2017,12 @@ public machine build_indexed_value_tuple(
 ) -> |tw|::TermOpResult {
     match values.length == 0u64 {
         true -> build_indexed_unit_value(nodes, len),
-        _ -> {
+        false -> {
             let last_idx: u64 = values.length - 1u64;
             let last_val: u32 = values[last_idx];
             match last_val < len && (last_val as u64) < nodes.length {
                 true -> fold_pair_rev(nodes, len, values, last_idx, last_val),
-                _ -> |tw|::TermOpResult {
+                false -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                         handle: 0u32,
                         next_len: len,
@@ -2049,10 +2050,10 @@ public machine build_indexed_value_tuple(
                         let pr: |tw|::TermOpResult = push_binary(nodes, len, |tw|::TERM_PAIR, val, acc);
                         match pr.status == |tw|::KERNEL_OK {
                             true -> fold_pair_rev(nodes, pr.next_len, values, next_rem, pr.handle),
-                            _ -> pr
+                            false -> pr
                         }
                     },
-                    _ -> |tw|::TermOpResult {
+                    false -> |tw|::TermOpResult {
                             status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                             handle: 0u32,
                             next_len: len,
@@ -2060,7 +2061,7 @@ public machine build_indexed_value_tuple(
                         }
                 }
             },
-            _ -> |tw|::TermOpResult {
+            false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
                     handle: acc,
                     next_len: len,
@@ -2086,13 +2087,13 @@ public machine build_indexed_family_type(
                     let applied: |tw|::TermOpResult = apply_argument_slice(nodes, head.next_len, head.handle, uniform_args, 0u64);
                     match applied.status == |tw|::KERNEL_OK {
                         true -> push_binary(nodes, applied.next_len, |tw|::TERM_APPLY, applied.handle, index_term),
-                        _ -> applied
+                        false -> applied
                     }
                 },
-                _ -> head
+                false -> head
             }
         },
-        _ -> |tw|::TermOpResult {
+        false -> |tw|::TermOpResult {
                 status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                 handle: 0u32,
                 next_len: len,
@@ -2130,22 +2131,22 @@ public machine build_indexed_constructor_value(
                                             let s4: |tw|::TermOpResult = push_binary(nodes, s3.next_len, |tw|::TERM_APPLY, s3.handle, constraints_proof);
                                             match s4.status == |tw|::KERNEL_OK {
                                                 true -> apply_argument_slice(nodes, s4.next_len, s4.handle, child_args, 0u64),
-                                                _ -> s4
+                                                false -> s4
                                             }
                                         },
-                                        _ -> s3
+                                        false -> s3
                                     }
                                 },
-                                _ -> s2
+                                false -> s2
                             }
                         },
-                        _ -> s1
+                        false -> s1
                     }
                 },
-                _ -> head
+                false -> head
             }
         },
-        _ -> |tw|::TermOpResult {
+        false -> |tw|::TermOpResult {
                 status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                 handle: 0u32,
                 next_len: len,
@@ -2308,25 +2309,25 @@ public machine build_indexed_induction_motive(
                                                     );
                                                     match inner.status == |tw|::KERNEL_OK {
                                                         true -> push_binary(nodes, inner.next_len, |tw|::TERM_LAMBDA, index_type, inner.handle),
-                                                        _ -> inner
+                                                        false -> inner
                                                     }
                                                 },
-                                                _ -> res
+                                                false -> res
                                             }
                                         },
-                                        _ -> inv2
+                                        false -> inv2
                                     }
                                 },
-                                _ -> idx1
+                                false -> idx1
                             }
                         },
-                        _ -> major_dom
+                        false -> major_dom
                     }
                 },
-                _ -> idx0
+                false -> idx0
             }
         },
-        _ -> |tw|::TermOpResult {
+        false -> |tw|::TermOpResult {
                 status: |tw|::KERNEL_ERR_INVALID_HANDLE,
                 handle: 0u32,
                 next_len: len,

@@ -41,7 +41,11 @@ machine preload_constants(
                 BitwiseOpKind::Constant -> {
                     values[slot] = node.constant_val & mask;
                 },
-                _ -> {}
+                BitwiseOpKind::Atom -> {},
+                BitwiseOpKind::Not -> {},
+                BitwiseOpKind::And -> {},
+                BitwiseOpKind::Or -> {},
+                BitwiseOpKind::Xor -> {}
             };
             preload_constants(tape, values, mask, slot + 1u64)
         }

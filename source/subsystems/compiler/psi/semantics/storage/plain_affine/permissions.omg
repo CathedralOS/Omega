@@ -108,10 +108,10 @@ public machine validate_type_permissions(
         requires num_types <= types.length {
         match child_id >= 1u64 && child_id - 1u64 < num_types {
             false -> PERM_ERR_OUT_OF_CATALOG,
-            _ ->
+            true ->
                 match check_pair(parent, types[child_id - 1u64]) {
                     true -> PERM_OK,
-                    _ -> PERM_ERR_ERASES_OBLIGATION
+                    false -> PERM_ERR_ERASES_OBLIGATION
                 }
         }
     }
@@ -133,10 +133,10 @@ public machine validate_type_permissions(
                 let res: u32 = check_child_id(types, num_types, parent, children[parent.child_start + i]);
                 match res != PERM_OK {
                     true -> res,
-                    _ -> check_children(types, num_types, children, parent, i + 1u64)
+                    false -> check_children(types, num_types, children, parent, i + 1u64)
                 }
             },
-            _ -> PERM_OK
+            false -> PERM_OK
         }
     }
 
@@ -153,7 +153,7 @@ public machine validate_type_permissions(
                 let d: TypePermDesc = types[slot];
                 match d.id >= 1u64 && d.id - 1u64 == slot {
                     false -> PERM_ERR_ID_ORDER,
-                    _ ->
+                    true ->
                         match valid_type_tags(d) {
                             false -> PERM_ERR_INVALID_TAG,
                             true ->
@@ -163,16 +163,16 @@ public machine validate_type_permissions(
                                         let c_res: u32 = check_children(types, num_types, children, d, 0u64);
                                         match c_res != PERM_OK {
                                             true -> c_res,
-                                            _ ->
+                                            false ->
                                                 match d.shape == SHAPE_FIXED_ARRAY {
                                                     true -> {
                                                         let a_res: u32 = check_child_id(types, num_types, d, d.array_element);
                                                         match a_res != PERM_OK {
                                                             true -> a_res,
-                                                            _ -> check_types(types, num_types, children, slot + 1u64)
+                                                            false -> check_types(types, num_types, children, slot + 1u64)
                                                         }
                                                     },
-                                                    _ -> check_types(types, num_types, children, slot + 1u64)
+                                                    false -> check_types(types, num_types, children, slot + 1u64)
                                                 }
                                         }
                                     }
@@ -180,7 +180,7 @@ public machine validate_type_permissions(
                         }
                 }
             },
-            _ -> PERM_OK
+            false -> PERM_OK
         }
     }
 }
@@ -203,10 +203,10 @@ public machine prepare_disposition(
             let final_st: u32 = rows_scratch[ty_id - 1u64];
             match final_st == 3u32 {
                 true -> DISP_UNSET,
-                _ ->
+                false ->
                     match final_st == DISP_TRUE || final_st == DISP_NOMINAL {
                         true -> DISP_TRUE,
-                        _ -> DISP_FALSE
+                        false -> DISP_FALSE
                     }
             }
         }
@@ -251,17 +251,17 @@ public machine prepare_disposition(
                 let cid: u64 = children[d.child_start + i];
                 match cid >= 1u64 {
                     false -> 3u32,
-                    _ -> {
+                    true -> {
                         let cidx: u64 = cid - 1u64;
                         match cidx < num_types {
                             false -> 3u32,
-                            _ -> {
+                            true -> {
                                 let cdecl: TypePermDesc = types[cidx];
                                 let nt: bool8 = cdecl.has_nominal_cleanup || !cdecl.no_code_affine_cleanup || !cdecl.descriptor_cleanup;
                                 let cst: u32 = rows[cidx];
                                 match cst == 3u32 {
                                     true -> 3u32,
-                                    _ ->
+                                    false ->
                                         scan_children(
                                             types,
                                             num_types,
@@ -280,17 +280,17 @@ public machine prepare_disposition(
                     }
                 }
             },
-            _ ->
+            false ->
                 match any_pending {
                     true -> 0u32,
-                    _ ->
+                    false ->
                         match all_ok && any_nontrivial {
                             true ->
                                 match any_nominal {
                                     true -> DISP_NOMINAL,
                                     false -> DISP_TRUE
                                 },
-                            _ -> DISP_FALSE
+                            false -> DISP_FALSE
                         }
                 }
         }
@@ -310,35 +310,35 @@ public machine prepare_disposition(
             true ->
                 match d.is_copyable && d.has_nominal_cleanup {
                     true -> DISP_FALSE,
-                    _ ->
+                    false ->
                         match d.has_nominal_cleanup {
                             true ->
                                 match d.nominal_cleanup_valid {
                                     true -> DISP_NOMINAL,
-                                    _ -> 3u32
+                                    false -> 3u32
                                 },
-                            _ ->
+                            false ->
                                 match !d.owns_linear_claim && d.shape == SHAPE_FIXED_ARRAY && d.has_literal_array_len {
                                     true ->
                                         match d.array_element >= 1u64 && d.array_element - 1u64 < num_types {
                                             false -> 3u32,
-                                            _ -> rows[d.array_element - 1u64]
+                                            true -> rows[d.array_element - 1u64]
                                         },
-                                    _ ->
+                                    false ->
                                         match d.multiplicity == MULT_LINEAR || d.owns_linear_claim {
                                             true -> DISP_FALSE,
-                                            _ ->
+                                            false ->
                                                 match d.shape == SHAPE_TYPE_PARAM {
                                                     true -> DISP_TRUE,
-                                                    _ ->
+                                                    false ->
                                                         match d.no_code_affine_cleanup && d.descriptor_cleanup {
                                                             true -> DISP_TRUE,
-                                                            _ ->
+                                                            false ->
                                                                 match d.shape == SHAPE_RECORD_SUM_MIXED {
                                                                     true ->
                                                                         match d.has_erased_field {
                                                                             true -> DISP_FALSE,
-                                                                            _ ->
+                                                                            false ->
                                                                                 match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
                                                                                     false -> 3u32,
                                                                                     true ->
@@ -356,7 +356,7 @@ public machine prepare_disposition(
                                                                                         )
                                                                                 }
                                                                         },
-                                                                    _ -> DISP_FALSE
+                                                                    false -> DISP_FALSE
                                                                 }
                                                         }
                                                 }
@@ -388,14 +388,14 @@ public machine prepare_disposition(
                                 rows[raw] = next_st;
                                 true
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 };
                 sweep(types, num_types, children, rows, raw + 1u64, changed || step_changed)
             },
-            _ -> changed
+            false -> changed
         }
     }
 
