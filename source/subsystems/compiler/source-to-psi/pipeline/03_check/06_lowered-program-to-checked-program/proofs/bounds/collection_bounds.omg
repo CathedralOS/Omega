@@ -177,10 +177,78 @@ public machine window(
             let proven: bool8 = returned.ordered || ordered(relation) || start_sub_at_most_stop(program, facts, verdict, instruction.arg_b, stop, stop_length)
                 || start_sum_at_most_stop(program, facts, verdict, machine_idx, instruction.arg_b, stop, stop_length, history, branches, positive, negative)
                 || (stop_length && stop.local == length.local && stop.delta == 0 && fits_window(program, machine_idx, start, length.local, 0))
-                || |projection_order|::at_most(program, history, instruction.arg_b, stop_unwrapped as u32, false, branches, positive, negative);
+                || start_le_call_result_lower_bound(program, instruction.arg_b, stop_unwrapped as u32) || |projection_order|::at_most(
+                program,
+                history,
+                instruction.arg_b,
+                stop_unwrapped as u32,
+                false,
+                branches,
+                positive,
+                negative
+            );
             match !proven || minimum > maximum {
                 true -> |checks|::Interval { .. },
                 false -> |checks|::unsigned_interval(minimum, maximum)
+            }
+        }
+    }
+}
+
+// Discharge `start <= call(...)` in `@slice[start..call(..., start)]` when
+// the callee proves an unconditional `ensures result >= param` lower bound.
+machine start_le_call_result_lower_bound(
+    program: @|ir|::LoweredProgram,
+    start_val: u32,
+    stop_val: u32
+) -> bool8 {
+    let sid: u64 = stop_val as u64;
+    let limit: u64 = match program.result_lower_bound_count <= |ir|::MAX_RESULT_LOWER_BOUNDS {
+        true -> program.result_lower_bound_count,
+        false -> |ir|::MAX_RESULT_LOWER_BOUNDS
+    };
+    transition start_val == 0u32 || sid == 0u64 || sid > program.insts.length || program.insts[sid - 1u64].op != |ir|::OP_CALL || limit == 0u64 {
+        true -> false,
+        false -> {
+            let call_inst: |ir|::LoweredInst = program.insts[sid - 1u64];
+            let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+            transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length
+                    || program.residual_ensures[cid - 1u64] {
+                true -> false,
+                false -> scan(program, start_val, program.machines[cid - 1u64], cid - 1u64, call_inst, 0u64, limit)
+            }
+        }
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        start_val: u32,
+        callee: |ir|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |ir|::LoweredInst,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= |ir|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |ir|::ResultLowerBound = program.result_lower_bounds[index];
+                let p_id: u64 = row.param_local as u64;
+                let pstart: u64 = callee.param_start as u64;
+                let off: u64 = (p_id -| pstart) -| 1u64;
+                let pos: u64 = (call_inst.arg_b as u64) +| off;
+                let matched: bool8 = row.owner == callee_slot && !row.allow_zero_param && row.param_local != 0u32 && p_id > pstart && off < (callee.param_count as u64)
+                    && pos < (program.arg_count as u64) && pos < program.args.length && program.args[pos] != 0u32 && (program.args[pos] == start_val
+                    || (|bounds|::stable_local(program, start_val) != |ir|::LOCAL_NONE && |bounds|::stable_local(program, start_val) == |bounds|::stable_local(
+                    program,
+                    program.args[pos]
+                )));
+                transition matched {
+                    true -> true,
+                    false -> scan(program, start_val, callee, callee_slot, call_inst, index + 1u64, limit)
+                }
             }
         }
     }

@@ -2074,6 +2074,40 @@ public machine proves_value_at_most_param(
     }
 }
 
+public machine proves_param_at_most_value(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_idx: u32,
+    block: u64,
+    carrier: u32,
+    param_local: u32,
+    value_id: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let param_inst: u32 = find_entry_param_inst(program, machine_idx, param_local);
+    transition param_inst == 0u32 {
+        true -> false,
+        false ->
+            comparison_holds(
+                program,
+                facts,
+                workspace,
+                machine_idx,
+                block_idx,
+                block,
+                carrier,
+                |lpir|::ParameterRelation::LessOrEqual,
+                param_inst,
+                false,
+                value_id,
+                false,
+                verdict
+            )
+    }
+}
+
 public machine proves_value_below_param(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
