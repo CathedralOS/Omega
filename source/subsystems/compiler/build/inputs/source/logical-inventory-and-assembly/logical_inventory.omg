@@ -132,30 +132,16 @@ public machine has_omg_extension(
     pool: @[u8],
     span: TextSpan
 ) -> bool8 {
-    transition span.offset <= pool.length {
+    let start: u64 = span.offset;
+    let len: u64 = span.len;
+    transition start <= pool.length {
         false -> false,
         true -> {
-            let avail: u64 = pool.length - span.offset;
-            transition span.len <= avail && span.len >= 5u64 {
+            transition len <= pool.length - start && len >= 5u64 {
                 false -> false,
                 true -> {
-                    let end_pos: u64 = span.offset + span.len;
-                    transition end_pos >= 5u64 && end_pos <= pool.length {
-                        false -> false,
-                        true -> {
-                            let p3: u64 = end_pos - 1u64;
-                            let p2: u64 = p3 - 1u64;
-                            let p1: u64 = p2 - 1u64;
-                            let dot_pos: u64 = p1 - 1u64;
-                            let prev_pos: u64 = dot_pos - 1u64;
-                            transition prev_pos < pool.length && dot_pos < pool.length && p1 < pool.length && p2 < pool.length && p3 < pool.length {
-                                true -> {
-                                    pool[prev_pos] != 47u8 && pool[dot_pos] == 46u8 && pool[p1] == 111u8 && pool[p2] == 109u8 && pool[p3] == 103u8
-                                },
-                                _ -> false
-                            }
-                        }
-                    }
+                    let tail: @[u8] = @pool[start..start + len];
+                    tail[len - 5u64] != 47u8 && tail[len - 4u64] == 46u8 && tail[len - 3u64] == 111u8 && tail[len - 2u64] == 109u8 && tail[len - 1u64] == 103u8
                 }
             }
         }

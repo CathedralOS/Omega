@@ -1382,36 +1382,32 @@ machine copy_services_in_place(
     count: u64,
     index: u64
 ) -> u8
-    requires start <= plan.services.length
-    requires count <= plan.services.length - start
+    requires start <= MAX_MANIFEST_SERVICES
+    requires count <= MAX_MANIFEST_SERVICES
+    requires count <= MAX_MANIFEST_SERVICES - start
     requires index <= count
     terminates by count - index {
     transition index == count {
         true -> PLAN_OK,
         false -> {
             let slot: u64 = start + index;
-            transition slot >= plan.services.length {
-                true -> PLAN_ERR_CAPACITY_EXCEEDED,
+            let service: |reach|::ServiceByteSpan = plan.services[slot];
+            let offset: u64 = service.offset;
+            let length: u64 = service.length;
+            transition length == 0u64 || offset > pool.length {
+                true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                 false -> {
-                    let service: |reach|::ServiceByteSpan = plan.services[slot];
-                    let offset: u64 = service.offset;
-                    let length: u64 = service.length;
-                    transition length == 0u64 || offset > pool.length {
+                    transition length > pool.length - offset {
                         true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                         false -> {
-                            transition length > pool.length - offset {
-                                true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
-                                false -> {
-                                    let end: u64 = offset + length;
-                                    let stored: TextAppendResult = append_plan_text(plan, @pool[offset..end]);
-                                    transition stored.ok {
-                                        false -> PLAN_ERR_CAPACITY_EXCEEDED,
-                                        true -> {
-                                            plan.services[slot] = |reach|::ServiceByteSpan { offset: stored.span.offset, length: stored.span.length };
-                                            plan.service_count = slot + 1;
-                                            copy_services_in_place(plan, pool, start, count, index + 1)
-                                        }
-                                    }
+                            let end: u64 = offset + length;
+                            let stored: TextAppendResult = append_plan_text(plan, @pool[offset..end]);
+                            transition stored.ok {
+                                false -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                true -> {
+                                    plan.services[slot] = |reach|::ServiceByteSpan { offset: stored.span.offset, length: stored.span.length };
+                                    plan.service_count = slot + 1;
+                                    copy_services_in_place(plan, pool, start, count, index + 1)
                                 }
                             }
                         }
