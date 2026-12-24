@@ -11,11 +11,11 @@ use integer_evidence.omg as integer;
 use measured_index_evidence.omg as measured;
 use subslice_evidence.omg as suffix;
 use publication/canonical_publish.omg as publish;
-use publication/calling_policy_requests.omg as policies;
+use publication/providers/calling_policy_requests.omg as policies;
 use publication/closed_module.omg as cm;
-use publication/entry_receipt.omg as er;
-use publication/program_interfaces.omg as interfaces;
-use publication/provider_selections.omg as providers;
+use publication/sections/entry_receipt.omg as er;
+use publication/sections/program_interfaces.omg as interfaces;
+use publication/providers/provider_selections.omg as providers;
 use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -132,7 +132,7 @@ public machine element_subslice_suffix(
     |suffix|::element_suffix(input, machine_id, producer, source, storage, descriptor, obligation, start, length, offset, extent)
 }
 
-// 5. publication/calling_policy_requests.omg
+// 5. publication/providers/calling_policy_requests.omg
 public machine write_calling_policy_requests_slice(
     out: @mutable [u8],
     offset: u64,
@@ -171,7 +171,7 @@ public machine write_calling_policy_requests_slice(
     )
 }
 
-// 6. publication/program_interfaces.omg
+// 6. publication/sections/program_interfaces.omg
 public machine write_program_interfaces_slice(
     output: @mutable [u8],
     offset: u64,
@@ -249,7 +249,7 @@ public machine validate_attached_publication_with_scratch(
     |mi|::validate_attached_publication_with_scratch(metadata, counts, tables, entry_scratch, calling_scratch, known_scratch)
 }
 
-// 8. publication/closed_module.omg & publication/entry_receipt.omg
+// 8. publication/closed_module.omg & publication/sections/entry_receipt.omg
 public machine review_policy_bodies_into(
     machines: @[|cm|::PolicyMachineRow],
     ops: @[|cm|::PolicyOpRow],

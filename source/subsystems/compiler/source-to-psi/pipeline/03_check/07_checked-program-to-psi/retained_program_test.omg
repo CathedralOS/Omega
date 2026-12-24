@@ -1,7 +1,7 @@
 use publish_canonical_psiart.omg as stage;
 use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use {psi_artifact_codec}/publication/recursive_calls.omg;
+use {psi_artifact_codec}/publication/machines/recursive_calls.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/envelope.omg as artifact;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;

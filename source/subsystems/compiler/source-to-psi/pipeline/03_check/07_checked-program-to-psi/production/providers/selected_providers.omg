@@ -10,7 +10,7 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as product;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use {psi_artifact_codec}/publication/provider_surface.omg as surface;
+use {psi_artifact_codec}/publication/providers/provider_surface.omg as surface;
 
 public data Workspace {
     // Selection index to published boundary ID, zero for uncalled selections.

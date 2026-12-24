@@ -349,7 +349,7 @@ machine is_codec_portable_propositions_consumer(
     imported: @[u8]
 ) -> bool8
     reaches none {
-    reads_from(owner, file, has_imported, imported, "/publication/contract_digest.omg", "integer_comparisons.omg")
+    reads_from(owner, file, has_imported, imported, "/publication/sections/contract_digest.omg", "integer_comparisons.omg")
 }
 
 machine permits_interpreter_owner(
@@ -995,19 +995,19 @@ machine permits_compiler_pair_part_two(
     ) && reads_from(owner, file, has_imported, imported, "/inspection/selected_providers.omg", "logical_providers.omg")) || (|byte_buffers|::slice_equal(
         input,
         "psi/interfaces/service-surface"
-    ) && (reads_from(owner, file, has_imported, imported, "/publication/provider_surface.omg", "commitment.omg") || reads_from(
+    ) && (reads_from(owner, file, has_imported, imported, "/publication/providers/provider_surface.omg", "commitment.omg") || reads_from(
         owner,
         file,
         has_imported,
         imported,
-        "/publication/provider_surface.omg",
+        "/publication/providers/provider_surface.omg",
         "identities.omg"
-    ) || reads_from(owner, file, has_imported, imported, "/publication/provider_surface.omg", "service_surface.omg") || reads_from(
+    ) || reads_from(owner, file, has_imported, imported, "/publication/providers/provider_surface.omg", "service_surface.omg") || reads_from(
         owner,
         file,
         has_imported,
         imported,
-        "/publication/provider_selections_test.omg",
+        "/publication/providers/provider_selections_test.omg",
         "commitment.omg"
     ))) || (|byte_buffers|::slice_equal(input, "psi/types/portable-propositions") && is_codec_portable_propositions_consumer(
         owner,

@@ -6,7 +6,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
 use inspection/retained_layouts.omg as retained;
-use publication/identity_table.omg;
+use publication/identities/identity_table.omg;
 use inspection/scalar_inspection.omg as inspection;
 use inspection/call_components.omg as components;
 use publication/canonical_publish.omg as canon;

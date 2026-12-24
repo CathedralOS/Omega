@@ -1,0 +1,660 @@
+// Canonical ProgramInterfaces. Names, normalized service surfaces and target
+// strings all refer to the publisher's live byte pool. Only the surface owns
+// local identities. Terminal references are assigned by the module interner.
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
+use {psi_wire_service_schema_wire}/schema/entry_contract.omg as contract;
+use {psi_wire_service_schema_wire}/schema/schema.omg;
+use {psi_wire_service_schema_wire}/methods/method_body.omg as method;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_publication_records}/published_entry.omg as publication;
+use {wire}/codec_bytes.omg as bytes;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as modules;
+use publication/providers/calling_policy_requests.omg as policies;
+use publication/sections/entry_signatures.omg;
+use publication/providers/provider_selections.omg as providers;
+
+// Matches the provider rows in the portable module reader.
+const PROVIDER_CAPACITY: u64 = 256;
+
+// Machine IDs are one-based. Stage 07 appends the entire checked
+// program after base, including helpers on either side of its entry.
+public data PolicyProgram [copy] {
+    base: u64;
+    selected: u64;
+    end: u64;
+}
+
+public data ServiceSchema [copy] {
+    // Preparation only. The calling policy links these keys to a checked body.
+    entry_signatures: |entry_signatures|::Pair;
+    // Exact source-owned identities survive reuse of the selection workspace.
+    // They identify the required body, never authority to execute it.
+    policy_machine: |wire|::ByteSpan;
+    policy_entry: |wire|::ByteSpan;
+    policy_declaration: |wire|::ByteSpan;
+    policy_callable: |wire|::ByteSpan;
+    declaration: |wire|::ByteSpan;
+    application: |wire|::ByteSpan;
+    surface: |wire|::ByteSpan;
+    // Issued by source selection. A default (zero digest) package cannot
+    // supply an owner for an entry.
+    custody: |publication|::DeclarationCustody;
+}
+
+public data EntryContract [copy] {
+    target: |wire|::ByteSpan;
+    machine_id: u64;
+    schema_index: u64;
+    // A retained policy body belongs to this target. Provider schemas
+    // share the schema catalog but have no installed entry program.
+    policy: PolicyProgram;
+    physical_source_digest: [u8; 32];
+}
+
+public data ProgramInterfaces {
+    calling: |policies|::CallingPolicies;
+    schema_count: u64;
+    schemas: [ServiceSchema; 128];
+    entry_count: u64;
+    entries: [EntryContract; 64];
+    provider_count: u64;
+    providers: [|providers|::Selection; PROVIDER_CAPACITY];
+}
+
+public data SchemaKey [copy] {
+    declaration: u32;
+    application: u32;
+}
+
+public data SchemaKeys {
+    rows: [SchemaKey; 128];
+    providers: [|wire|::ProviderSelectionCore; PROVIDER_CAPACITY];
+}
+
+machine valid_span(
+    span: |wire|::ByteSpan,
+    size: u64
+) -> bool8 {
+    span.len != 0 && span.start <= size && span.len <= size - span.start
+}
+
+// Recheck the selected declaration and ABI references when sealing. The
+// callable is the last argument of the exact declaration, immediately
+// before its closing parenthesis.
+machine callable_suffix(
+    proof: |wire|::ByteSpan,
+    callable: |wire|::ByteSpan
+) -> bool8 {
+    transition {
+        callable.start <= proof.start || callable.len >= proof.len -> false,
+        proof.len - callable.len <= 1 -> false,
+        _ -> callable.start - proof.start == proof.len - callable.len - 1
+    }
+}
+
+public machine valid_policy_slice(
+    schemas: @[ServiceSchema],
+    entries: @[EntryContract],
+    signatures: @[u64],
+    pool_size: u64,
+    index: u64
+) -> bool8 {
+    let count: u64 = entries.length;
+    transition {
+        count > 9223372036854775807u64 || index >= count -> false,
+        signatures.length != count * 2 -> false,
+        entries[index].schema_index >= schemas.length -> false,
+        _ -> {
+            let schema: ServiceSchema = schemas[entries[index].schema_index];
+            let proof: |wire|::ByteSpan = schema.policy_declaration;
+            let callable: |wire|::ByteSpan = schema.policy_callable;
+            let first: u64 = index * 2;
+            let second: u64 = first + 1;
+            transition {
+                schema.custody.kind != |publication|::CUSTODY_TOOLCHAIN_CONTRACT -> false,
+                !valid_span(schema.declaration, pool_size) || !valid_span(schema.application, pool_size) -> false,
+                !valid_span(schema.policy_machine, pool_size) || !valid_span(schema.policy_entry, pool_size) -> false,
+                !valid_span(proof, pool_size) || !valid_span(callable, pool_size) || !callable_suffix(proof, callable) -> false,
+                first >= signatures.length || second >= signatures.length -> false,
+                schema.entry_signatures.first.id == 0 || schema.entry_signatures.second.id == 0 -> false,
+                schema.entry_signatures.first.id == schema.entry_signatures.second.id -> false,
+                _ -> signatures[first] == schema.entry_signatures.first.id && signatures[second] == schema.entry_signatures.second.id
+            }
+        }
+    }
+}
+
+public machine valid_policy(
+    interfaces: @ProgramInterfaces,
+    pool_size: u64,
+    index: u64
+) -> bool8 {
+    transition {
+        interfaces.entry_count > interfaces.entries.length || interfaces.schema_count > interfaces.schemas.length -> false,
+        interfaces.calling.signature_count > interfaces.calling.signatures.length -> false,
+        _ ->
+            valid_policy_slice(
+                @interfaces.schemas[..interfaces.schema_count],
+                @interfaces.entries[..interfaces.entry_count],
+                @interfaces.calling.signatures[..interfaces.calling.signature_count],
+                pool_size,
+                index
+            )
+    }
+}
+
+// Check again at publication, even if no machine carries the selected
+// ID. An out-of-range selection must not assign custody to a valid helper.
+machine valid_program_slice(
+    entries: @[EntryContract],
+    entry_count: u64,
+    index: u64,
+    program: PolicyProgram,
+    limit: u64
+) -> bool8 {
+    transition {
+        program.selected == 0 -> program.base == 0 && program.end == 0,
+        program.base >= program.selected || program.selected > program.end || program.end > limit -> false,
+        index >= entry_count || index >= entries.length -> false,
+        entries[index].machine_id == 0 || entries[index].machine_id > program.base -> false,
+        index > 0 && (entries[index - 1].policy.selected == 0 || entries[index - 1].policy.end > program.base) -> false,
+        _ -> true
+    }
+}
+
+public machine validate_programs_slice(
+    entries: @[EntryContract],
+    limit: u64
+) -> bool8 {
+    check(entries, entries.length, limit, entries.length)
+
+    machine check(
+        entries: @[EntryContract],
+        entry_count: u64,
+        limit: u64,
+        count: u64
+    ) -> bool8
+        requires count <= entries.length
+        terminates by count {
+        transition {
+            count == 0 -> true,
+            !valid_program_slice(entries, entry_count, count - 1, entries[count - 1].policy, limit) -> false,
+            _ -> check(entries, entry_count, limit, count - 1)
+        }
+    }
+}
+
+public machine validate_programs(
+    interfaces: @ProgramInterfaces,
+    limit: u64,
+    count: u64
+) -> bool8
+    terminates by count {
+    transition {
+        count == 0 -> true,
+        count > interfaces.entries.length -> false,
+        !valid_program_slice(@interfaces.entries[..], interfaces.entry_count, count - 1, interfaces.entries[count - 1].policy, limit) -> false,
+        _ -> validate_programs(interfaces, limit, count - 1)
+    }
+}
+
+// An installed target contributes one policy instance in entry order.
+// Its two signatures are references into the shared ABI catalog. The
+// checked machine and its proof declaration have the same module ordinal.
+public machine bind_policy(
+    interfaces: @mutable ProgramInterfaces,
+    pool_size: u64,
+    index: u64,
+    entry: u64,
+    program: PolicyProgram
+) -> bool8 {
+    let machine_id: u64 = program.selected;
+    transition {
+        machine_id == 0 || machine_id > |modules|::MAX_MACHINES || !valid_program_slice(@interfaces.entries[..], interfaces.entry_count, index, program, |modules|::MAX_MACHINES) ->
+            false,
+        interfaces.entry_count > interfaces.entries.length || index >= interfaces.entry_count || index >= interfaces.entries.length -> false,
+        interfaces.schema_count > interfaces.schemas.length || interfaces.entries[index].schema_index >= interfaces.schema_count || interfaces.entries[index].schema_index >= interfaces.schemas.length ->
+            false,
+        interfaces.entries[index].machine_id != entry -> false,
+        index != interfaces.calling.request_count || index != interfaces.calling.instance_count -> false,
+        _ -> {
+            let schema: ServiceSchema = interfaces.schemas[interfaces.entries[index].schema_index];
+            let first: u64 = index * 2;
+            transition {
+                interfaces.entries[index].policy.selected != 0 || !valid_policy(interfaces, pool_size, index) -> false,
+                _ -> {
+                    interfaces.calling.requests[index] = |policies|::Request {
+                        declaration: schema.declaration,
+                        custody: schema.custody,
+                        display_name: schema.declaration,
+                        instances: |policies|::Range { first: index, count: 1 },
+                        ..
+                    };
+                    interfaces.calling.instances[index] = |policies|::Instance {
+                        application: schema.application,
+                        declaration: machine_id as u32,
+                        machine_id: machine_id,
+                        signatures: |policies|::Range { first: first, count: 2 },
+                        ..
+                    };
+                    interfaces.entries[index].policy = program;
+                    interfaces.calling.request_count = index + 1;
+                    interfaces.calling.instance_count = index + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Only the selected callable uses the schema's declaration identity.
+public machine policy_entry_slice(
+    entries: @[EntryContract],
+    machine_id: u64
+) -> u64 {
+    scan(entries, machine_id, entries.length)
+
+    machine scan(
+        entries: @[EntryContract],
+        machine_id: u64,
+        count: u64
+    ) -> u64
+        requires count <= entries.length
+        terminates by count {
+        transition {
+            machine_id == 0 || count == 0 -> entries.length,
+            entries[count - 1].policy.selected == machine_id -> count - 1,
+            _ -> scan(entries, machine_id, count - 1)
+        }
+    }
+}
+
+public machine policy_entry(
+    interfaces: @ProgramInterfaces,
+    machine_id: u64,
+    count: u64
+) -> u64
+    terminates by count {
+    transition {
+        machine_id == 0 || count == 0 || count > interfaces.entries.length -> interfaces.entry_count,
+        interfaces.entries[count - 1].policy.selected == machine_id -> count - 1,
+        _ -> policy_entry(interfaces, machine_id, count - 1)
+    }
+}
+
+// The complete retained program has the contract's evaluation custody.
+// Calls and names never confer custody on another machine.
+public machine policy_member_slice(
+    entries: @[EntryContract],
+    id: u64
+) -> bool8 {
+    scan(entries, id, entries.length)
+
+    machine scan(
+        entries: @[EntryContract],
+        id: u64,
+        count: u64
+    ) -> bool8
+        requires count <= entries.length
+        terminates by count {
+        transition count == 0 {
+            true -> false,
+            false -> {
+                let program: PolicyProgram = entries[count - 1].policy;
+                transition {
+                    id > program.base && id <= program.end -> true,
+                    _ -> scan(entries, id, count - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine policy_member(
+    interfaces: @ProgramInterfaces,
+    id: u64,
+    count: u64
+) -> bool8 {
+    transition count > interfaces.entries.length {
+        true -> false,
+        false -> policy_member_slice(@interfaces.entries[..count], id)
+    }
+}
+
+public machine insert_schema_key_slice(
+    rows: @mutable [SchemaKey],
+    index: u64,
+    key: SchemaKey
+) -> bool8 {
+    transition {
+        index >= rows.length || key.declaration == 0 || key.application == 0 -> false,
+        !unique(@rows[..index], key, 0) -> false,
+        _ -> {
+            rows[index] = key;
+            true
+        }
+    }
+
+    machine unique(
+        previous: @[SchemaKey],
+        key: SchemaKey,
+        i: u64
+    ) -> bool8
+        requires i <= previous.length
+        terminates by previous.length - i {
+        transition {
+            i == previous.length -> true,
+            previous[i].declaration == key.declaration && previous[i].application == key.application -> false,
+            _ -> unique(previous, key, i + 1)
+        }
+    }
+}
+
+public machine insert(
+    keys: @mutable SchemaKeys,
+    index: u64,
+    key: SchemaKey
+) -> bool8 {
+    insert_schema_key_slice(@mutable keys.rows[..], index, key)
+}
+
+public machine write_slice(
+    output: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    schemas: @[ServiceSchema],
+    schema_keys: @[SchemaKey],
+    entries: @[EntryContract],
+    providers: @[|providers|::Selection],
+    provider_keys: @[|wire|::ProviderSelectionCore],
+    surface_names: @mutable [|wire|::ByteSpan],
+    surface_indices: @mutable [u32],
+    machines: u64
+) -> |bytes|::WriteResult {
+    let schema_count: u64 = schemas.length;
+    let entry_count: u64 = entries.length;
+    let provider_count: u64 = providers.length;
+    let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: offset };
+    transition {
+        schema_count > 4294967295u64 || entry_count > 4294967295u64 || provider_count > 4294967295u64 -> bad,
+        schema_keys.length != schema_count || provider_keys.length != provider_count -> bad,
+        _ -> {
+            let count: |bytes|::WriteResult = |bytes|::write_u32(output, offset, schema_count as u32);
+            let rows: |bytes|::WriteResult = write_schemas(output, count, text, schemas, schema_keys, surface_names, surface_indices, 0);
+            transition rows.ok {
+                false -> bad,
+                true -> {
+                    let n: |bytes|::WriteResult = |bytes|::write_u32(output, rows.next_pos, entry_count as u32);
+                    let end: |bytes|::WriteResult = write_entries(output, n, text, entries, schema_keys, machines, 0);
+                    transition end.ok {
+                        false -> bad,
+                        true -> {
+                            let count_providers: |bytes|::WriteResult = |bytes|::write_u32(output, end.next_pos, provider_count as u32);
+                            let done: |bytes|::WriteResult = |providers|::write(output, count_providers, text, providers, provider_keys, 0);
+                            match done.ok {
+                                true -> done,
+                                false -> bad
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine write(
+    output: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    interfaces: @ProgramInterfaces,
+    keys: @SchemaKeys,
+    machines: u64
+) -> |bytes|::WriteResult {
+    let schemas: u64 = interfaces.schema_count;
+    let entries: u64 = interfaces.entry_count;
+    let selected: u64 = interfaces.provider_count;
+    let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: offset };
+    transition {
+        selected > interfaces.providers.length || selected > keys.providers.length -> bad,
+        schemas > interfaces.schemas.length || schemas > keys.rows.length || entries > interfaces.entries.length -> bad,
+        _ -> {
+            mutable names: [|wire|::ByteSpan; 256];
+            mutable indices: [u32; 4096];
+            write_slice(
+                output,
+                offset,
+                text,
+                @interfaces.schemas[..schemas],
+                @keys.rows[..schemas],
+                @interfaces.entries[..entries],
+                @interfaces.providers[..selected],
+                @keys.providers[..selected],
+                @mutable names[..],
+                @mutable indices[..],
+                machines
+            )
+        }
+    }
+}
+
+machine write_schemas(
+    output: @mutable [u8],
+    cursor: |bytes|::WriteResult,
+    text: @[u8],
+    rows: @[ServiceSchema],
+    keys: @[SchemaKey],
+    names: @mutable [|wire|::ByteSpan],
+    indices: @mutable [u32],
+    i: u64
+) -> |bytes|::WriteResult
+    requires i <= rows.length && keys.length == rows.length
+    terminates by rows.length - i {
+    transition {
+        !cursor.ok || i == rows.length -> cursor,
+        _ -> {
+            let wrote: |method|::Written = |schema|::encode_surface(
+                output,
+                cursor.next_pos,
+                text,
+                rows[i].surface,
+                rows[i].application,
+                keys[i].declaration,
+                keys[i].application,
+                names,
+                indices
+            );
+            let next: |bytes|::WriteResult = |bytes|::WriteResult {
+                ok: wrote.status == |codec|::CODEC_OK,
+                next_pos: wrote.offset
+            };
+            write_schemas(output, next, text, rows, keys, names, indices, i + 1)
+        }
+    }
+}
+
+machine write_entries(
+    output: @mutable [u8],
+    cursor: |bytes|::WriteResult,
+    text: @[u8],
+    entries: @[EntryContract],
+    keys: @[SchemaKey],
+    machines: u64,
+    i: u64
+) -> |bytes|::WriteResult
+    requires i <= entries.length
+    terminates by entries.length - i {
+    transition {
+        !cursor.ok || i == entries.length -> cursor,
+        _ -> {
+            let row: EntryContract = entries[i];
+            let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: cursor.next_pos };
+            transition {
+                row.schema_index >= keys.length || row.machine_id == 0 || row.machine_id > machines -> bad,
+                !valid_span(row.target, text.length) || !unique_target(text, row.target, @entries[..i], 0) -> bad,
+                !|publication|::digest_is_nonzero(@row.physical_source_digest) -> bad,
+                _ -> {
+                    let key: SchemaKey = keys[row.schema_index];
+                    let entry: |contract|::ProgramEntryContract = |contract|::ProgramEntryContract {
+                        entry: row.machine_id,
+                        target: row.target,
+                        schema_declaration: key.declaration,
+                        schema_application: key.application,
+                        physical_source_digest: row.physical_source_digest
+                    };
+                    let wrote: |wire|::WireCursor = |contract|::encode(output, cursor.next_pos, text, @entry);
+                    let next: |bytes|::WriteResult = |bytes|::WriteResult { ok: wrote.code == |wire|::OK, next_pos: wrote.offset };
+                    write_entries(output, next, text, entries, keys, machines, i + 1)
+                }
+            }
+        }
+    }
+
+    machine unique_target(
+        text: @[u8],
+        target: |wire|::ByteSpan,
+        previous: @[EntryContract],
+        j: u64
+    ) -> bool8
+        requires j <= previous.length
+        terminates by previous.length - j {
+        transition {
+            j == previous.length -> true,
+            previous[j].target.len == target.len && |wire|::spans_equal_loop(text, previous[j].target.start, target.start, target.len) -> false,
+            _ -> unique_target(text, target, previous, j + 1)
+        }
+    }
+}
+
+// Publish one authenticated owner per declaration, even when several entry
+// targets or schema applications refer to it.
+public machine write_owners(
+    interfaces: @ProgramInterfaces,
+    keys: @SchemaKeys,
+    calling: @|policies|::IdentityKeys,
+    metadata: @mutable |publication|::PublishedEntryMetadata
+) -> bool8 {
+    transition {
+        interfaces.entry_count > interfaces.entries.length || interfaces.schema_count > interfaces.schemas.length -> false,
+        interfaces.calling.request_count > interfaces.calling.requests.length -> false,
+        !collect_entries(interfaces, keys, metadata, interfaces.entry_count) -> false,
+        !collect_policies(@interfaces.calling, calling, metadata, interfaces.calling.request_count) -> false,
+        _ -> {
+            |publication|::pub_canonicalize(metadata);
+            true
+        }
+    }
+
+    machine collect_entries(
+        interfaces: @ProgramInterfaces,
+        keys: @SchemaKeys,
+        metadata: @mutable |publication|::PublishedEntryMetadata,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= interfaces.entries.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let slot: u64 = interfaces.entries[remaining - 1].schema_index;
+                transition {
+                    slot >= interfaces.schema_count || slot >= interfaces.schemas.length || slot >= keys.rows.length -> false,
+                    !record(metadata, keys.rows[slot].declaration, interfaces.schemas[slot].custody, false) -> false,
+                    _ -> collect_entries(interfaces, keys, metadata, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine collect_policies(
+        rows: @|policies|::CallingPolicies,
+        keys: @|policies|::IdentityKeys,
+        metadata: @mutable |publication|::PublishedEntryMetadata,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= rows.requests.length
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            _ -> {
+                let row: |policies|::Request = rows.requests[remaining - 1];
+                transition row.declaration_refused || record(metadata, keys.declarations[remaining - 1], row.custody, true) {
+                    false -> false,
+                    true -> collect_policies(rows, keys, metadata, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine record(
+        metadata: @mutable |publication|::PublishedEntryMetadata,
+        declaration: u32,
+        owner: |publication|::DeclarationCustody,
+        calling: bool8
+    ) -> bool8 {
+        let package: bool8 = owner.kind == |publication|::CUSTODY_PACKAGE;
+        let count: u64 = match calling {
+            true -> metadata.calling_custody_count,
+            false -> metadata.entry_custody_count
+        };
+        transition {
+            declaration == 0 || owner.kind > |publication|::CUSTODY_TOOLCHAIN_CONTRACT || owner.kind == |publication|::CUSTODY_MISSING -> false,
+            package != |publication|::digest_is_nonzero(@owner.package_digest) -> false,
+            count > metadata.calling_custody.length || count > metadata.entry_custody.length -> false,
+            _ -> {
+                let i: u64 = match calling {
+                    true -> lookup(@metadata.calling_custody[..count], declaration, 0),
+                    false -> lookup(@metadata.entry_custody[..count], declaration, 0)
+                };
+                transition i < count {
+                    true -> {
+                        let prior: |publication|::DeclarationCustody = match calling {
+                            true -> metadata.calling_custody[i].custody,
+                            false -> metadata.entry_custody[i].custody
+                        };
+                        prior.kind == owner.kind && same_digest(@prior.package_digest, @owner.package_digest, 0)
+                    },
+                    false -> {
+                        let row: |publication|::DeclarationOwnerRow = |publication|::DeclarationOwnerRow {
+                            declaration: declaration,
+                            is_ok: true,
+                            custody: owner,
+                            ..
+                        };
+                        match calling {
+                            true -> |publication|::pub_push_calling_custody(metadata, row),
+                            false -> |publication|::pub_push_entry_custody(metadata, row)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lookup(
+        rows: @[|publication|::DeclarationOwnerRow],
+        declaration: u32,
+        i: u64
+    ) -> u64
+        requires i <= rows.length
+        terminates by rows.length - i {
+        transition {
+            i == rows.length || rows[i].declaration == declaration -> i,
+            _ -> lookup(rows, declaration, i + 1)
+        }
+    }
+
+    machine same_digest(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool8
+        requires i <= 32
+        terminates by 32 - i {
+        transition {
+            i == 32 -> true,
+            a[i] != b[i] -> false,
+            _ -> same_digest(a, b, i + 1)
+        }
+    }
+}
