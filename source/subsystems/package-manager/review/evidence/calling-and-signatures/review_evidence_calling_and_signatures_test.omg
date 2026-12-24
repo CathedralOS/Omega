@@ -109,7 +109,15 @@ public machine test_calling_telescopes_and_native_parameter_validation()
         has_dispatch_only_formal: true,
         dispatch_only_formal: 0u64
     };
-    assert_true(|recas|::validate_calling_telescopes_and_native_parameters(header, @formals[..], @shape_roots[..], @native_params[..], @shapes[..]) == |recas|::STATUS_OK);
+    mutable counts: [u64; 2];
+    assert_true(|recas|::validate_calling_telescopes_and_native_parameters_with_scratch(
+        header,
+        @formals[..],
+        @shape_roots[..],
+        @native_params[..],
+        @shapes[..],
+        @mutable counts[..]
+    ) == |recas|::STATUS_OK);
 
     // Removing dispatch_only_formal makes formal 0 lack a native placement
     let missing_dispatch: |recas|::CallingPlanHeaderCheck = |recas|::CallingPlanHeaderCheck {
@@ -129,7 +137,14 @@ public machine test_calling_telescopes_and_native_parameter_validation()
         has_dispatch_only_formal: false,
         dispatch_only_formal: 0u64
     };
-    assert_true(|recas|::validate_calling_telescopes_and_native_parameters(missing_dispatch, @formals[..], @shape_roots[..], @native_params[..], @shapes[..]) == |recas|::STATUS_SEMANTIC_PLACEMENT_MISSING);
+    assert_true(|recas|::validate_calling_telescopes_and_native_parameters_with_scratch(
+        missing_dispatch,
+        @formals[..],
+        @shape_roots[..],
+        @native_params[..],
+        @shapes[..],
+        @mutable counts[..]
+    ) == |recas|::STATUS_SEMANTIC_PLACEMENT_MISSING);
 
     // Unknown native parameter origin kind fails closed instead of validating as a private callback
     let bad_origin_params: [|recas|::CallingNativeParameterRow; 2] = [
@@ -147,12 +162,24 @@ public machine test_calling_telescopes_and_native_parameter_validation()
             placement_alignment: 8u32
         }
     ];
-    assert_true(|recas|::validate_calling_telescopes_and_native_parameters(header, @formals[..], @shape_roots[..], @bad_origin_params[..], @shapes[..]) == |recas|::STATUS_UNKNOWN_ORIGIN_KIND);
+    assert_true(|recas|::validate_calling_telescopes_and_native_parameters_with_scratch(
+        header,
+        @formals[..],
+        @shape_roots[..],
+        @bad_origin_params[..],
+        @shapes[..],
+        @mutable counts[..]
+    ) == |recas|::STATUS_UNKNOWN_ORIGIN_KIND);
 
-    // Parameter catalogs exceeding normalized 256-parameter capacity fail closed
-    mutable too_many_formals: [|recas|::CallingSemanticFormalRow; 257];
-    mutable too_many_roots: [u64; 257];
-    assert_true(|recas|::validate_calling_telescopes_and_native_parameters(header, @too_many_formals[..], @too_many_roots[..], @native_params[..], @shapes[..]) == |recas|::STATUS_PARAMETER_CAPACITY_EXCEEDED);
+    // Undersized scratch slice fails closed with STATUS_PARAMETER_CAPACITY_EXCEEDED
+    assert_true(|recas|::validate_calling_telescopes_and_native_parameters_with_scratch(
+        header,
+        @formals[..],
+        @shape_roots[..],
+        @native_params[..],
+        @shapes[..],
+        @mutable counts[0u64..1u64]
+    ) == |recas|::STATUS_PARAMETER_CAPACITY_EXCEEDED);
 }
 
 public machine test_calling_telescopes_unbounded_300_parameters_with_scratch()

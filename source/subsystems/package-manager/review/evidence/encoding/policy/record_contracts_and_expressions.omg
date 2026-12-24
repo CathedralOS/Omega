@@ -496,29 +496,6 @@ public machine validate_structural_scalar_with_scratch(
     }
 }
 
-public machine validate_structural_scalar(
-    scalar_nodes: @[StructuralScalarNode],
-    path_segments: @[StructuralPathSegmentRecord],
-    root_index: u64,
-    parameter_count: u64,
-    initial_depth: u64
-) -> u8
-    requires initial_depth <= MAX_STRUCTURAL_NESTING
-    reaches none {
-    mutable work_node: [u64; 128];
-    mutable work_depth: [u64; 128];
-    validate_structural_scalar_with_scratch(
-        scalar_nodes,
-        path_segments,
-        root_index,
-        parameter_count,
-        initial_depth,
-        @mutable work_node[..],
-        @mutable work_depth[..],
-        512u64
-    )
-}
-
 public machine validate_structural_boolean_with_scratch(
     boolean_nodes: @[StructuralBooleanNode],
     scalar_nodes: @[StructuralScalarNode],
@@ -880,36 +857,6 @@ public machine validate_structural_boolean_with_scratch(
                 }
         }
     }
-}
-
-public machine validate_structural_boolean(
-    boolean_nodes: @[StructuralBooleanNode],
-    scalar_nodes: @[StructuralScalarNode],
-    path_segments: @[StructuralPathSegmentRecord],
-    root_index: u64,
-    parameter_count: u64,
-    initial_depth: u64
-) -> u8
-    requires initial_depth <= MAX_STRUCTURAL_NESTING
-    reaches none {
-    mutable bool_work_node: [u64; 128];
-    mutable bool_work_depth: [u64; 128];
-    mutable scalar_work_node: [u64; 128];
-    mutable scalar_work_depth: [u64; 128];
-    validate_structural_boolean_with_scratch(
-        boolean_nodes,
-        scalar_nodes,
-        path_segments,
-        root_index,
-        parameter_count,
-        initial_depth,
-        @mutable bool_work_node[..],
-        @mutable bool_work_depth[..],
-        @mutable scalar_work_node[..],
-        @mutable scalar_work_depth[..],
-        512u64,
-        512u64
-    )
 }
 
 // --- `record/package/callable_policy/validation/signature_contracts.rs` ---

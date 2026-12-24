@@ -27,12 +27,6 @@ public data ProviderPlanKey [copy] {
     plan_index: u64;
 }
 
-public data OmittedOrdinalsResult [copy] {
-    status: u8;
-    count: u64;
-    ordinals: [u64; 16];
-}
-
 machine cmp_name_bytes_loop(
     pool: @[u8],
     a_off: u64,
@@ -420,15 +414,6 @@ public machine collect_omitted_callback_ordinals_into(
             OmittedOrdinalsSliceResult { status: BIDV_OK, count: binder_static_param_ordinals.length }
         }
     }
-}
-
-// Mirrors `baseline.rs` inline 16-slot stack buffer for omitted callback ordinals.
-public machine collect_omitted_callback_ordinals(
-    binder_static_param_ordinals: @[u32]
-) -> OmittedOrdinalsResult {
-    mutable out: [u64; 16];
-    let res: OmittedOrdinalsSliceResult = collect_omitted_callback_ordinals_into(binder_static_param_ordinals, @mutable out[..]);
-    OmittedOrdinalsResult { status: res.status, count: res.count, ordinals: out }
 }
 
 machine coords_strictly_ascending_loop(
