@@ -127,12 +127,26 @@ machine handoff(
     profile: u8
 ) -> bool8 {
     let edges: [|graph|::PackageDependencyEdge; 1] = [edge];
-    mutable required: |bundles|::RequiredInstanceTable;
-    |bundles|::collect_required_handoff_instances(edge.requester, |graph|::PURPOSE_PRODUCT, @edges[..], @mutable required);
+    mutable required_entries: [|bundles|::HandoffInstanceKey; 1];
+    let required: |bundles|::RequiredInstancesSliceResult = |bundles|::collect_required_handoff_instances_into(
+        edge.requester,
+        |graph|::PURPOSE_PRODUCT,
+        @edges[..],
+        @mutable required_entries[..]
+    );
     let child: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: incoming.record.key };
     let saved: |checked|::HandoffBuildResult = incoming.handoff;
     let rows: [|bundles|::HandoffBundleRow; 1] = [|bundles|::HandoffBundleRow { package_digest: child, purpose: saved.purpose, target_profile: saved.target_profile, has_execution_profile: saved.has_build_execution_profile, execution_profile: saved.build_execution_profile, closure_matches: |graph|::digest_eq(@edge.target, @child) && singleton(child, |graph|::DECL_PACKAGE) }];
-    let checked_bundle: |bundles|::BundleValidationResult = |bundles|::validate_dependency_handoff_bundle(@edge.requester, packages, @required, @rows[..]);
+    mutable seen_flags: [bool8; 1];
+    let checked_bundle: |bundles|::BundleValidationResult = |bundles|::validate_dependency_handoff_bundle_with_scratch(
+        @edge.requester,
+        packages,
+        @required_entries[..],
+        required.entry_count,
+        required.overflowed,
+        @rows[..],
+        @mutable seen_flags[..]
+    );
     let checked_target: |bundles|::BundleValidationResult = |bundles|::validate_handoff_target_and_profile(@rows[..], true, target as u64, true, profile as u64);
     checked_bundle.status == |bundles|::BUNDLE_OK && checked_target.status == |bundles|::BUNDLE_OK
 }

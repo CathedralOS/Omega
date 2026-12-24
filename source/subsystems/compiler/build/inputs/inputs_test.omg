@@ -128,23 +128,7 @@ public machine test_closure_acceptance_and_refusals()
 
     // Alias pool: "dep_a" (0..5), "dep_b" (5..10), "leaf" (10..14), "Bad" (14..17)
     let pool: [u8; 17] = [
-        100u8,
-        101u8,
-        112u8,
-        95u8,
-        97u8,
-        100u8,
-        101u8,
-        112u8,
-        95u8,
-        98u8,
-        108u8,
-        101u8,
-        97u8,
-        102u8,
-        66u8,
-        97u8,
-        100u8
+        100u8, 101u8, 112u8, 95u8, 97u8, 100u8, 101u8, 112u8, 95u8, 98u8, 108u8, 101u8, 97u8, 102u8, 66u8, 97u8, 100u8
     ];
 
     mutable offsets: [u64; 8];
@@ -490,12 +474,19 @@ public machine test_input_identity_framing()
     |de|::dde_init(@mutable enc, @dom_inputs[..]);
     require_true(!|id|::encode_component_description(@mutable enc, @bad_span_comp, @suppliers[..], @pool[..]));
 
-    // RequiredInstanceTable with entry_count > MAX_HANDOFF_INSTANCES fails closed even if overflowed == false.
-    mutable bad_req: |handoffs|::RequiredInstanceTable;
-    bad_req.entry_count = |handoffs|::MAX_HANDOFF_INSTANCES + 1u64;
-    bad_req.overflowed = false;
+    // Required count exceeding required_entries.length fails closed even if overflowed == false.
+    mutable req_entries: [|handoffs|::HandoffInstanceKey; 2];
+    mutable seen_flags: [bool8; 4];
     let empty_bundles: [|handoffs|::HandoffBundleRow; 0] = [];
-    require_true(|handoffs|::validate_dependency_handoff_bundle(@p1, @pkgs[..], @bad_req, @empty_bundles[..]).status == |handoffs|::BUNDLE_ERR_CAPACITY_EXCEEDED);
+    require_true(|handoffs|::validate_dependency_handoff_bundle_with_scratch(
+        @p1,
+        @pkgs[..],
+        @req_entries[..],
+        3u64,
+        false,
+        @empty_bundles[..],
+        @mutable seen_flags[..]
+    ).status == |handoffs|::BUNDLE_ERR_CAPACITY_EXCEEDED);
 }
 
 public machine test_handoff_observation_and_provider_selections()
@@ -619,48 +610,72 @@ public machine test_required_handoff_instances_and_bundle_validation()
         }
     ];
 
-    mutable required_product: |handoffs|::RequiredInstanceTable;
-    |handoffs|::collect_required_handoff_instances(root_package, |dg|::PURPOSE_PRODUCT, @graph_edges[..], @mutable required_product);
+    mutable required_product_entries: [|handoffs|::HandoffInstanceKey; 8];
+    let required_product: |handoffs|::RequiredInstancesSliceResult = |handoffs|::collect_required_handoff_instances_into(
+        root_package,
+        |dg|::PURPOSE_PRODUCT,
+        @graph_edges[..],
+        @mutable required_product_entries[..]
+    );
     require_true(!required_product.overflowed);
     require_true(required_product.entry_count == 6u64);
-    require_true(!|handoffs|::required_table_contains(
-        @required_product,
+    require_true(!|handoffs|::required_slice_contains(
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
         |handoffs|::HandoffInstanceKey { package_digest: root_package, purpose: |dg|::PURPOSE_PRODUCT }
     ));
-    require_true(|handoffs|::required_table_contains(
-        @required_product,
+    require_true(|handoffs|::required_slice_contains(
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
         |handoffs|::HandoffInstanceKey {
             package_digest: dep_product_a,
             purpose: |dg|::PURPOSE_PRODUCT
         }
     ));
-    require_true(|handoffs|::required_table_contains(
-        @required_product,
+    require_true(|handoffs|::required_slice_contains(
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
         |handoffs|::HandoffInstanceKey {
             package_digest: dep_product_b,
             purpose: |dg|::PURPOSE_PRODUCT
         }
     ));
-    require_true(|handoffs|::required_table_contains(
-        @required_product,
+    require_true(|handoffs|::required_slice_contains(
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
         |handoffs|::HandoffInstanceKey { package_digest: dep_product_a, purpose: |dg|::PURPOSE_BUILD }
     ));
-    require_true(|handoffs|::required_table_contains(
-        @required_product,
+    require_true(|handoffs|::required_slice_contains(
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
         |handoffs|::HandoffInstanceKey { package_digest: dep_product_b, purpose: |dg|::PURPOSE_BUILD }
     ));
-    require_true(|handoffs|::required_table_contains(
-        @required_product,
+    require_true(|handoffs|::required_slice_contains(
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
         |handoffs|::HandoffInstanceKey { package_digest: dep_build_c, purpose: |dg|::PURPOSE_BUILD }
     ));
-    require_true(|handoffs|::required_table_contains(
-        @required_product,
+    require_true(|handoffs|::required_slice_contains(
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
         |handoffs|::HandoffInstanceKey { package_digest: dep_build_leaf, purpose: |dg|::PURPOSE_BUILD }
     ));
 
     // When compiling for PURPOSE_BUILD, Product edges also map to PURPOSE_BUILD (4 unique build instances).
-    mutable required_build: |handoffs|::RequiredInstanceTable;
-    |handoffs|::collect_required_handoff_instances(root_package, |dg|::PURPOSE_BUILD, @graph_edges[..], @mutable required_build);
+    mutable required_build_entries: [|handoffs|::HandoffInstanceKey; 8];
+    let required_build: |handoffs|::RequiredInstancesSliceResult = |handoffs|::collect_required_handoff_instances_into(
+        root_package,
+        |dg|::PURPOSE_BUILD,
+        @graph_edges[..],
+        @mutable required_build_entries[..]
+    );
     require_true(!required_build.overflowed);
     require_true(required_build.entry_count == 4u64);
 
@@ -715,60 +730,79 @@ public machine test_required_handoff_instances_and_bundle_validation()
             execution_profile: 200u64
         }
     ];
-    let ok_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+    mutable seen_flags: [bool8; 8];
+    let ok_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle_with_scratch(
         @root_package,
         @known_packages[..],
-        @required_product,
-        @complete_bundles[..]
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
+        @complete_bundles[..],
+        @mutable seen_flags[..]
     );
     require_true(ok_result.status == |handoffs|::BUNDLE_OK);
 
     // Missing handoff refused (slice first 5 of 6).
-    let missing_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+    let missing_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle_with_scratch(
         @root_package,
         @known_packages[..],
-        @required_product,
-        @complete_bundles[0..5]
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
+        @complete_bundles[0..5],
+        @mutable seen_flags[..]
     );
     require_true(missing_result.status == |handoffs|::BUNDLE_ERR_MISSING_HANDOFF);
 
     // Root handoff refused.
     let root_bundle: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { package_digest: root_package, purpose: |dg|::PURPOSE_PRODUCT, closure_matches: true, target_profile: 100u64, has_execution_profile: true, execution_profile: 200u64 }];
-    let root_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+    let root_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle_with_scratch(
         @root_package,
         @known_packages[..],
-        @required_product,
-        @root_bundle[..]
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
+        @root_bundle[..],
+        @mutable seen_flags[..]
     );
     require_true(root_result.status == |handoffs|::BUNDLE_ERR_ROOT_HANDOFF);
 
     // Foreign package handoff refused.
     let foreign_bundle: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { package_digest: foreign_package, purpose: |dg|::PURPOSE_PRODUCT, closure_matches: true, target_profile: 100u64, has_execution_profile: true, execution_profile: 200u64 }];
-    let foreign_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+    let foreign_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle_with_scratch(
         @root_package,
         @known_packages[..],
-        @required_product,
-        @foreign_bundle[..]
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
+        @foreign_bundle[..],
+        @mutable seen_flags[..]
     );
     require_true(foreign_result.status == |handoffs|::BUNDLE_ERR_FOREIGN_HANDOFF);
 
     // Wrong purpose (dep_build_c only required for Build, not Product) refused.
     let wrong_purpose_bundle: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { package_digest: dep_build_c, purpose: |dg|::PURPOSE_PRODUCT, closure_matches: true, target_profile: 100u64, has_execution_profile: true, execution_profile: 200u64 }];
-    let purpose_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+    let purpose_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle_with_scratch(
         @root_package,
         @known_packages[..],
-        @required_product,
-        @wrong_purpose_bundle[..]
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
+        @wrong_purpose_bundle[..],
+        @mutable seen_flags[..]
     );
     require_true(purpose_result.status == |handoffs|::BUNDLE_ERR_PURPOSE_MISMATCH);
 
     // Closure mismatch refused.
     let bad_closure_bundle: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { package_digest: dep_product_a, purpose: |dg|::PURPOSE_PRODUCT, closure_matches: false, target_profile: 100u64, has_execution_profile: true, execution_profile: 200u64 }];
-    let closure_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+    let closure_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle_with_scratch(
         @root_package,
         @known_packages[..],
-        @required_product,
-        @bad_closure_bundle[..]
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
+        @bad_closure_bundle[..],
+        @mutable seen_flags[..]
     );
     require_true(closure_result.status == |handoffs|::BUNDLE_ERR_CLOSURE_MISMATCH);
 
@@ -791,11 +825,14 @@ public machine test_required_handoff_instances_and_bundle_validation()
             execution_profile: 200u64
         }
     ];
-    let duplicate_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+    let duplicate_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle_with_scratch(
         @root_package,
         @known_packages[..],
-        @required_product,
-        @duplicate_bundles[..]
+        @required_product_entries[..],
+        required_product.entry_count,
+        required_product.overflowed,
+        @duplicate_bundles[..],
+        @mutable seen_flags[..]
     );
     require_true(duplicate_result.status == |handoffs|::BUNDLE_ERR_DUPLICATE_HANDOFF);
     require_true(duplicate_result.failing_index == 1u64);
@@ -841,45 +878,8 @@ public machine test_compatible_nested_capture_cases()
     // 0..1: "m", 1..4: "m/o", 4..9: "m/d/a" (4..7: "m/d", 8..9: "a"),
     // 9..20: "m/d/build/o" (9..18: "m/d/build"), 20..34: "m/d/OMEGA.LOCK", 34..39: "m/d/x"
     let paths_pool: [u8; 39] = [
-        109u8,
-        109u8,
-        47u8,
-        111u8,
-        109u8,
-        47u8,
-        100u8,
-        47u8,
-        97u8,
-        109u8,
-        47u8,
-        100u8,
-        47u8,
-        98u8,
-        117u8,
-        105u8,
-        108u8,
-        100u8,
-        47u8,
-        111u8,
-        109u8,
-        47u8,
-        100u8,
-        47u8,
-        79u8,
-        77u8,
-        69u8,
-        71u8,
-        65u8,
-        46u8,
-        76u8,
-        79u8,
-        67u8,
-        75u8,
-        109u8,
-        47u8,
-        100u8,
-        47u8,
-        120u8
+        109u8, 109u8, 47u8, 111u8, 109u8, 47u8, 100u8, 47u8, 97u8, 109u8, 47u8, 100u8, 47u8, 98u8, 117u8, 105u8, 108u8, 100u8, 47u8, 111u8, 109u8, 47u8, 100u8,
+        47u8, 79u8, 77u8, 69u8, 71u8, 65u8, 46u8, 76u8, 79u8, 67u8, 75u8, 109u8, 47u8, 100u8, 47u8, 120u8
     ];
     let mount_path: @[u8] = @paths_pool[4..7];
     let child_entries: [|construct|::CaptureEntryRow; 1] = [|construct|::CaptureEntryRow { path_offset: 8u64, path_length: 1u64, node_kind: |construct|::NODE_FILE, executable: false, content_digest: file_digest_one }];
@@ -1067,43 +1067,8 @@ public machine test_package_construction_acceptance_and_refusals()
     // 12..21: "/w/app/kt" (12..18: "/w/app"), 21..27: "/w/dep",
     // 27..32: "r/dir", 32..35: "/tc", 35..37: "/w"
     let string_pool: [u8; 37] = [
-        97u8,
-        112u8,
-        112u8,
-        100u8,
-        101u8,
-        112u8,
-        107u8,
-        105u8,
-        116u8,
-        66u8,
-        97u8,
-        100u8,
-        47u8,
-        119u8,
-        47u8,
-        97u8,
-        112u8,
-        112u8,
-        47u8,
-        107u8,
-        116u8,
-        47u8,
-        119u8,
-        47u8,
-        100u8,
-        101u8,
-        112u8,
-        114u8,
-        47u8,
-        100u8,
-        105u8,
-        114u8,
-        47u8,
-        116u8,
-        99u8,
-        47u8,
-        119u8
+        97u8, 112u8, 112u8, 100u8, 101u8, 112u8, 107u8, 105u8, 116u8, 66u8, 97u8, 100u8, 47u8, 119u8, 47u8, 97u8, 112u8, 112u8, 47u8, 107u8, 116u8, 47u8, 119u8,
+        47u8, 100u8, 101u8, 112u8, 114u8, 47u8, 100u8, 105u8, 114u8, 47u8, 116u8, 99u8, 47u8, 119u8
     ];
     // 0..4: "kt/a" (0..2: "kt", 3..4: "a")
     let capture_paths: [u8; 4] = [107u8, 116u8, 47u8, 97u8];
@@ -1585,28 +1550,48 @@ public machine test_fail_closed_inputs_hardening()
         @mutable stack[..]
     ) == |dg|::CLOSURE_ERR_WORKSPACE_ROOT);
 
-    // 3. required_table_contains fails closed on unsorted tables; collect_required_handoff_instances rejects unknown purpose tags.
-    mutable unsorted_req: |handoffs|::RequiredInstanceTable;
-    unsorted_req.entry_count = 2u64;
-    unsorted_req.overflowed = false;
-    unsorted_req.entries[0u64] = |handoffs|::HandoffInstanceKey { package_digest: p2, purpose: |dg|::PURPOSE_PRODUCT };
-    unsorted_req.entries[1u64] = |handoffs|::HandoffInstanceKey { package_digest: p1, purpose: |dg|::PURPOSE_PRODUCT };
-    require_true(!|handoffs|::required_table_contains(@unsorted_req, |handoffs|::HandoffInstanceKey { package_digest: p1, purpose: |dg|::PURPOSE_PRODUCT }));
+    // 3. required_slice_contains fails closed on unsorted tables; collect_required_handoff_instances_into rejects unknown purpose tags.
+    let unsorted_entries: [|handoffs|::HandoffInstanceKey; 2] = [
+        |handoffs|::HandoffInstanceKey { package_digest: p2, purpose: |dg|::PURPOSE_PRODUCT },
+        |handoffs|::HandoffInstanceKey { package_digest: p1, purpose: |dg|::PURPOSE_PRODUCT }
+    ];
+    require_true(!|handoffs|::required_slice_contains(
+        @unsorted_entries[..],
+        2u64,
+        false,
+        |handoffs|::HandoffInstanceKey { package_digest: p1, purpose: |dg|::PURPOSE_PRODUCT }
+    ));
 
-    mutable bad_purpose_req: |handoffs|::RequiredInstanceTable;
-    |handoffs|::collect_required_handoff_instances(p1, 2u8, @valid_edges[..], @mutable bad_purpose_req);
-    require_true(bad_purpose_req.overflowed && bad_purpose_req.entry_count == 0u64);
+    mutable bad_purpose_entries: [|handoffs|::HandoffInstanceKey; 4];
+    let bad_purpose_res: |handoffs|::RequiredInstancesSliceResult = |handoffs|::collect_required_handoff_instances_into(
+        p1,
+        2u8,
+        @valid_edges[..],
+        @mutable bad_purpose_entries[..]
+    );
+    require_true(bad_purpose_res.overflowed && bad_purpose_res.entry_count == 0u64);
 
     let bad_edge_purpose: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: 9u8, alias_offset: 0u64, alias_len: 4u64 }];
-    |handoffs|::collect_required_handoff_instances(p1, |dg|::PURPOSE_PRODUCT, @bad_edge_purpose[..], @mutable bad_purpose_req);
-    require_true(bad_purpose_req.overflowed && bad_purpose_req.entry_count == 0u64);
+    let bad_edge_res: |handoffs|::RequiredInstancesSliceResult = |handoffs|::collect_required_handoff_instances_into(
+        p1,
+        |dg|::PURPOSE_PRODUCT,
+        @bad_edge_purpose[..],
+        @mutable bad_purpose_entries[..]
+    );
+    require_true(bad_edge_res.overflowed && bad_edge_res.entry_count == 0u64);
 
-    // 4. validate_dependency_handoff_bundle and validate_handoff_target_and_profile reject unknown row.purpose with BUNDLE_ERR_PURPOSE_MISMATCH.
-    mutable empty_req: |handoffs|::RequiredInstanceTable;
-    empty_req.entry_count = 0u64;
-    empty_req.overflowed = false;
+    // 4. validate_dependency_handoff_bundle_with_scratch and validate_handoff_target_and_profile reject unknown row.purpose with BUNDLE_ERR_PURPOSE_MISMATCH.
+    mutable empty_seen: [bool8; 1];
     let bad_bundle_rows: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { target_profile: 10u64, execution_profile: 10u64, package_digest: p2, purpose: 7u8, closure_matches: true, has_execution_profile: true }];
-    require_true(|handoffs|::validate_dependency_handoff_bundle(@p1, @sorted_pkgs[..], @empty_req, @bad_bundle_rows[..]).status == |handoffs|::BUNDLE_ERR_PURPOSE_MISMATCH);
+    require_true(|handoffs|::validate_dependency_handoff_bundle_with_scratch(
+        @p1,
+        @sorted_pkgs[..],
+        @unsorted_entries[0u64..0u64],
+        0u64,
+        false,
+        @bad_bundle_rows[..],
+        @mutable empty_seen[..]
+    ).status == |handoffs|::BUNDLE_ERR_PURPOSE_MISMATCH);
     require_true(|handoffs|::validate_handoff_target_and_profile(@bad_bundle_rows[..], true, 10u64, true, 10u64).status == |handoffs|::BUNDLE_ERR_PURPOSE_MISMATCH);
 
     // 5. compatible_nested_capture rejects unknown CaptureEntryRow.node_kind >= 3u8.
@@ -1636,24 +1621,7 @@ public machine test_fail_closed_inputs_hardening()
     // 6. validate_package_construction rejects unknown root_role and unknown edge.purpose.
     // 0..3: "app", 3..6: "dep", 6..12: "/w/app", 12..18: "/w/dep"
     let str_pool: [u8; 18] = [
-        97u8,
-        112u8,
-        112u8,
-        100u8,
-        101u8,
-        112u8,
-        47u8,
-        119u8,
-        47u8,
-        97u8,
-        112u8,
-        112u8,
-        47u8,
-        119u8,
-        47u8,
-        100u8,
-        101u8,
-        112u8
+        97u8, 112u8, 112u8, 100u8, 101u8, 112u8, 47u8, 119u8, 47u8, 97u8, 112u8, 112u8, 47u8, 119u8, 47u8, 100u8, 101u8, 112u8
     ];
     let pkg_rows: [|construct|::PackageSourceRow; 2] = [
         |construct|::PackageSourceRow {

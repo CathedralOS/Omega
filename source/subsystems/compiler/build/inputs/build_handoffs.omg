@@ -8,8 +8,6 @@ checks from `source-rust/subsystems/compiler/build/inputs/package/entries/build_
 
 use dependency_graph.omg as graph;
 
-public const MAX_HANDOFF_INSTANCES: u64 = 32u64;
-
 public const HANDOFF_OK: u8 = 0u8;
 public const HANDOFF_ERR_MIXED_OBSERVATION: u8 = 1u8;
 public const HANDOFF_ERR_MISSING_OBSERVATION: u8 = 2u8;
@@ -46,12 +44,6 @@ public data HandoffBundleRow [copy] {
     purpose: u8;
     closure_matches: bool8;
     has_execution_profile: bool8;
-}
-
-public data RequiredInstanceTable [copy] {
-    entries: [HandoffInstanceKey; 32];
-    entry_count: u64;
-    overflowed: bool8;
 }
 
 public data RequiredInstancesSliceResult [copy] {
@@ -416,14 +408,6 @@ public machine required_slice_contains(
     }
 }
 
-public machine required_table_contains(
-    table: @RequiredInstanceTable,
-    key: HandoffInstanceKey
-) -> bool8
-    reaches none {
-    required_slice_contains(@table.entries[..], table.entry_count, table.overflowed, key)
-}
-
 machine package_set_contains(
     packages: @[|graph|::PackageKeyDigest],
     target: @|graph|::PackageKeyDigest,
@@ -598,19 +582,6 @@ public machine collect_required_handoff_instances_into(
     }
 }
 
-/// Fixed-capacity (`MAX_HANDOFF_INSTANCES = 32`) wrapper delegating to `collect_required_handoff_instances_into`.
-public machine collect_required_handoff_instances(
-    root_package: |graph|::PackageKeyDigest,
-    compilation_purpose: u8,
-    edges: @[|graph|::PackageDependencyEdge],
-    output_table: @mutable RequiredInstanceTable
-)
-    reaches none {
-    let res: RequiredInstancesSliceResult = collect_required_handoff_instances_into(root_package, compilation_purpose, edges, @mutable output_table.entries[..]);
-    output_table.entry_count = res.entry_count;
-    output_table.overflowed = res.overflowed;
-}
-
 machine zero_seen_flags(
     seen: @mutable [bool8],
     count: u64,
@@ -766,26 +737,6 @@ public machine validate_dependency_handoff_bundle_with_scratch(
             _ -> BundleValidationResult { status: BUNDLE_OK, failing_index: 0u64 }
         }
     }
-}
-
-/// Fixed-capacity (`MAX_HANDOFF_INSTANCES = 32`) wrapper delegating to `validate_dependency_handoff_bundle_with_scratch`.
-public machine validate_dependency_handoff_bundle(
-    root_package: @|graph|::PackageKeyDigest,
-    known_packages: @[|graph|::PackageKeyDigest],
-    required: @RequiredInstanceTable,
-    bundles: @[HandoffBundleRow]
-) -> BundleValidationResult
-    reaches none {
-    mutable seen_flags: [bool8; 32];
-    validate_dependency_handoff_bundle_with_scratch(
-        root_package,
-        known_packages,
-        @required.entries[..],
-        required.entry_count,
-        required.overflowed,
-        bundles,
-        @mutable seen_flags[..]
-    )
 }
 
 /// 1:1 port of `validate_dependency_build_handoff_target` and
