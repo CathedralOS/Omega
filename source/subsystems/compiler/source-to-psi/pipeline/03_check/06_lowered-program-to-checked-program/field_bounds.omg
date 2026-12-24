@@ -370,7 +370,7 @@ machine param_field_bound_holds(
         false -> {
             let ctor_leaf: u32 = walk_ctor_leaf(program, block_idx, workspace, arg_val, @bound.offsets, bound.depth);
             let leaf_slot: u64 = (ctor_leaf as u64) -| 1u64;
-            let via_ctor: bool8 = match !bound.is_length && ctor_leaf != |lpir|::VALUE_NONE && leaf_slot < verdict.ranges.length && leaf_slot < program.insts.length {
+            let via_ctor: bool8 = match !bound.is_length && ctor_leaf != |lpir|::VALUE_NONE && leaf_slot < |cverdict|::MAX_CHECKED_VALUES && leaf_slot < program.insts.length {
                 true -> {
                     let r: |cverdict|::Interval = narrow_ctor_leaf_range(
                         program,
@@ -380,7 +380,7 @@ machine param_field_bound_holds(
                         workspace,
                         verdict,
                         ctor_leaf,
-                        verdict.ranges[leaf_slot]
+                        |cverdict|::value_range_at(verdict, leaf_slot)
                     );
                     let fb: |lpir|::FieldBound = |lpir|::FieldBound {
                         lower: bound.lower,

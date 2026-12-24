@@ -210,7 +210,7 @@ machine check_boundary_preconditions(
                         match slot < |cverdict|::MAX_CHECKED_VALUES {
                             false -> false,
                             true -> {
-                                let iv: |cverdict|::Interval = verdict.ranges[slot];
+                                let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
                                 iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
                                     || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))
                             }

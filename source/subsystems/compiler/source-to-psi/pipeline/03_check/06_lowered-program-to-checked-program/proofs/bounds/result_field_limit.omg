@@ -798,7 +798,8 @@ machine scalar(
         verdict
     );
     transition {
-        goal.value_param == 0 -> id > 0 && id <= verdict.ranges.length && |integers|::within(verdict.ranges[id - 1], 0, goal.endpoint as i128),
+        goal.value_param == 0 ->
+            id > 0 && id <= |checks|::MAX_CHECKED_VALUES && |integers|::within(|checks|::value_range_at(verdict, id - 1), 0, goal.endpoint as i128),
         by_comparison -> true,
         inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_INT -> inst.imm_u64 == 0,
         !goal.value_param_is_length && inst.op == |ir|::OP_LOAD_LOCAL -> id <= 4294967295u64 && |bounds|::stable_local(program, id as u32) == goal.value_param,

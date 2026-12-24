@@ -920,7 +920,7 @@ public machine test_wide_integer_literals_retain_both_words()
         let literal: |ir|::LoweredInst = work.lowered.insts[0];
         check(literal.op == |ir|::OP_CONST_INTEGER128 && literal.imm_u64 == low);
         check((literal.arg_a as u64) == high % 4294967296u64 && (literal.arg_b as u64) == high / 4294967296u64);
-        check(!work.verdict.ranges[0].known);
+        check(!|verdict|::range_known_at(@work.verdict, 0));
     }
 }
 
@@ -3106,9 +3106,9 @@ public machine test_collection_lengths_are_not_field_projections()
     let fixed: @[u8] = "machine extent(xs: @[u8; 5]) -> u64 { xs.length }";
     check(|envelope|::parse_through_check_text(fixed, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     let id: u64 = work.lowered.blocks[0].term_val_a as u64;
-    check(id > 0 && id <= work.lowered.insts.length && id <= work.verdict.ranges.length);
+    check(id > 0 && id <= work.lowered.insts.length && id <= |verdict|::MAX_CHECKED_VALUES);
     check(work.lowered.insts[id - 1].op == |ir|::OP_COLLECTION_LENGTH);
-    let result_range: |verdict|::Interval = work.verdict.ranges[id - 1];
+    let result_range: |verdict|::Interval = |verdict|::value_range_at(@work.verdict, id - 1);
     check(result_range.known && result_range.minimum == 5 && result_range.maximum == 5);
 
     let dynamic: @[u8] = "machine extent(n: u64, xs: @[u8]) -> u64 { xs.length }";
@@ -3133,8 +3133,8 @@ public machine test_window_extent_and_inclusive_end()
     let text: @[u8] = "machine extent(xs: @[u8; 5]) -> u64 { xs[1..=3].length }";
     check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     let length: u64 = work.lowered.blocks[0].term_val_a as u64;
-    check(length > 0 && length <= work.lowered.insts.length && length <= work.verdict.ranges.length);
-    let result_range: |verdict|::Interval = work.verdict.ranges[length - 1];
+    check(length > 0 && length <= work.lowered.insts.length && length <= |verdict|::MAX_CHECKED_VALUES);
+    let result_range: |verdict|::Interval = |verdict|::value_range_at(@work.verdict, length - 1);
     check(result_range.known && result_range.minimum == 3 && result_range.maximum == 3);
     let view: u64 = work.lowered.insts[length - 1].arg_a as u64;
     check(view > 0 && view <= work.lowered.insts.length && work.lowered.insts[view - 1].op == |ir|::OP_COLLECTION_WINDOW);

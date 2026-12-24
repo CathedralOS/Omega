@@ -22,13 +22,15 @@ machine param_index_bound_holds(
         true -> false,
         false -> {
             let idx_slot: u64 = (idx_arg_val as u64) -| 1u64;
-            let has_const_idx: bool8 = bound.index_param == 0u32 || (idx_arg_val > 0u32 && idx_slot < verdict.ranges.length && verdict.ranges[idx_slot].known
-                && verdict.ranges[idx_slot].minimum == verdict.ranges[idx_slot].maximum && verdict.ranges[idx_slot].minimum >= 0i128 && verdict.ranges[idx_slot].minimum <= 18446744073709551615i128);
+            let idx_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, idx_slot);
+            let idx_is_const: bool8 = idx_arg_val > 0u32 && idx_slot < |cverdict|::MAX_CHECKED_VALUES && idx_iv.known && idx_iv.minimum == idx_iv.maximum
+                && idx_iv.minimum >= 0i128 && idx_iv.minimum <= 18446744073709551615i128;
+            let has_const_idx: bool8 = bound.index_param == 0u32 || idx_is_const;
             let const_idx: u64 = match bound.index_param == 0u32 {
                 true -> bound.index_const,
                 false ->
-                    match has_const_idx {
-                        true -> verdict.ranges[idx_slot].minimum as u64,
+                    match idx_is_const {
+                        true -> idx_iv.minimum as u64,
                         false -> 0u64
                     }
             };
@@ -70,8 +72,13 @@ machine param_index_bound_holds(
                                         true -> {
                                             let elem_v: u32 = program.args[elem_arg_idx];
                                             let eslot: u64 = (elem_v as u64) -| 1u64;
-                                            match elem_v > 0u32 && eslot < verdict.ranges.length && verdict.ranges[eslot].known {
-                                                true -> |lpir|::field_range_holds(fb, verdict.ranges[eslot].minimum, verdict.ranges[eslot].maximum),
+                                            match elem_v > 0u32 && eslot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, eslot) {
+                                                true ->
+                                                    |lpir|::field_range_holds(
+                                                        fb,
+                                                        |cverdict|::value_range_at(verdict, eslot).minimum,
+                                                        |cverdict|::value_range_at(verdict, eslot).maximum
+                                                    ),
                                                 false -> false
                                             }
                                         }
@@ -361,8 +368,10 @@ machine apply_param_index_bounds(
         let idx_ok: bool8 = match bound.index_param != 0u32 {
             true -> |field_bounds|::root_param_local_of_val(program, index_val) == bound.index_param,
             false ->
-                index_val > 0u32 && idx_slot < verdict.ranges.length && verdict.ranges[idx_slot].known && verdict.ranges[idx_slot].minimum == (bound.index_const as i128)
-                    && verdict.ranges[idx_slot].maximum == (bound.index_const as i128)
+                index_val > 0u32 && idx_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, idx_slot) && |cverdict|::value_range_at(
+                    verdict,
+                    idx_slot
+                ).minimum == (bound.index_const as i128) && |cverdict|::value_range_at(verdict, idx_slot).maximum == (bound.index_const as i128)
         };
         let matches_idx: bool8 = bound.has_index && bound.owner == owner && bound.depth >= 1u64 && bound.depth <= bound.offsets.length && (bound.lower
             || bound.upper) && idx_ok && walk_collection(program, block_idx, collection_val, bound, 0u64);

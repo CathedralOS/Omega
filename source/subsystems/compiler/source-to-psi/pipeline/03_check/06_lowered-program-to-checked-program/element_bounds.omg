@@ -55,8 +55,8 @@ machine array_element_interval_at(
             true -> {
                 let elem_val: u32 = program.args[arg_pos];
                 let eslot: u64 = (elem_val as u64) -| 1u64;
-                match elem_val > 0u32 && eslot < verdict.ranges.length {
-                    true -> verdict.ranges[eslot],
+                match elem_val > 0u32 && eslot < |cverdict|::MAX_CHECKED_VALUES {
+                    true -> |cverdict|::value_range_at(verdict, eslot),
                     false -> |cverdict|::Interval { .. }
                 }
             }
@@ -99,8 +99,8 @@ machine array_element_interval_at(
                 match {
                     inst.op == |lpir|::OP_INDEX_WRITE && base_local_of(program, inst.arg_a) == local_id -> {
                         let idx_slot: u64 = (inst.arg_b as u64) -| 1u64;
-                        let idx_iv: |cverdict|::Interval = match inst.arg_b > 0u32 && idx_slot < verdict.ranges.length {
-                            true -> verdict.ranges[idx_slot],
+                        let idx_iv: |cverdict|::Interval = match inst.arg_b > 0u32 && idx_slot < |cverdict|::MAX_CHECKED_VALUES {
+                            true -> |cverdict|::value_range_at(verdict, idx_slot),
                             false -> |cverdict|::Interval { .. }
                         };
                         match idx_iv.known && idx_iv.minimum == idx_iv.maximum && idx_iv.minimum >= 0i128 && idx_iv.minimum <= 18446744073709551615i128 {
@@ -109,8 +109,8 @@ machine array_element_interval_at(
                                 match (idx_iv.minimum as u64) == elem_idx {
                                     true -> {
                                         let rhs_slot: u64 = inst.imm_u64 -| 1u64;
-                                        match inst.imm_u64 > 0u64 && rhs_slot < verdict.ranges.length {
-                                            true -> verdict.ranges[rhs_slot],
+                                        match inst.imm_u64 > 0u64 && rhs_slot < |cverdict|::MAX_CHECKED_VALUES {
+                                            true -> |cverdict|::value_range_at(verdict, rhs_slot),
                                             false -> |cverdict|::Interval { .. }
                                         }
                                     },
@@ -196,10 +196,10 @@ machine apply_domain_element_bounds(
         true -> program.domain_element_bound_count,
         false -> |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
     };
-    transition limit == 0u64 || idx_val == 0u32 || idx_slot >= verdict.ranges.length {
+    transition limit == 0u64 || idx_val == 0u32 || idx_slot >= |cverdict|::MAX_CHECKED_VALUES {
         true -> seed,
         false -> {
-            let idx_iv: |cverdict|::Interval = verdict.ranges[idx_slot];
+            let idx_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, idx_slot);
             let min_val: i128 = idx_iv.minimum;
             transition idx_iv.known && min_val == idx_iv.maximum && min_val >= 0i128 && min_val <= 18446744073709551615i128 {
                 false -> seed,

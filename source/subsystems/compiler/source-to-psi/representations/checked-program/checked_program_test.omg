@@ -650,16 +650,16 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
     verdict.initialized = false;
     verdict.exposed_values = |cpv|::ValueExtent::Rows { count: 1u64 };
     verdict.admitted = true;
-    verdict.ranges[100u64] = |cpv|::unsigned_interval(7u64, 9u64);
+    |cpv|::set_value_range_slot(@mutable verdict, 100u64, |cpv|::unsigned_interval(7u64, 9u64));
     |cpv|::init_checked_verdict_for_values(@mutable verdict, 4u64);
-    assert_true(!verdict.admitted && !verdict.ranges[100u64].known);
+    assert_true(!verdict.admitted && !|cpv|::range_known_at(@verdict, 100u64));
 
     machine populate_slot(
         target: @mutable |cpv|::CheckedProgramVerdict,
         slot: u64
     )
         requires slot < |cpv|::MAX_CHECKED_VALUES {
-        target.ranges[slot] = |cpv|::unsigned_interval(1u64, 5u64);
+        |cpv|::set_value_range_slot(target, slot, |cpv|::unsigned_interval(1u64, 5u64));
         |cpv|::set_window_origin(target, slot, |cpv|::WindowOrigin { collection: 2u32, start: 3u32 });
         |cpv|::set_window_end(target, slot, 4u32);
         |cpv|::set_guarded_index(target, slot, |cpv|::GuardedIndex { collection: 5u32, index: 6u32 });
@@ -680,7 +680,7 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
     )
         requires slot < |cpv|::MAX_CHECKED_VALUES
         crashes? Trap {
-        assert_true(!target.ranges[slot].known && target.ranges[slot].minimum == 0i128 && target.ranges[slot].maximum == 0i128);
+        assert_true(!|cpv|::range_known_at(target, slot) && |cpv|::value_range_at(target, slot).minimum == 0i128 && |cpv|::value_range_at(target, slot).maximum == 0i128);
         let win_orig: |cpv|::WindowOrigin = |cpv|::window_origin_at(target, slot);
         let guard: |cpv|::GuardedIndex = |cpv|::guarded_index_at(target, slot);
         let ord: |cpv|::ValueOrder = |cpv|::operand_order_at(target, slot);

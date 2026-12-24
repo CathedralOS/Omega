@@ -25,10 +25,10 @@ machine param_field_bound_via_call_ensures(
         false -> {
             let idx_read: |lpir|::LoweredInst = program.insts[slot];
             let idx_slot: u64 = (idx_read.arg_b as u64) -| 1u64;
-            transition idx_read.op == |lpir|::OP_INDEX_READ && idx_read.arg_b > 0u32 && idx_slot < verdict.ranges.length {
+            transition idx_read.op == |lpir|::OP_INDEX_READ && idx_read.arg_b > 0u32 && idx_slot < |cverdict|::MAX_CHECKED_VALUES {
                 false -> false,
                 true -> {
-                    let idx_iv: |cverdict|::Interval = verdict.ranges[idx_slot];
+                    let idx_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, idx_slot);
                     let min_val: i128 = idx_iv.minimum;
                     let arr_base: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, idx_read.arg_a);
                     let arr_slot: u64 = (arr_base as u64) -| 1u64;
@@ -137,10 +137,11 @@ machine param_field_bound_via_call_ensures(
                                     true -> {
                                         let actual_val: u32 = program.args[arg_pos];
                                         let aslot: u64 = (actual_val as u64) -| 1u64;
-                                        actual_val > 0u32 && aslot < verdict.ranges.length && verdict.ranges[aslot].known && |lpir|::field_range_holds(
+                                        actual_val > 0u32 && aslot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, aslot)
+                                            && |lpir|::field_range_holds(
                                             fb,
-                                            verdict.ranges[aslot].minimum,
-                                            verdict.ranges[aslot].maximum
+                                            |cverdict|::value_range_at(verdict, aslot).minimum,
+                                            |cverdict|::value_range_at(verdict, aslot).maximum
                                         )
                                     }
                                 }
@@ -393,10 +394,10 @@ machine apply_call_ensures_element_bounds(
 ) -> |cverdict|::Interval {
     let idx_slot: u64 = (idx_val as u64) -| 1u64;
     let arr_slot: u64 = (arr_val as u64) -| 1u64;
-    transition program.ensures_field_bound_count == 0u64 || idx_val == 0u32 || idx_slot >= verdict.ranges.length || arr_val == 0u32 || arr_slot >= program.insts.length {
+    transition program.ensures_field_bound_count == 0u64 || idx_val == 0u32 || idx_slot >= |cverdict|::MAX_CHECKED_VALUES || arr_val == 0u32 || arr_slot >= program.insts.length {
         true -> seed,
         false -> {
-            let idx_iv: |cverdict|::Interval = verdict.ranges[idx_slot];
+            let idx_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, idx_slot);
             let min_val: i128 = idx_iv.minimum;
             let arr_inst: |lpir|::LoweredInst = program.insts[arr_slot];
             transition idx_iv.known && min_val == idx_iv.maximum && min_val >= 0i128 && min_val <= 18446744073709551615i128 && arr_inst.op == |lpir|::OP_FIELD_READ
@@ -520,7 +521,7 @@ machine result_interval(
                 let arg: u64 = |records|::result_bound_argument(program, call, owner, field, row) as u64;
                 let cap: |cverdict|::Interval = match {
                     arg > 0 && row.value_param_is_length && |flow|::inst_slot_in_window(workspace, arg - 1) -> |flow|::collection_length_at(workspace, arg - 1),
-                    arg > 0 && !row.value_param_is_length && arg <= verdict.ranges.length -> verdict.ranges[arg - 1],
+                    arg > 0 && !row.value_param_is_length && arg <= |cverdict|::MAX_CHECKED_VALUES -> |cverdict|::value_range_at(verdict, arg - 1),
                     _ -> |records|::constant_field_upper(owner, field, row)
                 };
                 let next: |cverdict|::Interval = match cap.known && cap.minimum >= 0 && cap.minimum <= cap.maximum && cap.maximum <= 18446744073709551615i128 {

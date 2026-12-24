@@ -20,10 +20,10 @@ machine establishes_domain(
     let domain: u64 = inst.arg_b as u64;
     let source: u64 = inst.arg_a as u64;
     transition {
-        domain == 0 || domain > |lpir|::MAX_RECORD_SYMBOLS || inst.imm_u64 != 0 || source == 0 || source > verdict.ranges.length -> false,
+        domain == 0 || domain > |lpir|::MAX_RECORD_SYMBOLS || inst.imm_u64 != 0 || source == 0 || source > |cverdict|::MAX_CHECKED_VALUES -> false,
         _ -> {
             let predicate: |lpir|::DomainBounds = |lpir|::domain_bounds(program, domain);
-            let actual: |cverdict|::Interval = verdict.ranges[source - 1];
+            let actual: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source - 1);
             let interval_ok: bool8 = predicate.complete && predicate.carrier == inst.type_id && match predicate.interval {
                 |lpir|::EntryRange::Unrestricted -> true,
                 |lpir|::EntryRange::Bounded { minimum, maximum } ->
@@ -86,7 +86,7 @@ machine check_integer_cast(
     let source: u32 = inst.arg_a;
     let target_type: u32 = inst.type_id;
     let id: u64 = source as u64;
-    transition id > 0 && id <= program.insts.length && id <= verdict.ranges.length {
+    transition id > 0 && id <= program.insts.length && id <= |cverdict|::MAX_CHECKED_VALUES {
         false -> {},
         true -> {
             let slot: u64 = id - 1;
@@ -124,7 +124,7 @@ machine check_integer_cast(
                         false -> {}
                     };
                     let range: |cverdict|::Interval = match {
-                        verdict.ranges[slot].known -> verdict.ranges[slot],
+                        |cverdict|::range_known_at(verdict, slot) -> |cverdict|::value_range_at(verdict, slot),
                         from_width < to_width && from_width <= 64 -> |branch_bounds|::carrier(from_width, signed),
                         _ -> |cverdict|::Interval { .. }
                     };

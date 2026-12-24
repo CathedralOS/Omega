@@ -630,14 +630,14 @@ machine equal_values(
     let left: u64 = first as u64;
     let right: u64 = second as u64;
     transition {
-        left == 0 || right == 0 || left > program.insts.length || right > program.insts.length || left > verdict.ranges.length || right > verdict.ranges.length ->
+        left == 0 || right == 0 || left > program.insts.length || right > program.insts.length || left > |checks|::MAX_CHECKED_VALUES || right > |checks|::MAX_CHECKED_VALUES ->
             false,
         _ -> {
             let original: |ir|::LoweredInst = program.insts[left - 1];
             let replacement: |ir|::LoweredInst = program.insts[right - 1];
             let local: u64 = original.arg_a as u64;
-            let previous: |checks|::Interval = verdict.ranges[left - 1];
-            let current: |checks|::Interval = verdict.ranges[right - 1];
+            let previous: |checks|::Interval = |checks|::value_range_at(verdict, left - 1);
+            let current: |checks|::Interval = |checks|::value_range_at(verdict, right - 1);
             transition {
                 original.type_id != replacement.type_id || |types|::type_kind(pool, original.type_id) != |types|::TY_KIND_INT -> false,
                 first == second -> true,
@@ -760,10 +760,10 @@ machine proves(
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool8 {
     transition {
-        bound.depth == 0 || bound.depth > bound.offsets.length || value == 0 || value > verdict.ranges.length -> false,
+        bound.depth == 0 || bound.depth > bound.offsets.length || value == 0 || value > |checks|::MAX_CHECKED_VALUES -> false,
         bound.multiple != 0 ->
             !bound.upper && !bound.lower && !bound.strict && bound.sufficient_case == 0 && proves_multiple(bound.multiple, value, masks, bits, inst_base),
-        _ -> proves_interval(bound, verdict.ranges[value - 1])
+        _ -> proves_interval(bound, |checks|::value_range_at(verdict, value - 1))
     }
 }
 
@@ -1030,11 +1030,12 @@ machine ordered_values(
     right: u64,
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool8 {
-    transition left > 0 && right > 0 && left <= program.insts.length && right <= program.insts.length && left <= verdict.ranges.length && right <= verdict.ranges.length {
+    transition left > 0 && right > 0 && left <= program.insts.length && right <= program.insts.length && left <= |checks|::MAX_CHECKED_VALUES
+            && right <= |checks|::MAX_CHECKED_VALUES {
         false -> false,
         true -> {
-            let first: |checks|::Interval = verdict.ranges[left - 1];
-            let second: |checks|::Interval = verdict.ranges[right - 1];
+            let first: |checks|::Interval = |checks|::value_range_at(verdict, left - 1);
+            let second: |checks|::Interval = |checks|::value_range_at(verdict, right - 1);
             program.insts[left - 1].type_id == program.insts[right - 1].type_id && |types|::type_kind(pool, program.insts[left - 1].type_id) == |types|::TY_KIND_INT
                 && first.known && second.known && first.minimum <= first.maximum && second.minimum <= second.maximum && first.maximum <= second.minimum
         }
@@ -1069,7 +1070,7 @@ machine payload_proves(
             let slot: u64 = (value as u64) -| 1;
             transition {
                 value == 0 || value >= id -> false,
-                sibling == 0 -> slot < verdict.ranges.length && proves_interval(bound, verdict.ranges[slot]),
+                sibling == 0 -> slot < |checks|::MAX_CHECKED_VALUES && proves_interval(bound, |checks|::value_range_at(verdict, slot)),
                 bound.lower || bound.upper || second >= end || second >= program.args.length || second >= program.arg_count -> false,
                 _ -> {
                     let other: u32 = match store.op == |ir|::OP_FIELD_WRITE && store.imm_u64 == sibling -| 1 {

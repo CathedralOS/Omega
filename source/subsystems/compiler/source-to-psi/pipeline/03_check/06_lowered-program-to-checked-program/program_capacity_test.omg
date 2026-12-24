@@ -57,7 +57,7 @@ public machine test_field_obligations_after_the_first_2048_instructions()
     program.machine_count = 1;
     mutable facts: |verdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable facts);
-    check(|checker|::is_admitted(@facts) && facts.checked_inst_count == last && facts.ranges[2048].known);
+    check(|checker|::is_admitted(@facts) && facts.checked_inst_count == last && |verdict|::range_known_at(@facts, 2048));
     program.insts[2048].imm_u64 = 10;
     |checker|::check_lowered_program(@program, @mutable facts);
     check(!|checker|::is_admitted(@facts));
@@ -102,10 +102,10 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     mutable facts: |verdict|::CheckedProgramVerdict;
     |verdict|::init_checked_verdict(@mutable facts);
     |verdict|::set_value_range(@mutable facts, next, |verdict|::unsigned_interval(10, 10));
-    check(facts.ranges[1048576].known);
+    check(|verdict|::range_known_at(@facts, 1048576));
     |verdict|::set_value_range(@mutable facts, last, |verdict|::unsigned_interval(11, 11));
     let tail: u64 = |verdict|::MAX_CHECKED_VALUES - 1;
-    check(facts.ranges[tail].known);
+    check(|verdict|::range_known_at(@facts, tail));
     |verdict|::set_index_minimum_length(@mutable facts, tail, 11u64);
     facts.exact_arithmetic_proved[tail] = true;
     |verdict|::set_bounded_sum(@mutable facts, tail, |verdict|::BoundedSum { left: 1u32, right: 2u32 });
@@ -119,7 +119,7 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     let cleared_ord: |verdict|::ValueOrder = |verdict|::operand_order_at(@facts, tail);
     check(cleared_sum.left == 0u32 && cleared_sum.right == 0u32);
     check(cleared_ord.lower == 0u32 && cleared_ord.upper == 0u32);
-    check(!facts.ranges[tail].known && |verdict|::index_minimum_length_at(@facts, tail) == 0u64 && !facts.exact_arithmetic_proved[tail]);
+    check(!|verdict|::range_known_at(@facts, tail) && |verdict|::index_minimum_length_at(@facts, tail) == 0u64 && !facts.exact_arithmetic_proved[tail]);
     check(|verdict|::moved_into_argument_at(@facts, tail) == 0u32 && |verdict|::moved_into_local_at(@facts, tail) == 0u32);
     check(|verdict|::payload_case_at(@facts, tail) == 0u32 && |verdict|::literal_domain_at(@facts, tail) == 0u32);
 

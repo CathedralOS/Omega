@@ -150,7 +150,10 @@ public machine test_failed_call_keeps_the_limiting_comparison()
                 let slot: u64 = range_parameter;
                 let value: u64 = refusal.related_id as u64;
                 check(slot > 0 && slot <= workspace.lowered.locals.length && workspace.lowered.locals[slot - 1].maximum_op == op);
-                check(value > 0 && value <= workspace.verdict.ranges.length && workspace.verdict.ranges[value - 1].known && workspace.verdict.ranges[value - 1].minimum == 8);
+                check(value > 0 && value <= |verdict|::MAX_CHECKED_VALUES && |verdict|::range_known_at(@workspace.verdict, value - 1) && |verdict|::value_range_at(
+                    @workspace.verdict,
+                    value - 1
+                ).minimum == 8);
             },
             _ -> {
                 crash Trap;

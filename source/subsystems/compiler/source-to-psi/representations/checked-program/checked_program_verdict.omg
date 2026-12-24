@@ -162,6 +162,35 @@ public const PAYLOAD_CASE_BUCKETS: u64 = 32768u64;
 public const MAX_SPARSE_LITERAL_DOMAINS: u64 = 16384u64;
 public const LITERAL_DOMAIN_BUCKETS: u64 = 32768u64;
 
+// Dense value intervals packed in zero-initialized SoA columns with zero
+// alignment padding (25.74 MiB vs 72.00 MiB AoS [Interval; MAX_CHECKED_VALUES]):
+// - RANGE_TAG_UNKNOWN (0u8): no interval proof.
+// - RANGE_TAG_U64 (1u8): unsigned bounds `0 <= minimum <= maximum <= u64::MAX`.
+// - RANGE_TAG_I64 (2u8): signed bounds `i64::MIN <= minimum <= maximum <= i64::MAX`,
+//   stored biased by `RANGE_I64_BIAS` (`2^63`) so encoding and decoding stay
+//   provably overflow-free without bit casts.
+// - RANGE_TAG_WIDE (3u8): intervals outside both 64-bit carriers, stored in
+//   `wide_ranges` (open-addressed u16-bucket table, fail-closed on overflow).
+public const RANGE_TAG_UNKNOWN: u8 = 0u8;
+public const RANGE_TAG_U64: u8 = 1u8;
+public const RANGE_TAG_I64: u8 = 2u8;
+public const RANGE_TAG_WIDE: u8 = 3u8;
+const RANGE_I64_BIAS: i128 = 9223372036854775808i128;
+const RANGE_I64_MIN: i128 = -9223372036854775808i128;
+const RANGE_I64_MAX: i128 = 9223372036854775807i128;
+const RANGE_U64_MAX: i128 = 18446744073709551615i128;
+public const MAX_WIDE_RANGES: u64 = 4096u64;
+public const WIDE_RANGE_BUCKETS: u64 = 8192u64;
+
+public data SparseWideRangeTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; WIDE_RANGE_BUCKETS];
+    keys: [u32; MAX_WIDE_RANGES];
+    entry_buckets: [u16; MAX_WIDE_RANGES];
+    values: [Interval; MAX_WIDE_RANGES];
+}
+
 public data SparseU32WindowTable {
     count: u64;
     overflowed: bool8;
@@ -267,7 +296,10 @@ public data CheckedProgramVerdict {
     discharged_obligations: u32;
     unproved_obligations: u64;
     exposed_values: ValueExtent;
-    ranges: [Interval; MAX_CHECKED_VALUES];
+    range_tag: [u8; MAX_CHECKED_VALUES];
+    range_lo: [u64; MAX_CHECKED_VALUES];
+    range_hi: [u64; MAX_CHECKED_VALUES];
+    wide_ranges: SparseWideRangeTable;
     // Guaranteed source length at an indexed read, write or window.
     // Zero records no positive lower bound, including for an empty suffix.
     index_minimum_length: SparseU64IndexTable;
@@ -333,10 +365,30 @@ public machine record_refusal(
 // A wholesale column clear stages its zero value in the frame of the machine
 // that owns it, and that frame is probed on entry whether or not the clear
 // runs. Each helper owns one column, so callers keep small frames.
+machine clear_range_tag(
+    verdict: @mutable CheckedProgramVerdict
+) {
+    verdict.range_tag = zero_value::<[u8; MAX_CHECKED_VALUES]>();
+}
+
+machine clear_range_lo(
+    verdict: @mutable CheckedProgramVerdict
+) {
+    verdict.range_lo = zero_value::<[u64; MAX_CHECKED_VALUES]>();
+}
+
+machine clear_range_hi(
+    verdict: @mutable CheckedProgramVerdict
+) {
+    verdict.range_hi = zero_value::<[u64; MAX_CHECKED_VALUES]>();
+}
+
 machine clear_ranges(
     verdict: @mutable CheckedProgramVerdict
 ) {
-    verdict.ranges = zero_value::<[Interval; MAX_CHECKED_VALUES]>();
+    clear_range_tag(verdict);
+    clear_range_lo(verdict);
+    clear_range_hi(verdict);
 }
 
 machine clear_exact_arithmetic_proved(
@@ -363,7 +415,9 @@ machine clear_value_prefix(
     transition value_index < value_limit {
         false -> {},
         true -> {
-            verdict.ranges[value_index] = Interval { known: false, minimum: 0i128, maximum: 0i128 };
+            verdict.range_tag[value_index] = RANGE_TAG_UNKNOWN;
+            verdict.range_lo[value_index] = 0u64;
+            verdict.range_hi[value_index] = 0u64;
             verdict.exact_arithmetic_proved[value_index] = false;
             clear_value_prefix(verdict, value_index + 1u64, value_limit)
         }
@@ -476,10 +530,10 @@ public machine set_value_range(
     range: Interval
 ) {
     let id: u64 = value_id as u64;
-    transition id > 0 && id <= verdict.ranges.length {
+    transition id > 0u64 && id <= MAX_CHECKED_VALUES {
         true -> {
             expose_value_count(verdict, id);
-            verdict.ranges[id - 1] = range;
+            set_value_range_slot(verdict, id - 1u64, range);
         },
         false -> {}
     }
@@ -810,6 +864,7 @@ machine clear_all_sparse_tables(
     clear_sparse_u32_payload_case(@mutable verdict.payload_case);
     clear_sparse_u32_literal_domain(@mutable verdict.literal_domain);
     clear_sparse_progress_call(@mutable verdict.progress_calls);
+    clear_sparse_wide_ranges(@mutable verdict.wide_ranges);
 }
 
 public machine has_sparse_overflow(
@@ -817,7 +872,7 @@ public machine has_sparse_overflow(
 ) -> bool8 {
     verdict.window_origin.overflowed || verdict.window_end.overflowed || verdict.guarded_index.overflowed || verdict.index_minimum_length.overflowed
         || verdict.operand_order.overflowed || verdict.bounded_sum.overflowed || verdict.moved_into_argument.overflowed || verdict.moved_into_local.overflowed
-        || verdict.payload_case.overflowed || verdict.literal_domain.overflowed || verdict.progress_calls.overflowed
+        || verdict.payload_case.overflowed || verdict.literal_domain.overflowed || verdict.progress_calls.overflowed || verdict.wide_ranges.overflowed
 }
 
 machine has_sparse_state(
@@ -825,7 +880,8 @@ machine has_sparse_state(
 ) -> bool8 {
     verdict.window_origin.count != 0u64 || verdict.window_end.count != 0u64 || verdict.guarded_index.count != 0u64 || verdict.index_minimum_length.count != 0u64
         || verdict.operand_order.count != 0u64 || verdict.bounded_sum.count != 0u64 || verdict.moved_into_argument.count != 0u64 || verdict.moved_into_local.count != 0u64
-        || verdict.payload_case.count != 0u64 || verdict.literal_domain.count != 0u64 || verdict.progress_calls.count != 0u64 || has_sparse_overflow(verdict)
+        || verdict.payload_case.count != 0u64 || verdict.literal_domain.count != 0u64 || verdict.progress_calls.count != 0u64 || verdict.wide_ranges.count != 0u64
+        || has_sparse_overflow(verdict)
 }
 
 public machine clear_payload_cases(
@@ -1435,6 +1491,133 @@ public machine set_progress_call(
                 false -> {
                     verdict.progress_calls.overflowed = true;
                     false
+                }
+            }
+        }
+    }
+}
+
+machine clear_sparse_wide_ranges(
+    table: @mutable SparseWideRangeTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_WIDE_RANGES {
+                true -> table.count,
+                false -> MAX_WIDE_RANGES
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+public machine range_known_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> bool8 {
+    match slot < MAX_CHECKED_VALUES {
+        true -> verdict.range_tag[slot] != RANGE_TAG_UNKNOWN,
+        false -> false
+    }
+}
+
+public machine value_range_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> Interval {
+    transition slot >= MAX_CHECKED_VALUES {
+        true -> Interval { known: false, minimum: 0i128, maximum: 0i128 },
+        false -> {
+            let tag: u8 = verdict.range_tag[slot];
+            transition {
+                tag == RANGE_TAG_U64 -> Interval {
+                        known: true,
+                        minimum: verdict.range_lo[slot] as i128,
+                        maximum: verdict.range_hi[slot] as i128
+                    },
+                tag == RANGE_TAG_I64 ->
+                    Interval {
+                        known: true,
+                        minimum: (verdict.range_lo[slot] as i128) - RANGE_I64_BIAS,
+                        maximum: (verdict.range_hi[slot] as i128) - RANGE_I64_BIAS
+                    },
+                tag == RANGE_TAG_WIDE -> {
+                    let raw: u64 = sparse_find_entry(@verdict.wide_ranges.buckets[..], @verdict.wide_ranges.keys[..], verdict.wide_ranges.count, slot);
+                    match raw > 0u64 && raw - 1u64 < verdict.wide_ranges.values.length {
+                        true -> verdict.wide_ranges.values[raw - 1u64],
+                        false -> Interval { known: false, minimum: 0i128, maximum: 0i128 }
+                    }
+                },
+                _ -> Interval { known: false, minimum: 0i128, maximum: 0i128 }
+            }
+        }
+    }
+}
+
+public machine set_value_range_slot(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    range: Interval
+) {
+    transition slot >= MAX_CHECKED_VALUES {
+        true -> {},
+        false -> {
+            transition !range.known || range.minimum > range.maximum {
+                true -> {
+                    verdict.range_tag[slot] = RANGE_TAG_UNKNOWN;
+                    verdict.range_lo[slot] = 0u64;
+                    verdict.range_hi[slot] = 0u64;
+                },
+                false -> {
+                    transition range.minimum >= 0i128 && range.maximum <= RANGE_U64_MAX {
+                        true -> {
+                            verdict.range_tag[slot] = RANGE_TAG_U64;
+                            verdict.range_lo[slot] = range.minimum as u64;
+                            verdict.range_hi[slot] = range.maximum as u64;
+                        },
+                        false -> {
+                            transition range.minimum >= RANGE_I64_MIN && range.maximum <= RANGE_I64_MAX {
+                                true -> {
+                                    verdict.range_tag[slot] = RANGE_TAG_I64;
+                                    verdict.range_lo[slot] = (range.minimum + RANGE_I64_BIAS) as u64;
+                                    verdict.range_hi[slot] = (range.maximum + RANGE_I64_BIAS) as u64;
+                                },
+                                false -> {
+                                    let res: SparseInsert = sparse_insert_entry(
+                                        @mutable verdict.wide_ranges.buckets[..],
+                                        @mutable verdict.wide_ranges.keys[..],
+                                        @mutable verdict.wide_ranges.entry_buckets[..],
+                                        verdict.wide_ranges.count,
+                                        slot
+                                    );
+                                    match res.ok && res.entry_index < verdict.wide_ranges.values.length {
+                                        true -> {
+                                            verdict.wide_ranges.values[res.entry_index] = range;
+                                            verdict.range_tag[slot] = RANGE_TAG_WIDE;
+                                            verdict.range_lo[slot] = 0u64;
+                                            verdict.range_hi[slot] = 0u64;
+                                            match res.inserted && verdict.wide_ranges.count < verdict.wide_ranges.keys.length {
+                                                true -> {
+                                                    verdict.wide_ranges.count = verdict.wide_ranges.count + 1u64;
+                                                },
+                                                false -> {}
+                                            }
+                                        },
+                                        false -> {
+                                            verdict.range_tag[slot] = RANGE_TAG_UNKNOWN;
+                                            verdict.range_lo[slot] = 0u64;
+                                            verdict.range_hi[slot] = 0u64;
+                                            verdict.wide_ranges.overflowed = true;
+                                            record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

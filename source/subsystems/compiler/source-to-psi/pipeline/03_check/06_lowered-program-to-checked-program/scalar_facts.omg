@@ -168,7 +168,7 @@ machine get_value_kb_with_range(
                 true -> fallback_width,
                 false -> base.width
             };
-            let from_range: |s6_kb|::KnownBits = kb_from_interval(verdict.ranges[(value_id - 1u32) as u64], width);
+            let from_range: |s6_kb|::KnownBits = kb_from_interval(|cverdict|::value_range_at(verdict, (value_id - 1u32) as u64), width);
             let shared: u64 = base.mask & from_range.mask;
             match from_range.mask != 0u64 && ((base.value & shared) == (from_range.value & shared)) {
                 true -> |s6_kb|::KnownBits {
@@ -336,7 +336,7 @@ machine interval(
     fallback: |cverdict|::Interval
 ) -> |cverdict|::Interval
     requires slot < |cverdict|::MAX_CHECKED_VALUES {
-    let checked: |cverdict|::Interval = verdict.ranges[slot];
+    let checked: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
     match checked.known {
         true -> checked,
         false -> fallback
@@ -378,7 +378,7 @@ machine exact_left_fits(
         false -> mask
     };
     let range: |cverdict|::Interval = match index > 0 && index <= |cverdict|::MAX_CHECKED_VALUES {
-        true -> verdict.ranges[index - 1],
+        true -> |cverdict|::value_range_at(verdict, index - 1),
         false -> |cverdict|::Interval { .. }
     };
     transition {
@@ -591,7 +591,8 @@ machine strictly_fits_distance(
             let b: u64 = step.arg_b as u64;
             transition {
                 step.op != |lpir|::OP_DIV || step.type_id != ty || step.imm_u64 != 0 || a == 0 || b == 0 || a >= id || b >= id -> false,
-                !verdict.ranges[a - 1].known || verdict.ranges[a - 1].minimum < 1 || !verdict.ranges[b - 1].known || verdict.ranges[b - 1].minimum < 2 -> false,
+                !|cverdict|::range_known_at(verdict, a - 1) || |cverdict|::value_range_at(verdict, a - 1).minimum < 1 || !|cverdict|::range_known_at(verdict, b - 1) || |cverdict|::value_range_at(verdict, b - 1).minimum < 2 ->
+                    false,
                 _ -> fits_distance(graph, program, verdict, ty, base, a)
             }
         }

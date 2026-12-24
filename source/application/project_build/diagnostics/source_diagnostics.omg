@@ -490,10 +490,10 @@ machine bound_detail(
     transition {
         owner == 0 || owner > program.machines.length || program.machines[owner - 1].entry_block != refusal.block_index -> 0,
         formal == 0 || formal > program.local_count as u64 || formal > program.locals.length -> 0,
-        actual == 0 || actual > program.inst_count as u64 || actual > program.insts.length || actual > workspace.verdict.ranges.length -> 0,
+        actual == 0 || actual > program.inst_count as u64 || actual > program.insts.length || actual > |verdict|::MAX_CHECKED_VALUES -> 0,
         _ -> {
             let local: |ir|::LoweredLocal = program.locals[formal - 1];
-            let argument: |verdict|::Interval = workspace.verdict.ranges[actual - 1];
+            let argument: |verdict|::Interval = |verdict|::value_range_at(@workspace.verdict, actual - 1);
             let op: u8 = program.insts[actual - 1].op;
             transition {
                 !local.is_param || !argument.known || argument.minimum != argument.maximum -> 0,
