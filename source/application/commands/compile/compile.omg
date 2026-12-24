@@ -319,7 +319,7 @@ public machine run_build(
                     false
                 },
                 |compile|::RequestedTargets::Unavailable -> {
-                    unavailable();
+                    report_internal_error("target selection buffer exhausted");
                     false
                 },
                 _ -> {
@@ -428,9 +428,12 @@ machine report_name(
     }
 }
 
-machine unavailable()
+machine report_internal_error(
+    detail: @[u8]
+)
     reaches |process|::StandardError {
-    |err|::ErrorConsole::write_line("omega: command is not yet available in the hosted compiler");
+    |err|::ErrorConsole::write("omega: ");
+    |err|::ErrorConsole::write_line(detail);
 }
 
 // The argument scratch has been reused by target and directory options.
@@ -456,7 +459,7 @@ machine open_project(
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= argument.length {
                 false -> {
-                    unavailable();
+                    report_internal_error("project path exceeds hosted argument buffer");
                     false
                 },
                 true -> {
@@ -475,13 +478,13 @@ machine open_project(
                             transition used <= directory.length && (used > 0 || destination == 0) {
                                 true -> blocks? execute_targets(entry, @directory[..used], targets, request, inputs),
                                 false -> {
-                                    unavailable();
+                                    report_internal_error("destination directory path exceeds hosted argument buffer");
                                     false
                                 }
                             }
                         },
                         _ -> {
-                            unavailable();
+                            report_internal_error("could not read destination directory argument");
                             false
                         }
                     }
@@ -489,7 +492,7 @@ machine open_project(
             }
         },
         _ -> {
-            unavailable();
+            report_internal_error("could not read project root argument");
             false
         }
     }
@@ -544,7 +547,7 @@ machine prepare_targets(
     crashes? Abort {
     transition slots.length > 0 {
         false -> {
-            unavailable();
+            report_internal_error("internal error: missing batch workspace slot");
             false
         },
         true -> {
@@ -737,7 +740,7 @@ machine prepare_snapshot_with_emission(
                     blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
                     transition batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
                         false -> {
-                            unavailable();
+                            report_internal_error("internal error: no output directory prepared for target");
                             false
                         },
                         true -> {
@@ -792,7 +795,7 @@ machine prepare_snapshot_with_emission(
                     }
                 },
                 _ -> {
-                    unavailable();
+                    report_internal_error("internal error: invalid staged entry parent path");
                     false
                 }
             }
@@ -821,7 +824,7 @@ machine compile_batch(
     crashes? Abort {
     transition rows.length <= 15 {
         false -> {
-            unavailable();
+            report_internal_error("too many requested targets (maximum 15)");
             false
         },
         true -> {
@@ -1145,7 +1148,7 @@ machine report_preparation(
         |output|::Destination::Refused { length } -> {
             match length > 0 && length <= row.storage.length {
                 true -> |diagnostics|::report_error(@row.storage[..length], verbose),
-                false -> unavailable()
+                false -> report_internal_error("output directory setup refused")
             };
         },
         _ -> |diagnostics|::report_preparation(result, entry, path, verbose)

@@ -337,7 +337,6 @@ public data BuildRefusal [copy] {
 public data BuildDecision [copy] {
     case Help;
     case DiscoverRoot;
-    case Unavailable;
     case Build(request: ProjectBuildRequest);
     case Refused(reason: BuildRefusal);
 }
