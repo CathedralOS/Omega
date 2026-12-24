@@ -127,6 +127,37 @@ machine argument_bound(
     }
 }
 
+machine argument_peer_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller: u32,
+    block_idx: u32,
+    block_local: u64,
+    value: u32,
+    lower_field: u32,
+    upper_field: u32
+) -> bool8 {
+    let load: |ir|::LoweredInst = |records|::instruction(program, value);
+    transition {
+        caller == 0 || caller > program.machine_count || caller > program.machines.length || lower_field == 0 || upper_field == 0 || block_local >= workspace.dominators.length ->
+            false,
+        |types|::type_kind(@facts.pool, load.type_id as u32) != |types|::TY_KIND_DATA -> false,
+        _ -> {
+            mutable goal: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
+                owner: (caller as u64) - 1,
+                prefix_depth: 1,
+                result_peer: upper_field,
+                upper: true,
+                ..
+            };
+            goal.prefix_offsets[0] = lower_field - 1;
+            proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id as u32)
+        }
+    }
+}
+
 // Start with a returned record. Each constructor replaces the record
 // with its selected field. A join adds all normal predecessor values.
 data Value [copy] {
