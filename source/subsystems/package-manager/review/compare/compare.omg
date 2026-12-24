@@ -1014,44 +1014,9 @@ public machine rc_count_shared_pair(
     new_a: u64,
     new_b: u64
 ) -> SharedUnionSummary {
-    let z: |rc_asm|::PackageSnapshotRow = snap_row(0u64);
-    let old_pkgs: [|rc_asm|::PackageSnapshotRow; 16] = [
-        snap_row(old_a),
-        snap_row(old_b),
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z
-    ];
-    let new_pkgs: [|rc_asm|::PackageSnapshotRow; 16] = [
-        snap_row(new_a),
-        snap_row(new_b),
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z,
-        z
-    ];
-    let out: |rc_asm|::UnionCountOutcome = |rc_asm|::count_shared_sorted_packages(@old_pkgs, 2u64, @new_pkgs, 2u64);
+    let old_pkgs: [|rc_asm|::PackageSnapshotRow; 2] = [snap_row(old_a), snap_row(old_b)];
+    let new_pkgs: [|rc_asm|::PackageSnapshotRow; 2] = [snap_row(new_a), snap_row(new_b)];
+    let out: |rc_asm|::UnionCountOutcome = |rc_asm|::count_shared_sorted_packages_in_slice(@old_pkgs[..], 2u64, @new_pkgs[..], 2u64);
     SharedUnionSummary { shared_count: out.shared_count, union_count: out.union_count }
 }
 

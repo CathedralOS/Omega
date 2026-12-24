@@ -74,7 +74,7 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
     mutable ctx_no_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
     mutable ctx_with_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
     let r0: |fp|::AcceptanceRowInput = empty_row();
-    let rows4: [|fp|::AcceptanceRowInput; 4] = [r0, r0, r0, r0];
+    let rows1: [|fp|::AcceptanceRowInput; 1] = [r0];
     let cand: |fp|::CandidateReviewInput = |fp|::CandidateReviewInput {
         present: true,
         checked: empty_ctx(),
@@ -85,8 +85,28 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
         observation_seed: 701u64
     };
 
-    let m0: |fp|::PackageContextMetrics = |fp|::package_context(@mutable ctx_no_timings, 801u64, empty_ctx(), rows4, 1u64, cand, rows4, 1u64, false);
-    let m1: |fp|::PackageContextMetrics = |fp|::package_context(@mutable ctx_with_timings, 801u64, empty_ctx(), rows4, 1u64, cand, rows4, 1u64, true);
+    let m0: |fp|::PackageContextMetrics = |fp|::package_context_slice(
+        @mutable ctx_no_timings,
+        801u64,
+        empty_ctx(),
+        @rows1[..],
+        1u64,
+        cand,
+        @rows1[..],
+        1u64,
+        false
+    );
+    let m1: |fp|::PackageContextMetrics = |fp|::package_context_slice(
+        @mutable ctx_with_timings,
+        801u64,
+        empty_ctx(),
+        @rows1[..],
+        1u64,
+        cand,
+        @rows1[..],
+        1u64,
+        true
+    );
     assert_true(m0.digest == m1.digest);
     assert_true(m0.policy_computes == 1u64);
     assert_true(m1.policy_computes == 1u64);
@@ -117,9 +137,10 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
         has_candidate: false,
         candidate_row: r0
     };
-    let deltas: [|fp|::RowDeltaInput; 8] = [d0, d1, d0, d0, d0, d0, d0, d0];
+    let deltas: [|fp|::RowDeltaInput; 2] = [d0, d1];
+    mutable row_fps: [u64; 2];
 
-    let empty_fin: |fp|::FinishPackageResult = |fp|::finish_package(
+    let empty_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
         m0.digest,
         801u64,
         false,
@@ -131,17 +152,33 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
         false,
         false,
         false,
-        deltas,
-        0u64
+        @deltas[..],
+        0u64,
+        @mutable row_fps[..]
     );
     assert_true(empty_fin.prefix_hashes == 0u64);
     assert_true(empty_fin.row_count == 0u64);
 
-    let two_fin: |fp|::FinishPackageResult = |fp|::finish_package(m0.digest, 801u64, false, 0u64, true, 99u64, 11u64, 12u64, false, false, false, deltas, 2u64);
+    let two_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
+        m0.digest,
+        801u64,
+        false,
+        0u64,
+        true,
+        99u64,
+        11u64,
+        12u64,
+        false,
+        false,
+        false,
+        @deltas[..],
+        2u64,
+        @mutable row_fps[..]
+    );
     assert_true(two_fin.package_fingerprint == empty_fin.package_fingerprint);
     assert_true(two_fin.prefix_hashes == 1u64);
     assert_true(two_fin.row_count == 2u64);
-    assert_true(two_fin.row_fingerprints[0u64] != two_fin.row_fingerprints[1u64]);
+    assert_true(row_fps[0u64] != row_fps[1u64]);
 }
 
 public machine test_source_replacement_distinguishes_root_and_dependency()
@@ -262,11 +299,11 @@ public machine test_git_lineage_labels_and_streaming_hex_rendering()
 public machine test_fingerprints_and_rendering_fail_closed()
     satisfies ReviewFingerprintsAndRenderingTests::run
     crashes? Trap {
-    // 1. hash_row_set and package_context fail closed when row count > 4 (no silent clamping).
+    // 1. hash_row_set_slice and package_context_slice fail closed when row count > slice length (no silent clamping).
     let r0: |fp|::AcceptanceRowInput = empty_row();
     let rows4: [|fp|::AcceptanceRowInput; 4] = [r0, r0, r0, r0];
     mutable st_row: |fp|::HashState = |fp|::hash_new();
-    |fp|::hash_row_set(@mutable st_row, rows4, 5u64);
+    |fp|::hash_row_set_slice(@mutable st_row, @rows4[..], 5u64);
     assert_true(st_row.invalid);
 
     mutable st_pkg: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
@@ -279,10 +316,20 @@ public machine test_fingerprints_and_rendering_fail_closed()
         has_observation: false,
         observation_seed: 0u64
     };
-    let bad_pkg: |fp|::PackageContextMetrics = |fp|::package_context(@mutable st_pkg, 801u64, empty_ctx(), rows4, 5u64, cand, rows4, 1u64, false);
+    let bad_pkg: |fp|::PackageContextMetrics = |fp|::package_context_slice(
+        @mutable st_pkg,
+        801u64,
+        empty_ctx(),
+        @rows4[..],
+        5u64,
+        cand,
+        @rows4[..],
+        1u64,
+        false
+    );
     assert_true(!bad_pkg.ok && st_pkg.invalid);
 
-    // 2. finish_package rejects row_len > 8 and unknown change_kind.
+    // 2. finish_package_with_scratch rejects oversized row_len and unknown change_kind.
     let valid_delta: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
         baseline_ctx: empty_ctx(),
         candidate_ctx: empty_ctx(),
@@ -305,29 +352,10 @@ public machine test_fingerprints_and_rendering_fail_closed()
         has_candidate: true,
         candidate_row: r0
     };
-    let valid_deltas: [|fp|::RowDeltaInput; 8] = [
-        valid_delta,
-        valid_delta,
-        valid_delta,
-        valid_delta,
-        valid_delta,
-        valid_delta,
-        valid_delta,
-        valid_delta
-    ];
-    let bad_kind_deltas: [|fp|::RowDeltaInput; 8] = [
-        valid_delta,
-        invalid_delta,
-        valid_delta,
-        valid_delta,
-        valid_delta,
-        valid_delta,
-        valid_delta,
-        valid_delta
-    ];
-    let ok_fin: |fp|::FinishPackageResult = |fp|::finish_package(1u64, 801u64, false, 0u64, false, 0u64, 11u64, 12u64, false, false, false, valid_deltas, 1u64);
-    assert_true(ok_fin.ok && ok_fin.row_count == 1u64);
-    let oversized_fin: |fp|::FinishPackageResult = |fp|::finish_package(
+    let valid_deltas: [|fp|::RowDeltaInput; 2] = [valid_delta, valid_delta];
+    let bad_kind_deltas: [|fp|::RowDeltaInput; 2] = [valid_delta, invalid_delta];
+    mutable scratch_fps: [u64; 2];
+    let ok_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
         1u64,
         801u64,
         false,
@@ -339,11 +367,29 @@ public machine test_fingerprints_and_rendering_fail_closed()
         false,
         false,
         false,
-        valid_deltas,
-        9u64
+        @valid_deltas[..],
+        1u64,
+        @mutable scratch_fps[..]
+    );
+    assert_true(ok_fin.ok && ok_fin.row_count == 1u64);
+    let oversized_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
+        1u64,
+        801u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        11u64,
+        12u64,
+        false,
+        false,
+        false,
+        @valid_deltas[..],
+        3u64,
+        @mutable scratch_fps[..]
     );
     assert_true(!oversized_fin.ok && oversized_fin.row_count == 0u64);
-    let bad_kind_fin: |fp|::FinishPackageResult = |fp|::finish_package(
+    let bad_kind_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
         1u64,
         801u64,
         false,
@@ -355,8 +401,9 @@ public machine test_fingerprints_and_rendering_fail_closed()
         false,
         false,
         false,
-        bad_kind_deltas,
-        2u64
+        @bad_kind_deltas[..],
+        2u64,
+        @mutable scratch_fps[..]
     );
     assert_true(!bad_kind_fin.ok && bad_kind_fin.row_count == 0u64);
 

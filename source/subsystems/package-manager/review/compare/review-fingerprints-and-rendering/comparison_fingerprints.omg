@@ -80,14 +80,6 @@ public data RowDeltaInput [copy] {
     candidate_row: AcceptanceRowInput;
 }
 
-public data FinishPackageResult [copy] {
-    package_fingerprint: u64;
-    row_fingerprints: [u64; 8];
-    row_count: u64;
-    prefix_hashes: u64;
-    ok: bool8;
-}
-
 public data FinishPackageSummary [copy] {
     package_fingerprint: u64;
     row_count: u64;
@@ -233,14 +225,6 @@ public machine hash_row_set_slice(
     }
 }
 
-public machine hash_row_set(
-    state: @mutable HashState,
-    rows: [AcceptanceRowInput; 4],
-    count: u64
-) {
-    hash_row_set_slice(state, @rows[..], count);
-}
-
 public machine derive_commitment(
     domain: u64,
     seed: u64
@@ -368,20 +352,6 @@ public machine package_context_slice(
             finish_candidate_provenance(state, candidate, timings_enabled)
         }
     }
-}
-
-public machine package_context(
-    state: @mutable HashState,
-    key_id: u64,
-    baseline_ctx: CheckedContextInput,
-    baseline_rows: [AcceptanceRowInput; 4],
-    baseline_len: u64,
-    candidate: CandidateReviewInput,
-    candidate_rows: [AcceptanceRowInput; 4],
-    candidate_len: u64,
-    timings_enabled: bool8
-) -> PackageContextMetrics {
-    package_context_slice(state, key_id, baseline_ctx, @baseline_rows[..], baseline_len, candidate, @candidate_rows[..], candidate_len, timings_enabled)
 }
 
 machine hash_optional_row(
@@ -535,47 +505,6 @@ public machine finish_package_with_scratch(
                 }
             }
         }
-    }
-}
-
-public machine finish_package(
-    context_fp: u64,
-    key_id: u64,
-    has_base_path: bool8,
-    base_path_fp: u64,
-    has_cand_path: bool8,
-    cand_path_fp: u64,
-    base_ctx_digest: u64,
-    cand_ctx_digest: u64,
-    source_changed: bool8,
-    assoc_changed: bool8,
-    audit_recommended: bool8,
-    rows: [RowDeltaInput; 8],
-    row_len: u64
-) -> FinishPackageResult {
-    mutable row_fps: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let summary: FinishPackageSummary = finish_package_with_scratch(
-        context_fp,
-        key_id,
-        has_base_path,
-        base_path_fp,
-        has_cand_path,
-        cand_path_fp,
-        base_ctx_digest,
-        cand_ctx_digest,
-        source_changed,
-        assoc_changed,
-        audit_recommended,
-        @rows[..],
-        row_len,
-        @mutable row_fps[..]
-    );
-    FinishPackageResult {
-        package_fingerprint: summary.package_fingerprint,
-        row_fingerprints: row_fps,
-        row_count: summary.row_count,
-        prefix_hashes: summary.prefix_hashes,
-        ok: summary.ok
     }
 }
 
