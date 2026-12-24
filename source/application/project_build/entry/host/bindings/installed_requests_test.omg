@@ -536,7 +536,7 @@ public machine test_extra_companion_cannot_install_a_service_on_a_closed_entry(
     let published: |publish|::CanonicalPublishResult = |fixtures|::program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     sites(@mutable buffers.companion);
     mutable spans: [|views|::FieldSpan; 1];
-    match |fixtures|::invoke(buffers, published, 1, @spans[..0], "") {
+    match |fixtures|::invoke (buffers, published, 1, @spans[..0], "") {
         |receiver|::Invocation::Stopped { event } -> |fixtures|::check(event in |engine|::RunEvent::NoTargetEntry),
         _ -> {
             crash Trap;
@@ -1020,6 +1020,41 @@ public machine test_aud5_boundary_and_representation_pairing(
         operation_id: 4,
         boundary_id: 4,
         request: |source|::Request::SelectRepresentation { occurrence: 2u32, operand: empty_op }
+    };
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 0u8);
+
+    // Negative twins: unpaired PrepareServiceAudit and PrepareServiceExclusion fail closed (reason 17).
+    buffers.companion.count = 1;
+    buffers.companion.calls[0].request = |source|::Request::PrepareServiceAudit { occurrence: 3u32, operand: empty_op };
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 17u8);
+    buffers.companion.calls[0].request = |source|::Request::PrepareServiceExclusion { occurrence: 4u32, operand: empty_op };
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 17u8);
+
+    // Positive twins: balanced audit and exclusion pairs are tracked cleanly.
+    buffers.companion.count = 4;
+    buffers.companion.calls[0] = |source|::Call {
+        machine_id: 1,
+        operation_id: 1,
+        boundary_id: 1,
+        request: |source|::Request::PrepareServiceAudit { occurrence: 3u32, operand: empty_op }
+    };
+    buffers.companion.calls[1] = |source|::Call {
+        machine_id: 1,
+        operation_id: 2,
+        boundary_id: 2,
+        request: |source|::Request::SelectServiceAudit { occurrence: 3u32, operand: empty_op }
+    };
+    buffers.companion.calls[2] = |source|::Call {
+        machine_id: 1,
+        operation_id: 3,
+        boundary_id: 3,
+        request: |source|::Request::PrepareServiceExclusion { occurrence: 4u32, operand: empty_op }
+    };
+    buffers.companion.calls[3] = |source|::Call {
+        machine_id: 1,
+        operation_id: 4,
+        boundary_id: 4,
+        request: |source|::Request::SelectServiceExclusion { occurrence: 4u32, operand: empty_op }
     };
     |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 0u8);
 }

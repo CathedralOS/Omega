@@ -1688,8 +1688,12 @@ machine borrowed_result(
                     let result: u32 = body.return_type;
                     let element: u32 = |tside|::type_data_a(@workspace.typed.pool, result);
                     let access: u32 = |tside|::type_data_b(@workspace.typed.pool, result);
+                    let result_kind: u8 = |tside|::type_kind(@workspace.typed.pool, result);
                     transition {
-                        body.sym_id != symbol || |tside|::type_kind(@workspace.typed.pool, result) != |tside|::TY_KIND_REFERENCE -> false,
+                        body.sym_id != symbol -> false,
+                        (result_kind == |tside|::TY_KIND_DATA || result_kind == |tside|::TY_KIND_GENERIC_INSTANCE) ->
+                            workspace.lowered.machine_result_lifetime_binder[id - 1] && workspace.lowered.machine_result_lifetime_params[id - 1] != 0,
+                        result_kind != |tside|::TY_KIND_REFERENCE -> false,
                         |application|::scalar_referent(@workspace.typed, element) ->
                             (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE) && workspace.lowered.machine_result_lifetime_binder[id - 1]
                                 && workspace.lowered.machine_result_lifetime_params[id - 1] != 0,

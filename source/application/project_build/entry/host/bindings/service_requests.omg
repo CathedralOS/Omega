@@ -124,9 +124,11 @@ machine pair(
         false -> {
             let row: |source|::Call = calls[index];
             let prepare: bool8 = (row.request in |source|::Request::PrepareService) || (row.request in |source|::Request::PrepareProductService)
-                || (row.request in |source|::Request::PrepareUnsafe) || (row.request in |source|::Request::PrepareBoundaryAcceptance) || (row.request in |source|::Request::PrepareRepresentation);
+                || (row.request in |source|::Request::PrepareUnsafe) || (row.request in |source|::Request::PrepareBoundaryAcceptance) || (row.request in |source|::Request::PrepareRepresentation)
+                || (row.request in |source|::Request::PrepareServiceAudit) || (row.request in |source|::Request::PrepareServiceExclusion);
             let commit: bool8 = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService)
-                || (row.request in |source|::Request::EnableUnsafe) || (row.request in |source|::Request::SelectBoundaryAcceptance) || (row.request in |source|::Request::SelectRepresentation);
+                || (row.request in |source|::Request::EnableUnsafe) || (row.request in |source|::Request::SelectBoundaryAcceptance) || (row.request in |source|::Request::SelectRepresentation)
+                || (row.request in |source|::Request::SelectServiceAudit) || (row.request in |source|::Request::SelectServiceExclusion);
             transition {
                 prepare && prepared >= host.pairs.length -> false,
                 prepare -> pair(host, calls, names, index + 1, prepared + 1, committed),
@@ -247,6 +249,8 @@ machine preparation(
                 |source|::Request::PrepareUnsafe { occurrence,.. } -> occurrence,
                 |source|::Request::PrepareBoundaryAcceptance { occurrence,.. } -> occurrence,
                 |source|::Request::PrepareRepresentation { occurrence,.. } -> occurrence,
+                |source|::Request::PrepareServiceAudit { occurrence,.. } -> occurrence,
+                |source|::Request::PrepareServiceExclusion { occurrence,.. } -> occurrence,
                 _ -> 0
             };
             let selected: u32 = match commit.request {
@@ -255,6 +259,8 @@ machine preparation(
                 |source|::Request::EnableUnsafe { occurrence,.. } -> occurrence,
                 |source|::Request::SelectBoundaryAcceptance { occurrence,.. } -> occurrence,
                 |source|::Request::SelectRepresentation { occurrence,.. } -> occurrence,
+                |source|::Request::SelectServiceAudit { occurrence,.. } -> occurrence,
+                |source|::Request::SelectServiceExclusion { occurrence,.. } -> occurrence,
                 _ -> 0
             };
             transition {
@@ -294,6 +300,16 @@ machine same_selection(
         |source|::Request::PrepareRepresentation { operand,.. } ->
             match last {
                 |source|::Request::SelectRepresentation { operand as selected,.. } -> same_subject(operand, selected),
+                _ -> false
+            },
+        |source|::Request::PrepareServiceAudit { operand,.. } ->
+            match last {
+                |source|::Request::SelectServiceAudit { operand as selected,.. } -> same_subject(operand, selected),
+                _ -> false
+            },
+        |source|::Request::PrepareServiceExclusion { operand,.. } ->
+            match last {
+                |source|::Request::SelectServiceExclusion { operand as selected,.. } -> same_subject(operand, selected),
                 _ -> false
             },
         _ -> false

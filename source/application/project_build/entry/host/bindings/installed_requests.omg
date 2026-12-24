@@ -160,7 +160,8 @@ public machine install_reason(
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> 11u8,
         rows.native_preparations != rows.native_commits || rows.native_commits > session.host.native_bindings.selections.length -> 12u8,
         rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> 13u8,
-        rows.boundary_preparations != rows.boundary_selections || rows.repr_preparations != rows.repr_selections -> 17u8,
+        rows.boundary_preparations != rows.boundary_selections || rows.repr_preparations != rows.repr_selections || rows.audit_preparations != rows.audit_selections || rows.exclusion_preparations != rows.exclusion_selections ->
+            17u8,
         !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> 14u8,
         !|selected|::collect_providers(@companion.providers, @mutable session.calls[..], count + roots * 2, 0) -> 15u8,
         !|groups|::collect(@companion.groups, @mutable session.calls[..], count + (roots + providers) * 2, 0) -> 16u8,
@@ -188,6 +189,10 @@ data RowCounts {
     boundary_selections: u64;
     repr_preparations: u64;
     repr_selections: u64;
+    audit_preparations: u64;
+    audit_selections: u64;
+    exclusion_preparations: u64;
+    exclusion_selections: u64;
     native_preparations: u64;
     native_commits: u64;
     extends: bool8;
@@ -272,6 +277,22 @@ machine collect(
                         },
                         |source|::Request::SelectRepresentation { .. } -> {
                             rows.repr_selections = rows.repr_selections +| 1;
+                            true
+                        },
+                        |source|::Request::PrepareServiceAudit { .. } -> {
+                            rows.audit_preparations = rows.audit_preparations +| 1;
+                            true
+                        },
+                        |source|::Request::SelectServiceAudit { .. } -> {
+                            rows.audit_selections = rows.audit_selections +| 1;
+                            true
+                        },
+                        |source|::Request::PrepareServiceExclusion { .. } -> {
+                            rows.exclusion_preparations = rows.exclusion_preparations +| 1;
+                            true
+                        },
+                        |source|::Request::SelectServiceExclusion { .. } -> {
+                            rows.exclusion_selections = rows.exclusion_selections +| 1;
                             true
                         },
                         |source|::Request::ConfigureTestTag -> true,

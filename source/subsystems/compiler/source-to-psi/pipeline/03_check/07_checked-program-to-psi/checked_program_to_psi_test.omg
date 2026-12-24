@@ -976,3 +976,38 @@ public machine test_discard_result_skips_affine_record_consumed_by_structural_ar
     require_ok(|cleanup|::discard_result(@mutable input, 1u64, 0u64));
     require_ok(input.cleanup_action_count == 1u64 && input.cleanup_actions[0].place_id == 2u64);
 }
+
+public machine test_service_audit_and_exclusion_requests_twins()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    mutable typed: |facts|::LoweredTypes;
+    typed.selection_count = 1u64;
+    typed.selections[0].operands.source_span.span.start = 1u64;
+    typed.selections[0].operands.source_span.span.end = 4u64;
+    typed.selections[0].operands.subject.written.start = 5u64;
+    typed.selections[0].operands.subject.written.end = 10u64;
+    typed.selections[0].operands.subject.name = 1u32;
+    typed.selection_names.count = 1u32;
+    typed.selection_names.starts[0] = 0u32;
+    typed.selection_names.lengths[0] = 3u16;
+    typed.selection_names.bytes[0] = 112u8;
+    typed.selection_names.bytes[1] = 107u8;
+    typed.selection_names.bytes[2] = 103u8;
+    typed.selection_names.byte_len = 3u32;
+
+    mutable names: |declarations|::NamePool;
+    // Positive twins: Prepare/Select ServiceAudit and ServiceExclusion keep subject name.
+    require_ok(|requests|::service_audit(@typed, 1u32, true, @mutable names) in |requests|::Request::PrepareServiceAudit);
+    require_ok(|requests|::service_audit(@typed, 1u32, false, @mutable names) in |requests|::Request::SelectServiceAudit);
+    require_ok(|requests|::service_exclusion(@typed, 1u32, true, @mutable names) in |requests|::Request::PrepareServiceExclusion);
+    require_ok(|requests|::service_exclusion(@typed, 1u32, false, @mutable names) in |requests|::Request::SelectServiceExclusion);
+
+    // Negative twin 1: out-of-range occurrence fails closed.
+    require_ok(|requests|::service_audit(@typed, 2u32, true, @mutable names) in |requests|::Request::Unsupported);
+    require_ok(|requests|::service_exclusion(@typed, 0u32, false, @mutable names) in |requests|::Request::Unsupported);
+
+    // Negative twin 2: unexpected provider operand fails closed.
+    typed.selections[0].operands.provider.name = 1u32;
+    require_ok(|requests|::service_audit(@typed, 1u32, true, @mutable names) in |requests|::Request::Unsupported);
+    require_ok(|requests|::service_exclusion(@typed, 1u32, false, @mutable names) in |requests|::Request::Unsupported);
+}
