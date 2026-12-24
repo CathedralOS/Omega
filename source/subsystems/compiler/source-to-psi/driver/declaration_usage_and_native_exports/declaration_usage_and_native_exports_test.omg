@@ -79,14 +79,14 @@ public machine test_declaration_classification_and_linear_sorted_merge()
             is_used: true
         }
     ];
-    mutable merged: |usage|::MergedUsageTable;
-    require_true(|usage|::merge_sorted_usage_advisories(left[0u64..2u64], right[0u64..3u64], @mutable merged));
-    require_true(merged.count == 4u64 && !merged.overflowed);
-    require_true(merged.rows[0u64].key.path_id == 1u64 && !merged.rows[0u64].is_used);
-    require_true(merged.rows[1u64].key.path_id == 2u64 && !merged.rows[1u64].is_used);
-    require_true(merged.rows[2u64].key.path_id == 3u64 && merged.rows[2u64].is_used);
-    require_true(merged.rows[3u64].key.path_id == 4u64 && merged.rows[3u64].is_used);
-    require_true(|usage|::count_unused_warnings(@merged) == 2u64);
+    mutable merged_rows: [|usage|::UsageAdvisoryRow; 8];
+    let outcome: |usage|::MergedUsageOutcome = |usage|::merge_sorted_usage_advisories_into(left[0u64..2u64], right[0u64..3u64], @mutable merged_rows[..]);
+    require_true(outcome.count == 4u64 && !outcome.overflowed);
+    require_true(merged_rows[0u64].key.path_id == 1u64 && !merged_rows[0u64].is_used);
+    require_true(merged_rows[1u64].key.path_id == 2u64 && !merged_rows[1u64].is_used);
+    require_true(merged_rows[2u64].key.path_id == 3u64 && merged_rows[2u64].is_used);
+    require_true(merged_rows[3u64].key.path_id == 4u64 && merged_rows[3u64].is_used);
+    require_true(|usage|::count_unused_warnings_in_slice(@merged_rows[..], outcome.count) == 2u64);
 }
 
 public machine test_native_export_resolution_narrowing_and_synthetic_fallback()
@@ -410,13 +410,9 @@ public machine test_declaration_usage_merge_and_count_into_exceed_legacy_32_cap(
     require_true(|ep|::count_unused_warnings_in_slice(@out_rows[..], 40u64) == 16u64);
     require_true(|ep|::count_unused_warnings_in_slice(@out_rows[..], 0u64) == 0u64);
 
-    // Undersized 39-row slice and legacy fixed-32 wrapper both fail closed.
+    // Undersized 39-row slice fails closed.
     let short_outcome: |usage|::MergedUsageOutcome = |ep|::merge_sorted_usage_advisories_into(@left_rows[..], @right_rows[..], @mutable out_rows[0u64..39u64]);
     require_true(short_outcome.overflowed && short_outcome.count == 39u64);
-
-    mutable legacy_table: |usage|::MergedUsageTable;
-    require_true(!|ep|::merge_sorted_usage_advisories(@left_rows[..], @right_rows[..], @mutable legacy_table));
-    require_true(legacy_table.overflowed && legacy_table.count == 32u64);
 
     machine fill_usage_rows(
         dst: @mutable [|usage|::UsageAdvisoryRow],
