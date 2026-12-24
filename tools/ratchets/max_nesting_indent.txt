@@ -1361,7 +1361,6 @@
 52 source/subsystems/interpreter/instructions/execution/calls-and-components/component_contents_and_scalars.omg
 60 source/subsystems/interpreter/instructions/execution/terminators/cleanup_delta.omg
 76 source/subsystems/interpreter/instructions/execution/terminators/terminator_dispatch.omg
-124 source/subsystems/interpreter/instructions/execution/vm-and-processor/vm_dispatch.omg
 72 source/subsystems/interpreter/instructions/original-homes/original_homes.omg
 56 source/subsystems/interpreter/instructions/structural/byte-sequences/byte_sequences.omg
 80 source/subsystems/interpreter/instructions/structural/byte-sequences/predicates/predicate.omg
