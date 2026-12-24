@@ -46,7 +46,7 @@ impl<'a> EntryOrigins<'a> {
                 .sum::<usize>();
         let mut entries = Vec::with_capacity(capacity);
         collect(source, &mut entries)?;
-        for private in &artifact.private_functions {
+        for private in artifact.private_functions.iter() {
             collect(&private.body, &mut entries)?;
         }
         if entries.len() <= 1 {

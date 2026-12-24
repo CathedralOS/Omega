@@ -160,7 +160,7 @@ pub(crate) fn validate_terminal_image(
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
-    for function in &artifact.functions {
+    for function in artifact.functions.iter() {
         let symbol = native_object::object_symbol_name(object, function.symbol);
         let matching = compiler_regions.count_matching(
             symbol,
@@ -175,7 +175,7 @@ pub(crate) fn validate_terminal_image(
             )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
     }
-    for private in &artifact.private_functions {
+    for private in artifact.private_functions.iter() {
         let function = &private.function;
         let Some((symbol_handle, symbol_plan)) =
             native_object::object_function_symbol(object, private.identity)
@@ -587,7 +587,7 @@ fn validate_callback_relocation_targets(
     output: &EmittedImageOutput,
 ) -> Result<(), Diagnostic> {
     for namespace in namespaces(artifact) {
-        for call in &namespace.artifact.foreign_calls {
+        for call in namespace.artifact.foreign_calls.iter() {
             if call.callback_addresses.is_empty() {
                 continue;
             }

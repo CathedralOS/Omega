@@ -271,12 +271,12 @@ pub(crate) fn emit_direct_executable_image_signed(
         psi: artifact.psi,
         target: artifact.target,
         subsystem: matches!(artifact.target.object_format, ObjectFormat::Coff).then_some(subsystem),
-        functions: artifact.functions.clone(),
-        private_functions: artifact.private_functions.clone(),
-        semantic_code_attribution: artifact.semantic_code_attribution.clone(),
-        port_effects: artifact.port_effects.clone(),
-        boundary_settlements: artifact.boundary_settlements.clone(),
-        foreign_calls: artifact.foreign_calls.clone(),
+        functions: std::sync::Arc::clone(&artifact.functions),
+        private_functions: std::sync::Arc::clone(&artifact.private_functions),
+        semantic_code_attribution: std::sync::Arc::clone(&artifact.semantic_code_attribution),
+        port_effects: std::sync::Arc::clone(&artifact.port_effects),
+        boundary_settlements: std::sync::Arc::clone(&artifact.boundary_settlements),
+        foreign_calls: std::sync::Arc::clone(&artifact.foreign_calls),
         final_image_symbol_digest,
         foreign_shared_library: None,
         output,
@@ -565,12 +565,12 @@ fn emit_foreign_shared_library_image(
         psi: artifact.psi,
         target: artifact.target,
         subsystem: None,
-        functions: artifact.functions.clone(),
-        private_functions: artifact.private_functions.clone(),
-        semantic_code_attribution: artifact.semantic_code_attribution.clone(),
-        port_effects: artifact.port_effects.clone(),
-        boundary_settlements: artifact.boundary_settlements.clone(),
-        foreign_calls: artifact.foreign_calls.clone(),
+        functions: std::sync::Arc::clone(&artifact.functions),
+        private_functions: std::sync::Arc::clone(&artifact.private_functions),
+        semantic_code_attribution: std::sync::Arc::clone(&artifact.semantic_code_attribution),
+        port_effects: std::sync::Arc::clone(&artifact.port_effects),
+        boundary_settlements: std::sync::Arc::clone(&artifact.boundary_settlements),
+        foreign_calls: std::sync::Arc::clone(&artifact.foreign_calls),
         final_image_symbol_digest,
         foreign_shared_library: Some(shared),
         output,
@@ -656,12 +656,20 @@ pub fn validate_direct_executable_image_output(
     if image.companions != crate::companion_images::emit(artifact)
         || artifact.psi() != image.psi()
         || artifact.target() != image.target()
-        || artifact.functions() != image.functions()
-        || artifact.private_functions() != image.private_functions()
-        || artifact.semantic_code_attribution() != image.semantic_code_attribution()
-        || artifact.port_effects() != image.port_effects()
-        || artifact.boundary_settlements() != image.boundary_settlements()
-        || artifact.foreign_calls() != image.foreign_calls()
+        || !(std::sync::Arc::ptr_eq(&artifact.functions, &image.functions)
+            || artifact.functions() == image.functions())
+        || !(std::sync::Arc::ptr_eq(&artifact.private_functions, &image.private_functions)
+            || artifact.private_functions() == image.private_functions())
+        || !(std::sync::Arc::ptr_eq(
+            &artifact.semantic_code_attribution,
+            &image.semantic_code_attribution,
+        ) || artifact.semantic_code_attribution() == image.semantic_code_attribution())
+        || !(std::sync::Arc::ptr_eq(&artifact.port_effects, &image.port_effects)
+            || artifact.port_effects() == image.port_effects())
+        || !(std::sync::Arc::ptr_eq(&artifact.boundary_settlements, &image.boundary_settlements)
+            || artifact.boundary_settlements() == image.boundary_settlements())
+        || !(std::sync::Arc::ptr_eq(&artifact.foreign_calls, &image.foreign_calls)
+            || artifact.foreign_calls() == image.foreign_calls())
     {
         return Err(Diagnostic::error(
             "terminal object and executable image have different semantic or evidence identity",
@@ -698,12 +706,12 @@ pub struct ExecutableImage {
     psi: TerminalPsiIdentity,
     target: NativeTarget,
     subsystem: Option<u16>, // `Some` only for COFF/PE direct executables; `None` for ELF, Mach-O, and shared libraries.
-    functions: Vec<ObjectFunction>,
-    private_functions: Vec<ObjectCompilerPrivateFunction>,
-    semantic_code_attribution: Vec<ObjectCodeAttribution>,
-    port_effects: Vec<ObjectPortEffect>,
-    boundary_settlements: Vec<ObjectBoundarySettlement>,
-    foreign_calls: Vec<crate::ObjectForeignCall>,
+    functions: std::sync::Arc<[ObjectFunction]>,
+    private_functions: std::sync::Arc<[ObjectCompilerPrivateFunction]>,
+    semantic_code_attribution: std::sync::Arc<[ObjectCodeAttribution]>,
+    port_effects: std::sync::Arc<[ObjectPortEffect]>,
+    boundary_settlements: std::sync::Arc<[ObjectBoundarySettlement]>,
+    foreign_calls: std::sync::Arc<[crate::ObjectForeignCall]>,
     final_image_symbol_digest: image::FinalImageSymbolDigest,
     foreign_shared_library: Option<target::ForeignSharedLibraryRequest>, // Retained for replay validation when emitted as a foreign shared library.
     output: EmittedImageOutput,

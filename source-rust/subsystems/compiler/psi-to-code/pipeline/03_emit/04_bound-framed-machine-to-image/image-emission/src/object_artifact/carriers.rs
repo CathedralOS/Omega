@@ -38,14 +38,14 @@ pub struct ObjectArtifact {
     pub(crate) relocations: RelocationPlan,
     pub(crate) text_bytes: Vec<u8>,
     pub(crate) data_bytes: Vec<u8>,
-    pub(crate) functions: Vec<ObjectFunction>,
-    pub(crate) private_functions: Vec<ObjectCompilerPrivateFunction>,
-    pub(crate) semantic_code_attribution: Vec<ObjectCodeAttribution>,
+    pub(crate) functions: std::sync::Arc<[ObjectFunction]>,
+    pub(crate) private_functions: std::sync::Arc<[ObjectCompilerPrivateFunction]>,
+    pub(crate) semantic_code_attribution: std::sync::Arc<[ObjectCodeAttribution]>,
     pub(crate) machine_attribution_ranges: Vec<std::ops::Range<usize>>, // Parallel to `functions`; slices `semantic_code_attribution` per machine.
     pub(crate) text_relocation_spans: Vec<(usize, usize)>, // Sorted `(start, prefix_max_end)` over `.text` relocations for O(log N) range intersection.
-    pub(crate) port_effects: Vec<ObjectPortEffect>,
-    pub(crate) boundary_settlements: Vec<ObjectBoundarySettlement>,
-    pub(crate) foreign_calls: Vec<ObjectForeignCall>,
+    pub(crate) port_effects: std::sync::Arc<[ObjectPortEffect]>,
+    pub(crate) boundary_settlements: std::sync::Arc<[ObjectBoundarySettlement]>,
+    pub(crate) foreign_calls: std::sync::Arc<[ObjectForeignCall]>,
     pub(crate) byte_literal_pool: Option<ObjectByteLiteralPool>,
     pub(crate) native_code_layout_pool:
         Option<crate::function_fragments::native_code_layouts::NativeCodeLayoutPool>,
@@ -207,7 +207,7 @@ impl ObjectArtifact {
             {
                 rows.extend(scope.installation_assumptions());
             }
-            for private in &object.private_functions {
+            for private in object.private_functions.iter() {
                 collect(&private.body, rows);
             }
         }
