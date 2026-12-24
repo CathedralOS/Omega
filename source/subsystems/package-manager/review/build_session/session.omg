@@ -13,8 +13,6 @@ public const PACKAGE_LIVE_TEXT_BYTE_CEILING: u64 = 67108864u64; // 64 MiB
 public const PACKAGE_RESULT_CELL_CEILING: u64 = 1048576u64;
 public const PACKAGE_RESULT_TEXT_BYTE_CEILING: u64 = 67108864u64; // 64 MiB
 
-public const MAX_BINDING_SLOTS: u64 = 64u64;
-
 public const SESSION_OK: u8 = 0u8;
 public const SESSION_ERR_CLOSED: u8 = 1u8;
 public const SESSION_ERR_SEQUENCE_EXHAUSTED: u8 = 2u8;
@@ -25,12 +23,6 @@ public const SESSION_ERR_CLEANUP: u8 = 5u8;
 public data SourceBindingSlot [copy] {
     bound: bool8;
     binding_id: u64;
-}
-
-public data PackageSourceBindings [copy] {
-    collect_timings: bool8;
-    slot_count: u64;
-    slots: [SourceBindingSlot; 64];
 }
 
 public data PackageBuildSessionLimits [copy] {
@@ -87,17 +79,6 @@ machine clear_slots(
     }
 }
 
-public machine source_bindings_for_count(
-    package_count: u64
-) -> PackageSourceBindings {
-    mutable slots: [SourceBindingSlot; 64];
-    PackageSourceBindings {
-        collect_timings: false,
-        slot_count: package_count,
-        slots: slots
-    }
-}
-
 public machine source_bindings_slice_size_for(
     slots: @mutable [SourceBindingSlot],
     current_count: u64,
@@ -139,36 +120,6 @@ public machine source_bindings_slice_get(
         true -> slots[position],
         _ -> SourceBindingSlot { bound: false, binding_id: 0u64 }
     }
-}
-
-// Mirrors `bindings.rs::size_for`: preserves existing slots when `package_count`
-// matches `slot_count`, otherwise resizes and clears all slots.
-public machine source_bindings_size_for(
-    bindings: @mutable PackageSourceBindings,
-    package_count: u64
-) -> bool8 {
-    match source_bindings_slice_size_for(@mutable bindings.slots[..], bindings.slot_count, package_count) {
-        true -> {
-            bindings.slot_count = package_count;
-            true
-        },
-        _ -> false
-    }
-}
-
-public machine source_bindings_set(
-    bindings: @mutable PackageSourceBindings,
-    position: u64,
-    binding_id: u64
-) -> bool8 {
-    source_bindings_slice_set(@mutable bindings.slots[..], bindings.slot_count, position, binding_id)
-}
-
-public machine source_bindings_get(
-    bindings: @PackageSourceBindings,
-    position: u64
-) -> SourceBindingSlot {
-    source_bindings_slice_get(@bindings.slots[..], bindings.slot_count, position)
 }
 
 public machine session_create(

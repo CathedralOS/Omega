@@ -3,9 +3,7 @@ use session.omg as ses;
 use build_session.omg as ep;
 
 public data ReviewBuildSessionBufs {
-    graph: |ord|::PackageClosureGraph;
     ordered: [u64; 64];
-    bindings: |ses|::PackageSourceBindings;
     session: |ses|::PackageBuildSession;
 }
 
@@ -49,22 +47,29 @@ public machine test_dependency_first_package_order_diamond_and_canonical_sort(
     //   4 (key 999)       -> []                         (unreachable)
     // Deterministic post-order sorting edges by ascending key:
     //   visit 0 -> visits 1 (key 20) first -> visits 3 (key 10) -> emit 10, emit 20 -> visits 2 (key 30) -> 3 already visited -> emit 30 -> emit 100.
-    bufs.graph.root_pos = 0u64;
-    bufs.graph.package_count = 5u64;
-    bufs.graph.edge_count = 4u64;
+    mutable nodes: [|ord|::PackageGraphNode; 5] = [
+        |ord|::PackageGraphNode { package_key: 100u64, edge_start: 0u64, edge_count: 2u64 },
+        |ord|::PackageGraphNode { package_key: 20u64, edge_start: 2u64, edge_count: 1u64 },
+        |ord|::PackageGraphNode { package_key: 30u64, edge_start: 3u64, edge_count: 1u64 },
+        |ord|::PackageGraphNode { package_key: 10u64, edge_start: 4u64, edge_count: 0u64 },
+        |ord|::PackageGraphNode { package_key: 999u64, edge_start: 4u64, edge_count: 0u64 }
+    ];
+    mutable edge_targets: [u64; 4] = [2u64, 1u64, 3u64, 3u64]; // key 30 listed before key 20
+    mutable sorted_edges: [u64; 4];
+    mutable visited: [bool8; 5];
+    mutable stack_node: [u64; 5];
+    mutable stack_child: [u64; 5];
 
-    bufs.graph.nodes[0u64] = |ord|::PackageGraphNode { package_key: 100u64, edge_start: 0u64, edge_count: 2u64 };
-    bufs.graph.nodes[1u64] = |ord|::PackageGraphNode { package_key: 20u64, edge_start: 2u64, edge_count: 1u64 };
-    bufs.graph.nodes[2u64] = |ord|::PackageGraphNode { package_key: 30u64, edge_start: 3u64, edge_count: 1u64 };
-    bufs.graph.nodes[3u64] = |ord|::PackageGraphNode { package_key: 10u64, edge_start: 4u64, edge_count: 0u64 };
-    bufs.graph.nodes[4u64] = |ord|::PackageGraphNode { package_key: 999u64, edge_start: 4u64, edge_count: 0u64 };
-
-    bufs.graph.edge_targets[0u64] = 2u64; // key 30 listed before key 20
-    bufs.graph.edge_targets[1u64] = 1u64;
-    bufs.graph.edge_targets[2u64] = 3u64;
-    bufs.graph.edge_targets[3u64] = 3u64;
-
-    let stats: |ord|::PackageOrderStats = |ord|::dependency_first_package_order_with_stats(@bufs.graph, @mutable bufs.ordered[..]);
+    let stats: |ord|::PackageOrderStats = |ord|::dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edge_targets[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable bufs.ordered[..]
+    );
     assert_true(stats.status == |ord|::ORDER_OK && stats.count == 4u64 && stats.sorts_performed == 1u64);
     assert_true(bufs.ordered[0u64] == 10u64);
     assert_true(bufs.ordered[1u64] == 20u64);
@@ -72,21 +77,46 @@ public machine test_dependency_first_package_order_diamond_and_canonical_sort(
     assert_true(bufs.ordered[3u64] == 100u64);
 
     // Already-sorted edges perform zero sorts.
-    bufs.graph.edge_targets[0u64] = 1u64;
-    bufs.graph.edge_targets[1u64] = 2u64;
-    let sorted_stats: |ord|::PackageOrderStats = |ord|::dependency_first_package_order_with_stats(@bufs.graph, @mutable bufs.ordered[..]);
+    edge_targets[0u64] = 1u64;
+    edge_targets[1u64] = 2u64;
+    let sorted_stats: |ord|::PackageOrderStats = |ord|::dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edge_targets[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable bufs.ordered[..]
+    );
     assert_true(sorted_stats.status == |ord|::ORDER_OK && sorted_stats.count == 4u64 && sorted_stats.sorts_performed == 0u64);
     assert_true(bufs.ordered[0u64] == 10u64 && bufs.ordered[3u64] == 100u64);
 
     // Invalid root position fails closed.
-    bufs.graph.root_pos = 9u64;
-    let bad: |ord|::PackageOrderResult = |ord|::dependency_first_package_order(@bufs.graph, @mutable bufs.ordered[..]);
+    let bad: |ord|::PackageOrderStats = |ord|::dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edge_targets[..],
+        9u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable bufs.ordered[..]
+    );
     assert_true(bad.status == |ord|::ORDER_ERR_INVALID_ROOT);
 
     // Out-of-bounds node edge range fails closed with ORDER_ERR_CAPACITY.
-    bufs.graph.root_pos = 0u64;
-    bufs.graph.nodes[0u64] = |ord|::PackageGraphNode { package_key: 100u64, edge_start: 10u64, edge_count: 2u64 };
-    let bad_edges: |ord|::PackageOrderResult = |ord|::dependency_first_package_order(@bufs.graph, @mutable bufs.ordered[..]);
+    nodes[0u64] = |ord|::PackageGraphNode { package_key: 100u64, edge_start: 10u64, edge_count: 2u64 };
+    let bad_edges: |ord|::PackageOrderStats = |ord|::dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edge_targets[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable bufs.ordered[..]
+    );
     assert_true(bad_edges.status == |ord|::ORDER_ERR_CAPACITY);
 }
 
@@ -95,27 +125,28 @@ public machine test_package_source_bindings_size_for_and_slot_lookup(
 )
     satisfies ReviewBuildSessionTests::run
     crashes? Trap {
-    bufs.bindings = |ses|::source_bindings_for_count(3u64);
-    assert_true(|ses|::source_bindings_set(@mutable bufs.bindings, 1u64, 42u64));
-    assert_true(!|ses|::source_bindings_set(@mutable bufs.bindings, 3u64, 99u64));
+    mutable slots: [|ses|::SourceBindingSlot; 4];
+    mutable active_count: u64 = 0u64;
+    assert_true(|ses|::source_bindings_slice_size_for(@mutable slots[..], active_count, 3u64));
+    active_count = 3u64;
+    assert_true(|ses|::source_bindings_slice_set(@mutable slots[..], active_count, 1u64, 42u64));
+    assert_true(!|ses|::source_bindings_slice_set(@mutable slots[..], active_count, 3u64, 99u64));
 
     // Same count retains existing bindings.
-    assert_true(|ses|::source_bindings_size_for(@mutable bufs.bindings, 3u64));
-    let kept: |ses|::SourceBindingSlot = |ses|::source_bindings_get(@bufs.bindings, 1u64);
+    assert_true(|ses|::source_bindings_slice_size_for(@mutable slots[..], active_count, 3u64));
+    let kept: |ses|::SourceBindingSlot = |ses|::source_bindings_slice_get(@slots[..], active_count, 1u64);
     assert_true(kept.bound && kept.binding_id == 42u64);
 
     // Different count resizes and clears existing bindings.
-    assert_true(|ses|::source_bindings_size_for(@mutable bufs.bindings, 4u64));
-    let cleared: |ses|::SourceBindingSlot = |ses|::source_bindings_get(@bufs.bindings, 1u64);
+    assert_true(|ses|::source_bindings_slice_size_for(@mutable slots[..], active_count, 4u64));
+    active_count = 4u64;
+    let cleared: |ses|::SourceBindingSlot = |ses|::source_bindings_slice_get(@slots[..], active_count, 1u64);
     assert_true(!cleared.bound && cleared.binding_id == 0u64);
 
-    // Oversized package_count is not silently clamped to MAX_BINDING_SLOTS, and set/get fail closed.
-    assert_true(!|ses|::source_bindings_size_for(@mutable bufs.bindings, |ses|::MAX_BINDING_SLOTS + 1u64));
-    assert_true(bufs.bindings.slot_count == 4u64);
-    bufs.bindings = |ses|::source_bindings_for_count(|ses|::MAX_BINDING_SLOTS + 1u64);
-    assert_true(bufs.bindings.slot_count == |ses|::MAX_BINDING_SLOTS + 1u64);
-    assert_true(!|ses|::source_bindings_set(@mutable bufs.bindings, 0u64, 7u64));
-    assert_true(!|ses|::source_bindings_get(@bufs.bindings, 0u64).bound);
+    // Oversized package_count is not silently clamped, and set/get fail closed.
+    assert_true(!|ses|::source_bindings_slice_size_for(@mutable slots[..], active_count, 5u64));
+    assert_true(!|ses|::source_bindings_slice_set(@mutable slots[..], 5u64, 0u64, 7u64));
+    assert_true(!|ses|::source_bindings_slice_get(@slots[..], 5u64, 0u64).bound);
 }
 
 public machine test_package_build_session_lifecycle_ceilings_and_dispose(
@@ -156,15 +187,34 @@ public machine test_wired_build_session_entrypoints(
 )
     satisfies ReviewBuildSessionTests::run
     crashes? Trap {
-    mutable graph: |ord|::PackageClosureGraph;
-    graph.package_count = 1u64;
-    graph.root_pos = 0u64;
-    graph.nodes[0u64] = |ord|::PackageGraphNode { package_key: 42u64, edge_start: 0u64, edge_count: 0u64 };
-    mutable out_keys: [u64; 4];
-    let ok_ord: |ord|::PackageOrderResult = |ep|::build_session_dependency_first_package_order(@graph, @mutable out_keys[..]);
+    let nodes: [|ord|::PackageGraphNode; 1] = [|ord|::PackageGraphNode { package_key: 42u64, edge_start: 0u64, edge_count: 0u64 }];
+    let edges: [u64; 0] = [];
+    mutable sorted_edges: [u64; 0];
+    mutable visited: [bool8; 1];
+    mutable stack_node: [u64; 1];
+    mutable stack_child: [u64; 1];
+    mutable out_keys: [u64; 1];
+    let ok_ord: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
     assert_true(ok_ord.status == |ord|::ORDER_OK && ok_ord.count == 1u64 && out_keys[0u64] == 42u64);
-    graph.root_pos = 5u64;
-    let bad_ord: |ord|::PackageOrderResult = |ep|::build_session_dependency_first_package_order(@graph, @mutable out_keys[..]);
+    let bad_ord: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edges[..],
+        5u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
     assert_true(bad_ord.status == |ord|::ORDER_ERR_INVALID_ROOT);
 
     bufs.session = |ep|::build_session_create();

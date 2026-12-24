@@ -203,10 +203,23 @@ machine check_phase2_resolution_and_review(
         |pm_sub_28|::OccurrenceRosterVerdict::Ok -> true,
         _ -> false
     };
-    mutable graph30: |pm_sub_30|::PackageClosureGraph;
-    graph30.package_count = 0u64;
+    let nodes30: [|pm_sub_30|::PackageGraphNode; 0] = [];
+    let edges30: [u64; 0] = [];
+    mutable sorted30: [u64; 0];
+    mutable visited30: [bool8; 0];
+    mutable stack_node30: [u64; 0];
+    mutable stack_child30: [u64; 0];
     mutable out30: [u64; 1] = [0u64];
-    let ord30: |pm_sub_30|::PackageOrderResult = |pm_sub_30|::dependency_first_package_order(@graph30, @mutable out30[..]);
+    let ord30: |pm_sub_30|::PackageOrderStats = |pm_sub_30|::dependency_first_package_order_with_scratch(
+        @nodes30[..],
+        @edges30[..],
+        0u64,
+        @mutable sorted30[..],
+        @mutable visited30[..],
+        @mutable stack_node30[..],
+        @mutable stack_child30[..],
+        @mutable out30[..]
+    );
     let res31: |pm_sub_31|::ReservePolicyBytesResult = |pm_sub_31|::reserve_retained_policy_bytes(0u64, 64u64);
     let empty_digests32: [[u8; 32]; 0] = [];
     let d34: [u8; 32] = |pm_sub_68|::empty_digest();
