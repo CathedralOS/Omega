@@ -221,3 +221,112 @@ public machine emit_batch(
         _ -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, first, selected_profile)
     }
 }
+
+// Encode one bound function without resetting cumulative tables or linking.
+public machine emit_single_function(
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|thk|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    image_output: @mutable [u8],
+    fn_slot: u64,
+    total_fns: u64,
+    text_start: u64,
+    encoded_start: u64
+) -> EmittedNativeImage {
+    let hosted_capacity: u64 = hosted_text_length(text_store.length);
+    transition {
+        !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, fn_slot, selected_profile),
+        !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, fn_slot, selected_profile),
+        bound.function_count != 1u64 -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, fn_slot, selected_profile),
+        !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
+            failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
+            failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        _ ->
+            |hosted_image|::emit_single_function_raw(
+                @mutable text_store[..hosted_capacity],
+                bound,
+                selected_profile,
+                workspace,
+                functions,
+                function_offsets,
+                slot_calls,
+                call_patch_offsets,
+                calls,
+                nodes,
+                stack,
+                path,
+                contributors,
+                image_output,
+                fn_slot,
+                total_fns,
+                text_start,
+                encoded_start
+            )
+    }
+}
+
+// Apply inter-function call patches, validate physical stack demand, and emit
+// the signed/formatted executable container over assembled per-machine text.
+public machine link_image(
+    text_store: @mutable [u8],
+    text_len: u64,
+    total_fns: u64,
+    encoded_count: u64,
+    entry_machine_id: u64,
+    external_imports: @|publication|::ExternalImportTable,
+    selected_profile: u8,
+    workspace: @mutable EmitScratch,
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    slot_calls: @[|thk|::SlotCallSite],
+    call_patch_offsets: @[u32],
+    calls: @[|physical|::PhysicalStackCall],
+    call_patch_count: u64,
+    slot_call_count: u64,
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    image_output: @mutable [u8]
+) -> EmittedNativeImage {
+    let hosted_capacity: u64 = hosted_text_length(text_store.length);
+    transition {
+        !imports_match_profile(external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
+        !|target_profile_mod|::profile_has_native_realization(selected_profile) || selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
+            failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        _ ->
+            |hosted_image|::link_hosted_image(
+                @mutable text_store[..hosted_capacity],
+                text_len,
+                total_fns,
+                encoded_count,
+                entry_machine_id,
+                external_imports,
+                selected_profile,
+                workspace,
+                functions,
+                function_offsets,
+                slot_calls,
+                call_patch_offsets,
+                calls,
+                call_patch_count,
+                slot_call_count,
+                nodes,
+                stack,
+                path,
+                contributors,
+                image_output
+            )
+    }
+}
