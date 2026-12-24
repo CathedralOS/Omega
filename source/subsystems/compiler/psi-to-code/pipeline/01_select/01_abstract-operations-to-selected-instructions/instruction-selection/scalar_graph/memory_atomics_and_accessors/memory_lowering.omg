@@ -1047,6 +1047,123 @@ machine emit_normalize_if_needed(
 // Part 1: atomic_form.rs & atomic_access.rs
 // ============================================================================
 
+data MemWidePairRes [copy] {
+    status: u8;
+    lo: u32;
+    hi: u32;
+}
+
+machine emit_load_wide_pair(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    operation: u64,
+    place: u64,
+    slot_index: u32
+) -> MemWidePairRes {
+    let addr: MemVregRes = emit_slot_addr(st, insts, operation, place, slot_index, 16u32);
+    match addr.status != MEM_OK {
+        true -> MemWidePairRes { status: addr.status, lo: 0u32, hi: 0u32 },
+        false -> {
+            let lo: MemVregRes = emit_load64(st, insts, operation, place, addr.vreg, 0u32);
+            match lo.status != MEM_OK {
+                true -> MemWidePairRes { status: lo.status, lo: 0u32, hi: 0u32 },
+                false -> {
+                    let hi: MemVregRes = emit_load64(st, insts, operation, place, addr.vreg, 8u32);
+                    MemWidePairRes { status: hi.status, lo: lo.vreg, hi: hi.vreg }
+                }
+            }
+        }
+    }
+}
+
+machine emit_store_wide_result(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    slots: @mutable [MemLocalSlot],
+    wdefs: @mutable [MemWideDef],
+    spec: AtomicAccessSpec,
+    obs_lo: u32,
+    obs_hi: u32
+) -> u8 {
+    let res_slot: MemVregRes = mem_push_slot(st, slots, MemSlotKind::WideScalar, spec.operation, spec.result_value, 16u32, 16u32);
+    match res_slot.status != MEM_OK {
+        true -> res_slot.status,
+        false -> {
+            let res_addr: MemVregRes = emit_slot_addr(st, insts, spec.operation, spec.location_place, res_slot.vreg, 16u32);
+            match res_addr.status != MEM_OK {
+                true -> res_addr.status,
+                false -> {
+                    let st0: u8 = emit_store_width(st, insts, spec.operation, spec.location_place, res_addr.vreg, obs_lo, 0u32, 8u32);
+                    match st0 != MEM_OK {
+                        true -> st0,
+                        false -> {
+                            let st1: u8 = emit_store_width(st, insts, spec.operation, spec.location_place, res_addr.vreg, obs_hi, 8u32, 8u32);
+                            match st1 != MEM_OK {
+                                true -> st1,
+                                false -> mem_push_wide_def(st, wdefs, spec.result_value, res_slot.vreg, spec.result_def_site, spec.logical_scalar_type)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_atomic_wide_128_body(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    fps: @mutable [MemFootprint],
+    slots: @mutable [MemLocalSlot],
+    wdefs: @mutable [MemWideDef],
+    spec: AtomicAccessSpec,
+    address: u32,
+    exp_pair: MemWidePairRes,
+    rep_pair: MemWidePairRes
+) -> u8 {
+    let obs_lo: u32 = mem_alloc(st);
+    let obs_hi: u32 = mem_alloc(st);
+    let fr: u8 = mem_push_fp(st, fps, MemFootprintRole::ReadPlace, spec.operation, spec.location_place, spec.field_byte_offset, 16u32);
+    match fr != MEM_OK {
+        true -> fr,
+        false -> {
+            let fw: u8 = mem_push_fp(st, fps, MemFootprintRole::WritePlace, spec.operation, spec.location_place, spec.field_byte_offset, 16u32);
+            match fw != MEM_OK {
+                true -> fw,
+                false -> {
+                    let se: u8 = mem_push_inst(
+                        st,
+                        insts,
+                        MemInst {
+                            kind: MemInstKind::AtomicAccess128,
+                            constraint_key: spec.atomic_constraint_key,
+                            operation: spec.operation,
+                            place: spec.location_place,
+                            aux_u64: spec.result_value,
+                            byte_offset: spec.field_byte_offset,
+                            byte_width: 16u32,
+                            sub_kind: spec.event_kind,
+                            work_cleared: false,
+                            operand_count: 7u8,
+                            op0: address,
+                            op1: exp_pair.lo,
+                            op2: exp_pair.hi,
+                            op3: rep_pair.lo,
+                            op4: rep_pair.hi,
+                            op5: obs_lo,
+                            op6: obs_hi
+                        }
+                    );
+                    match se != MEM_OK {
+                        true -> se,
+                        false -> emit_store_wide_result(st, insts, slots, wdefs, spec, obs_lo, obs_hi)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine emit_atomic_wide_128(
     st: @mutable MemEmitState,
     insts: @mutable [MemInst],
@@ -1066,168 +1183,66 @@ machine emit_atomic_wide_128(
             match !exp_res.found || exp_res.scalar_type != spec.logical_scalar_type || !rep_res.found || rep_res.scalar_type != spec.logical_scalar_type {
                 true -> MEM_ERR_CUSTODY,
                 false -> {
-                    let exp_addr: MemVregRes = emit_slot_addr(st, insts, spec.operation, spec.location_place, exp_res.slot_index, 16u32);
-                    match exp_addr.status != MEM_OK {
-                        true -> exp_addr.status,
+                    let exp_pair: MemWidePairRes = emit_load_wide_pair(st, insts, spec.operation, spec.location_place, exp_res.slot_index);
+                    match exp_pair.status != MEM_OK {
+                        true -> exp_pair.status,
                         false -> {
-                            let rep_addr: MemVregRes = emit_slot_addr(st, insts, spec.operation, spec.location_place, rep_res.slot_index, 16u32);
-                            match rep_addr.status != MEM_OK {
-                                true -> rep_addr.status,
-                                false -> {
-                                    let exp_lo: MemVregRes = emit_load64(st, insts, spec.operation, spec.location_place, exp_addr.vreg, 0u32);
-                                    match exp_lo.status != MEM_OK {
-                                        true -> exp_lo.status,
-                                        false -> {
-                                            let exp_hi: MemVregRes = emit_load64(st, insts, spec.operation, spec.location_place, exp_addr.vreg, 8u32);
-                                            match exp_hi.status != MEM_OK {
-                                                true -> exp_hi.status,
-                                                false -> {
-                                                    let rep_lo: MemVregRes = emit_load64(st, insts, spec.operation, spec.location_place, rep_addr.vreg, 0u32);
-                                                    match rep_lo.status != MEM_OK {
-                                                        true -> rep_lo.status,
-                                                        false -> {
-                                                            let rep_hi: MemVregRes = emit_load64(
-                                                                st,
-                                                                insts,
-                                                                spec.operation,
-                                                                spec.location_place,
-                                                                rep_addr.vreg,
-                                                                8u32
-                                                            );
-                                                            match rep_hi.status != MEM_OK {
-                                                                true -> rep_hi.status,
-                                                                false -> {
-                                                                    let obs_lo: u32 = mem_alloc(st);
-                                                                    let obs_hi: u32 = mem_alloc(st);
-                                                                    let fr: u8 = mem_push_fp(
-                                                                        st,
-                                                                        fps,
-                                                                        MemFootprintRole::ReadPlace,
-                                                                        spec.operation,
-                                                                        spec.location_place,
-                                                                        spec.field_byte_offset,
-                                                                        16u32
-                                                                    );
-                                                                    match fr != MEM_OK {
-                                                                        true -> fr,
-                                                                        false -> {
-                                                                            let fw: u8 = mem_push_fp(
-                                                                                st,
-                                                                                fps,
-                                                                                MemFootprintRole::WritePlace,
-                                                                                spec.operation,
-                                                                                spec.location_place,
-                                                                                spec.field_byte_offset,
-                                                                                16u32
-                                                                            );
-                                                                            match fw != MEM_OK {
-                                                                                true -> fw,
-                                                                                false -> {
-                                                                                    let se: u8 = mem_push_inst(
-                                                                                        st,
-                                                                                        insts,
-                                                                                        MemInst {
-                                                                                            kind: MemInstKind::AtomicAccess128,
-                                                                                            constraint_key: spec.atomic_constraint_key,
-                                                                                            operation: spec.operation,
-                                                                                            place: spec.location_place,
-                                                                                            aux_u64: spec.result_value,
-                                                                                            byte_offset: spec.field_byte_offset,
-                                                                                            byte_width: 16u32,
-                                                                                            sub_kind: spec.event_kind,
-                                                                                            work_cleared: false,
-                                                                                            operand_count: 7u8,
-                                                                                            op0: address,
-                                                                                            op1: exp_lo.vreg,
-                                                                                            op2: exp_hi.vreg,
-                                                                                            op3: rep_lo.vreg,
-                                                                                            op4: rep_hi.vreg,
-                                                                                            op5: obs_lo,
-                                                                                            op6: obs_hi
-                                                                                        }
-                                                                                    );
-                                                                                    match se != MEM_OK {
-                                                                                        true -> se,
-                                                                                        false -> {
-                                                                                            let res_slot: MemVregRes = mem_push_slot(
-                                                                                                st,
-                                                                                                slots,
-                                                                                                MemSlotKind::WideScalar,
-                                                                                                spec.operation,
-                                                                                                spec.result_value,
-                                                                                                16u32,
-                                                                                                16u32
-                                                                                            );
-                                                                                            match res_slot.status != MEM_OK {
-                                                                                                true -> res_slot.status,
-                                                                                                false -> {
-                                                                                                    let res_addr: MemVregRes = emit_slot_addr(
-                                                                                                        st,
-                                                                                                        insts,
-                                                                                                        spec.operation,
-                                                                                                        spec.location_place,
-                                                                                                        res_slot.vreg,
-                                                                                                        16u32
-                                                                                                    );
-                                                                                                    match res_addr.status != MEM_OK {
-                                                                                                        true -> res_addr.status,
-                                                                                                        false -> {
-                                                                                                            let st0: u8 = emit_store_width(
-                                                                                                                st,
-                                                                                                                insts,
-                                                                                                                spec.operation,
-                                                                                                                spec.location_place,
-                                                                                                                res_addr.vreg,
-                                                                                                                obs_lo,
-                                                                                                                0u32,
-                                                                                                                8u32
-                                                                                                            );
-                                                                                                            match st0 != MEM_OK {
-                                                                                                                true -> st0,
-                                                                                                                false -> {
-                                                                                                                    let st1: u8 = emit_store_width(
-                                                                                                                        st,
-                                                                                                                        insts,
-                                                                                                                        spec.operation,
-                                                                                                                        spec.location_place,
-                                                                                                                        res_addr.vreg,
-                                                                                                                        obs_hi,
-                                                                                                                        8u32,
-                                                                                                                        8u32
-                                                                                                                    );
-                                                                                                                    match st1 != MEM_OK {
-                                                                                                                        true -> st1,
-                                                                                                                        false ->
-                                                                                                                            mem_push_wide_def(
-                                                                                                                                st,
-                                                                                                                                wdefs,
-                                                                                                                                spec.result_value,
-                                                                                                                                res_slot.vreg,
-                                                                                                                                spec.result_def_site,
-                                                                                                                                spec.logical_scalar_type
-                                                                                                                            )
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            let rep_pair: MemWidePairRes = emit_load_wide_pair(st, insts, spec.operation, spec.location_place, rep_res.slot_index);
+                            match rep_pair.status != MEM_OK {
+                                true -> rep_pair.status,
+                                false -> emit_atomic_wide_128_body(st, insts, fps, slots, wdefs, spec, address, exp_pair, rep_pair)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_atomic_outcome_stores(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    fps: @mutable [MemFootprint],
+    ptrs: @mutable [MemPtrEntry],
+    spec: AtomicAccessSpec,
+    base_vreg: u32,
+    norm_vreg: u32,
+    tag_reg: u32
+) -> u8 {
+    let s_tag: u8 = emit_store_width(st, insts, spec.operation, spec.outcome_place, base_vreg, tag_reg, spec.outcome_tag_offset, 1u32);
+    match s_tag != MEM_OK {
+        true -> s_tag,
+        false -> {
+            let s_val: u8 = emit_store_width(
+                st,
+                insts,
+                spec.operation,
+                spec.outcome_place,
+                base_vreg,
+                norm_vreg,
+                spec.outcome_value_offset,
+                spec.width_bytes as u32
+            );
+            match s_val != MEM_OK {
+                true -> s_val,
+                false -> {
+                    let f_tag: u8 = mem_push_fp(st, fps, MemFootprintRole::WritePlace, spec.operation, spec.outcome_place, spec.outcome_tag_offset, 1u32);
+                    match f_tag != MEM_OK {
+                        true -> f_tag,
+                        false -> {
+                            let f_val: u8 = mem_push_fp(
+                                st,
+                                fps,
+                                MemFootprintRole::WritePlace,
+                                spec.operation,
+                                spec.outcome_place,
+                                spec.outcome_value_offset,
+                                spec.width_bytes as u32
+                            );
+                            match f_val != MEM_OK {
+                                true -> f_val,
+                                false -> mem_push_ptr(st, ptrs, spec.outcome_place, base_vreg)
                             }
                         }
                     }
@@ -1262,61 +1277,142 @@ machine emit_establish_atomic_outcome(
                     let base: MemVregRes = emit_slot_addr(st, insts, spec.operation, spec.outcome_place, slot.vreg, slot_bytes);
                     match base.status != MEM_OK {
                         true -> base.status,
-                        false -> {
-                            let s_tag: u8 = emit_store_width(st, insts, spec.operation, spec.outcome_place, base.vreg, tag_reg, spec.outcome_tag_offset, 1u32);
-                            match s_tag != MEM_OK {
-                                true -> s_tag,
-                                false -> {
-                                    let s_val: u8 = emit_store_width(
-                                        st,
-                                        insts,
-                                        spec.operation,
-                                        spec.outcome_place,
-                                        base.vreg,
-                                        norm_res.vreg,
-                                        spec.outcome_value_offset,
-                                        spec.width_bytes as u32
-                                    );
-                                    match s_val != MEM_OK {
-                                        true -> s_val,
-                                        false -> {
-                                            let f_tag: u8 = mem_push_fp(
-                                                st,
-                                                fps,
-                                                MemFootprintRole::WritePlace,
-                                                spec.operation,
-                                                spec.outcome_place,
-                                                spec.outcome_tag_offset,
-                                                1u32
-                                            );
-                                            match f_tag != MEM_OK {
-                                                true -> f_tag,
-                                                false -> {
-                                                    let f_val: u8 = mem_push_fp(
-                                                        st,
-                                                        fps,
-                                                        MemFootprintRole::WritePlace,
-                                                        spec.operation,
-                                                        spec.outcome_place,
-                                                        spec.outcome_value_offset,
-                                                        spec.width_bytes as u32
-                                                    );
-                                                    match f_val != MEM_OK {
-                                                        true -> f_val,
-                                                        false -> mem_push_ptr(st, ptrs, spec.outcome_place, base.vreg)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        false -> emit_atomic_outcome_stores(st, insts, fps, ptrs, spec, base.vreg, norm_res.vreg, tag_reg)
                     }
                 }
             }
         }
     }
+}
+
+machine emit_atomic_standard_footprints(
+    st: @mutable MemEmitState,
+    fps: @mutable [MemFootprint],
+    spec: AtomicAccessSpec
+) -> u8 {
+    let fr: u8 = match atomic_event_observes_resident(spec.event_kind) {
+        true -> mem_push_fp(st, fps, MemFootprintRole::ReadPlace, spec.operation, spec.location_place, spec.field_byte_offset, spec.width_bytes as u32),
+        false -> MEM_OK
+    };
+    match fr != MEM_OK {
+        true -> fr,
+        false ->
+            match atomic_event_modifies_resident(spec.event_kind) {
+                true -> mem_push_fp(st, fps, MemFootprintRole::WritePlace, spec.operation, spec.location_place, spec.field_byte_offset, spec.width_bytes as u32),
+                false -> MEM_OK
+            }
+    }
+}
+
+machine emit_atomic_standard_results(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    fps: @mutable [MemFootprint],
+    slots: @mutable [MemLocalSlot],
+    sdefs: @mutable [MemScalarDef],
+    ptrs: @mutable [MemPtrEntry],
+    spec: AtomicAccessSpec,
+    raw_reg: u32,
+    tag_reg: u32
+) -> u8 {
+    let s_def: u8 = match spec.has_row_result {
+        false -> MEM_OK,
+        true -> {
+            let nres: MemVregRes = emit_normalize_if_needed(st, insts, spec.operation, spec.result_value, raw_reg, spec.logical_scalar_type);
+            match nres.status != MEM_OK {
+                true -> nres.status,
+                false -> mem_push_scalar_def(st, sdefs, spec.result_value, nres.vreg, spec.result_def_site, spec.logical_scalar_type)
+            }
+        }
+    };
+    match s_def != MEM_OK {
+        true -> s_def,
+        false ->
+            match spec.has_outcome {
+                false -> MEM_OK,
+                true -> emit_establish_atomic_outcome(st, insts, fps, slots, ptrs, spec, raw_reg, tag_reg)
+            }
+    }
+}
+
+machine emit_atomic_standard_inst(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    spec: AtomicAccessSpec,
+    address: u32,
+    expected_ops: u8,
+    r0_vreg: u32,
+    r1_vreg: u32,
+    has_raw: bool8,
+    raw_reg: u32,
+    tag_reg: u32
+) -> u8
+    requires expected_ops <= 2u8 {
+    // Pack operands: [address, val0?, val1?, raw?, tag?]
+    let c1: u8 = 1u8 + expected_ops;
+    let c2: u8 = c1 + match has_raw {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let total_ops: u8 = c2 + match spec.has_outcome {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let p1: u32 = match expected_ops >= 1u8 {
+        true -> r0_vreg,
+        false ->
+            match has_raw {
+                true -> raw_reg,
+                false -> 0u32
+            }
+    };
+    let p2: u32 = match expected_ops >= 2u8 {
+        true -> r1_vreg,
+        false ->
+            match expected_ops == 1u8 && has_raw {
+                true -> raw_reg,
+                false ->
+                    match expected_ops == 0u8 && spec.has_outcome {
+                        true -> tag_reg,
+                        false -> 0u32
+                    }
+            }
+    };
+    let p3: u32 = match expected_ops == 2u8 && has_raw {
+        true -> raw_reg,
+        false ->
+            match expected_ops == 1u8 && spec.has_outcome {
+                true -> tag_reg,
+                false -> 0u32
+            }
+    };
+    let p4: u32 = match expected_ops == 2u8 && spec.has_outcome {
+        true -> tag_reg,
+        false -> 0u32
+    };
+    mem_push_inst(
+        st,
+        insts,
+        MemInst {
+            kind: MemInstKind::AtomicAccess,
+            constraint_key: spec.atomic_constraint_key,
+            operation: spec.operation,
+            place: spec.location_place,
+            aux_u64: spec.result_value,
+            byte_offset: spec.field_byte_offset,
+            byte_width: spec.width_bytes as u32,
+            sub_kind: spec.event_kind,
+            work_cleared: false,
+            operand_count: total_ops,
+            op0: address,
+            op1: p1,
+            op2: p2,
+            op3: p3,
+            op4: p4,
+            op5: 0u32,
+            op6: 0u32
+        }
+    )
 }
 
 machine emit_atomic_standard(
@@ -1363,144 +1459,14 @@ machine emit_atomic_standard(
                         true -> mem_alloc(st),
                         false -> 0u32
                     };
-                    let observes: bool8 = atomic_event_observes_resident(spec.event_kind);
-                    let modifies: bool8 = atomic_event_modifies_resident(spec.event_kind);
-                    let fr: u8 = match observes {
-                        true ->
-                            mem_push_fp(
-                                st,
-                                fps,
-                                MemFootprintRole::ReadPlace,
-                                spec.operation,
-                                spec.location_place,
-                                spec.field_byte_offset,
-                                spec.width_bytes as u32
-                            ),
-                        false -> MEM_OK
-                    };
-                    match fr != MEM_OK {
-                        true -> fr,
+                    let f_st: u8 = emit_atomic_standard_footprints(st, fps, spec);
+                    match f_st != MEM_OK {
+                        true -> f_st,
                         false -> {
-                            let fw: u8 = match modifies {
-                                true ->
-                                    mem_push_fp(
-                                        st,
-                                        fps,
-                                        MemFootprintRole::WritePlace,
-                                        spec.operation,
-                                        spec.location_place,
-                                        spec.field_byte_offset,
-                                        spec.width_bytes as u32
-                                    ),
-                                false -> MEM_OK
-                            };
-                            match fw != MEM_OK {
-                                true -> fw,
-                                false -> {
-                                    // Pack operands: [address, val0?, val1?, raw?, tag?]
-                                    let c1: u8 = 1u8 + expected_ops;
-                                    let c2: u8 = c1 + match has_raw {
-                                        true -> 1u8,
-                                        false -> 0u8
-                                    };
-                                    let total_ops: u8 = c2 + match spec.has_outcome {
-                                        true -> 1u8,
-                                        false -> 0u8
-                                    };
-                                    let p1: u32 = match expected_ops >= 1u8 {
-                                        true -> r0.vreg,
-                                        false ->
-                                            match has_raw {
-                                                true -> raw_reg,
-                                                false -> 0u32
-                                            }
-                                    };
-                                    let p2: u32 = match expected_ops >= 2u8 {
-                                        true -> r1.vreg,
-                                        false ->
-                                            match expected_ops == 1u8 && has_raw {
-                                                true -> raw_reg,
-                                                false ->
-                                                    match expected_ops == 0u8 && spec.has_outcome {
-                                                        true -> tag_reg,
-                                                        false -> 0u32
-                                                    }
-                                            }
-                                    };
-                                    let p3: u32 = match expected_ops == 2u8 && has_raw {
-                                        true -> raw_reg,
-                                        false ->
-                                            match expected_ops == 1u8 && spec.has_outcome {
-                                                true -> tag_reg,
-                                                false -> 0u32
-                                            }
-                                    };
-                                    let p4: u32 = match expected_ops == 2u8 && spec.has_outcome {
-                                        true -> tag_reg,
-                                        false -> 0u32
-                                    };
-                                    let se: u8 = mem_push_inst(
-                                        st,
-                                        insts,
-                                        MemInst {
-                                            kind: MemInstKind::AtomicAccess,
-                                            constraint_key: spec.atomic_constraint_key,
-                                            operation: spec.operation,
-                                            place: spec.location_place,
-                                            aux_u64: spec.result_value,
-                                            byte_offset: spec.field_byte_offset,
-                                            byte_width: spec.width_bytes as u32,
-                                            sub_kind: spec.event_kind,
-                                            work_cleared: false,
-                                            operand_count: total_ops,
-                                            op0: address,
-                                            op1: p1,
-                                            op2: p2,
-                                            op3: p3,
-                                            op4: p4,
-                                            op5: 0u32,
-                                            op6: 0u32
-                                        }
-                                    );
-                                    match se != MEM_OK {
-                                        true -> se,
-                                        false -> {
-                                            let s_def: u8 = match spec.has_row_result {
-                                                false -> MEM_OK,
-                                                true -> {
-                                                    let nres: MemVregRes = emit_normalize_if_needed(
-                                                        st,
-                                                        insts,
-                                                        spec.operation,
-                                                        spec.result_value,
-                                                        raw_reg,
-                                                        spec.logical_scalar_type
-                                                    );
-                                                    match nres.status != MEM_OK {
-                                                        true -> nres.status,
-                                                        false ->
-                                                            mem_push_scalar_def(
-                                                                st,
-                                                                sdefs,
-                                                                spec.result_value,
-                                                                nres.vreg,
-                                                                spec.result_def_site,
-                                                                spec.logical_scalar_type
-                                                            )
-                                                    }
-                                                }
-                                            };
-                                            match s_def != MEM_OK {
-                                                true -> s_def,
-                                                false ->
-                                                    match spec.has_outcome {
-                                                        false -> MEM_OK,
-                                                        true -> emit_establish_atomic_outcome(st, insts, fps, slots, ptrs, spec, raw_reg, tag_reg)
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
+                            let se: u8 = emit_atomic_standard_inst(st, insts, spec, address, expected_ops, r0.vreg, r1.vreg, has_raw, raw_reg, tag_reg);
+                            match se != MEM_OK {
+                                true -> se,
+                                false -> emit_atomic_standard_results(st, insts, fps, slots, sdefs, ptrs, spec, raw_reg, tag_reg)
                             }
                         }
                     }
@@ -1579,6 +1545,140 @@ public machine emit_atomic_access(
 // Part 2: accessor_scalar_access.rs
 // ============================================================================
 
+machine emit_accessor_displaced_copy(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    fps: @mutable [MemFootprint],
+    ptrs: @mutable [MemPtrEntry],
+    spec: AccessorScalarSpec,
+    k_cp: u32,
+    pointer: u32,
+    owned_vreg: u32
+) -> u8 {
+    let fr: u8 = mem_push_fp(st, fps, MemFootprintRole::ReadPlace, spec.operation, spec.location_place, 0u32, spec.shape_byte_size);
+    match fr != MEM_OK {
+        true -> fr,
+        false -> {
+            let fw: u8 = mem_push_fp(st, fps, MemFootprintRole::WritePlace, spec.operation, spec.displaced_place, 0u32, spec.shape_byte_size);
+            match fw != MEM_OK {
+                true -> fw,
+                false -> {
+                    let sc: u8 = mem_push_inst(
+                        st,
+                        insts,
+                        MemInst {
+                            kind: MemInstKind::ByteCopy,
+                            constraint_key: k_cp,
+                            operation: spec.operation,
+                            place: spec.displaced_place,
+                            aux_u64: spec.location_place,
+                            byte_offset: 0u32,
+                            byte_width: spec.shape_byte_size,
+                            sub_kind: 0u8,
+                            work_cleared: false,
+                            operand_count: 2u8,
+                            op0: pointer,
+                            op1: owned_vreg,
+                            op2: 0u32,
+                            op3: 0u32,
+                            op4: 0u32,
+                            op5: 0u32,
+                            op6: 0u32
+                        }
+                    );
+                    match sc != MEM_OK {
+                        true -> sc,
+                        false -> mem_push_ptr(st, ptrs, spec.displaced_place, owned_vreg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_accessor_structural_displaced(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    fps: @mutable [MemFootprint],
+    slots: @mutable [MemLocalSlot],
+    ptrs: @mutable [MemPtrEntry],
+    spec: AccessorScalarSpec,
+    pointer: u32
+) -> u8 {
+    let k_cp: u32 = st.keys.byte_copy;
+    match k_cp == 0u32 {
+        true -> MEM_ERR_CUSTODY,
+        false -> {
+            let slot_bytes: u32 = match spec.shape_byte_size > 0u32 {
+                true -> spec.shape_byte_size,
+                false -> 1u32
+            };
+            let slot: MemVregRes = mem_push_slot(
+                st,
+                slots,
+                MemSlotKind::StructuralLocal,
+                spec.operation,
+                spec.displaced_place,
+                slot_bytes,
+                spec.shape_alignment
+            );
+            match slot.status != MEM_OK {
+                true -> slot.status,
+                false -> {
+                    let owned: MemVregRes = emit_slot_addr(st, insts, spec.operation, spec.displaced_place, slot.vreg, slot_bytes);
+                    match owned.status != MEM_OK {
+                        true -> owned.status,
+                        false -> emit_accessor_displaced_copy(st, insts, fps, ptrs, spec, k_cp, pointer, owned.vreg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_accessor_structural_replacement(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    fps: @mutable [MemFootprint],
+    spec: AccessorScalarSpec,
+    pointer: u32
+) -> u8 {
+    let k_lf: u32 = st.keys.leaf_copy;
+    match k_lf == 0u32 {
+        true -> MEM_ERR_CUSTODY,
+        false -> {
+            let fw2: u8 = mem_push_fp(st, fps, MemFootprintRole::WritePlace, spec.operation, spec.location_place, 0u32, spec.shape_byte_size);
+            match fw2 != MEM_OK {
+                true -> fw2,
+                false ->
+                    mem_push_inst(
+                        st,
+                        insts,
+                        MemInst {
+                            kind: MemInstKind::LeafCopyOperand,
+                            constraint_key: k_lf,
+                            operation: spec.operation,
+                            place: spec.location_place,
+                            aux_u64: spec.replacement_arg_id,
+                            byte_offset: 0u32,
+                            byte_width: spec.shape_byte_size,
+                            sub_kind: 0u8,
+                            work_cleared: false,
+                            operand_count: 1u8,
+                            op0: pointer,
+                            op1: 0u32,
+                            op2: 0u32,
+                            op3: 0u32,
+                            op4: 0u32,
+                            op5: 0u32,
+                            op6: 0u32
+                        }
+                    )
+            }
+        }
+    }
+}
+
 machine emit_accessor_structural(
     st: @mutable MemEmitState,
     insts: @mutable [MemInst],
@@ -1602,144 +1702,104 @@ machine emit_accessor_structural(
         false -> {
             let s_disp: u8 = match !spec.has_displaced {
                 true -> MEM_OK,
-                false -> {
-                    let k_cp: u32 = st.keys.byte_copy;
-                    match k_cp == 0u32 {
-                        true -> MEM_ERR_CUSTODY,
-                        false -> {
-                            let slot_bytes: u32 = match spec.shape_byte_size > 0u32 {
-                                true -> spec.shape_byte_size,
-                                false -> 1u32
-                            };
-                            let slot: MemVregRes = mem_push_slot(
-                                st,
-                                slots,
-                                MemSlotKind::StructuralLocal,
-                                spec.operation,
-                                spec.displaced_place,
-                                slot_bytes,
-                                spec.shape_alignment
-                            );
-                            match slot.status != MEM_OK {
-                                true -> slot.status,
-                                false -> {
-                                    let owned: MemVregRes = emit_slot_addr(st, insts, spec.operation, spec.displaced_place, slot.vreg, slot_bytes);
-                                    match owned.status != MEM_OK {
-                                        true -> owned.status,
-                                        false -> {
-                                            let fr: u8 = mem_push_fp(
-                                                st,
-                                                fps,
-                                                MemFootprintRole::ReadPlace,
-                                                spec.operation,
-                                                spec.location_place,
-                                                0u32,
-                                                spec.shape_byte_size
-                                            );
-                                            match fr != MEM_OK {
-                                                true -> fr,
-                                                false -> {
-                                                    let fw: u8 = mem_push_fp(
-                                                        st,
-                                                        fps,
-                                                        MemFootprintRole::WritePlace,
-                                                        spec.operation,
-                                                        spec.displaced_place,
-                                                        0u32,
-                                                        spec.shape_byte_size
-                                                    );
-                                                    match fw != MEM_OK {
-                                                        true -> fw,
-                                                        false -> {
-                                                            let sc: u8 = mem_push_inst(
-                                                                st,
-                                                                insts,
-                                                                MemInst {
-                                                                    kind: MemInstKind::ByteCopy,
-                                                                    constraint_key: k_cp,
-                                                                    operation: spec.operation,
-                                                                    place: spec.displaced_place,
-                                                                    aux_u64: spec.location_place,
-                                                                    byte_offset: 0u32,
-                                                                    byte_width: spec.shape_byte_size,
-                                                                    sub_kind: 0u8,
-                                                                    work_cleared: false,
-                                                                    operand_count: 2u8,
-                                                                    op0: pointer,
-                                                                    op1: owned.vreg,
-                                                                    op2: 0u32,
-                                                                    op3: 0u32,
-                                                                    op4: 0u32,
-                                                                    op5: 0u32,
-                                                                    op6: 0u32
-                                                                }
-                                                            );
-                                                            match sc != MEM_OK {
-                                                                true -> sc,
-                                                                false -> mem_push_ptr(st, ptrs, spec.displaced_place, owned.vreg)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                false -> emit_accessor_structural_displaced(st, insts, fps, slots, ptrs, spec, pointer)
             };
             match s_disp != MEM_OK {
                 true -> s_disp,
                 false ->
                     match !spec.has_structural_replacement {
                         true -> MEM_OK,
-                        false -> {
-                            let k_lf: u32 = st.keys.leaf_copy;
-                            match k_lf == 0u32 {
-                                true -> MEM_ERR_CUSTODY,
-                                false -> {
-                                    let fw2: u8 = mem_push_fp(
-                                        st,
-                                        fps,
-                                        MemFootprintRole::WritePlace,
-                                        spec.operation,
-                                        spec.location_place,
-                                        0u32,
-                                        spec.shape_byte_size
-                                    );
-                                    match fw2 != MEM_OK {
-                                        true -> fw2,
-                                        false ->
-                                            mem_push_inst(
-                                                st,
-                                                insts,
-                                                MemInst {
-                                                    kind: MemInstKind::LeafCopyOperand,
-                                                    constraint_key: k_lf,
-                                                    operation: spec.operation,
-                                                    place: spec.location_place,
-                                                    aux_u64: spec.replacement_arg_id,
-                                                    byte_offset: 0u32,
-                                                    byte_width: spec.shape_byte_size,
-                                                    sub_kind: 0u8,
-                                                    work_cleared: false,
-                                                    operand_count: 1u8,
-                                                    op0: pointer,
-                                                    op1: 0u32,
-                                                    op2: 0u32,
-                                                    op3: 0u32,
-                                                    op4: 0u32,
-                                                    op5: 0u32,
-                                                    op6: 0u32
-                                                }
-                                            )
-                                    }
-                                }
-                            }
-                        }
+                        false -> emit_accessor_structural_replacement(st, insts, fps, spec, pointer)
                     }
+            }
+        }
+    }
+}
+
+machine emit_accessor_scalar_read(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    fps: @mutable [MemFootprint],
+    spec: AccessorScalarSpec,
+    pointer: u32,
+    out_reg: u32,
+    byte_width: u32
+) -> u8 {
+    match spec.read_constraint_key == 0u32 {
+        true -> MEM_ERR_CUSTODY,
+        false -> {
+            let fr: u8 = mem_push_fp(st, fps, MemFootprintRole::ReadPlace, spec.operation, spec.location_place, 0u32, byte_width);
+            match fr != MEM_OK {
+                true -> fr,
+                false ->
+                    mem_push_inst(
+                        st,
+                        insts,
+                        MemInst {
+                            kind: MemInstKind::AccessorScalarRead,
+                            constraint_key: spec.read_constraint_key,
+                            operation: spec.operation,
+                            place: spec.location_place,
+                            aux_u64: spec.contract_id,
+                            byte_offset: 0u32,
+                            byte_width: byte_width,
+                            sub_kind: 0u8,
+                            work_cleared: false,
+                            operand_count: 2u8,
+                            op0: pointer,
+                            op1: out_reg,
+                            op2: 0u32,
+                            op3: 0u32,
+                            op4: 0u32,
+                            op5: 0u32,
+                            op6: 0u32
+                        }
+                    )
+            }
+        }
+    }
+}
+
+machine emit_accessor_scalar_write(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    fps: @mutable [MemFootprint],
+    spec: AccessorScalarSpec,
+    pointer: u32,
+    rep_vreg: u32,
+    byte_width: u32,
+    clears_work_before_write: bool8
+) -> u8 {
+    match spec.write_constraint_key == 0u32 {
+        true -> MEM_ERR_CUSTODY,
+        false -> {
+            let fw: u8 = mem_push_fp(st, fps, MemFootprintRole::WritePlace, spec.operation, spec.location_place, 0u32, byte_width);
+            match fw != MEM_OK {
+                true -> fw,
+                false ->
+                    mem_push_inst(
+                        st,
+                        insts,
+                        MemInst {
+                            kind: MemInstKind::AccessorScalarWrite,
+                            constraint_key: spec.write_constraint_key,
+                            operation: spec.operation,
+                            place: spec.location_place,
+                            aux_u64: spec.contract_id,
+                            byte_offset: 0u32,
+                            byte_width: byte_width,
+                            sub_kind: 1u8,
+                            work_cleared: clears_work_before_write,
+                            operand_count: 2u8,
+                            op0: pointer,
+                            op1: rep_vreg,
+                            op2: 0u32,
+                            op3: 0u32,
+                            op4: 0u32,
+                            op5: 0u32,
+                            op6: 0u32
+                        }
+                    )
             }
         }
     }
@@ -1779,88 +1839,14 @@ machine emit_accessor_scalar(
             };
             let s_read: u8 = match !plan.emits_read {
                 true -> MEM_OK,
-                false ->
-                    match spec.read_constraint_key == 0u32 {
-                        true -> MEM_ERR_CUSTODY,
-                        false -> {
-                            let fr: u8 = mem_push_fp(st, fps, MemFootprintRole::ReadPlace, spec.operation, spec.location_place, 0u32, plan.bytes as u32);
-                            match fr != MEM_OK {
-                                true -> fr,
-                                false ->
-                                    mem_push_inst(
-                                        st,
-                                        insts,
-                                        MemInst {
-                                            kind: MemInstKind::AccessorScalarRead,
-                                            constraint_key: spec.read_constraint_key,
-                                            operation: spec.operation,
-                                            place: spec.location_place,
-                                            aux_u64: spec.contract_id,
-                                            byte_offset: 0u32,
-                                            byte_width: plan.bytes as u32,
-                                            sub_kind: 0u8,
-                                            work_cleared: false,
-                                            operand_count: 2u8,
-                                            op0: pointer,
-                                            op1: out_reg,
-                                            op2: 0u32,
-                                            op3: 0u32,
-                                            op4: 0u32,
-                                            op5: 0u32,
-                                            op6: 0u32
-                                        }
-                                    )
-                            }
-                        }
-                    }
+                false -> emit_accessor_scalar_read(st, insts, fps, spec, pointer, out_reg, plan.bytes as u32)
             };
             match s_read != MEM_OK {
                 true -> s_read,
                 false -> {
                     let s_write: u8 = match !plan.emits_write {
                         true -> MEM_OK,
-                        false ->
-                            match spec.write_constraint_key == 0u32 {
-                                true -> MEM_ERR_CUSTODY,
-                                false -> {
-                                    let fw: u8 = mem_push_fp(
-                                        st,
-                                        fps,
-                                        MemFootprintRole::WritePlace,
-                                        spec.operation,
-                                        spec.location_place,
-                                        0u32,
-                                        plan.bytes as u32
-                                    );
-                                    match fw != MEM_OK {
-                                        true -> fw,
-                                        false ->
-                                            mem_push_inst(
-                                                st,
-                                                insts,
-                                                MemInst {
-                                                    kind: MemInstKind::AccessorScalarWrite,
-                                                    constraint_key: spec.write_constraint_key,
-                                                    operation: spec.operation,
-                                                    place: spec.location_place,
-                                                    aux_u64: spec.contract_id,
-                                                    byte_offset: 0u32,
-                                                    byte_width: plan.bytes as u32,
-                                                    sub_kind: 1u8,
-                                                    work_cleared: plan.clears_work_before_write,
-                                                    operand_count: 2u8,
-                                                    op0: pointer,
-                                                    op1: rep_res.vreg,
-                                                    op2: 0u32,
-                                                    op3: 0u32,
-                                                    op4: 0u32,
-                                                    op5: 0u32,
-                                                    op6: 0u32
-                                                }
-                                            )
-                                    }
-                                }
-                            }
+                        false -> emit_accessor_scalar_write(st, insts, fps, spec, pointer, rep_res.vreg, plan.bytes as u32, plan.clears_work_before_write)
                     };
                     match s_write != MEM_OK {
                         true -> s_write,
@@ -1972,6 +1958,63 @@ public machine emit_accessor_scalar_access(
 // Part 3: byte_output.rs (`HostedWriteByteI32`)
 // ============================================================================
 
+machine emit_hosted_write_byte_body(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    slots: @mutable [MemLocalSlot],
+    settlements: @mutable [MemSettlement],
+    spec: HostedWriteByteSpec,
+    constraint_key: u32,
+    rel_index: u32,
+    src_vreg: u32
+) -> u8 {
+    let slot: MemVregRes = mem_push_slot(st, slots, MemSlotKind::Boundary, spec.operation, spec.operation, 1u32, 1u32);
+    match slot.status != MEM_OK {
+        true -> slot.status,
+        false -> {
+            let ss: u8 = mem_push_settlement(
+                st,
+                settlements,
+                MemSettlement {
+                    block: spec.block,
+                    instruction_index: rel_index,
+                    operation: spec.operation,
+                    execution: spec.execution,
+                    boundary: spec.boundary,
+                    source_value: spec.source_value
+                }
+            );
+            match ss != MEM_OK {
+                true -> ss,
+                false ->
+                    mem_push_inst(
+                        st,
+                        insts,
+                        MemInst {
+                            kind: MemInstKind::HostedWriteByteI32,
+                            constraint_key: constraint_key,
+                            operation: spec.operation,
+                            place: 0u64,
+                            aux_u64: slot.vreg as u64,
+                            byte_offset: 0u32,
+                            byte_width: 1u32,
+                            sub_kind: 0u8,
+                            work_cleared: false,
+                            operand_count: 1u8,
+                            op0: src_vreg,
+                            op1: 0u32,
+                            op2: 0u32,
+                            op3: 0u32,
+                            op4: 0u32,
+                            op5: 0u32,
+                            op6: 0u32
+                        }
+                    )
+            }
+        }
+    }
+}
+
 public machine emit_hosted_write_byte_i32(
     st: @mutable MemEmitState,
     insts: @mutable [MemInst],
@@ -1994,53 +2037,7 @@ public machine emit_hosted_write_byte_i32(
                     let rel: u64 = cur_inst_len - spec.block_start;
                     match rel > 4294967295u64 {
                         true -> MEM_ERR_CUSTODY,
-                        false -> {
-                            let slot: MemVregRes = mem_push_slot(st, slots, MemSlotKind::Boundary, spec.operation, spec.operation, 1u32, 1u32);
-                            match slot.status != MEM_OK {
-                                true -> slot.status,
-                                false -> {
-                                    let ss: u8 = mem_push_settlement(
-                                        st,
-                                        settlements,
-                                        MemSettlement {
-                                            block: spec.block,
-                                            instruction_index: rel as u32,
-                                            operation: spec.operation,
-                                            execution: spec.execution,
-                                            boundary: spec.boundary,
-                                            source_value: spec.source_value
-                                        }
-                                    );
-                                    match ss != MEM_OK {
-                                        true -> ss,
-                                        false ->
-                                            mem_push_inst(
-                                                st,
-                                                insts,
-                                                MemInst {
-                                                    kind: MemInstKind::HostedWriteByteI32,
-                                                    constraint_key: k,
-                                                    operation: spec.operation,
-                                                    place: 0u64,
-                                                    aux_u64: slot.vreg as u64,
-                                                    byte_offset: 0u32,
-                                                    byte_width: 1u32,
-                                                    sub_kind: 0u8,
-                                                    work_cleared: false,
-                                                    operand_count: 1u8,
-                                                    op0: src.vreg,
-                                                    op1: 0u32,
-                                                    op2: 0u32,
-                                                    op3: 0u32,
-                                                    op4: 0u32,
-                                                    op5: 0u32,
-                                                    op6: 0u32
-                                                }
-                                            )
-                                    }
-                                }
-                            }
-                        }
+                        false -> emit_hosted_write_byte_body(st, insts, slots, settlements, spec, k, rel as u32, src.vreg)
                     }
                 }
             }
@@ -2111,69 +2108,28 @@ machine register_op_constraint_key(
     keys: MemConstraintKeys,
     op_kind: u8
 ) -> u32 {
-    match op_kind == REG_OP_CONTROL_READ {
-        true -> keys.control_register_read,
-        false ->
-            match op_kind == REG_OP_CONTROL_WRITE {
-                true -> keys.control_register_write,
-                false ->
-                    match op_kind == REG_OP_SYSTEM_READ {
-                        true -> keys.system_register_read,
-                        false ->
-                            match op_kind == REG_OP_SYSTEM_WRITE {
-                                true -> keys.system_register_write,
-                                false ->
-                                    match op_kind == REG_OP_PORT_READ8 || op_kind == REG_OP_PORT_READ16 || op_kind == REG_OP_PORT_READ32 {
-                                        true -> keys.port_register_read,
-                                        false ->
-                                            match op_kind == REG_OP_PORT_WRITE8 || op_kind == REG_OP_PORT_WRITE16 || op_kind == REG_OP_PORT_WRITE32 {
-                                                true -> keys.port_register_write,
-                                                false ->
-                                                    match op_kind == REG_OP_MSR_READ {
-                                                        true -> keys.model_specific_read,
-                                                        false ->
-                                                            match op_kind == REG_OP_MSR_WRITE {
-                                                                true -> keys.model_specific_write,
-                                                                false ->
-                                                                    match op_kind == REG_OP_CPU_FEATURE_PROBE {
-                                                                        true -> keys.cpu_feature_probe,
-                                                                        false ->
-                                                                            match op_kind == REG_OP_TSC_READ {
-                                                                                true -> keys.time_stamp_counter_read,
-                                                                                false ->
-                                                                                    match op_kind == REG_OP_CPU_PAUSE {
-                                                                                        true -> keys.cpu_pause,
-                                                                                        false ->
-                                                                                            match op_kind == REG_OP_PROCESSOR_HALT {
-                                                                                                true -> keys.processor_halt,
-                                                                                                false ->
-                                                                                                    match op_kind == REG_OP_SWAP_GS_BASE {
-                                                                                                        true -> keys.swap_gs_base,
-                                                                                                        false ->
-                                                                                                            match op_kind == REG_OP_SOFTWARE_INTERRUPT {
-                                                                                                                true -> keys.software_interrupt,
-                                                                                                                false ->
-                                                                                                                    match op_kind == REG_OP_INTERRUPT_CONTROL {
-                                                                                                                        true -> keys.interrupt_control,
-                                                                                                                        false ->
-                                                                                                                            match op_kind == REG_OP_MEMORY_FENCE {
-                                                                                                                                true -> keys.memory_fence,
-                                                                                                                                false -> 0u32
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match op_kind {
+        2u8 -> keys.control_register_read, // REG_OP_CONTROL_READ
+        3u8 -> keys.control_register_write, // REG_OP_CONTROL_WRITE
+        4u8 -> keys.system_register_read, // REG_OP_SYSTEM_READ
+        5u8 -> keys.system_register_write, // REG_OP_SYSTEM_WRITE
+        6u8 -> keys.port_register_read, // REG_OP_PORT_READ8
+        7u8 -> keys.port_register_read, // REG_OP_PORT_READ16
+        8u8 -> keys.port_register_read, // REG_OP_PORT_READ32
+        9u8 -> keys.port_register_write, // REG_OP_PORT_WRITE8
+        10u8 -> keys.port_register_write, // REG_OP_PORT_WRITE16
+        11u8 -> keys.port_register_write, // REG_OP_PORT_WRITE32
+        12u8 -> keys.model_specific_read, // REG_OP_MSR_READ
+        13u8 -> keys.model_specific_write, // REG_OP_MSR_WRITE
+        14u8 -> keys.cpu_feature_probe, // REG_OP_CPU_FEATURE_PROBE
+        15u8 -> keys.time_stamp_counter_read, // REG_OP_TSC_READ
+        16u8 -> keys.cpu_pause, // REG_OP_CPU_PAUSE
+        17u8 -> keys.processor_halt, // REG_OP_PROCESSOR_HALT
+        18u8 -> keys.swap_gs_base, // REG_OP_SWAP_GS_BASE
+        19u8 -> keys.software_interrupt, // REG_OP_SOFTWARE_INTERRUPT
+        20u8 -> keys.interrupt_control, // REG_OP_INTERRUPT_CONTROL
+        21u8 -> keys.memory_fence, // REG_OP_MEMORY_FENCE
+        _ -> 0u32
     }
 }
 
@@ -2244,6 +2200,97 @@ machine register_op_result_bits(
     }
 }
 
+machine emit_sealed_msr_entry_insts(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    spec: RegisterAccessSpec,
+    write_key: u32,
+    addr_key: u32,
+    load_key: u32,
+    idx_vreg: u32
+) -> u8 {
+    let layout_ptr: u32 = mem_alloc(st);
+    let s0: u8 = mem_push_inst(
+        st,
+        insts,
+        MemInst {
+            kind: MemInstKind::ImageAddressNativeCodeLayout,
+            constraint_key: addr_key,
+            operation: spec.operation,
+            place: 0u64,
+            aux_u64: spec.target_machine,
+            byte_offset: 0u32,
+            byte_width: 0u32,
+            sub_kind: 0u8,
+            work_cleared: false,
+            operand_count: 1u8,
+            op0: layout_ptr,
+            op1: 0u32,
+            op2: 0u32,
+            op3: 0u32,
+            op4: 0u32,
+            op5: 0u32,
+            op6: 0u32
+        }
+    );
+    match s0 != MEM_OK {
+        true -> s0,
+        false -> {
+            let entry_addr: u32 = mem_alloc(st);
+            let s1: u8 = mem_push_inst(
+                st,
+                insts,
+                MemInst {
+                    kind: MemInstKind::Load64,
+                    constraint_key: load_key,
+                    operation: spec.operation,
+                    place: 0u64,
+                    aux_u64: 0u64,
+                    byte_offset: 0u32,
+                    byte_width: 8u32,
+                    sub_kind: 0u8,
+                    work_cleared: false,
+                    operand_count: 2u8,
+                    op0: layout_ptr,
+                    op1: entry_addr,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32,
+                    op5: 0u32,
+                    op6: 0u32
+                }
+            );
+            match s1 != MEM_OK {
+                true -> s1,
+                false ->
+                    mem_push_inst(
+                        st,
+                        insts,
+                        MemInst {
+                            kind: MemInstKind::RegisterAccess,
+                            constraint_key: write_key,
+                            operation: spec.operation,
+                            place: 0u64,
+                            aux_u64: spec.input0_value,
+                            byte_offset: 0u32,
+                            byte_width: 0u32,
+                            sub_kind: REG_OP_MSR_WRITE,
+                            work_cleared: false,
+                            operand_count: 2u8,
+                            op0: idx_vreg,
+                            op1: entry_addr,
+                            op2: 0u32,
+                            op3: 0u32,
+                            op4: 0u32,
+                            op5: 0u32,
+                            op6: 0u32
+                        }
+                    )
+            }
+        }
+    }
+}
+
 machine emit_sealed_msr_entry_write(
     st: @mutable MemEmitState,
     insts: @mutable [MemInst],
@@ -2255,7 +2302,7 @@ machine emit_sealed_msr_entry_write(
     let load_key: u32 = st.keys.load64;
     match write_key == 0u32 || addr_key == 0u32 || load_key == 0u32 {
         true -> MEM_ERR_UNSUPPORTED_SHAPE,
-        false ->
+        false -> {
             match spec.has_row_result || spec.input_count != 1u8 {
                 true -> MEM_ERR_CUSTODY,
                 false -> {
@@ -2263,91 +2310,122 @@ machine emit_sealed_msr_entry_write(
                     let idx_res: MemResolvedScalar = resolve_scalar(sdefs, cur_slen, spec.input0_value);
                     match !idx_res.found || !scalar_is_unsigned_non_addr_bits(idx_res.scalar_type, 32u8) {
                         true -> MEM_ERR_CUSTODY,
-                        false -> {
-                            let layout_ptr: u32 = mem_alloc(st);
-                            let s0: u8 = mem_push_inst(
-                                st,
-                                insts,
-                                MemInst {
-                                    kind: MemInstKind::ImageAddressNativeCodeLayout,
-                                    constraint_key: addr_key,
-                                    operation: spec.operation,
-                                    place: 0u64,
-                                    aux_u64: spec.target_machine,
-                                    byte_offset: 0u32,
-                                    byte_width: 0u32,
-                                    sub_kind: 0u8,
-                                    work_cleared: false,
-                                    operand_count: 1u8,
-                                    op0: layout_ptr,
-                                    op1: 0u32,
-                                    op2: 0u32,
-                                    op3: 0u32,
-                                    op4: 0u32,
-                                    op5: 0u32,
-                                    op6: 0u32
-                                }
-                            );
-                            match s0 != MEM_OK {
-                                true -> s0,
-                                false -> {
-                                    let entry_addr: u32 = mem_alloc(st);
-                                    let s1: u8 = mem_push_inst(
-                                        st,
-                                        insts,
-                                        MemInst {
-                                            kind: MemInstKind::Load64,
-                                            constraint_key: load_key,
-                                            operation: spec.operation,
-                                            place: 0u64,
-                                            aux_u64: 0u64,
-                                            byte_offset: 0u32,
-                                            byte_width: 8u32,
-                                            sub_kind: 0u8,
-                                            work_cleared: false,
-                                            operand_count: 2u8,
-                                            op0: layout_ptr,
-                                            op1: entry_addr,
-                                            op2: 0u32,
-                                            op3: 0u32,
-                                            op4: 0u32,
-                                            op5: 0u32,
-                                            op6: 0u32
-                                        }
-                                    );
-                                    match s1 != MEM_OK {
-                                        true -> s1,
-                                        false ->
-                                            mem_push_inst(
-                                                st,
-                                                insts,
-                                                MemInst {
-                                                    kind: MemInstKind::RegisterAccess,
-                                                    constraint_key: write_key,
-                                                    operation: spec.operation,
-                                                    place: 0u64,
-                                                    aux_u64: spec.input0_value,
-                                                    byte_offset: 0u32,
-                                                    byte_width: 0u32,
-                                                    sub_kind: REG_OP_MSR_WRITE,
-                                                    work_cleared: false,
-                                                    operand_count: 2u8,
-                                                    op0: idx_res.vreg,
-                                                    op1: entry_addr,
-                                                    op2: 0u32,
-                                                    op3: 0u32,
-                                                    op4: 0u32,
-                                                    op5: 0u32,
-                                                    op6: 0u32
-                                                }
-                                            )
-                                    }
-                                }
-                            }
-                        }
+                        false -> emit_sealed_msr_entry_insts(st, insts, spec, write_key, addr_key, load_key, idx_res.vreg)
                     }
                 }
             }
+        }
+    }
+}
+
+machine emit_register_access_validated(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    sdefs: @mutable [MemScalarDef],
+    spec: RegisterAccessSpec,
+    constraint_key: u32,
+    exp_in: u8,
+    in0_vreg: u32,
+    in1_vreg: u32
+) -> u8
+    requires exp_in <= 2u8 {
+    let out_reg: u32 = match spec.has_row_result {
+        true -> mem_alloc(st),
+        false -> 0u32
+    };
+    let op_cnt: u8 = exp_in + match spec.has_row_result {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let p0: u32 = match exp_in >= 1u8 {
+        true -> in0_vreg,
+        false ->
+            match spec.has_row_result {
+                true -> out_reg,
+                false -> 0u32
+            }
+    };
+    let p1: u32 = match exp_in >= 2u8 {
+        true -> in1_vreg,
+        false ->
+            match exp_in == 1u8 && spec.has_row_result {
+                true -> out_reg,
+                false -> 0u32
+            }
+    };
+    let p2: u32 = match exp_in == 2u8 && spec.has_row_result {
+        true -> out_reg,
+        false -> 0u32
+    };
+    let se: u8 = mem_push_inst(
+        st,
+        insts,
+        MemInst {
+            kind: MemInstKind::RegisterAccess,
+            constraint_key: constraint_key,
+            operation: spec.operation,
+            place: 0u64,
+            aux_u64: spec.result_value,
+            byte_offset: 0u32,
+            byte_width: 0u32,
+            sub_kind: spec.op_kind,
+            work_cleared: false,
+            operand_count: op_cnt,
+            op0: p0,
+            op1: p1,
+            op2: p2,
+            op3: 0u32,
+            op4: 0u32,
+            op5: 0u32,
+            op6: 0u32
+        }
+    );
+    match se != MEM_OK {
+        true -> se,
+        false ->
+            match !spec.has_row_result {
+                true -> MEM_OK,
+                false -> mem_push_scalar_def(st, sdefs, spec.result_value, out_reg, spec.result_def_site, spec.result_scalar_type)
+            }
+    }
+}
+
+machine emit_register_access_standard(
+    st: @mutable MemEmitState,
+    insts: @mutable [MemInst],
+    sdefs: @mutable [MemScalarDef],
+    spec: RegisterAccessSpec,
+    constraint_key: u32
+) -> u8 {
+    let exp_in: u8 = register_op_expected_input_count(spec.op_kind);
+    match spec.input_count != exp_in {
+        true -> MEM_ERR_CUSTODY,
+        false -> {
+            let cur_slen: u64 = st.scalar_def_len;
+            let in0: MemResolvedScalar = match exp_in >= 1u8 {
+                true -> resolve_scalar(sdefs, cur_slen, spec.input0_value),
+                false -> MemResolvedScalar { found: true, vreg: 0u32, scalar_type: 0u8 }
+            };
+            let in1: MemResolvedScalar = match exp_in >= 2u8 {
+                true -> resolve_scalar(sdefs, cur_slen, spec.input1_value),
+                false -> MemResolvedScalar { found: true, vreg: 0u32, scalar_type: 0u8 }
+            };
+            let in0_ok: bool8 = exp_in < 1u8 || (in0.found && scalar_is_unsigned_non_addr_bits(in0.scalar_type, register_op_input0_bits(spec.op_kind)));
+            let in1_ok: bool8 = exp_in < 2u8 || (in1.found && scalar_is_unsigned_non_addr_bits(in1.scalar_type, register_op_input1_bits(spec.op_kind)));
+            let res_bits: u8 = register_op_result_bits(spec.op_kind);
+            let res_ok: bool8 = match res_bits == 0u8 {
+                true -> !spec.has_row_result,
+                false ->
+                    spec.has_row_result && ((spec.op_kind == REG_OP_CPU_FEATURE_PROBE && spec.result_scalar_type == SCALAR_BOOL) || scalar_is_unsigned_non_addr_bits(
+                        spec.result_scalar_type,
+                        res_bits
+                    ))
+            };
+            match !in0_ok || !in1_ok || !res_ok {
+                true -> MEM_ERR_CUSTODY,
+                false -> emit_register_access_validated(st, insts, sdefs, spec, constraint_key, exp_in, in0.vreg, in1.vreg)
+            }
+        }
     }
 }
 
@@ -2359,119 +2437,17 @@ public machine emit_register_access(
 ) -> u8 {
     match spec.op_kind == REG_OP_MODEL_SPECIFIC_ENTRY_WRITE {
         true -> emit_sealed_msr_entry_write(st, insts, sdefs, spec),
-        false ->
+        false -> {
             match register_op_is_custody_refused(spec.op_kind) {
                 true -> MEM_ERR_CUSTODY,
                 false -> {
                     let k: u32 = register_op_constraint_key(st.keys, spec.op_kind);
                     match k == 0u32 {
                         true -> MEM_ERR_UNSUPPORTED_SHAPE,
-                        false -> {
-                            let exp_in: u8 = register_op_expected_input_count(spec.op_kind);
-                            match spec.input_count != exp_in {
-                                true -> MEM_ERR_CUSTODY,
-                                false -> {
-                                    let cur_slen: u64 = st.scalar_def_len;
-                                    let in0: MemResolvedScalar = match exp_in >= 1u8 {
-                                        true -> resolve_scalar(sdefs, cur_slen, spec.input0_value),
-                                        false -> MemResolvedScalar { found: true, vreg: 0u32, scalar_type: 0u8 }
-                                    };
-                                    let in1: MemResolvedScalar = match exp_in >= 2u8 {
-                                        true -> resolve_scalar(sdefs, cur_slen, spec.input1_value),
-                                        false -> MemResolvedScalar { found: true, vreg: 0u32, scalar_type: 0u8 }
-                                    };
-                                    let in0_ok: bool8 = exp_in < 1u8 || (in0.found && scalar_is_unsigned_non_addr_bits(
-                                        in0.scalar_type,
-                                        register_op_input0_bits(spec.op_kind)
-                                    ));
-                                    let in1_ok: bool8 = exp_in < 2u8 || (in1.found && scalar_is_unsigned_non_addr_bits(
-                                        in1.scalar_type,
-                                        register_op_input1_bits(spec.op_kind)
-                                    ));
-                                    let res_bits: u8 = register_op_result_bits(spec.op_kind);
-                                    let res_ok: bool8 = match res_bits == 0u8 {
-                                        true -> !spec.has_row_result,
-                                        false ->
-                                            spec.has_row_result && ((spec.op_kind == REG_OP_CPU_FEATURE_PROBE && spec.result_scalar_type == SCALAR_BOOL)
-                                                || scalar_is_unsigned_non_addr_bits(spec.result_scalar_type, res_bits))
-                                    };
-                                    match !in0_ok || !in1_ok || !res_ok {
-                                        true -> MEM_ERR_CUSTODY,
-                                        false -> {
-                                            let out_reg: u32 = match spec.has_row_result {
-                                                true -> mem_alloc(st),
-                                                false -> 0u32
-                                            };
-                                            let op_cnt: u8 = exp_in + match spec.has_row_result {
-                                                true -> 1u8,
-                                                false -> 0u8
-                                            };
-                                            let p0: u32 = match exp_in >= 1u8 {
-                                                true -> in0.vreg,
-                                                false ->
-                                                    match spec.has_row_result {
-                                                        true -> out_reg,
-                                                        false -> 0u32
-                                                    }
-                                            };
-                                            let p1: u32 = match exp_in >= 2u8 {
-                                                true -> in1.vreg,
-                                                false ->
-                                                    match exp_in == 1u8 && spec.has_row_result {
-                                                        true -> out_reg,
-                                                        false -> 0u32
-                                                    }
-                                            };
-                                            let p2: u32 = match exp_in == 2u8 && spec.has_row_result {
-                                                true -> out_reg,
-                                                false -> 0u32
-                                            };
-                                            let se: u8 = mem_push_inst(
-                                                st,
-                                                insts,
-                                                MemInst {
-                                                    kind: MemInstKind::RegisterAccess,
-                                                    constraint_key: k,
-                                                    operation: spec.operation,
-                                                    place: 0u64,
-                                                    aux_u64: spec.result_value,
-                                                    byte_offset: 0u32,
-                                                    byte_width: 0u32,
-                                                    sub_kind: spec.op_kind,
-                                                    work_cleared: false,
-                                                    operand_count: op_cnt,
-                                                    op0: p0,
-                                                    op1: p1,
-                                                    op2: p2,
-                                                    op3: 0u32,
-                                                    op4: 0u32,
-                                                    op5: 0u32,
-                                                    op6: 0u32
-                                                }
-                                            );
-                                            match se != MEM_OK {
-                                                true -> se,
-                                                false ->
-                                                    match !spec.has_row_result {
-                                                        true -> MEM_OK,
-                                                        false ->
-                                                            mem_push_scalar_def(
-                                                                st,
-                                                                sdefs,
-                                                                spec.result_value,
-                                                                out_reg,
-                                                                spec.result_def_site,
-                                                                spec.result_scalar_type
-                                                            )
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        false -> emit_register_access_standard(st, insts, sdefs, spec, k)
                     }
                 }
             }
+        }
     }
 }
