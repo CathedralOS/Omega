@@ -648,7 +648,7 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     require_true(!|cfg|::can_merge_single_predecessor_pair(@bad_ft_merge, @ft_next[..], @has_ft[..], 1));
 
     // 2. IEEE-754 float minmax diamond classification.
-    mutable diamond: |cfg|::FloatMinMaxDiamondInput;
+    mutable diamond: |cfg|::FloatMinMaxDiamondHeader;
     diamond.is_x86_64 = true;
     diamond.has_float_and_jump_rows = true;
     diamond.c_is_source_cond_branch = true;
@@ -663,14 +663,11 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     diamond.cmp_bool_single_use_clean = true;
     diamond.true_edge_has_psi_edge = true;
     diamond.arms_same_join_and_work = true;
-    diamond.binding_count = 2;
-    diamond.true_arm_args[0] = 9;
-    diamond.false_arm_args[0] = 9;
-    diamond.true_arm_args[1] = 6;
-    diamond.false_arm_args[1] = 5;
+    let true_args: [u64; 2] = [9, 6];
+    let false_args: [u64; 2] = [9, 5];
 
     // (lhs < rhs) ? rhs : lhs  ==>  Maximum(rhs, lhs) with pop_count 3.
-    let mm: |cfg|::FloatMinMaxMatchResult = |cfg|::classify_float_minmax_diamond(@diamond);
+    let mm: |cfg|::FloatMinMaxMatchResult = |cfg|::classify_float_minmax_diamond_slices(@diamond, @true_args[..], @false_args[..]);
     require_true(mm.matched && mm.float_op == |cfg|::FLOAT_OP_MAXIMUM);
     require_true(mm.op0_vreg == 6 && mm.op1_vreg == 5 && mm.diff_binding_index == 1 && mm.pop_count == 3);
 
@@ -695,12 +692,53 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     let defs: [u64; 4] = [1, 1, 1, 1];
     let classes: [u64; 4] = [2, 1, 1, 2];
 
-    let rt: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts[..], @defs[..], @classes[..], false);
-    require_true(rt.alias_count == 1 && rt.aliased_dst_vregs[0] == 3 && rt.aliased_target_vregs[0] == 0);
+    mutable has_f32_to_bits: [bool8; 4];
+    mutable f32_to_bits_val: [u64; 4];
+    mutable has_bits_to_f32: [bool8; 4];
+    mutable bits_to_f32_val: [u64; 4];
+    mutable has_f64_to_bits: [bool8; 4];
+    mutable f64_to_bits_val: [u64; 4];
+    mutable has_bits_to_f64: [bool8; 4];
+    mutable bits_to_f64_val: [u64; 4];
+    mutable aliased_dst: [u64; 4];
+    mutable aliased_target: [u64; 4];
+
+    let rt: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+        @insts[..],
+        @defs[..],
+        @classes[..],
+        false,
+        @mutable has_f32_to_bits[..],
+        @mutable f32_to_bits_val[..],
+        @mutable has_bits_to_f32[..],
+        @mutable bits_to_f32_val[..],
+        @mutable has_f64_to_bits[..],
+        @mutable f64_to_bits_val[..],
+        @mutable has_bits_to_f64[..],
+        @mutable bits_to_f64_val[..],
+        @mutable aliased_dst[..],
+        @mutable aliased_target[..]
+    );
+    require_true(rt.alias_count == 1 && aliased_dst[0] == 3 && aliased_target[0] == 0);
     require_true(rt.deleted_count == 2);
 
     // Settlement block preserves dead transfer instructions.
-    let rt_settled: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts[..], @defs[..], @classes[..], true);
+    let rt_settled: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+        @insts[..],
+        @defs[..],
+        @classes[..],
+        true,
+        @mutable has_f32_to_bits[..],
+        @mutable f32_to_bits_val[..],
+        @mutable has_bits_to_f32[..],
+        @mutable bits_to_f32_val[..],
+        @mutable has_f64_to_bits[..],
+        @mutable f64_to_bits_val[..],
+        @mutable has_bits_to_f64[..],
+        @mutable bits_to_f64_val[..],
+        @mutable aliased_dst[..],
+        @mutable aliased_target[..]
+    );
     require_true(rt_settled.alias_count == 1 && rt_settled.deleted_count == 0);
 
     // Incremental retain + def_counts decrement removes both dead xfers and clears candidate block.
@@ -850,74 +888,72 @@ public machine test_eligibility_incoming_slots_and_byte_literal_budget()
     require_true(!|elig|::evaluate_byte_literal_growth_budget_with_copies(0, 60, 1, 1, false, 30));
 
     // 3. Caller site & outgoing aliasing checks.
-    mutable site: |elig|::CallerSiteEligibilityInput;
+    mutable site: |elig|::CallerSiteEligibilityHeader;
     site.is_body_call = true;
     site.call_is_authored = true;
     site.owner_is_operation = true;
-    site.callee_outgoing_count = 2;
-    site.callee_outgoing_slots[0] = |elig|::OutgoingArgumentSlotRow {
-        invocation_site_id: 9,
-        argument_index: 0,
-        role: |elig|::OUTGOING_ROLE_ARGUMENT,
-        abi_stack_byte_offset: 0,
-        byte_size: 8
-    };
-    site.callee_outgoing_slots[1] = |elig|::OutgoingArgumentSlotRow {
-        invocation_site_id: 9,
-        argument_index: 1,
-        role: |elig|::OUTGOING_ROLE_ARGUMENT,
-        abi_stack_byte_offset: 8,
-        byte_size: 8
-    };
-    require_true(|elig|::check_caller_site_and_outgoing_aliasing(@site));
+    mutable callee_slots: [|elig|::OutgoingArgumentSlotRow; 2] = [
+        |elig|::OutgoingArgumentSlotRow {
+            invocation_site_id: 9,
+            argument_index: 0,
+            role: |elig|::OUTGOING_ROLE_ARGUMENT,
+            abi_stack_byte_offset: 0,
+            byte_size: 8
+        },
+        |elig|::OutgoingArgumentSlotRow {
+            invocation_site_id: 9,
+            argument_index: 1,
+            role: |elig|::OUTGOING_ROLE_ARGUMENT,
+            abi_stack_byte_offset: 8,
+            byte_size: 8
+        }
+    ];
+    require_true(|elig|::check_caller_site_and_outgoing_aliasing_slices(@site, @callee_slots[..]));
 
     // Shared call_op with callee outgoing slots is refused.
-    mutable shared_bad: |elig|::CallerSiteEligibilityInput = site;
+    mutable shared_bad: |elig|::CallerSiteEligibilityHeader = site;
     shared_bad.shared_call_op = true;
-    require_true(!|elig|::check_caller_site_and_outgoing_aliasing(@shared_bad));
+    require_true(!|elig|::check_caller_site_and_outgoing_aliasing_slices(@shared_bad, @callee_slots[..]));
 
     // Two distinct outgoing invocation sites or unknown slot role in callee are refused.
-    mutable two_sites: |elig|::CallerSiteEligibilityInput = site;
-    two_sites.callee_outgoing_slots[1].invocation_site_id = 10;
-    require_true(!|elig|::check_caller_site_and_outgoing_aliasing(@two_sites));
-    mutable bad_role_site: |elig|::CallerSiteEligibilityInput = site;
-    bad_role_site.callee_outgoing_slots[1].role = 99;
-    require_true(!|elig|::check_caller_site_and_outgoing_aliasing(@bad_role_site));
+    mutable two_site_slots: [|elig|::OutgoingArgumentSlotRow; 2] = callee_slots;
+    two_site_slots[1].invocation_site_id = 10;
+    require_true(!|elig|::check_caller_site_and_outgoing_aliasing_slices(@site, @two_site_slots[..]));
+    mutable bad_role_slots: [|elig|::OutgoingArgumentSlotRow; 2] = callee_slots;
+    bad_role_slots[1].role = 99;
+    require_true(!|elig|::check_caller_site_and_outgoing_aliasing_slices(@site, @bad_role_slots[..]));
 }
 
 public machine test_eligibility_joins_demotion_and_safety()
     satisfies CallInliningTests::run
     crashes? Trap {
     // 1. Multi-predecessor join strategies.
-    mutable join_in: |elig|::MultiPredJoinInput;
+    mutable join_in: |elig|::MultiPredJoinHeader;
     join_in.pred_count = 2;
     join_in.callee_inst_count = 64;
     join_in.callee_block_count = 6;
     join_in.has_frame_load_store_rows = true;
     join_in.copy_class_id = 1;
-    join_in.param_count = 2;
-    join_in.param_classes[0] = 1;
-    join_in.param_classes[1] = 1;
-    join_in.param_can_copy[0] = true;
-    join_in.param_can_copy[1] = true;
     join_in.remaining_slot_budget = 64;
+    let param_classes: [u64; 2] = [1, 1];
+    let param_can_copy: [bool8; 2] = [true, true];
 
     // Register-only multi-pred join uses shared register (zero extra slot bytes).
-    let reg_join: |elig|::MultiPredJoinDecision = |elig|::check_multi_pred_join_strategy(@join_in);
+    let reg_join: |elig|::MultiPredJoinDecision = |elig|::check_multi_pred_join_strategy_slices(@join_in, @param_classes[..], @param_can_copy[..]);
     require_true(reg_join.strategy == |elig|::JOIN_STRATEGY_SHARED_REGISTER && reg_join.extra_slot_bytes == 0);
 
     // Structural-case payload join allocates 8B/param frame slots when acyclic.
-    mutable case_join_in: |elig|::MultiPredJoinInput = join_in;
+    mutable case_join_in: |elig|::MultiPredJoinHeader = join_in;
     case_join_in.has_case_payload = true;
-    let slot_join: |elig|::MultiPredJoinDecision = |elig|::check_multi_pred_join_strategy(@case_join_in);
+    let slot_join: |elig|::MultiPredJoinDecision = |elig|::check_multi_pred_join_strategy_slices(@case_join_in, @param_classes[..], @param_can_copy[..]);
     require_true(slot_join.strategy == |elig|::JOIN_STRATEGY_FRAME_SLOT && slot_join.extra_slot_bytes == 16 && slot_join.remaining_slot_budget == 48);
 
     // Structural-case payload join inside a cycle is refused (never spill loop-header param).
     case_join_in.block_in_cycle = true;
-    require_true(|elig|::check_multi_pred_join_strategy(@case_join_in).strategy == |elig|::JOIN_STRATEGY_REFUSED);
+    require_true(|elig|::check_multi_pred_join_strategy_slices(@case_join_in, @param_classes[..], @param_can_copy[..]).strategy == |elig|::JOIN_STRATEGY_REFUSED);
 
     // 2. Demoted tail-call unique constraint matching.
-    mutable demote: |elig|::DemotedTailCallInput;
+    mutable demote: |elig|::DemotedTailCallHeader;
     demote.tail_target_is_machine = true;
     demote.tail_target_machine_id = 40;
     demote.callee_machine_id = 20;
@@ -925,15 +961,13 @@ public machine test_eligibility_joins_demotion_and_safety()
     demote.caller_call_kind = |elig|::CALL_KIND_SCALAR;
     demote.call_def_count = 1;
     demote.call_def_is_fixed_def = true;
-    demote.candidate_constraint_count = 2;
-    demote.candidate_constraint_matches[0] = false;
-    demote.candidate_constraint_matches[1] = true;
-    demote.candidate_constraint_keys[1] = 77;
-    let dm_ok: |elig|::DemotedTailCallResult = |elig|::check_demoted_tail_call_match(@demote);
+    mutable matches: [bool8; 2] = [false, true];
+    let keys: [u64; 2] = [0, 77];
+    let dm_ok: |elig|::DemotedTailCallResult = |elig|::check_demoted_tail_call_match_slices(@demote, @matches[..], @keys[..]);
     require_true(dm_ok.admitted && dm_ok.matched_constraint_key == 77);
     // Ambiguous second match -> refused.
-    demote.candidate_constraint_matches[0] = true;
-    require_true(!|elig|::check_demoted_tail_call_match(@demote).admitted);
+    matches[0] = true;
+    require_true(!|elig|::check_demoted_tail_call_match_slices(@demote, @matches[..], @keys[..]).admitted);
 
     // 3. Value copy capability.
     mutable caps: |elig|::CopyEnvCaps;
@@ -1169,7 +1203,7 @@ public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
     satisfies CallInliningTests::run
     crashes? Trap {
     // 1. Float minmax diamond: positive twin matches, each #19213 hazard refuses.
-    mutable base_diamond: |cfg|::FloatMinMaxDiamondInput;
+    mutable base_diamond: |cfg|::FloatMinMaxDiamondHeader;
     base_diamond.is_x86_64 = true;
     base_diamond.has_float_and_jump_rows = true;
     base_diamond.c_is_source_cond_branch = true;
@@ -1183,31 +1217,40 @@ public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
     base_diamond.cmp_bool_single_use_clean = true;
     base_diamond.true_edge_has_psi_edge = true;
     base_diamond.arms_same_join_and_work = true;
-    base_diamond.binding_count = 1u64;
-    base_diamond.true_arm_args[0u64] = 2u64;
-    base_diamond.false_arm_args[0u64] = 3u64;
-    require_true(|cfg|::classify_float_minmax_diamond(@base_diamond).matched);
+    let base_true: [u64; 1] = [2u64];
+    let base_false: [u64; 1] = [3u64];
+    require_true(|cfg|::classify_float_minmax_diamond_slices(@base_diamond, @base_true[..], @base_false[..]).matched);
 
-    mutable settled_diamond: |cfg|::FloatMinMaxDiamondInput = base_diamond;
+    mutable settled_diamond: |cfg|::FloatMinMaxDiamondHeader = base_diamond;
     settled_diamond.cond_or_arm_has_settlement = true;
-    require_true(!|cfg|::classify_float_minmax_diamond(@settled_diamond).matched);
+    require_true(!|cfg|::classify_float_minmax_diamond_slices(@settled_diamond, @base_true[..], @base_false[..]).matched);
 
-    mutable flag_join_diamond: |cfg|::FloatMinMaxDiamondInput = base_diamond;
+    mutable flag_join_diamond: |cfg|::FloatMinMaxDiamondHeader = base_diamond;
     flag_join_diamond.join_reads_flags_on_entry = true;
-    require_true(!|cfg|::classify_float_minmax_diamond(@flag_join_diamond).matched);
+    require_true(!|cfg|::classify_float_minmax_diamond_slices(@flag_join_diamond, @base_true[..], @base_false[..]).matched);
 
-    mutable pinned_diamond: |cfg|::FloatMinMaxDiamondInput = base_diamond;
+    mutable pinned_diamond: |cfg|::FloatMinMaxDiamondHeader = base_diamond;
     pinned_diamond.popped_has_pinned_or_tied_or_origin_dep = true;
-    require_true(!|cfg|::classify_float_minmax_diamond(@pinned_diamond).matched);
+    require_true(!|cfg|::classify_float_minmax_diamond_slices(@pinned_diamond, @base_true[..], @base_false[..]).matched);
 
-    mutable spill_diamond: |cfg|::FloatMinMaxDiamondInput = base_diamond;
+    mutable spill_diamond: |cfg|::FloatMinMaxDiamondHeader = base_diamond;
     spill_diamond.cmp_bool_or_materialize_used_by_spill_or_edge = true;
-    require_true(!|cfg|::classify_float_minmax_diamond(@spill_diamond).matched);
+    require_true(!|cfg|::classify_float_minmax_diamond_slices(@spill_diamond, @base_true[..], @base_false[..]).matched);
 
     // 2. Float-bit roundtrip cancellation: positive twin aliases + deletes 2 xfers,
     //    negative twins guard tied operands, origin dependents, non-empty provenance, and spill/edge refs.
     let defs: [u64; 4] = [1u64, 1u64, 1u64, 1u64];
     let classes: [u64; 4] = [2u64, 1u64, 1u64, 2u64];
+    mutable has_f32_to_bits: [bool8; 4];
+    mutable f32_to_bits_val: [u64; 4];
+    mutable has_bits_to_f32: [bool8; 4];
+    mutable bits_to_f32_val: [u64; 4];
+    mutable has_f64_to_bits: [bool8; 4];
+    mutable f64_to_bits_val: [u64; 4];
+    mutable has_bits_to_f64: [bool8; 4];
+    mutable bits_to_f64_val: [u64; 4];
+    mutable aliased_dst: [u64; 4];
+    mutable aliased_target: [u64; 4];
 
     // Negative twin: tied operand on BitsToFloat32 blocks BOTH alias and deletion.
     let tied_insts: [|cfg|::RoundtripInstRow; 2] = [
@@ -1225,7 +1268,22 @@ public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
             ..
         }
     ];
-    let tied_res: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@tied_insts[..], @defs[..], @classes[..], false);
+    let tied_res: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+        @tied_insts[..],
+        @defs[..],
+        @classes[..],
+        false,
+        @mutable has_f32_to_bits[..],
+        @mutable f32_to_bits_val[..],
+        @mutable has_bits_to_f32[..],
+        @mutable bits_to_f32_val[..],
+        @mutable has_f64_to_bits[..],
+        @mutable f64_to_bits_val[..],
+        @mutable has_bits_to_f64[..],
+        @mutable bits_to_f64_val[..],
+        @mutable aliased_dst[..],
+        @mutable aliased_target[..]
+    );
     require_true(tied_res.alias_count == 0u64 && tied_res.deleted_count == 1u64);
 
     // Negative twins for dead-transfer deletion: origin dependent, non-empty provenance, spill/edge ref.
@@ -1252,7 +1310,22 @@ public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
             ..
         }
     ];
-    let guarded_res: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@guarded_insts[..], @defs[..], @classes[..], false);
+    let guarded_res: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+        @guarded_insts[..],
+        @defs[..],
+        @classes[..],
+        false,
+        @mutable has_f32_to_bits[..],
+        @mutable f32_to_bits_val[..],
+        @mutable has_bits_to_f32[..],
+        @mutable bits_to_f32_val[..],
+        @mutable has_f64_to_bits[..],
+        @mutable f64_to_bits_val[..],
+        @mutable has_bits_to_f64[..],
+        @mutable bits_to_f64_val[..],
+        @mutable aliased_dst[..],
+        @mutable aliased_target[..]
+    );
     require_true(guarded_res.deleted_count == 0u64);
 
     mutable retain_defs: [u64; 4] = defs;

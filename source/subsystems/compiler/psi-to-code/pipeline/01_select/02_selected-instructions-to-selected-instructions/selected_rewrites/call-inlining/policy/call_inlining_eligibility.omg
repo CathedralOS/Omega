@@ -22,10 +22,6 @@ Covers:
 All loops are structurally total (`terminates by`, zero `terminates?`).
 */
 
-public const MAX_OUTGOING_SLOTS: u64 = 16;
-public const MAX_CONSTRAINT_ROWS: u64 = 16;
-public const MAX_JOIN_PARAMS: u64 = 8;
-
 public const SMALL_LEAF_CALLEE_INSTRUCTIONS: u64 = 256;
 public const SMALL_LEAF_CALLEE_BLOCKS: u64 = 24;
 public const MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS: u64 = 128;
@@ -82,21 +78,6 @@ public data CallerSiteEligibilityHeader [copy] {
     foreign_call_uses_result_home: bool8;
 }
 
-public data CallerSiteEligibilityInput [copy] {
-    caller_block_is_edge_or_case: bool8;
-    is_body_call: bool8;
-    caller_term_is_op_trap_or_no_normal: bool8;
-    has_boundary_settlement_at_site: bool8;
-    call_is_authored: bool8;
-    has_suspension_crossing: bool8;
-    owner_is_operation: bool8;
-    shared_call_op: bool8;
-    caller_has_site_outgoing: bool8;
-    callee_outgoing_count: u64;
-    callee_outgoing_slots: [OutgoingArgumentSlotRow; 16];
-    foreign_call_uses_result_home: bool8;
-}
-
 public data MultiPredJoinHeader [copy] {
     pred_count: u64;
     callee_inst_count: u64;
@@ -107,21 +88,6 @@ public data MultiPredJoinHeader [copy] {
     block_in_cycle: bool8;
     has_case_payload: bool8;
     has_frame_load_store_rows: bool8;
-}
-
-public data MultiPredJoinInput [copy] {
-    pred_count: u64;
-    callee_inst_count: u64;
-    callee_block_count: u64;
-    copy_class_id: u64;
-    param_count: u64;
-    param_classes: [u64; 8];
-    remaining_slot_budget: u64;
-    is_entry_block: bool8;
-    block_in_cycle: bool8;
-    has_case_payload: bool8;
-    has_frame_load_store_rows: bool8;
-    param_can_copy: [bool8; 8];
 }
 
 public data MultiPredJoinDecision [copy] {
@@ -138,19 +104,6 @@ public data DemotedTailCallHeader [copy] {
     tail_target_is_machine: bool8;
     all_tail_operands_use_fixed_view: bool8;
     call_def_is_fixed_def: bool8;
-}
-
-public data DemotedTailCallInput [copy] {
-    tail_target_is_machine: bool8;
-    tail_target_machine_id: u64;
-    callee_machine_id: u64;
-    all_tail_operands_use_fixed_view: bool8;
-    caller_call_kind: u64;
-    call_def_count: u64;
-    call_def_is_fixed_def: bool8;
-    candidate_constraint_count: u64;
-    candidate_constraint_matches: [bool8; 16];
-    candidate_constraint_keys: [u64; 16];
 }
 
 public data DemotedTailCallResult [copy] {
@@ -414,25 +367,6 @@ public machine check_caller_site_and_outgoing_aliasing_slices(
     }
 }
 
-public machine check_caller_site_and_outgoing_aliasing(
-    input: @CallerSiteEligibilityInput
-) -> bool8
-    requires input.callee_outgoing_count <= MAX_OUTGOING_SLOTS {
-    let header: CallerSiteEligibilityHeader = CallerSiteEligibilityHeader {
-        caller_block_is_edge_or_case: input.caller_block_is_edge_or_case,
-        is_body_call: input.is_body_call,
-        caller_term_is_op_trap_or_no_normal: input.caller_term_is_op_trap_or_no_normal,
-        has_boundary_settlement_at_site: input.has_boundary_settlement_at_site,
-        call_is_authored: input.call_is_authored,
-        has_suspension_crossing: input.has_suspension_crossing,
-        owner_is_operation: input.owner_is_operation,
-        shared_call_op: input.shared_call_op,
-        caller_has_site_outgoing: input.caller_has_site_outgoing,
-        foreign_call_uses_result_home: input.foreign_call_uses_result_home
-    };
-    check_caller_site_and_outgoing_aliasing_slices(@header, @input.callee_outgoing_slots[0u64..input.callee_outgoing_count])
-}
-
 // =========================================================================
 // 4. Multi-predecessor join strategy (shared register vs 8-byte frame slot)
 // =========================================================================
@@ -530,24 +464,6 @@ public machine check_multi_pred_join_strategy_slices(
     }
 }
 
-public machine check_multi_pred_join_strategy(
-    input: @MultiPredJoinInput
-) -> MultiPredJoinDecision
-    requires input.param_count <= MAX_JOIN_PARAMS {
-    let header: MultiPredJoinHeader = MultiPredJoinHeader {
-        pred_count: input.pred_count,
-        callee_inst_count: input.callee_inst_count,
-        callee_block_count: input.callee_block_count,
-        copy_class_id: input.copy_class_id,
-        remaining_slot_budget: input.remaining_slot_budget,
-        is_entry_block: input.is_entry_block,
-        block_in_cycle: input.block_in_cycle,
-        has_case_payload: input.has_case_payload,
-        has_frame_load_store_rows: input.has_frame_load_store_rows
-    };
-    check_multi_pred_join_strategy_slices(@header, @input.param_classes[0u64..input.param_count], @input.param_can_copy[0u64..input.param_count])
-}
-
 // =========================================================================
 // 5. Demoted tail-call constraint matching & instruction inline safety
 // =========================================================================
@@ -594,26 +510,6 @@ public machine check_demoted_tail_call_match_slices(
         true -> rejected,
         _ -> find_unique_constraint_match_loop(candidate_constraint_matches, candidate_constraint_keys, candidate_constraint_matches.length, 0u64, 0u64, 0u64)
     }
-}
-
-public machine check_demoted_tail_call_match(
-    input: @DemotedTailCallInput
-) -> DemotedTailCallResult
-    requires input.candidate_constraint_count <= MAX_CONSTRAINT_ROWS {
-    let header: DemotedTailCallHeader = DemotedTailCallHeader {
-        tail_target_machine_id: input.tail_target_machine_id,
-        callee_machine_id: input.callee_machine_id,
-        caller_call_kind: input.caller_call_kind,
-        call_def_count: input.call_def_count,
-        tail_target_is_machine: input.tail_target_is_machine,
-        all_tail_operands_use_fixed_view: input.all_tail_operands_use_fixed_view,
-        call_def_is_fixed_def: input.call_def_is_fixed_def
-    };
-    check_demoted_tail_call_match_slices(
-        @header,
-        @input.candidate_constraint_matches[0u64..input.candidate_constraint_count],
-        @input.candidate_constraint_keys[0u64..input.candidate_constraint_count]
-    )
 }
 
 // mapped_slot is the source key of the caller's slot mapping, or NONE on a miss.
