@@ -112,8 +112,8 @@ pub(crate) fn validate_module_invocation_entry(
         invocation.erased_proof_arguments,
     )?;
     for (actual, formal) in invocation.arguments.iter().zip(&callee.parameters) {
-        if super::super::unique_scalar_decl(machine, *actual)
-            .is_none_or(|declaration| declaration.scalar_type != formal.scalar_type)
+        if !super::super::unique_scalar_decl(machine, *actual)
+            .is_some_and(|declaration| declaration.scalar_type == formal.scalar_type)
         {
             return malformed("module invocation argument has no exact scalar declaration");
         }
@@ -913,8 +913,8 @@ pub(crate) fn validate_register_access(
             .inputs()
             .zip(signature.input_carriers())
             .any(|(value, carrier)| {
-                super::super::declared_scalar_type(machine, *value)
-                    .is_none_or(|scalar| !matches_carrier(scalar, *carrier))
+                !super::super::declared_scalar_type(machine, *value)
+                    .is_some_and(|scalar| matches_carrier(scalar, *carrier))
             })
     {
         return malformed("register access disagrees with its exact scalar signature");
@@ -959,9 +959,9 @@ pub(crate) fn validate_outcome_subjects(
         let mut previous = None;
         for subject in &evidence.argument_subjects {
             if previous.is_some_and(|position| position >= subject.argument_position)
-                || usize::try_from(subject.argument_position)
+                || !usize::try_from(subject.argument_position)
                     .ok()
-                    .is_none_or(|position| position >= application.arguments.len())
+                    .is_some_and(|position| position < application.arguments.len())
             {
                 return malformed(
                     "guarded evidence subjects repeat or exceed their proposition argument positions",

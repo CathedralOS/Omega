@@ -360,10 +360,10 @@ pub(crate) fn validate_structural_foundation(
     terminal_semantics::nominal_cleanup::validate_normal_returns(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
     for definition in &module.scalars.scalar_predicate_definitions {
-        if module
+        if !module
             .identities
             .text(definition.declaration)
-            .is_none_or(str::is_empty)
+            .is_some_and(|text| !text.is_empty())
         {
             return malformed("scalar predicate has no exact declaration identity");
         }
@@ -495,21 +495,26 @@ pub(crate) fn validate_structural_foundation(
                     .iter()
                     .map(|instance| instance.requirement_identity),
             )
-            .any(|identity| module.identities.text(identity).is_none_or(str::is_empty))
+            .any(|identity| {
+                !module
+                    .identities
+                    .text(identity)
+                    .is_some_and(|text| !text.is_empty())
+            })
         {
             return malformed(
                 "provider instance requirement has an empty or unknown callable identity",
             );
         }
         if let Some(owner) = &row.selecting_declaration {
-            if module
+            if !module
                 .identities
                 .text(owner.identity())
-                .is_none_or(str::is_empty)
-                || module
+                .is_some_and(|text| !text.is_empty())
+                || !module
                     .identities
                     .text(row.source_candidate_identity)
-                    .is_none_or(str::is_empty)
+                    .is_some_and(|text| !text.is_empty())
             {
                 return malformed(
                     "provider instance obligation lost its choosing declaration or realization template",
@@ -522,10 +527,10 @@ pub(crate) fn validate_structural_foundation(
         }
         for instance in &row.required_instances {
             if row.selecting_declaration.is_some() {
-                if module
+                if !module
                     .identities
                     .text(instance.candidate_identity)
-                    .is_none_or(str::is_empty)
+                    .is_some_and(|text| !text.is_empty())
                 {
                     return malformed(
                         "checked provider obligation lost its closed realization identity",
@@ -537,18 +542,20 @@ pub(crate) fn validate_structural_foundation(
                 );
             }
             if (!instance.receiving_application.is_absent()
-                && (module
+                && (!module
                     .identities
                     .text(instance.declaration_application)
-                    .is_none_or(str::is_empty)
-                    || module
+                    .is_some_and(|text| !text.is_empty())
+                    || !module
                         .identities
                         .text(instance.receiving_application)
-                        .is_none_or(str::is_empty)))
-                || instance
-                    .receiving_region_arguments
-                    .iter()
-                    .any(|identity| module.identities.text(*identity).is_none_or(str::is_empty))
+                        .is_some_and(|text| !text.is_empty())))
+                || instance.receiving_region_arguments.iter().any(|identity| {
+                    !module
+                        .identities
+                        .text(*identity)
+                        .is_some_and(|text| !text.is_empty())
+                })
                 || (instance.receiving_application.is_absent()
                     && (!instance.declaration_application.is_absent()
                         || !instance.receiving_region_arguments.is_empty()))

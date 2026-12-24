@@ -56,7 +56,7 @@ impl CompilationForPublication for LoweredSourceFreePublication {
 
 impl LoweredSourceFreePublication {
     /// Bind a source-free lowered program to its publication metadata. Only
-    /// stage 05 links [`LoweringIssuer`], enforced by `mbx xtask check-boundary`.
+    /// stage 05 links [`LoweringIssuer`], enforced by `./target/release/xtask check-boundary`.
     pub fn from_lowering(
         _issuer: LoweringIssuer,
         program: TerminalCompilation,

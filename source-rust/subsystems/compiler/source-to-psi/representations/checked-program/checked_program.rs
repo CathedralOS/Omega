@@ -19,7 +19,7 @@
 //    `CheckedPublicationModule`.
 
 // Scope boundary: `CheckedProgram` is read-only downstream of Stage 06;
-// `mbx xtask check-boundary` enforces that only Stage 06 can import
+// `./target/release/xtask check-boundary` enforces that only Stage 06 can import
 // `CheckerIssuer`. Package-review inventories cannot be published as executable
 // programs or invocation code, and executed Psi optimizations cannot be
 // published through the invocation path because they require a portable
@@ -60,7 +60,7 @@ pub struct CheckedProgram {
 
 impl CheckedProgram {
     /// Wraps a checker-accepted program. Only Stage 06 can supply `CheckerIssuer`,
-    /// enforced by `mbx xtask check-boundary`.
+    /// enforced by `./target/release/xtask check-boundary`.
     pub fn from_judgment(
         issuer: CheckerIssuer,
         elaboration: Elaboration,

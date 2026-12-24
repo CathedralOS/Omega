@@ -77,15 +77,15 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
     for (ordinal, contract) in module.execution.callables.contracts.iter().enumerate() {
         if usize::try_from(contract.id.get() - 1).ok() != Some(ordinal)
             || contract.requirement.is_some_and(|requirement| {
-                module
+                !module
                     .identities
                     .text(requirement)
-                    .is_none_or(str::is_empty)
+                    .is_some_and(|text| !text.is_empty())
             })
-            || module
+            || !module
                 .identities
                 .text(contract.identity)
-                .is_none_or(str::is_empty)
+                .is_some_and(|text| !text.is_empty())
         {
             return malformed(
                 "callable contract catalog has a stale coordinate or missing identity",
@@ -110,9 +110,9 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
     {
         if let Some(row) = row
             && (usize::try_from(row.machine.get() - 1).ok() != Some(ordinal)
-                || module
+                || !module
                     .machine(row.machine)
-                    .is_none_or(|machine| machine.declaration.is_none()))
+                    .is_some_and(|machine| machine.declaration.is_some()))
         {
             return malformed("named callable envelope has no exact checked machine declaration");
         }
@@ -584,7 +584,11 @@ pub(in crate::foundation_validation) fn validate_callable_contracts(
             return malformed("public operational contract differs from its source declaration");
         }
         for identity in declaration_identity_references(declaration) {
-            if module.identities.text(identity).is_none_or(str::is_empty) {
+            if !module
+                .identities
+                .text(identity)
+                .is_some_and(|text| !text.is_empty())
+            {
                 return malformed("public contract lost an exact source identity");
             }
         }

@@ -74,9 +74,9 @@ pub fn verify_indexed_theorem_roots(
             && (actual_idx == 0 || expected_index[actual_idx - 1].0 != key)
         {
             actual_idx
-        } else if expected_index
+        } else if !expected_index
             .first()
-            .is_none_or(|(first_key, _, _)| key < *first_key)
+            .is_some_and(|(first_key, _, _)| key >= *first_key)
             || expected_index
                 .last()
                 .is_some_and(|(last_key, _, _)| key > *last_key)

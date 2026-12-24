@@ -68,7 +68,12 @@ fn receive_catalog(
             .into_iter()
             .chain(row.subject_carriers.iter())
         {
-            if identity.is_absent() || module.identities.text(*identity).is_none_or(str::is_empty) {
+            if identity.is_absent()
+                || !module
+                    .identities
+                    .text(*identity)
+                    .is_some_and(|text| !text.is_empty())
+            {
                 return Err(fail("Id formation has no exact source carrier identity"));
             }
         }

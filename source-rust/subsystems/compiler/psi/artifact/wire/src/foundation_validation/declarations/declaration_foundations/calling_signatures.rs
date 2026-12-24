@@ -350,10 +350,10 @@ fn validate_census(module: &TerminalModule) -> Result<(), CodecError> {
                     );
                 }
             }
-            if module
+            if !module
                 .identities
                 .text(instance.declaring_application)
-                .is_none_or(str::is_empty)
+                .is_some_and(|text| !text.is_empty())
             {
                 return malformed("calling policy instance lost its exact application");
             }

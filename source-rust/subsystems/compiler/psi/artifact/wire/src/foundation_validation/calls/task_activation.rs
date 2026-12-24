@@ -11,7 +11,11 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         return Ok(());
     }
     let identity = |index| {
-        if module.identities.text(index).is_none_or(str::is_empty) {
+        if !module
+            .identities
+            .text(index)
+            .is_some_and(|text| !text.is_empty())
+        {
             malformed("task activation has an unresolved identity")
         } else {
             Ok(())

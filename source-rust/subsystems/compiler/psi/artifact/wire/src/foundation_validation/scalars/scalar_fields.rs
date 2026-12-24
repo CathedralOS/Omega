@@ -236,8 +236,8 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             }
         }
         for domain in domains(module, row.value_type.qualifications)? {
-            if super::super::scalar_domain(module, *domain)
-                .is_none_or(|entry| entry.carrier != row.value_type.scalar_type)
+            if !super::super::scalar_domain(module, *domain)
+                .is_some_and(|entry| entry.carrier == row.value_type.scalar_type)
             {
                 return malformed("scalar field membership has a different domain carrier");
             }

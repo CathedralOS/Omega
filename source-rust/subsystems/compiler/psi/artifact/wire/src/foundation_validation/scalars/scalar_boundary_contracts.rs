@@ -27,8 +27,8 @@ pub(crate) fn validate_declarations(module: &TerminalModule) -> Result<(), Codec
             && !result.qualifications.is_empty()
         {
             for membership in domains(module, result.qualifications)? {
-                if super::super::scalar_domain(module, *membership)
-                    .is_none_or(|domain| domain.carrier != result.scalar_type)
+                if !super::super::scalar_domain(module, *membership)
+                    .is_some_and(|domain| domain.carrier == result.scalar_type)
                 {
                     return malformed("boundary scalar result qualification changes its carrier");
                 }

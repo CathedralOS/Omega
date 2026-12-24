@@ -33,14 +33,14 @@ pub(crate) fn validate_machine(
         .as_ref()
         .and_then(|declaration| declaration.specialization.as_ref())
         .is_some_and(|specialization| {
-            module
+            !module
                 .identities
                 .text(specialization.template_callable)
-                .is_none_or(str::is_empty)
-                || module
+                .is_some_and(|text| !text.is_empty())
+                || !module
                     .identities
                     .text(specialization.template_semantic_declaration)
-                    .is_none_or(str::is_empty)
+                    .is_some_and(|text| !text.is_empty())
         })
     {
         return malformed("machine specialization lost its exact template callable");
@@ -213,9 +213,9 @@ fn validate_block_parameters(
             block: block.id,
             position: parameter.position,
         };
-        if machine
+        if !machine
             .structural_place(parameter.place)
-            .is_none_or(|place| place.kind != expected_kind)
+            .is_some_and(|place| place.kind == expected_kind)
         {
             return malformed("structural block parameter place disagrees with its declaration");
         }
@@ -229,7 +229,7 @@ fn validate_block_parameter_places(machine: &TerminalMachine) -> Result<(), Code
             let parameter = machine
                 .block(&block)
                 .and_then(|candidate| candidate.structural_parameters.get(position as usize));
-            if parameter.is_none_or(|parameter| parameter.place != place.id) {
+            if !parameter.is_some_and(|parameter| parameter.place == place.id) {
                 return malformed("structural block place has no matching parameter");
             }
         }
@@ -371,8 +371,8 @@ fn validate_owned_completion_path(
                 root,
                 &path[..position],
             );
-            if parent.is_none_or(|declaration| {
-                !matches!(
+            if !parent.is_some_and(|declaration| {
+                matches!(
                     declaration.shape,
                     StructuralTypeShape::FixedArray { .. }
                         | StructuralTypeShape::ByteSequence(

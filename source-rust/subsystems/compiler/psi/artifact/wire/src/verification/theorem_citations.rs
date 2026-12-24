@@ -565,10 +565,10 @@ fn validate_parameters_with(
         let carrier = carriers
             .find(formal.type_identity)
             .ok_or("logical parameter has no retained mathematical carrier")?;
-        if module
+        if !module
             .identities
             .text(formal.type_identity)
-            .is_none_or(str::is_empty)
+            .is_some_and(|text| !text.is_empty())
         {
             return Err("logical parameter has no exact type identity");
         }

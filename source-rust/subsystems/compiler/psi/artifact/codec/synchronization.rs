@@ -1795,10 +1795,10 @@ fn installation_closure(
         let body = &module.machines[index];
         pending.extend(body.module_invocations().map(|call| call.inputs.callee));
         for call in body.boundary_invocations() {
-            if module
+            if !module
                 .boundary_machine(call.boundary)
-                .is_none_or(|boundary| {
-                    matches!(
+                .is_some_and(|boundary| {
+                    !matches!(
                         boundary.declaration.as_ref().map(|decl| decl.execution),
                         Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(_))
                     )

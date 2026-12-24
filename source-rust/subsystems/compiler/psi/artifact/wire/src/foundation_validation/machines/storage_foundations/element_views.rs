@@ -30,7 +30,7 @@ fn element_view_result_place(
         && result.qualification_establishments.is_empty()
         && result.claims.is_empty()
         && module.structural_type(result.structural_type).is_some_and(|row| (matches!(row.shape, StructuralTypeShape::ElementView { access, .. }
-                    if access.is_none_or(|access| match multiplicity {
+                    if !access.is_some_and(|access| !match multiplicity {
                         StructuralMultiplicity::Unrestricted => access == terminal_psi::StructuralAccess::SharedBorrow,
                         StructuralMultiplicity::Affine => access == terminal_psi::StructuralAccess::MutableBorrow,
                         StructuralMultiplicity::Linear => false,
@@ -369,10 +369,10 @@ pub(crate) fn validate_element_view_read(
     else {
         return malformed("element-view read requires a static scalar leaf of a copyable element");
     };
-    if operation
+    if !operation
         .result
         .scalar()
-        .is_none_or(|result| result.scalar_type != expected)
+        .is_some_and(|result| result.scalar_type == expected)
     {
         return malformed("element-view read requires the element leaf's scalar result");
     }

@@ -34,9 +34,12 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         if opaque.id == carrier.id
             || opaque.identity != relation.opaque_storage_identity
             || carrier.identity != relation.carrier_storage_identity
-            || [opaque.identity, carrier.identity]
-                .iter()
-                .any(|identity| module.identities.text(*identity).is_none_or(str::is_empty))
+            || [opaque.identity, carrier.identity].iter().any(|identity| {
+                !module
+                    .identities
+                    .text(*identity)
+                    .is_some_and(|text| !text.is_empty())
+            })
         {
             return malformed("opaque representation substituted its exact storage identity");
         }

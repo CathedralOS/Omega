@@ -122,10 +122,10 @@ pub fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             &registration.registrar_owner,
             &registration.slot_declaration,
         ] {
-            if module
+            if !module
                 .identities
                 .text(identity.identity())
-                .is_none_or(str::is_empty)
+                .is_some_and(|text| !text.is_empty())
             {
                 return malformed("interrupt installation lost a selected declaration identity");
             }

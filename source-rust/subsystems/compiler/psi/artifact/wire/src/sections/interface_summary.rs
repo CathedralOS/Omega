@@ -792,7 +792,7 @@ pub fn validate_interface_summary(
             return Err(InterfaceSummaryError::InvalidIdentityIndex(decl.name_index));
         }
         let end = (decl.first_member as usize).checked_add(decl.member_count as usize);
-        if end.is_none_or(|end_index| end_index > summary.public_fields.len()) {
+        if !end.is_some_and(|end_index| end_index <= summary.public_fields.len()) {
             return Err(InterfaceSummaryError::InvalidMemberRange {
                 decl_id: decl.decl_id,
                 first_member: decl.first_member,

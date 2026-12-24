@@ -54,9 +54,11 @@ pub(crate) fn validate(
     block: &Block,
     scalars: &MachineScalarIndex<'_>,
 ) -> Result<(), CodecError> {
-    match &block.assembly_exit {
-        None => Ok(()),
-        Some(AssemblyExitConstraint::ScalarReturn(view)) => {
+    let Some(constraint) = &block.assembly_exit else {
+        return Ok(());
+    };
+    match constraint {
+        AssemblyExitConstraint::ScalarReturn(view) => {
             let Terminator::Return {
                 value,
                 cleanup_actions,
@@ -70,7 +72,7 @@ pub(crate) fn validate(
             }
             register_value(machine, block, scalars, *view, *value).map(|_| ())
         }
-        Some(AssemblyExitConstraint::Adjacent { target, registers }) => {
+        AssemblyExitConstraint::Adjacent { target, registers } => {
             let (next, arguments, cleanup) = match &block.terminator {
                 Terminator::Jump {
                     target,
@@ -133,7 +135,7 @@ pub(crate) fn validate(
             }
             Ok(())
         }
-        Some(AssemblyExitConstraint::HardwareEntryExit(entry)) => {
+        AssemblyExitConstraint::HardwareEntryExit(entry) => {
             validate_hardware_entry(module, machine, block, *entry)
         }
     }
