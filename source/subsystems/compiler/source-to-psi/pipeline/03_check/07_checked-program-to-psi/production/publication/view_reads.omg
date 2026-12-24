@@ -217,7 +217,7 @@ machine emit_element_view(
                                         mutable_subslice && source.access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
                                         read && record == 0 && (|projection|::whole(source) == 0 || (|checked_verdict|::index_minimum_length_at(verdict, slot) == 0u64 && limit == 0)) ->
                                             invalid,
-                                        read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
+                                        read && inst.type_id != |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, slice)) -> invalid,
                                         projected && (!read || record == 0 || path.root != slot || path.count == 0 || workspace.value_places[slot].storage != record || workspace.needs_value[slot]) ->
                                             invalid,
                                         // A field read or write on a record element projects directly

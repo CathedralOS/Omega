@@ -9,6 +9,7 @@ use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
 use publication/canonical_publish.omg as canon;
 use publication/identities/identity_table.omg;
@@ -71,7 +72,8 @@ machine publish_empty_frame(
             // The descriptor analysis cannot derive a precise frame for
             // IEEE operations. Omit the claim in both the digest and wire.
             tag == |sop_enc|::OP_IEEE_FLOAT_CONSTANT || tag == |sop_enc|::OP_IEEE_FLOAT_COMPARE || tag == |sop_enc|::OP_FLOAT_RESULT_POLICY -> true,
-            tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE -> true,
+            tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE || tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE ->
+                true,
             |machine_graph|::is_struct_direct_call_tag(tag) && op.count_a != 0 -> writable(parameters, 0, 0),
             tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
                 writable(parameters, op.id_a, 0),
