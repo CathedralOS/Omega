@@ -5,6 +5,7 @@
 // - Single-pass catalog finalization & encoding (`assemble_resolved_subject`)
 // - Recovery limit recheck (`validate_recovery_limits`)
 
+use {omega_arena}/direct_probe.omg as dp;
 use root_and_dependency_requests.omg as req;
 
 public const ABSOLUTE_RECORD_BYTE_LIMIT: u64 = 67108864u64;
@@ -492,54 +493,31 @@ machine subj_dep_slot_hash(
     (h0 + h1 * 37u64 + (dep.purpose & 255u64) * 193u64) & SUBJ_DUP_MASK
 }
 
-machine pkg_insert_probe(
-    pkgs: @[ResolvedPackageEntry],
-    count: u64,
-    idx: u64,
-    key: u64,
-    slots: @mutable [u16; SUBJ_DUP_SLOTS],
-    slot: u64,
-    steps_left: u64
-) -> bool8
-    requires count <= pkgs.length && count <= SUBJ_DUP_CAP && idx < count && slot < SUBJ_DUP_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
-        true -> false,
-        false -> {
-            let entry: u16 = slots[slot];
-            match entry == 0u16 {
-                true -> {
-                    let stored: u64 = idx + 1u64;
-                    slots[slot] = stored as u16;
-                    true
-                },
-                false -> {
-                    let prior: u64 = (entry - 1u16) as u64;
-                    match prior < count && pkgs[prior].package_key_id == key {
-                        true -> false,
-                        false -> pkg_insert_probe(pkgs, count, idx, key, slots, (slot + 1u64) & SUBJ_DUP_MASK, steps_left - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
+// L1d-resident staging set (4 KiB, <= 128 keys at 50% load) backed by `omega_arena/direct_probe.omg`.
+const PKG_DUP_SLOTS: u64 = 256u64;
+const PKG_DUP_CAP: u64 = 128u64;
 
 machine has_dup_pkg_indexed_loop(
     pkgs: @[ResolvedPackageEntry],
     count: u64,
     idx: u64,
-    slots: @mutable [u16; SUBJ_DUP_SLOTS]
+    hdr: @mutable |dp|::DirectProbeHeader,
+    slots: @mutable [|dp|::DirectProbeSlotU64U32]
 ) -> bool8
-    requires count <= pkgs.length && count <= SUBJ_DUP_CAP && idx <= count
+    requires count <= pkgs.length && idx <= count
     terminates by count - idx {
     transition idx >= count {
         true -> false,
         false -> {
             let key: u64 = pkgs[idx].package_key_id;
-            match pkg_insert_probe(pkgs, count, idx, key, slots, subj_u64_slot_hash(key), SUBJ_DUP_SLOTS) {
-                false -> true,
-                true -> has_dup_pkg_indexed_loop(pkgs, count, idx + 1u64, slots)
+            let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(hdr, slots, key, 1u32);
+            match ins.status == |dp|::DIRECT_PROBE_OK {
+                true ->
+                    match ins.replaced {
+                        true -> true,
+                        false -> has_dup_pkg_indexed_loop(pkgs, count, idx + 1u64, hdr, slots)
+                    },
+                false -> has_dup_pkg_outer_slice(pkgs, idx, count)
             }
         }
     }
@@ -609,10 +587,11 @@ machine has_dup_pkg_slice(
             transition pkgs_strictly_ascending_slice_step(pkgs, count, 1u64) {
                 true -> false,
                 false ->
-                    match count > 12u64 && count <= SUBJ_DUP_CAP {
+                    match count > 12u64 && count <= PKG_DUP_CAP {
                         true -> {
-                            mutable slots: [u16; SUBJ_DUP_SLOTS];
-                            has_dup_pkg_indexed_loop(pkgs, count, 0u64, @mutable slots)
+                            mutable slots: [|dp|::DirectProbeSlotU64U32; 256];
+                            mutable hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u64_u32_init(@mutable slots[..], PKG_DUP_SLOTS);
+                            has_dup_pkg_indexed_loop(pkgs, count, 0u64, @mutable hdr, @mutable slots[..])
                         },
                         false -> has_dup_pkg_outer_slice(pkgs, 0u64, count)
                     }
