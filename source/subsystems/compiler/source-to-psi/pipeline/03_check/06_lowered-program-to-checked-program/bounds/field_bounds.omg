@@ -1450,7 +1450,7 @@ machine apply_field_bounds(
                     true -> acc,
                     false -> carrier
                 };
-                let ep: i128 = bound.endpoint as i128;
+                let ep: i128 = |lpir|::field_bound_endpoint_i128(bound);
                 let lower_bound: i128 = match bound.strict {
                     true -> ep + 1i128,
                     false -> ep

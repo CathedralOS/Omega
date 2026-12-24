@@ -779,7 +779,7 @@ machine proves_interval(
     bound: |ir|::FieldBound,
     range: |checks|::Interval
 ) -> bool8 {
-    let endpoint: i128 = bound.endpoint as i128;
+    let endpoint: i128 = |ir|::field_bound_endpoint_i128(bound);
     (bound.upper || bound.lower) && range.known && range.minimum <= range.maximum && (!bound.lower || range.minimum > endpoint || (!bound.strict
         && range.minimum == endpoint)) && (!bound.upper || range.maximum < endpoint || (!bound.strict && range.maximum == endpoint))
 }
