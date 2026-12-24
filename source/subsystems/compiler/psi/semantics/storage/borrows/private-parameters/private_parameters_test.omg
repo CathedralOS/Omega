@@ -157,7 +157,9 @@ public machine test_boundary_privacy_candidates_and_provider_coverage()
 }
 
 machine fill_call_restoration_loop(
-    table: @mutable |pp|::CallRestorationTable,
+    state: @mutable |pp|::CallRestorationSliceState,
+    entries: @mutable [|pp|::CallRestorationRow],
+    slots: @mutable [u64],
     step: u64,
     limit: u64
 )
@@ -168,8 +170,8 @@ machine fill_call_restoration_loop(
         true -> {},
         false -> {
             let pos: |pp|::CallRestorationPosition = |pp|::CallRestorationPosition { block_id: step + 1u64, operation_index: step * 2u64 };
-            require_true(|pp|::call_restoration_table_record(table, pos, 1u64));
-            fill_call_restoration_loop(table, step + 1u64, limit)
+            require_true(|pp|::call_restoration_table_record_slice(state, entries, slots, pos, 1u64));
+            fill_call_restoration_loop(state, entries, slots, step + 1u64, limit)
         }
     }
 }
@@ -177,17 +179,24 @@ machine fill_call_restoration_loop(
 public machine test_call_restoration_table_promotes_past_inline_threshold()
     satisfies PrivateParametersTests::run
     crashes? Trap {
-    mutable table: |pp|::CallRestorationTable = |pp|::call_restoration_table_new();
-    fill_call_restoration_loop(@mutable table, 0u64, 16u64);
-    require_true(!table.promoted && table.entry_count == 16u64);
-    fill_call_restoration_loop(@mutable table, 16u64, 32u64);
-    require_true(table.promoted && table.entry_count == 32u64);
+    mutable state: |pp|::CallRestorationSliceState = |pp|::call_restoration_slice_state_new();
+    mutable entries: [|pp|::CallRestorationRow; 32] = zero_value::<[|pp|::CallRestorationRow; 32]>();
+    mutable slots: [u64; 67] = zero_value::<[u64; 67]>();
+    fill_call_restoration_loop(@mutable state, @mutable entries[..], @mutable slots[..], 0u64, 16u64);
+    require_true(!state.promoted && state.entry_count == 16u64);
+    fill_call_restoration_loop(@mutable state, @mutable entries[..], @mutable slots[..], 16u64, 32u64);
+    require_true(state.promoted && state.entry_count == 32u64);
     let repeat_pos: |pp|::CallRestorationPosition = |pp|::CallRestorationPosition { block_id: 7u64, operation_index: 12u64 };
-    require_true(|pp|::call_restoration_table_record(@mutable table, repeat_pos, 3u64));
-    require_true(table.entry_count == 32u64);
-    let hit: |pp|::CallRestorationLookup = |pp|::call_restoration_table_get(@table, repeat_pos);
+    require_true(|pp|::call_restoration_table_record_slice(@mutable state, @mutable entries[..], @mutable slots[..], repeat_pos, 3u64));
+    require_true(state.entry_count == 32u64);
+    let hit: |pp|::CallRestorationLookup = |pp|::call_restoration_table_get_slice(state, @entries[..], @slots[..], repeat_pos);
     require_true(hit.found && hit.restored_count == 4u64);
-    let miss: |pp|::CallRestorationLookup = |pp|::call_restoration_table_get(@table, |pp|::CallRestorationPosition { block_id: 999u64, operation_index: 0u64 });
+    let miss: |pp|::CallRestorationLookup = |pp|::call_restoration_table_get_slice(
+        state,
+        @entries[..],
+        @slots[..],
+        |pp|::CallRestorationPosition { block_id: 999u64, operation_index: 0u64 }
+    );
     require_true(!miss.found);
 }
 
@@ -241,14 +250,16 @@ public machine test_fail_closed_privacy_and_restoration_invariants()
     require_true(!|pp|::provider_outputs_cover_slots(@dup_slots[..], @ok_outputs[..]));
     require_true(!|pp|::provider_outputs_cover_slots(@ok_slots[..], @unsorted_outputs[..]));
 
-    // CallRestorationTable supports > u32::MAX counts and rejects u64 overflow.
-    mutable table: |pp|::CallRestorationTable = |pp|::call_restoration_table_new();
+    // CallRestoration slice table supports > u32::MAX counts and rejects u64 overflow.
+    mutable state: |pp|::CallRestorationSliceState = |pp|::call_restoration_slice_state_new();
+    mutable entries: [|pp|::CallRestorationRow; 4] = zero_value::<[|pp|::CallRestorationRow; 4]>();
+    mutable slots: [u64; 8] = zero_value::<[u64; 8]>();
     let pos: |pp|::CallRestorationPosition = |pp|::CallRestorationPosition { block_id: 1u64, operation_index: 1u64 };
-    require_true(|pp|::call_restoration_table_record(@mutable table, pos, 5000000000u64));
-    require_true(|pp|::call_restoration_table_record(@mutable table, pos, 5000000000u64));
-    let wide: |pp|::CallRestorationLookup = |pp|::call_restoration_table_get(@table, pos);
+    require_true(|pp|::call_restoration_table_record_slice(@mutable state, @mutable entries[..], @mutable slots[..], pos, 5000000000u64));
+    require_true(|pp|::call_restoration_table_record_slice(@mutable state, @mutable entries[..], @mutable slots[..], pos, 5000000000u64));
+    let wide: |pp|::CallRestorationLookup = |pp|::call_restoration_table_get_slice(state, @entries[..], @slots[..], pos);
     require_true(wide.found && wide.restored_count == 10000000000u64);
-    require_true(!|pp|::call_restoration_table_record(@mutable table, pos, 18446744073709551615u64));
+    require_true(!|pp|::call_restoration_table_record_slice(@mutable state, @mutable entries[..], @mutable slots[..], pos, 18446744073709551615u64));
 }
 
 public machine test_call_restoration_table_unbounded_slices()

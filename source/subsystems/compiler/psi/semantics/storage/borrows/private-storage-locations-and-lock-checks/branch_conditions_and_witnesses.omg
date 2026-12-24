@@ -7,40 +7,6 @@ public data GuardConj [copy] {
     neg_mask: u64;
 }
 
-public data ActiveCondSet [copy] {
-    pos: [u64; 16];
-    neg: [u64; 16];
-    len: u64;
-}
-
-machine zero_u64s16(
-) -> [u64; 16] {
-    [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ]
-}
-
-public machine unrestricted_conds(
-) -> ActiveCondSet
-    ensures result.len <= 16u64 {
-    ActiveCondSet { pos: zero_u64s16(), neg: zero_u64s16(), len: 0u64 }
-}
-
 public machine is_empty_conj(
     c: GuardConj
 ) -> bool8 {
@@ -216,19 +182,6 @@ public machine witness_include_in_place(
     }
 }
 
-/// 1:1 port of `Witness::include` with subsumption, swap-remove, and complementary resolution.
-public machine witness_include(
-    s: ActiveCondSet,
-    when: GuardConj
-) -> ActiveCondSet
-    requires s.len <= 16u64
-    ensures result.len <= 16u64 {
-    mutable pos_buf: [u64; 16] = s.pos;
-    mutable neg_buf: [u64; 16] = s.neg;
-    let updated: ActiveCondSliceResult = witness_include_in_place(@mutable pos_buf[..], @mutable neg_buf[..], s.len, when);
-    ActiveCondSet { pos: pos_buf, neg: neg_buf, len: updated.len }
-}
-
 machine active_permits_slice_loop(
     pos_masks: @[u64],
     neg_masks: @[u64],
@@ -268,15 +221,6 @@ public machine active_permits_slice(
     }
 }
 
-/// 1:1 port of `ActiveConditions::permits`.
-public machine active_permits(
-    s: ActiveCondSet,
-    guards: GuardConj
-) -> bool8
-    requires s.len <= 16u64 {
-    active_permits_slice(@s.pos[..], @s.neg[..], s.len, guards)
-}
-
 machine active_common_slice_loop(
     pos_masks: @[u64],
     neg_masks: @[u64],
@@ -305,14 +249,6 @@ public machine active_common_slice(
         true -> GuardConj { pos_mask: 0u64, neg_mask: 0u64 },
         false -> active_common_slice_loop(pos_masks, neg_masks, cond_len, 1u64, pos_masks[0u64], neg_masks[0u64])
     }
-}
-
-/// 1:1 port of `ActiveConditions::common`.
-public machine active_common(
-    s: ActiveCondSet
-) -> GuardConj
-    requires s.len <= 16u64 {
-    active_common_slice(@s.pos[..], @s.neg[..], s.len)
 }
 
 machine has_empty_row_slice(
@@ -401,29 +337,6 @@ public machine active_join_with_scratch(
             }
         }
     }
-}
-
-/// 1:1 port of `ActiveConditions::join`.
-public machine active_join(
-    left: ActiveCondSet,
-    right: ActiveCondSet
-) -> ActiveCondSet
-    requires left.len <= 16u64
-    requires right.len <= 16u64
-    ensures result.len <= 16u64 {
-    mutable out_pos: [u64; 16] = zero_u64s16();
-    mutable out_neg: [u64; 16] = zero_u64s16();
-    let joined: ActiveCondSliceResult = active_join_with_scratch(
-        @left.pos[..],
-        @left.neg[..],
-        left.len,
-        @right.pos[..],
-        @right.neg[..],
-        right.len,
-        @mutable out_pos[..],
-        @mutable out_neg[..]
-    );
-    ActiveCondSet { pos: out_pos, neg: out_neg, len: joined.len }
 }
 
 machine select_inner_slice_loop(
@@ -537,17 +450,4 @@ public machine active_select_with_scratch(
             }
         }
     }
-}
-
-/// 1:1 port of `ActiveConditions::select` over a slice of explanations.
-public machine active_select(
-    s: ActiveCondSet,
-    explanations: @[GuardConj]
-) -> ActiveCondSet
-    requires s.len <= 16u64
-    ensures result.len <= 16u64 {
-    mutable out_pos: [u64; 16] = zero_u64s16();
-    mutable out_neg: [u64; 16] = zero_u64s16();
-    let selected: ActiveCondSliceResult = active_select_with_scratch(@s.pos[..], @s.neg[..], s.len, explanations, @mutable out_pos[..], @mutable out_neg[..]);
-    ActiveCondSet { pos: out_pos, neg: out_neg, len: selected.len }
 }

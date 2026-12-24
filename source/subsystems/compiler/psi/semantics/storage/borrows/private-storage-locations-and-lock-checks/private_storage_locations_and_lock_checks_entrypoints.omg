@@ -4,12 +4,6 @@
 use branch_conditions_and_witnesses.omg as branch_conds;
 use storage_locations.omg as locations;
 
-public machine private_storage_unrestricted_conds(
-) -> |branch_conds|::ActiveCondSet
-    ensures result.len <= 16u64 {
-    |branch_conds|::unrestricted_conds()
-}
-
 public machine private_storage_guards_compatible(
     a: |branch_conds|::GuardConj,
     b: |branch_conds|::GuardConj
