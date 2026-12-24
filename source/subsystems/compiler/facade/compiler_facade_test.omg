@@ -15,6 +15,9 @@ use {backend_target}/target_profile.omg as backend_target_profile;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {omega_arena}/csr_table.omg as csr;
+use {omega_arena}/epoch_marks.omg as em;
+use {psi_artifact_wire}/delta_admission.omg as delta;
 
 public trait CompilerFacadeTests {
     machine run()
@@ -2059,4 +2062,85 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
         @mutable assumptions_out[..]
     );
     require_true(!rev_miss.ok && rev_miss.diagnostic.message_code == |facade|::COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION);
+}
+
+public machine test_facade_delta_admission_routing()
+    satisfies CompilerFacadeTests::run
+    crashes? Trap {
+    // 0 (caller) -> 1 (callee), 2 unrelated.
+    mutable offsets: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable cursors: [u32; 3] = zero_value::<[u32; 3]>();
+    mutable callers: [u32; 1] = zero_value::<[u32; 1]>();
+    require_true(|csr|::csr_begin_count(3u32, @mutable offsets[..]).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(3u32, @mutable offsets[..], 1u32).code == |csr|::CSR_OK);
+    mutable rev_hdr: |csr|::CsrHeader = zero_value::<|csr|::CsrHeader>();
+    require_true(|csr|::csr_start_fill(3u32, @mutable offsets[..], @mutable cursors[..], 1u64, @mutable rev_hdr).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@rev_hdr, @offsets[..], @mutable cursors[..], @mutable callers[..], 1u32, 0u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_finish(@rev_hdr, @offsets[..], @cursors[..]).code == |csr|::CSR_OK);
+
+    let base_abi: [u64; 3] = [101u64, 202u64, 303u64];
+    let sig_abi: [u64; 3] = [101u64, 999u64, 303u64];
+    mutable d1: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable d2: [u8; 32] = zero_value::<[u8; 32]>();
+    d1[0u64] = 1u8;
+    d2[0u64] = 2u8;
+    let base_content: [[u8; 32]; 3] = [d1, d1, d1];
+    let body_content: [[u8; 32]; 3] = [d1, d2, d1];
+
+    mutable dirty_marks: [u32; 3] = zero_value::<[u32; 3]>();
+    mutable dirty_hdr: |em|::EpochMarksHeader = |em|::epoch_marks_new_zeroed(3u64);
+    mutable verdicts: [u8; 3] = zero_value::<[u8; 3]>();
+
+    // Body-only edit to 1: 0 callers invalidated.
+    let r_body: |delta|::DeltaAdmitResult = |entrypoints|::admit_modular_proof_delta(
+        3u32,
+        true,
+        @base_abi[..],
+        @base_abi[..],
+        @base_content[..],
+        @body_content[..],
+        @rev_hdr,
+        @offsets[..],
+        @callers[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable verdicts[..]
+    );
+    require_true(r_body.status == |delta|::DELTA_OK && r_body.reused_count == 2u64 && r_body.recheck_body_count == 1u64 && r_body.recheck_abi_count == 0u64);
+    require_true(verdicts[0u64] == |delta|::DELTA_ADMIT_REUSE && verdicts[1u64] == |delta|::DELTA_ADMIT_RECHECK_BODY && verdicts[2u64] == |delta|::DELTA_ADMIT_REUSE);
+
+    // Contract/ABI edit to 1: direct caller 0 invalidated, unrelated 2 stays reusable.
+    let r_abi: |delta|::DeltaAdmitResult = |entrypoints|::admit_modular_proof_delta(
+        3u32,
+        true,
+        @base_abi[..],
+        @sig_abi[..],
+        @base_content[..],
+        @body_content[..],
+        @rev_hdr,
+        @offsets[..],
+        @callers[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable verdicts[..]
+    );
+    require_true(r_abi.status == |delta|::DELTA_OK && r_abi.reused_count == 1u64 && r_abi.recheck_body_count == 0u64 && r_abi.recheck_abi_count == 2u64);
+    require_true(verdicts[0u64] == |delta|::DELTA_ADMIT_RECHECK_ABI && verdicts[1u64] == |delta|::DELTA_ADMIT_RECHECK_ABI && verdicts[2u64] == |delta|::DELTA_ADMIT_REUSE);
+
+    // Unequal declaration tables fail closed across all machines.
+    let r_decl: |delta|::DeltaAdmitResult = |entrypoints|::admit_modular_proof_delta(
+        3u32,
+        false,
+        @base_abi[..],
+        @base_abi[..],
+        @base_content[..],
+        @base_content[..],
+        @rev_hdr,
+        @offsets[..],
+        @callers[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable verdicts[..]
+    );
+    require_true(r_decl.status == |delta|::DELTA_OK && r_decl.reused_count == 0u64 && r_decl.recheck_abi_count == 3u64);
 }

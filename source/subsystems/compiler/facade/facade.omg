@@ -10,6 +10,9 @@ use request_outcome.omg as outcome;
 use runtime_consent.omg as consent;
 use compiler.omg as facade;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
+use {omega_arena}/csr_table.omg as csr;
+use {omega_arena}/epoch_marks.omg as em;
+use {psi_artifact_wire}/delta_admission.omg as delta;
 
 public machine classify_refusal_outcome(
     diagnostics: @[|outcome|::DiagnosticRecord]
@@ -57,6 +60,39 @@ public machine admit_deployment_target_name(
     require_native_executable: bool8
 ) -> |facade|::TargetAdmissionResult {
     |facade|::admit_target_profile_name(requested_target_name, require_native_executable)
+}
+
+// Tier 6A O(1) modular delta-admission entry point exposed at the compiler facade.
+// Delegates to `psi_artifact_wire/delta_admission.omg` over Section 6 v2 digests,
+// a reverse-caller `CsrTable`, and O(1)-cleared `EpochMarks`.
+public machine admit_modular_proof_delta(
+    machine_count: u32,
+    declarations_equal: bool8,
+    prev_abi: @[u64],
+    next_abi: @[u64],
+    prev_content: @[[u8; 32]],
+    next_content: @[[u8; 32]],
+    rev_csr_header: @|csr|::CsrHeader,
+    rev_csr_offsets: @[u32],
+    rev_csr_callers: @[u32],
+    dirty_header: @mutable |em|::EpochMarksHeader,
+    dirty_marks: @mutable [u32],
+    verdicts_out: @mutable [u8]
+) -> |delta|::DeltaAdmitResult {
+    |delta|::delta_admit_compute(
+        machine_count,
+        declarations_equal,
+        prev_abi,
+        next_abi,
+        prev_content,
+        next_content,
+        rev_csr_header,
+        rev_csr_offsets,
+        rev_csr_callers,
+        dirty_header,
+        dirty_marks,
+        verdicts_out
+    )
 }
 
 public machine evaluate_consent_policy_decision(

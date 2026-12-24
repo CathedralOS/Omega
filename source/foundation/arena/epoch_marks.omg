@@ -70,11 +70,7 @@ public machine epoch_marks_clear_and_resize(
             epoch_marks_clear(header, marks);
             match new_len > previous_len {
                 true -> {
-                    let start: u64 = match previous_len <= new_len {
-                        true -> previous_len,
-                        false -> new_len
-                    };
-                    zero_marks(marks, new_len, start);
+                    zero_marks(marks, new_len, previous_len);
                 },
                 false -> {}
             };
