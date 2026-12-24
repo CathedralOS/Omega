@@ -5907,19 +5907,37 @@ public machine test_cross_page_plain_scalar_call_comparison_twins()
     require_ok(!typed.plain_scalar_fields[(dom_fn_sym - 1) as u64]);
 
     // Switch to mod_b and compare a plain u16 call result against plain/constrained u32 call results.
+    // Exercise both call_targets (overloaded/generic) and direct callee expr_syms (ordinary non-overloaded).
     resolved.active_module = mod_b;
-    tables.expressions.count = 2;
+    tables.expressions.count = 6;
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { .. };
+    resolved.expr_syms[2] = plain_fn_sym;
+    resolved.expr_syms[3] = dom_fn_sym;
     let call_slot: u32 = |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { .. });
+    let direct_plain_slot: u32 = |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(2),.. });
+    let direct_dom_slot: u32 = |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(3),.. });
     let call_node: |exprs|::ExpressionNode = |exprs|::ExpressionNode::Call { slot: call_slot };
     tables.expressions.nodes[0] = call_node;
     tables.expressions.nodes[1] = call_node;
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call { slot: direct_plain_slot };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call { slot: direct_dom_slot };
     typed.call_targets[0] = plain_fn_sym;
     typed.call_targets[1] = dom_fn_sym;
     typed.expr_types[0] = |tside|::TYPE_U32;
     typed.expr_types[1] = |tside|::TYPE_U32;
+    typed.expr_types[4] = |tside|::TYPE_U32;
+    typed.expr_types[5] = |tside|::TYPE_U32;
     let ok_expr: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
         left: make_handle(0),
         right: make_handle(0),
+        operator: |exprs|::BinaryOperator::NotEqual,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    let direct_ok_expr: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        left: make_handle(4),
+        right: make_handle(4),
         operator: |exprs|::BinaryOperator::NotEqual,
         policy: |numeric|::ARITH_EXACT,
         ..
@@ -5931,7 +5949,14 @@ public machine test_cross_page_plain_scalar_call_comparison_twins()
         policy: |numeric|::ARITH_EXACT,
         ..
     };
-    // Positive: u16 != plain_ret() (u32) is accepted as builtin comparison.
+    let direct_bad_expr: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        left: make_handle(4),
+        right: make_handle(5),
+        operator: |exprs|::BinaryOperator::NotEqual,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    // Positive: u16 != plain_ret() (u32) is accepted as builtin comparison (both call_targets and callee expr_syms).
     require_ok(|builtin_ops|::comparison(
         @tables,
         @resolved,
@@ -5945,7 +5970,20 @@ public machine test_cross_page_plain_scalar_call_comparison_twins()
         0,
         @mutable typed
     ) == |tside|::TYPE_BOOL);
-    // Negative twin: u16 != dom_ret() (u32 + MyDom) refuses with TYPE_MISMATCH.
+    require_ok(|builtin_ops|::comparison(
+        @tables,
+        @resolved,
+        @params_empty[..],
+        |tside|::TYPE_U16,
+        |tside|::TYPE_U32,
+        direct_ok_expr,
+        false,
+        false,
+        0,
+        0,
+        @mutable typed
+    ) == |tside|::TYPE_BOOL);
+    // Negative twins: u16 != dom_ret() (u32 + MyDom) refuses with TYPE_MISMATCH for both paths.
     require_ok(|builtin_ops|::comparison(
         @tables,
         @resolved,
@@ -5953,6 +5991,21 @@ public machine test_cross_page_plain_scalar_call_comparison_twins()
         |tside|::TYPE_U16,
         |tside|::TYPE_U32,
         bad_expr,
+        false,
+        false,
+        0,
+        0,
+        @mutable typed
+    ) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    typed.refusal = |tside|::TypeRefusal { .. };
+    require_ok(|builtin_ops|::comparison(
+        @tables,
+        @resolved,
+        @params_empty[..],
+        |tside|::TYPE_U16,
+        |tside|::TYPE_U32,
+        direct_bad_expr,
         false,
         false,
         0,
