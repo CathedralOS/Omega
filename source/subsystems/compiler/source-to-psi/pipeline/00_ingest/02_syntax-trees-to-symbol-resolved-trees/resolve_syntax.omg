@@ -1468,11 +1468,17 @@ machine drain_worklist(
                             |exprs|::ExpressionNode::Boolean { .. } -> {},
                             |exprs|::ExpressionNode::SavedSubject { .. } -> {},
                             |exprs|::ExpressionNode::Name { members, extra } -> {
-                                let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+                                let plain_name: bool8 = extra == 0u32;
+                                let no_app: bool8 = match plain_name {
+                                    true -> true,
+                                    false -> {
+                                        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+                                        !|exprs|::has_application(application) && application.member.arena_index == 0u32
+                                    }
+                                };
                                 let start_slot: u64 = (members.start.arena_index -| 1u32) as u64;
-                                match members.count == 1u32 && !|exprs|::has_application(application) && application.member.arena_index == 0u32
-                                        && !stack.lexicographic && start_slot < tables.expressions.path_members.length && (scope_symbol == 0u32
-                                        || (scope_symbol as u64) > MAX_SYMBOLS || resolved.symbol_kind[(scope_symbol - 1u32) as u64] != |lookup|::KIND_DATA) {
+                                match members.count == 1u32 && no_app && !stack.lexicographic && start_slot < tables.expressions.path_members.length
+                                        && (scope_symbol == 0u32 || (scope_symbol as u64) > MAX_SYMBOLS || resolved.symbol_kind[(scope_symbol - 1u32) as u64] != |lookup|::KIND_DATA) {
                                     false -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
                                     true -> {
                                         let head_ident: |ids|::Identifier = tables.expressions.path_members[start_slot];

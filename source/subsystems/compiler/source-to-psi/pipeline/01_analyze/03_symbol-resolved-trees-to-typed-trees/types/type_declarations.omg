@@ -299,7 +299,7 @@ public machine extend_typed_side_table(
                 },
                 false -> {}
             };
-            seed_symbols(resolved, typed, first, limit)
+            seed_symbols(resolved, typed, first, limit, |tside|::TYPE_NONE)
         },
         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
     }
@@ -308,7 +308,8 @@ public machine extend_typed_side_table(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         slot: u64,
-        limit: u64
+        limit: u64,
+        builtin_fn_ty: u32
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS
         terminates by limit - slot {
@@ -316,10 +317,11 @@ public machine extend_typed_side_table(
             true -> {
                 let kind: u8 = resolved.symbol_kind[slot];
                 let sym_id: u32 = (slot + 1u64) as u32;
-                match (kind == |rside|::KIND_BUILTIN_TYPE) {
+                let next_builtin_fn_ty: u32 = match (kind == |rside|::KIND_BUILTIN_TYPE) {
                     true -> {
                         let builtin_ty: u32 = builtin_type_id_for_name(@resolved.names, resolved.symbol_name[slot], typed);
                         typed.sym_types[slot] = builtin_ty;
+                        builtin_fn_ty
                     },
                     false ->
                         match (kind == |rside|::KIND_DATA || kind == |rside|::KIND_TRAIT) {
@@ -331,6 +333,7 @@ public machine extend_typed_side_table(
                                         typed.sym_types[slot] = data_ty;
                                     }
                                 };
+                                builtin_fn_ty
                             },
                             false ->
                                 match (kind == |rside|::KIND_GENERIC_PARAM) {
@@ -342,17 +345,15 @@ public machine extend_typed_side_table(
                                                 typed.sym_types[slot] = param_ty;
                                             }
                                         };
+                                        builtin_fn_ty
                                     },
                                     false ->
                                         match (kind == |rside|::KIND_BUILTIN_FUNCTION) {
                                             true -> {
-                                                let fn_ty: u32 = |tside|::intern_type(
-                                                    @mutable typed.pool,
-                                                    |tside|::TY_KIND_MACHINE,
-                                                    0u32,
-                                                    0u32,
-                                                    |tside|::TYPE_U64
-                                                );
+                                                let fn_ty: u32 = match builtin_fn_ty != |tside|::TYPE_NONE {
+                                                    true -> builtin_fn_ty,
+                                                    false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64)
+                                                };
                                                 match fn_ty == |tside|::TYPE_NONE {
                                                     true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                                                     false -> {
@@ -361,13 +362,14 @@ public machine extend_typed_side_table(
                                                         |tside|::mark_symbol_dirty(typed, |tside|::COLD_PLAIN_SCALAR_FIELDS, slot);
                                                     }
                                                 };
+                                                fn_ty
                                             },
-                                            false -> {}
+                                            false -> builtin_fn_ty
                                         }
                                 }
                         }
                 };
-                seed_symbols(resolved, typed, slot + 1u64, limit)
+                seed_symbols(resolved, typed, slot + 1u64, limit, next_builtin_fn_ty)
             },
             false -> {}
         }

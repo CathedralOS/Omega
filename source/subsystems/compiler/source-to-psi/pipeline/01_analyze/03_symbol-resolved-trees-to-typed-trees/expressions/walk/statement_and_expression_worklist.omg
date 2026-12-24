@@ -140,22 +140,28 @@ machine try_finish_leaf_type(
                                 sym == |rside|::SYMBOL_NONE -> |tside|::TYPE_NONE,
                                 sym_kind == |rside|::KIND_PARAMETER || sym_kind == |rside|::KIND_MACHINE || sym_kind == |rside|::KIND_CONSTANT ->
                                     |type_declarations|::get_sym_type(typed, sym),
-                                sym_kind == |rside|::KIND_LOCAL ->
-                                    match local_ctx.table.row_count > 0u64 {
-                                        true -> {
-                                            let hit: |local_ty|::LookupTypeResult = |local_ty|::lookup_local_type_open(
-                                                @local_ctx.table,
-                                                @local_ctx.rows[..],
-                                                @local_ctx.slots[..],
-                                                |local_ty|::SymbolKey { valid: true, arena_index: sym, generation: 1u32 }
-                                            );
-                                            match hit.found {
-                                                true -> hit.type_ref,
-                                                false -> |type_declarations|::get_sym_type(typed, sym)
+                                sym_kind == |rside|::KIND_LOCAL -> {
+                                    let sym_ty: u32 = |type_declarations|::get_sym_type(typed, sym);
+                                    match sym_ty != |tside|::TYPE_NONE {
+                                        true -> sym_ty,
+                                        false ->
+                                            match local_ctx.table.row_count > 0u64 {
+                                                true -> {
+                                                    let hit: |local_ty|::LookupTypeResult = |local_ty|::lookup_local_type_open(
+                                                        @local_ctx.table,
+                                                        @local_ctx.rows[..],
+                                                        @local_ctx.slots[..],
+                                                        |local_ty|::SymbolKey { valid: true, arena_index: sym, generation: 1u32 }
+                                                    );
+                                                    match hit.found {
+                                                        true -> hit.type_ref,
+                                                        false -> |tside|::TYPE_NONE
+                                                    }
+                                                },
+                                                false -> |tside|::TYPE_NONE
                                             }
-                                        },
-                                        false -> |type_declarations|::get_sym_type(typed, sym)
-                                    },
+                                    }
+                                },
                                 _ -> |tside|::TYPE_NONE
                             };
                             match fast_ty != |tside|::TYPE_NONE {
