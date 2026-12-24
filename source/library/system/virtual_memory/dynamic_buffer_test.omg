@@ -434,6 +434,48 @@ public machine test_struct_growth()
     |db|::release::<Entry>(move buffer);
 }
 
+machine test_in_place_helpers()
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable u64_buf: |db|::DynamicBuffer<u64> = match |db|::allocate::<u64>(0u64) {
+        |db|::CreateOutcome::Ok { buffer } -> move buffer,
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    require(|db|::ensure_capacity_in_place::<u64>(@mutable u64_buf, 1200u64));
+    require(|db|::capacity::<u64>(@u64_buf) >= 1200u64);
+    require(|db|::push_in_place::<u64>(@mutable u64_buf, 42u64));
+    require(|db|::len::<u64>(@u64_buf) == 1u64);
+    require(|db|::ensure_len_zeroed_in_place::<u64>(@mutable u64_buf, 700u64));
+    require(|db|::len::<u64>(@u64_buf) == 700u64);
+    let view: @[u64] = |db|::as_slice::<u64>(@u64_buf);
+    match view.length == 700u64 {
+        false -> {
+            |db|::release::<u64>(move u64_buf);
+            crash Trap;
+        },
+        true -> {
+            require(view[0] == 42u64 && view[699] == 0u64);
+        }
+    };
+    require(|db|::resize_fill_in_place::<u64>(@mutable u64_buf, 704u64, 99u64));
+    let filled: @[u64] = |db|::as_slice::<u64>(@u64_buf);
+    require(filled[700] == 99u64 && filled[703] == 99u64);
+    |db|::release::<u64>(move u64_buf);
+
+    mutable byte_buf: |db|::DynamicBuffer<u8> = match |db|::allocate::<u8>(0u64) {
+        |db|::CreateOutcome::Ok { buffer } -> move buffer,
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    require(|db|::ensure_capacity_bytes_in_place(@mutable byte_buf, 5000u64));
+    require(|db|::extend_bytes_in_place(@mutable byte_buf, "hello"));
+    require(|db|::len::<u8>(@byte_buf) == 5u64);
+    |db|::release::<u8>(move byte_buf);
+}
+
 public machine run_dynamic_buffer_tests()
     satisfies DynamicBufferTests::run
     crashes? Trap
@@ -441,4 +483,5 @@ public machine run_dynamic_buffer_tests()
     test_u64_growth_clear_and_zero_resize();
     test_u8_word_copy_growth();
     test_struct_growth();
+    test_in_place_helpers();
 }
