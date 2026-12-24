@@ -17,6 +17,7 @@ use primary/paths.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
+use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/types/types.omg;
@@ -1038,4 +1039,200 @@ machine test_fast_prefixes_preserve_operator_and_source_order()
         }
     };
     check(table.nodes[4] in |values|::ExpressionNode::Borrow);
+}
+
+public trait MatchDecompositionResetTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine drive_match_expression(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable |expr_state|::ExpressionStack,
+    step: |expr_state|::Step,
+    fuel: u64
+) -> |rel|::PageHandle
+    crashes? Trap
+    terminates by fuel {
+    transition {
+        fuel == 0 -> {
+            crash Trap;
+        },
+        _ -> {
+            let next: |expr_state|::Step = |parse|::advance(source, stream, generation, table, types, stack, step);
+            transition next {
+                |expr_state|::Step::Stop { result } -> {
+                    transition result {
+                        |expr_state|::ExpressionResult::Parsed { handle,.. } -> handle,
+                        _ -> {
+                            crash Trap;
+                        }
+                    }
+                },
+                _ -> drive_match_expression(source, stream, generation, table, types, stack, next, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine parse_match_tokens(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable |expr_state|::ExpressionStack
+) -> |rel|::PageHandle
+    crashes? Trap {
+    stack.goal = |expr_state|::Goal::Expression;
+    let initial: |expr_state|::Step = |expr_state|::Step::Operand { cursor: |input|::cursor_new(stream, 1u32), depth: 0u64 };
+    drive_match_expression(source, stream, generation, table, types, stack, initial, 256u64)
+}
+
+machine test_match_arms_clears_decomposition_between_arms()
+    satisfies MatchDecompositionResetTests::run
+    crashes? Trap {
+    let source: @[u8] = "matchx{A{f}->1,_->2}";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, source.length as u32);
+    let kw_match: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH;
+    let arrow: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW;
+    let dec_int: u8 = |tokens|::INT_BASE + |tokens|::NUM_BASE_DECIMAL * 4u8;
+    check(|tokens|::stream_push_raw(@mutable stream, kw_match, 0u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 5u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 6u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 7u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_BRACE, 8u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 9u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 10u32));
+    check(|tokens|::stream_push_raw(@mutable stream, arrow, 11u32));
+    check(|tokens|::stream_push_raw(@mutable stream, dec_int, 13u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COMMA, 14u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 15u32));
+    check(|tokens|::stream_push_raw(@mutable stream, arrow, 16u32));
+    check(|tokens|::stream_push_raw(@mutable stream, dec_int, 18u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 19u32));
+    |tokens|::stream_finish(@mutable stream);
+
+    mutable table: |values|::ExpressionTable;
+    mutable types: |types|::TypeReferenceTable;
+    mutable stack: |expr_state|::ExpressionStack;
+    let root: |rel|::PageHandle = parse_match_tokens(source, @stream, 7u32, @mutable table, @mutable types, @mutable stack);
+    match root.arena_index > 0u32 && (root.arena_index as u64) <= table.nodes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            match table.nodes[(root.arena_index - 1u32) as u64] {
+                |values|::ExpressionNode::Match { value } -> {
+                    check(value.arms.count == 2u32);
+                    let arm_base: u64 = (value.arms.start.arena_index -| 1u32) as u64;
+                    match arm_base < table.arms.length - 1u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            let first_arm: |values|::TableMatchArm = table.arms[arm_base];
+                            let second_arm: |values|::TableMatchArm = table.arms[arm_base + 1u64];
+                            check(first_arm.patterns.count == 1u32);
+                            let pat_slot: u64 = (first_arm.patterns.start.arena_index -| 1u32) as u64;
+                            match pat_slot < table.patterns.length {
+                                false -> {
+                                    crash Trap;
+                                },
+                                true -> {
+                                    match table.patterns[pat_slot] {
+                                        |values|::MatchPattern::Destructure { pattern } ->
+                                            check(pattern.head.arena_index != 0u32 && pattern.fields.count == 1u32),
+                                        _ -> {
+                                            crash Trap;
+                                        }
+                                    };
+                                }
+                            };
+                            check(second_arm.patterns.count == 0u32);
+                        }
+                    };
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        }
+    };
+}
+
+machine test_match_arms_clears_stale_decomposition_on_reused_stack()
+    satisfies MatchDecompositionResetTests::run
+    crashes? Trap {
+    let kw_match: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH;
+    let kw_true: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE;
+    let arrow: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW;
+    let dec_int: u8 = |tokens|::INT_BASE + |tokens|::NUM_BASE_DECIMAL * 4u8;
+
+    let first_source: @[u8] = "matchx{A{f}->1}";
+    mutable first_stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable first_stream, first_source.length as u32);
+    check(|tokens|::stream_push_raw(@mutable first_stream, kw_match, 0u32));
+    check(|tokens|::stream_push_raw(@mutable first_stream, |tokens|::KIND_IDENTIFIER, 5u32));
+    check(|tokens|::stream_push_raw(@mutable first_stream, |input|::PUNCT_LEFT_BRACE, 6u32));
+    check(|tokens|::stream_push_raw(@mutable first_stream, |tokens|::KIND_IDENTIFIER, 7u32));
+    check(|tokens|::stream_push_raw(@mutable first_stream, |input|::PUNCT_LEFT_BRACE, 8u32));
+    check(|tokens|::stream_push_raw(@mutable first_stream, |tokens|::KIND_IDENTIFIER, 9u32));
+    check(|tokens|::stream_push_raw(@mutable first_stream, |input|::PUNCT_RIGHT_BRACE, 10u32));
+    check(|tokens|::stream_push_raw(@mutable first_stream, arrow, 11u32));
+    check(|tokens|::stream_push_raw(@mutable first_stream, dec_int, 13u32));
+    check(|tokens|::stream_push_raw(@mutable first_stream, |input|::PUNCT_RIGHT_BRACE, 14u32));
+    |tokens|::stream_finish(@mutable first_stream);
+
+    mutable first_table: |values|::ExpressionTable;
+    mutable first_types: |types|::TypeReferenceTable;
+    mutable stack: |expr_state|::ExpressionStack;
+    _ = parse_match_tokens(first_source, @first_stream, 7u32, @mutable first_table, @mutable first_types, @mutable stack);
+
+    // Reuse the same ExpressionStack across a subsequent subjectless match
+    // without zeroing match_decompositions between files.
+    let second_source: @[u8] = "match{true->1}";
+    mutable second_stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable second_stream, second_source.length as u32);
+    check(|tokens|::stream_push_raw(@mutable second_stream, kw_match, 0u32));
+    check(|tokens|::stream_push_raw(@mutable second_stream, |input|::PUNCT_LEFT_BRACE, 5u32));
+    check(|tokens|::stream_push_raw(@mutable second_stream, kw_true, 6u32));
+    check(|tokens|::stream_push_raw(@mutable second_stream, arrow, 10u32));
+    check(|tokens|::stream_push_raw(@mutable second_stream, dec_int, 12u32));
+    check(|tokens|::stream_push_raw(@mutable second_stream, |input|::PUNCT_RIGHT_BRACE, 13u32));
+    |tokens|::stream_finish(@mutable second_stream);
+
+    mutable second_table: |values|::ExpressionTable;
+    mutable second_types: |types|::TypeReferenceTable;
+    let second_root: |rel|::PageHandle = parse_match_tokens(second_source, @second_stream, 7u32, @mutable second_table, @mutable second_types, @mutable stack);
+    transition second_root.arena_index > 0u32 && (second_root.arena_index as u64) <= second_table.nodes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            match second_table.nodes[(second_root.arena_index - 1u32) as u64] {
+                |values|::ExpressionNode::Match { value } -> {
+                    check(value.arms.count == 1u32);
+                    let arm_slot: u64 = (value.arms.start.arena_index -| 1u32) as u64;
+                    transition arm_slot < second_table.arms.length {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            let arm: |values|::TableMatchArm = second_table.arms[arm_slot];
+                            check(arm.patterns.count == 0u32 && arm.guard.arena_index != 0u32);
+                        }
+                    }
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
 }
