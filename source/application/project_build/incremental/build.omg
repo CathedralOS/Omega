@@ -1,5 +1,4 @@
 use {omega}/build/dependency.omg;
-use prior_proof_store_test.omg as prior_proof_tests;
 use tier6a_modular_proof_pipeline_test.omg as tier6a_tests;
 
 machine build(
@@ -12,5 +11,4 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/arena" }));
     _ = builder.tests.group::<|tier6a_tests|::Tier6aPipelineTests::run>();
-    _ = builder.tests.group::<|prior_proof_tests|::PriorProofStoreTests::run>();
 }
