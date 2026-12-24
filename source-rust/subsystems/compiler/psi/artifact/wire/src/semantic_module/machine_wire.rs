@@ -459,6 +459,18 @@ pub(crate) fn encode_machine(
     Machine::write(writer, machine)
 }
 
+/// Writes what a caller may rely on without reading the body: the machine's identity, target
+/// requirement, owner type and complete contract row.
+pub(crate) fn encode_machine_header(
+    writer: &mut Writer,
+    machine: &TerminalMachine,
+) -> Result<(), CodecError> {
+    Id::write(writer, &machine.id)?;
+    AssemblyTarget::write(writer, &machine.assembly_target_requirement)?;
+    OptionalId::write(writer, &machine.attachment)?;
+    super::contract_wire::Contract::write(writer, &machine.contract)
+}
+
 pub(crate) fn decode_machine(reader: &mut Reader<'_>) -> Result<TerminalMachine, CodecError> {
     Machine::read(reader)
 }

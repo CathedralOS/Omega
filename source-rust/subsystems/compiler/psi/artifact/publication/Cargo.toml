@@ -8,6 +8,7 @@ version.workspace = true
 path = "publication.rs"
 
 [dependencies]
+arena = { path = "../../../../../foundation/arena" }
 terminal-psi = { path = "../.." }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 record-storage = { path = "../../../../../foundation/record-storage" }

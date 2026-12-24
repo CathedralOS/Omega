@@ -5,58 +5,6 @@
 use super::super::*;
 use terminal_psi::{CheckedBoundaryExecution, OperationKind};
 
-// Cap the direct-indexed presence table so an untrusted high wire ID falls back to the sorted
-// sparse vector instead of triggering a large allocation.
-const DENSE_CALLBACK_LIMIT: usize = 65_536;
-
-struct CallbackIdSet {
-    dense: Vec<bool>, // Direct-indexed presence flags for application indices < `DENSE_CALLBACK_LIMIT`.
-    sparse: Vec<u32>, // Sorted unique fallback for indices >= `DENSE_CALLBACK_LIMIT`.
-}
-
-impl CallbackIdSet {
-    fn from_applications(rows: &[terminal_psi::TerminalCallbackApplication]) -> Self {
-        let mut dense_max = 0usize;
-        for row in rows {
-            let index = row.application_index as usize;
-            if index < DENSE_CALLBACK_LIMIT {
-                dense_max = dense_max.max(index + 1);
-            }
-        }
-        let mut dense = vec![false; dense_max];
-        let mut sparse = Vec::new();
-        for row in rows {
-            let index = row.application_index as usize;
-            if index < DENSE_CALLBACK_LIMIT {
-                dense[index] = true;
-            } else {
-                sparse.push(row.application_index);
-            }
-        }
-        if sparse.len() > 1 {
-            sparse.sort_unstable();
-            sparse.dedup();
-        }
-        Self { dense, sparse }
-    }
-
-    fn insert(&mut self, id: u32) -> bool {
-        let index = id as usize;
-        if index < DENSE_CALLBACK_LIMIT {
-            if index >= self.dense.len() {
-                self.dense.resize(index + 1, false);
-            }
-            if self.dense[index] {
-                return false;
-            }
-            self.dense[index] = true;
-            true
-        } else {
-            insert_sorted_unique_u32(&mut self.sparse, id)
-        }
-    }
-}
-
 pub fn validate(module: &TerminalModule) -> Result<(), CodecError> {
     let mut calls = Vec::new();
     let mut calls_sorted_unique = true;
@@ -111,8 +59,12 @@ pub fn validate(module: &TerminalModule) -> Result<(), CodecError> {
     }
     let mut previous = None;
     let mut call_cursor = 0usize;
-    let mut callback_ids =
-        CallbackIdSet::from_applications(&module.interfaces.callback_applications);
+    let mut callback_ids = arena::DirectProbeTable::<u32, ()>::with_capacity(
+        module.interfaces.callback_applications.len(),
+    );
+    for application in &module.interfaces.callback_applications {
+        callback_ids.insert(application.application_index, ());
+    }
     for registration in &module.interfaces.installed_interrupt_registrations {
         let key = (registration.machine, registration.operation);
         if previous.is_some_and(|previous| previous >= key) {
@@ -190,7 +142,10 @@ pub fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             {
                 return malformed("interrupt callback does not belong to its exact installation");
             }
-            if !callback_ids.insert(callback.application_index) {
+            if callback_ids
+                .insert(callback.application_index, ())
+                .is_some()
+            {
                 return malformed("interrupt callback does not belong to its exact installation");
             }
             previous_callback = Some(callback.application_index);
@@ -224,45 +179,6 @@ fn validate_control_service(
         return malformed("interrupt installation lost its exact core control service");
     }
     Ok(())
-}
-
-fn insert_sorted_unique_u32(values: &mut Vec<u32>, value: u32) -> bool {
-    let Some(&last) = values.last() else {
-        values.push(value);
-        return true;
-    };
-    match last.cmp(&value) {
-        std::cmp::Ordering::Less => {
-            values.push(value);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    let first = values[0];
-    match value.cmp(&first) {
-        std::cmp::Ordering::Less => {
-            values.push(value);
-            values.rotate_right(1);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = values.len() - 1;
-    if last_index <= 1 {
-        values.push(value);
-        values[1..].rotate_right(1);
-        return true;
-    }
-    match values[1..last_index].binary_search(&value) {
-        Ok(_) => false,
-        Err(offset) => {
-            values.push(value);
-            values[1 + offset..].rotate_right(1);
-            true
-        }
-    }
 }
 
 fn find_call_slot_from<K: Copy + Ord, V>(

@@ -230,7 +230,8 @@ impl TerminalMachineProvenance {
         > = None;
         let mut pending = vec![entry];
         let mut pending_head = 0usize;
-        let mut visited = VisitedMachines::with_entry(entry, behaviors.len());
+        let mut visited = arena::DirectProbeTable::<u64, ()>::with_capacity(behaviors.len());
+        visited.insert(entry.get(), ());
         while pending_head < pending.len() {
             let current = pending[pending_head];
             pending_head += 1;
@@ -238,8 +239,8 @@ impl TerminalMachineProvenance {
                 continue;
             };
             for operation in &body.operations {
-                let mut visit = |callee| {
-                    if visited.insert(callee) {
+                let mut visit = |callee: MachineId| {
+                    if visited.insert(callee.get(), ()).is_none() {
                         provenance.callers.push((callee, current));
                         pending.push(callee);
                     }
@@ -392,76 +393,6 @@ impl TerminalMachineProvenance {
     pub fn source_span(&self, machine: MachineId) -> Option<SourceSpan> {
         let (_, (_, span)) = self.named_ancestor(machine)?;
         *span
-    }
-}
-
-struct VisitedMachines {
-    bits: Vec<u64>,           // Dense bitset for `MachineId <= DENSE_LIMIT`.
-    overflow: Vec<MachineId>, // Sorted sparse fallback for IDs above `DENSE_LIMIT`.
-}
-
-impl VisitedMachines {
-    const DENSE_LIMIT: u64 = 65_536;
-
-    fn with_entry(entry: MachineId, hint: usize) -> Self {
-        let max_dense_words = (Self::DENSE_LIMIT as usize / 64) + 1;
-        let initial_words = (hint.saturating_add(64) / 64).clamp(1, max_dense_words);
-        let mut set = Self {
-            bits: vec![0u64; initial_words],
-            overflow: Vec::new(),
-        };
-        set.insert(entry);
-        set
-    }
-
-    fn insert(&mut self, machine: MachineId) -> bool {
-        let raw = machine.get();
-        if raw <= Self::DENSE_LIMIT {
-            let word_index = (raw as usize) >> 6;
-            let mask = 1u64 << (raw & 63);
-            if word_index >= self.bits.len() {
-                self.bits.resize(word_index + 1, 0);
-            }
-            if (self.bits[word_index] & mask) != 0 {
-                return false;
-            }
-            self.bits[word_index] |= mask;
-            return true;
-        }
-        let Some(&last) = self.overflow.last() else {
-            self.overflow.push(machine);
-            return true;
-        };
-        if machine >= last {
-            if machine == last {
-                return false;
-            }
-            self.overflow.push(machine);
-            return true;
-        }
-        let first = self.overflow[0];
-        if machine <= first {
-            if machine == first {
-                return false;
-            }
-            self.overflow.push(machine);
-            self.overflow.rotate_right(1);
-            return true;
-        }
-        let last_index = self.overflow.len() - 1;
-        if last_index <= 1 {
-            self.overflow.push(machine);
-            self.overflow[1..].rotate_right(1);
-            return true;
-        }
-        match self.overflow[1..last_index].binary_search(&machine) {
-            Ok(_) => false,
-            Err(offset) => {
-                self.overflow.push(machine);
-                self.overflow[1 + offset..].rotate_right(1);
-                true
-            }
-        }
     }
 }
 
