@@ -4,7 +4,7 @@ use native_geometry_and_bindings.omg as geometry_bindings;
 use legalization_and_projection.omg as legalization_projection;
 use invariant_block_params.omg as invariant_parameters;
 use source_publication.omg;
-use preparation_entrypoints.omg as pep;
+use preparation.omg as pep;
 
 public data PreparationTestBuffers {
     legalized_indices: [|geometry_bindings|::LegalizedIndexRow; 8];

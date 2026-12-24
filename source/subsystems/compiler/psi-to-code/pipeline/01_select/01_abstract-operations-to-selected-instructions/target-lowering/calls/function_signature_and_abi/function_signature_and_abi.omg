@@ -1,5 +1,7 @@
-// Unified package entrypoints for Stage 01 target-lowering function signature,
-// ABI shapes, and contract preparation.
+// Entry point for `target-lowering/calls/function_signature_and_abi`.
+// Directory map:
+// - `scalar_and_structural_shapes.omg`: scalar and structural ABI shapes
+// - `signature_and_contract_preparation.omg`: function signature and contract preparation
 
 use scalar_and_structural_shapes.omg as abi_shapes;
 use signature_and_contract_preparation.omg as signature_preparation;

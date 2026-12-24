@@ -1,6 +1,7 @@
-// Target-lowering IEEE float arithmetic/classify calls, scalar source and
-// runtime index resolution, static interrupt lowering validation, known unit
-// integer tables, and scalar widen/constant definitions.
+// Entry point for `target-lowering/selection/floats_scalars_and_interrupts`.
+// Directory map:
+// - `floats_scalars_and_interrupts.omg`: IEEE float calls, scalar sources, interrupts, and scalar widen/const lowering
+// - `scalar_expressions_and_views.omg`: known scalar expressions and view lowering
 //
 // Mirrors:
 // - `target_lowering/control_flow/operations/ieee_float_arithmetic.rs`

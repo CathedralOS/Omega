@@ -1,6 +1,7 @@
-// Target-lowering unit builtin boundary call validation, accessor scalar and
-// structural transfer lowering, and byte-sequence store/write/membership-disjointness
-// validation.
+// Entry point for `target-lowering/calls/boundary_custody_and_writes`.
+// Directory map:
+// - `boundary_custody_and_writes.omg`: builtin boundary call, accessor transfer, and byte-write checks
+// - `operation_dispatch_lowering.omg`: abstract operation, scalar array, SIMD, and core-resident lowering
 //
 // 1:1 port of:
 //   - target-lowering/src/target_lowering/unit/boundary_call/boundary_call.rs

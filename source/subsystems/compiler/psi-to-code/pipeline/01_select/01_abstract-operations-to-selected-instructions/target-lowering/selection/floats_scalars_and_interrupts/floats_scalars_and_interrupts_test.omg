@@ -1,5 +1,4 @@
 use floats_scalars_and_interrupts.omg as fsi;
-use floats_scalars_and_interrupts_entrypoints.omg as ep;
 use scalar_expressions_and_views.omg as sev;
 
 public trait FloatsScalarsAndInterruptsTests {
@@ -920,9 +919,9 @@ public machine test_wired_floats_scalars_and_interrupts_entrypoints()
     satisfies FloatsScalarsAndInterruptsTests::run
     crashes? Trap
     reaches none {
-    require_true(|ep|::floats_scalars_can_widen_int(false, 8u16, false, 64u16));
-    require_true(!|ep|::floats_scalars_can_widen_int(false, 64u16, false, 8u16));
-    let empty: |sev|::KnownScalar = |ep|::floats_scalars_empty_known_scalar();
+    require_true(|fsi|::can_widen_int(false, 8u16, false, 64u16));
+    require_true(!|fsi|::can_widen_int(false, 64u16, false, 8u16));
+    let empty: |sev|::KnownScalar = |sev|::empty_known_scalar();
     require_true(
         match empty.kind {
             |sev|::KnownScalarKind::Absent -> true,
@@ -949,17 +948,7 @@ machine insert_int_consts_loop(
     transition idx < count {
         false -> {},
         true -> {
-            let status: u8 = |ep|::floats_scalars_lower_integer_constant_u64_into(
-                integers,
-                scalar_homes,
-                counts,
-                false,
-                1000u64 + idx,
-                100u64 + idx,
-                false,
-                16u16,
-                true
-            );
+            let status: u8 = |fsi|::lower_integer_constant_u64_into(integers, scalar_homes, counts, false, 1000u64 + idx, 100u64 + idx, false, 16u16, true);
             require_true(status == |fsi|::ERR_OK);
             insert_int_consts_loop(integers, scalar_homes, counts, idx + 1u64, count)
         }
@@ -975,13 +964,13 @@ public machine test_unbounded_scalar_tables_over_64()
     mutable scalar_homes: [|fsi|::ScalarDefEntry; 70];
     mutable empty_slice: [|fsi|::ScalarDefEntry; 1];
     mutable floats: [|fsi|::ScalarDefEntry; 70];
-    mutable counts: |fsi|::ScalarHomeCounts = |ep|::floats_scalars_home_counts_empty();
+    mutable counts: |fsi|::ScalarHomeCounts = |fsi|::scalar_home_counts_empty();
 
     insert_int_consts_loop(@mutable integers[..], @mutable scalar_homes[..], @mutable counts, 0u64, 70u64);
     require_true(counts.int_count == 70u64 && counts.home_count == 0u64);
 
     // Widen the 70th constant (value_id 169, u16) to u64 (value_id 269) -> stored at integers[70].
-    let widen_ok: u8 = |ep|::floats_scalars_lower_integer_widen_into(
+    let widen_ok: u8 = |fsi|::lower_integer_widen_into(
         @mutable integers[..],
         @mutable scalar_homes[..],
         @mutable counts,
@@ -997,7 +986,7 @@ public machine test_unbounded_scalar_tables_over_64()
     require_true(widen_ok == |fsi|::ERR_OK && counts.int_count == 71u64);
 
     // Negative twin: 72nd integer insert into 71-slot slice fails closed without growing int_count.
-    let ovf_int: u8 = |ep|::floats_scalars_lower_integer_constant_u64_into(
+    let ovf_int: u8 = |fsi|::lower_integer_constant_u64_into(
         @mutable integers[..],
         @mutable scalar_homes[..],
         @mutable counts,
@@ -1015,7 +1004,7 @@ public machine test_unbounded_scalar_tables_over_64()
         |fsi|::RuntimeIndexSelector { index_value: 100u64, stride: 8u64, extent: 64u64 },
         |fsi|::RuntimeIndexSelector { index_value: 269u64, stride: 8u64, extent: 64u64 }
     ];
-    let run_ok: u8 = |ep|::floats_scalars_validate_runtime_indices_from(
+    let run_ok: u8 = |fsi|::validate_runtime_indices_from(
         @integers[..],
         counts.int_count,
         @scalar_homes[..],
@@ -1070,7 +1059,7 @@ public machine test_unbounded_scalar_tables_over_64()
         arg_count: 2u64,
         args: [500u64, 501u64, 0u64, 0u64]
     };
-    let f_ok: u8 = |ep|::floats_scalars_validate_ieee_float_call_into(
+    let f_ok: u8 = |fsi|::validate_ieee_float_call_into(
         fspec,
         @fargs[..],
         @mutable integers[..],
@@ -1087,7 +1076,7 @@ public machine test_unbounded_scalar_tables_over_64()
         3000u64
     );
     require_true(f_ok == |fsi|::ERR_OK && counts.home_count == 1u64);
-    let resolved_sum: |fsi|::ScalarDefEntry = |ep|::floats_scalars_resolved_scalar_source_from(
+    let resolved_sum: |fsi|::ScalarDefEntry = |fsi|::resolved_scalar_source_from(
         @integers[..],
         counts.int_count,
         @scalar_homes[..],
