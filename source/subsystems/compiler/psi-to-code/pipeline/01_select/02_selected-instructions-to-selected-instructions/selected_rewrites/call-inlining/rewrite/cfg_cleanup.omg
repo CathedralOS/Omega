@@ -21,12 +21,6 @@ Covers:
 
 All loops are structurally total (`terminates by`, zero `terminates?`).
 */
-
-public const MAX_BLOCKS: u64 = 16;
-public const MAX_BINDINGS: u64 = 8;
-public const MAX_INSTS: u64 = 16;
-public const MAX_VREGS: u64 = 32;
-
 // Block origins.
 public const ORIGIN_SOURCE: u64 = 1;
 public const ORIGIN_EDGE_TRANSFER: u64 = 2;
@@ -163,31 +157,6 @@ public data FloatMinMaxDiamondHeader [copy] {
     cmp_bool_or_materialize_used_by_spill_or_edge: bool8;
 }
 
-public data FloatMinMaxDiamondInput [copy] {
-    is_x86_64: bool8;
-    has_float_and_jump_rows: bool8;
-    c_is_source_cond_branch: bool8;
-    branch_targets_distinct: bool8;
-    branch_edges_clean: bool8;
-    branch_work_units_equal: bool8;
-    cmp_tail_kind: u64;
-    materialize_one_single_use_clean: bool8;
-    cmp_op: u64;
-    cmp_lhs_vreg: u64;
-    cmp_rhs_vreg: u64;
-    cmp_bool_single_use_clean: bool8;
-    true_edge_has_psi_edge: bool8;
-    arms_same_join_and_work: bool8;
-    // Guards matching Rust cfg_cleanup.rs (#19213):
-    cond_or_arm_has_settlement: bool8;
-    join_reads_flags_on_entry: bool8;
-    popped_has_pinned_or_tied_or_origin_dep: bool8;
-    cmp_bool_or_materialize_used_by_spill_or_edge: bool8;
-    binding_count: u64;
-    true_arm_args: [u64; 8];
-    false_arm_args: [u64; 8];
-}
-
 public data FloatMinMaxMatchResult [copy] {
     matched: bool8;
     float_op: u64;
@@ -208,13 +177,6 @@ public data RoundtripInstRow [copy] {
     has_non_empty_provenance: bool8;
     dst_used_after_rewrite: bool8;
     dst_referenced_by_spill_or_edge: bool8;
-}
-
-public data RoundtripBlockResult [copy] {
-    alias_count: u64;
-    aliased_dst_vregs: [u64; 16];
-    aliased_target_vregs: [u64; 16];
-    deleted_count: u64;
 }
 
 // =========================================================================
@@ -631,38 +593,6 @@ public machine classify_float_minmax_diamond_slices(
     }
 }
 
-public machine classify_float_minmax_diamond(
-    input: @FloatMinMaxDiamondInput
-) -> FloatMinMaxMatchResult {
-    mutable out: FloatMinMaxMatchResult;
-    transition input.binding_count > MAX_BINDINGS {
-        true -> out,
-        _ -> {
-            let header: FloatMinMaxDiamondHeader = FloatMinMaxDiamondHeader {
-                cmp_tail_kind: input.cmp_tail_kind,
-                cmp_op: input.cmp_op,
-                cmp_lhs_vreg: input.cmp_lhs_vreg,
-                cmp_rhs_vreg: input.cmp_rhs_vreg,
-                is_x86_64: input.is_x86_64,
-                has_float_and_jump_rows: input.has_float_and_jump_rows,
-                c_is_source_cond_branch: input.c_is_source_cond_branch,
-                branch_targets_distinct: input.branch_targets_distinct,
-                branch_edges_clean: input.branch_edges_clean,
-                branch_work_units_equal: input.branch_work_units_equal,
-                materialize_one_single_use_clean: input.materialize_one_single_use_clean,
-                cmp_bool_single_use_clean: input.cmp_bool_single_use_clean,
-                true_edge_has_psi_edge: input.true_edge_has_psi_edge,
-                arms_same_join_and_work: input.arms_same_join_and_work,
-                cond_or_arm_has_settlement: input.cond_or_arm_has_settlement,
-                join_reads_flags_on_entry: input.join_reads_flags_on_entry,
-                popped_has_pinned_or_tied_or_origin_dep: input.popped_has_pinned_or_tied_or_origin_dep,
-                cmp_bool_or_materialize_used_by_spill_or_edge: input.cmp_bool_or_materialize_used_by_spill_or_edge
-            };
-            classify_float_minmax_diamond_slices(@header, @input.true_arm_args[0u64..input.binding_count], @input.false_arm_args[0u64..input.binding_count])
-        }
-    }
-}
-
 // =========================================================================
 // 5. Intra-block float-bit roundtrip cancellation
 // =========================================================================
@@ -1000,42 +930,6 @@ public machine cancel_float_bit_roundtrips_block_into(
         0u64,
         0u64
     )
-}
-
-public machine cancel_float_bit_roundtrips_block(
-    insts: @[RoundtripInstRow],
-    def_counts: @[u64],
-    reg_classes: @[u64],
-    in_settlement_block: bool8
-) -> RoundtripBlockResult {
-    mutable out: RoundtripBlockResult;
-    mutable has_f32_to_bits: [bool8; 32];
-    mutable f32_to_bits_val: [u64; 32];
-    mutable has_bits_to_f32: [bool8; 32];
-    mutable bits_to_f32_val: [u64; 32];
-    mutable has_f64_to_bits: [bool8; 32];
-    mutable f64_to_bits_val: [u64; 32];
-    mutable has_bits_to_f64: [bool8; 32];
-    mutable bits_to_f64_val: [u64; 32];
-    let summary: RoundtripSliceResult = cancel_float_bit_roundtrips_block_into(
-        insts,
-        def_counts,
-        reg_classes,
-        in_settlement_block,
-        @mutable has_f32_to_bits[..],
-        @mutable f32_to_bits_val[..],
-        @mutable has_bits_to_f32[..],
-        @mutable bits_to_f32_val[..],
-        @mutable has_f64_to_bits[..],
-        @mutable f64_to_bits_val[..],
-        @mutable has_bits_to_f64[..],
-        @mutable bits_to_f64_val[..],
-        @mutable out.aliased_dst_vregs[..],
-        @mutable out.aliased_target_vregs[..]
-    );
-    out.alias_count = summary.alias_count;
-    out.deleted_count = summary.deleted_count;
-    out
 }
 
 // Mirrors `cfg_cleanup.rs::cancel_float_bit_roundtrips` candidate-block filtering
