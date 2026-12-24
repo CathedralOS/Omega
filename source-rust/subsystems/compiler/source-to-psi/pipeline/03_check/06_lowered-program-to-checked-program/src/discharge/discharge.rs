@@ -685,50 +685,42 @@ fn claims_summary_for_machine(
 
 fn release_accepted_machine_tables(
     tables: &mut MachineTables,
-    lowered: &TerminalMachine,
     retention: DischargeRetention,
     has_branches: bool,
-    result: &mut MachineDischarge,
 ) {
     if let DischargeRetention::ReleaseProofEvidence {
         retain_branch_warnings,
         eager_branch_warnings,
-        release_obligations,
         ..
     } = retention
+        && (!retain_branch_warnings || !has_branches || eager_branch_warnings)
     {
-        if !retain_branch_warnings || !has_branches || eager_branch_warnings {
-            tables.knowledge = Default::default();
-            tables.propositions = Default::default();
-            tables.places = Default::default();
-            tables.roots = Default::default();
-            if !tables
-                .invocations
-                .values()
-                .any(|call| matches!(call.callee, Callee::Selected { .. }))
-            {
-                tables.values = Default::default();
-            }
-            tables.edges = Default::default();
-            tables.collection_contracts = Default::default();
-            tables.erased_field_terms = Vec::new();
-            tables.mutable_omission_constructions = Vec::new();
-            tables.mutable_omission_stores = Vec::new();
-            tables.omitted_field_initializations = Vec::new();
-            tables.omission_scope_exits = Vec::new();
-            tables.quotient_soundness = Vec::new();
-            tables.applied_operations = Vec::new();
-            tables.restated_ensures = Vec::new();
-            tables.realized_guarantees = Vec::new();
-            tables.record_index_equalities = Vec::new();
-            tables.index_arguments = None;
-            tables.crash_summaries = Default::default();
-            tables.forwarded_suppliers = Vec::new();
+        tables.knowledge = Default::default();
+        tables.propositions = Default::default();
+        tables.places = Default::default();
+        tables.roots = Default::default();
+        if !tables
+            .invocations
+            .values()
+            .any(|call| matches!(call.callee, Callee::Selected { .. }))
+        {
+            tables.values = Default::default();
         }
-        if release_obligations && lowered.ranked_scc.is_none() {
-            tables.obligations = Default::default();
-            result.verdicts = IdTable::default();
-        }
+        tables.edges = Default::default();
+        tables.collection_contracts = Default::default();
+        tables.erased_field_terms = Vec::new();
+        tables.mutable_omission_constructions = Vec::new();
+        tables.mutable_omission_stores = Vec::new();
+        tables.omitted_field_initializations = Vec::new();
+        tables.omission_scope_exits = Vec::new();
+        tables.quotient_soundness = Vec::new();
+        tables.applied_operations = Vec::new();
+        tables.restated_ensures = Vec::new();
+        tables.realized_guarantees = Vec::new();
+        tables.record_index_equalities = Vec::new();
+        tables.index_arguments = None;
+        tables.crash_summaries = Default::default();
+        tables.forwarded_suppliers = Vec::new();
     }
 }
 
@@ -960,7 +952,6 @@ pub(crate) enum DischargeRetention {
         seal_operations: bool,
         retain_branch_warnings: bool,
         eager_branch_warnings: bool,
-        release_obligations: bool,
         fact_accounting: crate::FactAccountingMode,
     },
 }
@@ -2115,14 +2106,8 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 && let Some(entry) = plan.hit_for_slot(machine_slot)
             {
                 drop(owned_formed);
-                let (mut reused_discharge, reused_seals) = entry.discharge_and_seals();
-                release_accepted_machine_tables(
-                    tables,
-                    lowered,
-                    retention,
-                    !inputs.branches.is_empty(),
-                    &mut reused_discharge,
-                );
+                let (reused_discharge, reused_seals) = entry.discharge_and_seals();
+                release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
                 return Ok((reused_discharge, reused_seals, None));
             }
             if let Some(reuse) = reuse_ref
@@ -2157,15 +2142,8 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 if analyses_match && let Some(reused) = entry_guard.take() {
                     drop(entry_guard);
                     drop(owned_formed);
-                    let mut reused_discharge = reused.discharge;
-                    release_accepted_machine_tables(
-                        tables,
-                        lowered,
-                        retention,
-                        !inputs.branches.is_empty(),
-                        &mut reused_discharge,
-                    );
-                    return Ok((reused_discharge, reused.seals, reused.facts));
+                    release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
+                    return Ok((reused.discharge, reused.seals, reused.facts));
                 }
             }
             if let Some(snapshots) = &captured_snapshots
@@ -2357,7 +2335,6 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 seal_operations,
                 retain_branch_warnings,
                 eager_branch_warnings,
-                release_obligations,
                 fact_accounting,
             } = retention
             {
@@ -2434,10 +2411,6 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                         tables.index_arguments = None;
                         tables.crash_summaries = Default::default();
                         tables.forwarded_suppliers = Vec::new();
-                    }
-                    if release_obligations && lowered.ranked_scc.is_none() {
-                        tables.obligations = Default::default();
-                        result.verdicts = IdTable::default();
                     }
                 }
             }
