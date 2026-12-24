@@ -416,13 +416,20 @@ pub(super) fn reference_backing_uses(
             .map_err(|_| Error::unsupported("reference observation has no exact live backing"))?;
         position_roots.clear();
         for origin in family {
-            let crate::descriptor_results::DescriptorCallOrigin::Argument { source, .. } = origin
-            else {
-                return Err(Error::unsupported(
-                    "reference observation has no exact live backing",
-                ));
-            };
-            position_roots.push(source);
+            match origin {
+                crate::descriptor_results::DescriptorCallOrigin::Argument { source, .. } => {
+                    position_roots.push(source);
+                }
+                crate::descriptor_results::DescriptorCallOrigin::Empty
+                | crate::descriptor_results::DescriptorCallOrigin::Literal { .. }
+                | crate::descriptor_results::DescriptorCallOrigin::NativeAddress { .. }
+                | crate::descriptor_results::DescriptorCallOrigin::AccessFormation { .. } => {}
+                crate::descriptor_results::DescriptorCallOrigin::Invocation { .. } => {
+                    return Err(Error::unsupported(
+                        "reference observation has no exact live backing",
+                    ));
+                }
+            }
         }
         if !position_roots.is_empty() {
             entries.push((at, position_roots.clone()));
@@ -483,15 +490,27 @@ pub(super) fn reference_backing_uses(
                         Error::unsupported("reference observation has no exact live backing")
                     })?;
                 for origin in family {
-                    let crate::descriptor_results::DescriptorCallOrigin::Argument {
-                        source, ..
-                    } = origin
-                    else {
-                        return Err(Error::unsupported(
-                            "reference observation has no exact live backing",
-                        ));
-                    };
-                    position_roots.push(source);
+                    match origin {
+                        crate::descriptor_results::DescriptorCallOrigin::Argument {
+                            source,
+                            ..
+                        } => {
+                            position_roots.push(source);
+                        }
+                        crate::descriptor_results::DescriptorCallOrigin::Empty
+                        | crate::descriptor_results::DescriptorCallOrigin::Literal { .. }
+                        | crate::descriptor_results::DescriptorCallOrigin::NativeAddress {
+                            ..
+                        }
+                        | crate::descriptor_results::DescriptorCallOrigin::AccessFormation {
+                            ..
+                        } => {}
+                        crate::descriptor_results::DescriptorCallOrigin::Invocation { .. } => {
+                            return Err(Error::unsupported(
+                                "reference observation has no exact live backing",
+                            ));
+                        }
+                    }
                 }
                 Ok(())
             };

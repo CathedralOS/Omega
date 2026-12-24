@@ -1411,17 +1411,36 @@ impl<'a> Storage<'a> {
             | StructuralTypeShape::AtomicCell(_)
             | StructuralTypeShape::TypeParameter => false,
         };
+        let has_overlapping_projected_qual = source.projected_qualifications.iter().any(|qual| {
+            path.is_empty() || qual.path.starts_with(path) || path.starts_with(&qual.path)
+        });
+        let has_blocking_requires = if path.is_empty() {
+            !self
+                .declared_requires(source.structural_type)
+                .is_some_and(<[_]>::is_empty)
+        } else {
+            self.declared_requires(source.structural_type)
+                .is_none_or(|clauses| {
+                    clauses.iter().any(|clause| {
+                        let mut mentions_byte_predicate = false;
+                        clause.visit_scalar_terms(|term| {
+                            if matches!(term, ScalarTerm::ByteSequencePredicate { .. }) {
+                                mentions_byte_predicate = true;
+                            }
+                        });
+                        mentions_byte_predicate
+                    })
+                })
+        };
         if destination.access != StructuralAccess::MutableBorrow
             || !mutable
             || !self.storage_access(root, path, concerns, StructuralAccess::MutableBorrow)?
             || source.access == StructuralAccess::Owned
                 && source.multiplicity != StructuralMultiplicity::Affine
             || !source.qualifications.is_empty()
-            || !source.projected_qualifications.is_empty()
+            || has_overlapping_projected_qual
             || !source.additional_input_qualifications.is_empty()
-            || !self
-                .declared_requires(source.structural_type)
-                .is_some_and(<[_]>::is_empty)
+            || has_blocking_requires
         {
             return Err(self.violation(
                 concerns,

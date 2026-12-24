@@ -1298,8 +1298,99 @@ impl<'a> DescriptorDataflow<'a> {
                         }
                         Origin::Storage(backing) => backing.clone(),
                         Origin::IncomingContents(query, projection) => {
-                            if *projection != Projection::new(&[]) || state.contents_invalidated {
+                            if state.contents_invalidated {
                                 unavailable.get_or_insert("incoming reference contents has no unchanged exact entry account");
+                                continue;
+                            }
+                            if *projection != Projection::new(&[]) {
+                                if projection.indirect
+                                    || projection.is_native_enclosing_storage()
+                                    || projection.is_within_region_enclosing_storage()
+                                    || projection.is_resident_extent_view()
+                                {
+                                    unavailable.get_or_insert("incoming reference contents has no unchanged exact entry account");
+                                    continue;
+                                }
+                                let (_, _, root_type) = self.parameter(machine, query.root)?;
+                                let base_type =
+                                    query.selected_type_indexed(&self.type_index, root_type)??;
+                                let projection_compatible = if projection.window.is_some() {
+                                    projection
+                                        .captured_window_reference_backing(
+                                            &*self.type_index,
+                                            base_type,
+                                            reference,
+                                            None,
+                                            |at| machine.flow.contains_key(&at),
+                                        )
+                                        .is_some()
+                                } else {
+                                    projection
+                                        .finite_captured_path(|at| machine.flow.contains_key(&at))
+                                        .ok()?
+                                        .is_some_and(|raw_path| {
+                                            !raw_path.is_empty()
+                                                && crate::reference_source_projection_compatible(
+                                                    &*self.type_index,
+                                                    base_type,
+                                                    &raw_path,
+                                                    reference,
+                                                )
+                                        })
+                                };
+                                if !projection_compatible {
+                                    unavailable.get_or_insert("incoming reference contents has no unchanged exact entry account");
+                                    continue;
+                                }
+                                let mut built = Projection::new(&[]);
+                                let mut current_type = root_type;
+                                let mut chunk = Vec::new();
+                                for step in &query.steps {
+                                    match step {
+                                        DescriptorContentsStep::Address(segment) => {
+                                            chunk.push(*segment);
+                                        }
+                                        DescriptorContentsStep::Element { element, .. } => {
+                                            if !chunk.is_empty() {
+                                                let resolved = self
+                                                    .type_index
+                                                    .descriptor_path(current_type, &chunk)?;
+                                                built = built.then(&Projection::new(&resolved));
+                                                chunk.clear();
+                                            }
+                                            built = built.then(&Projection::erased_element());
+                                            current_type = *element;
+                                        }
+                                    }
+                                }
+                                if !chunk.is_empty() {
+                                    let resolved =
+                                        self.type_index.descriptor_path(current_type, &chunk)?;
+                                    built = built.then(&Projection::new(&resolved));
+                                }
+                                built = built.then(projection);
+                                let full = machine.location_path_indexed(
+                                    &self.type_index,
+                                    &current,
+                                    None,
+                                )?;
+                                let prefix_path = machine.location_path_indexed(
+                                    &self.type_index,
+                                    &prefix,
+                                    None,
+                                )?;
+                                let suffix = &full[prefix_path.len() + 1..];
+                                projected.push(self.append_storage_capture(
+                                    machine,
+                                    state,
+                                    &StorageResolution::Projected(DescriptorCallOrigin::Argument {
+                                        source: query.root,
+                                        projection: built,
+                                    }),
+                                    suffix,
+                                    depth,
+                                    branch.entries,
+                                )?);
                                 continue;
                             }
                             let Some(descriptor) = query.exact_location() else {

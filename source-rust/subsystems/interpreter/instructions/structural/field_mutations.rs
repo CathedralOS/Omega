@@ -1481,27 +1481,47 @@ impl TerminalExecution<'_> {
     {
         let types = self.structural_types();
         let root = completed.structural_type;
-        let length = terminal_semantics::reference_storage_size(types, root).ok_or(malformed())?;
-        let fields = crate::storage::reference::aggregate_views::record_scalar_write_fragments(
-            &types,
-            root,
-            0,
-            length,
-            &mut |_, _| None,
-        )
-        .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
-            "record replacement without contiguous scalar storage",
-        ))?;
-        let mut writes = crate::storage::primitive_storage::PrimitiveStorageWrites::default();
-        for field in fields {
-            if !field.addressable_cell {
+        let leaf_paths: Vec<(Vec<StructuralPathSegment>, semantic_vocabulary::ScalarType)> =
+            if let Some(length) = terminal_semantics::reference_storage_size(types, root)
+                && let Some(fields) =
+                    crate::storage::reference::aggregate_views::record_scalar_write_fragments(
+                        &types,
+                        root,
+                        0,
+                        length,
+                        &mut |_, _| None,
+                    )
+            {
+                let mut leaves = Vec::with_capacity(fields.len());
+                for field in fields {
+                    if !field.addressable_cell {
+                        return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                            "record replacement with fragmented fields",
+                        ));
+                    }
+                    leaves.push((field.path, field.scalar.logical_scalar));
+                }
+                leaves
+            } else if window.aggregate_view.is_some()
+                && let Some(layout) = terminal_semantics::representation_element_layout(
+                    self.program.catalogs.types.structural_types.iter(),
+                    root,
+                )
+            {
+                layout
+                    .leaves
+                    .into_iter()
+                    .map(|leaf| (leaf.path, leaf.scalar_type))
+                    .collect()
+            } else {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                    "record replacement with fragmented fields",
+                    "record replacement without contiguous scalar storage",
                 ));
-            }
-            let scalar = field.scalar.logical_scalar;
+            };
+        let mut writes = crate::storage::primitive_storage::PrimitiveStorageWrites::default();
+        for (leaf_path, scalar) in leaf_paths {
             let canonical =
-                crate::storage::reference::backing_scalar_path(&types, root, &field.path)
+                crate::storage::reference::backing_scalar_path(&types, root, &leaf_path)
                     .ok_or(malformed())?;
             let (storage, actual, shared) =
                 self.primitive_view_access(completed, &canonical, scalar, false)?;
@@ -1510,7 +1530,7 @@ impl TerminalExecution<'_> {
                 let (storage, target, _) = self.aggregate_view_primitive_access(
                     &window.backing,
                     view,
-                    &field.path,
+                    &leaf_path,
                     window.collection_home.as_ref().or_else(|| {
                         self.aggregate_argument_backings
                             .get(&destination)
@@ -1523,7 +1543,7 @@ impl TerminalExecution<'_> {
                 self.captured_byte_region_access(
                     &window.backing,
                     bytes.ok_or(malformed())?,
-                    &field.path,
+                    &leaf_path,
                 )?
             };
             writes.stage(self, destination, storage, target, value)?;

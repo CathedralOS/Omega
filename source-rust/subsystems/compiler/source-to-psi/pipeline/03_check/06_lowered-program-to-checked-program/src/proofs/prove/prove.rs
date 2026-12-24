@@ -805,12 +805,13 @@ pub(crate) struct Prover<'a> {
     /// Checked definitions for transport: Boolean values, literals, exact
     /// initial-content aliases, and semantic integer expressions retaining
     /// their selected arithmetic meaning, each citing its prepared fact.
-    equations: std::sync::Arc<[usize]>,
-    definitions: std::sync::Arc<ValueRows<Option<usize>>>,
+    equations: Vec<usize>,
+    definitions: ValueRows<Option<usize>>,
+    fact_users: Option<crate::known::FactUserIndex>,
     /// `equations` extended by arrivals' compound equalities, which only
     /// `by_transport` cites after `equations` alone fails (`Known`).
-    arrival_equations: std::sync::Arc<[usize]>,
-    arrival_definitions: std::sync::Arc<ValueRows<Option<usize>>>,
+    arrival_equations: Vec<usize>,
+    arrival_definitions: ValueRows<Option<usize>>,
     transport: crate::known::TransportInputs,
     // Memoized bounds and domain solver caches for this branch's fixed premises.
     /// `[upper, lower]` in the exact declared value namespace, allocated on
@@ -1697,16 +1698,18 @@ const SPECULATIVE_BOUND_CASE_COMBINATIONS: usize = 16;
 const COMPACT_ARRIVAL_STEP_BUDGET: usize = 512;
 const COMPACT_ARRIVAL_CASE_COMBINATIONS: usize = 2;
 
-struct ProverScratchPool {
-    scoped_bounds: CandidateMap<(ValueId, u8, u32), Slot>,
-    facts_bounding: [CandidateMap<IntegerMathTerm, Option<Arc<[usize]>>>; 2],
-    arithmetic_image_table: [CandidateMap<IntegerMathTerm, Result<ProofNode, Unproven>>; 2],
-    failed_goals: [CandidateMap<Proposition, (Unproven, u128)>; 8],
-    active_cuts: Vec<ActiveCut>,
-    active_goals: Vec<Proposition>,
-    unit_disjunction_state: Vec<u8>,
-    scoped_failed_head: Vec<u32>,
-    scoped_failed_nodes: Vec<(u8, Proposition, u32)>,
+pub(in crate::proofs::prove) struct ProverScratchPool {
+    pub(in crate::proofs::prove) scoped_bounds: CandidateMap<(ValueId, u8, u32), Slot>,
+    pub(in crate::proofs::prove) facts_bounding:
+        [CandidateMap<IntegerMathTerm, Option<Arc<[usize]>>>; 2],
+    pub(in crate::proofs::prove) arithmetic_image_table:
+        [CandidateMap<IntegerMathTerm, Result<ProofNode, Unproven>>; 2],
+    pub(in crate::proofs::prove) failed_goals: [CandidateMap<Proposition, (Unproven, u128)>; 8],
+    pub(in crate::proofs::prove) active_cuts: Vec<ActiveCut>,
+    pub(in crate::proofs::prove) active_goals: Vec<Proposition>,
+    pub(in crate::proofs::prove) unit_disjunction_state: Vec<u8>,
+    pub(in crate::proofs::prove) scoped_failed_head: Vec<u32>,
+    pub(in crate::proofs::prove) scoped_failed_nodes: Vec<(u8, Proposition, u32)>,
 }
 
 impl Default for ProverScratchPool {
@@ -1734,7 +1737,7 @@ std::thread_local! {
 }
 
 impl ProverScratchPool {
-    fn acquire() -> Self {
+    pub(in crate::proofs::prove) fn acquire() -> Self {
         PROVER_SCRATCH_POOL.with(|pool| {
             pool.try_borrow_mut()
                 .ok()
@@ -1743,7 +1746,7 @@ impl ProverScratchPool {
         })
     }
 
-    fn release(mut self) {
+    pub(in crate::proofs::prove) fn release(mut self) {
         if self.scoped_bounds.slots.len() > MAX_RETAINED_PROVER_MAP_SLOTS {
             self.scoped_bounds = CandidateMap::default();
         } else {
@@ -1927,10 +1930,11 @@ impl<'a> Prover<'a> {
             float_integer_equalities: std::cell::OnceCell::new(),
             literal_landings: std::cell::OnceCell::new(),
             float_meaning_index: std::cell::OnceCell::new(),
-            equations: std::sync::Arc::from(equations),
-            definitions: std::sync::Arc::new(definitions),
-            arrival_equations: std::sync::Arc::from(arrival_equations),
-            arrival_definitions: std::sync::Arc::new(arrival_definitions),
+            equations,
+            definitions,
+            fact_users: None,
+            arrival_equations,
+            arrival_definitions,
             transport,
             bounds: None,
             scoped_bounds: scratch.scoped_bounds,

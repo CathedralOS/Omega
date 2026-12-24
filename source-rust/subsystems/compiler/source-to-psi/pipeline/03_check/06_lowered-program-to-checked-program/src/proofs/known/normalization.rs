@@ -36,7 +36,6 @@ pub(super) enum Inherited<'parent> {
 pub(super) struct FastInherited<'parent> {
     pub(super) outcome: Inherited<'parent>,
     pub(super) undefined: &'parent [ValueId],
-    pub(super) child_equations: Vec<usize>,
 }
 
 pub(crate) struct BranchPreparation<'parent> {
@@ -104,18 +103,22 @@ impl<'parent> BranchPreparation<'parent> {
     /// holds only when `child_defined` still maps that equation's subject to an
     /// identical equation proposition; values overridden in the child branch
     /// stay `None` so only facts citing them fall back to full normalization.
-    pub(super) fn build_fast_equation_map(
+    pub(super) fn build_fast_equation_map_into(
         &self,
         child_facts: &[Fact],
         child_equations: &[usize],
         child_defined: &ValueRows<Option<usize>>,
         child_has_application_equations: bool,
-    ) -> Option<Vec<Option<usize>>> {
-        let (parent_facts, parent_prepared, _) = self.parent?;
+        map: &mut Vec<Option<usize>>,
+    ) -> bool {
+        let Some((parent_facts, parent_prepared, _)) = self.parent else {
+            return false;
+        };
         if parent_prepared.has_application_equations || child_has_application_equations {
-            return None;
+            return false;
         }
-        let mut map: Vec<Option<usize>> = vec![None; parent_facts.len()];
+        map.clear();
+        map.resize(parent_facts.len(), None);
         for &(value, parent_fact_idx) in &parent_prepared.initial_defined_facts {
             let Some(Some(child_eq_idx)) = child_defined.get(value).copied() else {
                 continue;
@@ -131,7 +134,7 @@ impl<'parent> BranchPreparation<'parent> {
                 map[parent_fact_idx] = Some(child_eq_idx);
             }
         }
-        Some(map)
+        true
     }
 
     pub(super) fn try_fast_inherit(
@@ -141,6 +144,7 @@ impl<'parent> BranchPreparation<'parent> {
         child_equations: &[usize],
         child_defined: &ValueRows<Option<usize>>,
         parent_eq_to_child_eq: &[Option<usize>],
+        mapped: &mut Vec<usize>,
     ) -> Option<FastInherited<'parent>> {
         let (parent_facts, parent_prepared, _) = self.parent?;
         let old = self.parent_declaration(index, parent_prepared)?;
@@ -155,7 +159,7 @@ impl<'parent> BranchPreparation<'parent> {
             }
         }
         let previous = &parent_prepared.equation_facts[row.equations.clone()];
-        let mut mapped = Vec::with_capacity(previous.len());
+        mapped.clear();
         let mut all_shared = true;
         for &old_eq_fact in previous {
             let child_eq_idx = parent_eq_to_child_eq.get(old_eq_fact).copied().flatten()?;
@@ -172,11 +176,7 @@ impl<'parent> BranchPreparation<'parent> {
                 shared_parent: all_shared.then_some((parent_facts, row.result)),
             }
         };
-        Some(FastInherited {
-            outcome,
-            undefined,
-            child_equations: mapped,
-        })
+        Some(FastInherited { outcome, undefined })
     }
 
     fn parent_declaration(&self, index: usize, parent: &NormalizedPremises) -> Option<usize> {
