@@ -526,14 +526,16 @@ impl<'a> DefaultRequirements<'a> {
     ) -> Judged<()> {
         let carrier = self.carrier(root, path)?;
         let shape = &self.declaration(carrier)?.shape;
-        let (element, fixed_len) = match *shape {
+        let Some((element, fixed_len)) = (match *shape {
             StructuralTypeShape::FixedArray {
                 element,
                 length: terminal_psi::ArrayExtent::Literal(length),
-            } => (element, Some(length)),
+            } => Some((element, Some(length))),
             StructuralTypeShape::FixedArray { element, .. }
-            | StructuralTypeShape::ElementView { element, .. } => (element, None),
-            _ => return Ok(()),
+            | StructuralTypeShape::ElementView { element, .. } => Some((element, None)),
+            _ => None,
+        }) else {
+            return Ok(());
         };
         if self
             .declared

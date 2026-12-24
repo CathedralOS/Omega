@@ -740,8 +740,7 @@ impl<K: Ord, V> FlatSortedMap<K, V> {
         value: V,
         merge: impl FnOnce(&mut V, &V) -> bool,
     ) -> bool {
-        self.insert_with(key, value, |existing, incoming| merge(existing, &incoming))
-            .unwrap_or(true)
+        self.insert_with(key, value, |existing, incoming| merge(existing, &incoming)) != Some(false)
     }
 
     /// Return the update result only for an existing key. Ordered writes

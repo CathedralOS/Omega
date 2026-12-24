@@ -377,11 +377,9 @@ fn view_access_satisfies_observation(
             } => {
                 exposure_compatible(*exposure, demanded_exposure)
                     && (!write || *supplied_write)
-                    && match read {
-                        ExternalRead::None => true,
-                        ExternalRead::Read => *supplied_read == ExternalRead::Read,
-                        ExternalRead::Take => *supplied_read == ExternalRead::Take,
-                    }
+                    && (read == ExternalRead::None
+                        || (read == ExternalRead::Read && *supplied_read == ExternalRead::Read)
+                        || (read == ExternalRead::Take && *supplied_read == ExternalRead::Take))
             }
             FieldAccess::Stable {
                 operations,
@@ -390,11 +388,9 @@ fn view_access_satisfies_observation(
             } => {
                 exposure_compatible(*exposure, demanded_exposure)
                     && (!write || operations.write)
-                    && match read {
-                        ExternalRead::None => true,
-                        ExternalRead::Read => operations.read,
-                        ExternalRead::Take => operations.take,
-                    }
+                    && (read == ExternalRead::None
+                        || (read == ExternalRead::Read && operations.read)
+                        || (read == ExternalRead::Take && operations.take))
             }
             FieldAccess::Region {
                 observation: ObservationModel::Stable | ObservationModel::External,
@@ -404,11 +400,9 @@ fn view_access_satisfies_observation(
             } => {
                 exposure_compatible(*exposure, demanded_exposure)
                     && (!write || permissions.write)
-                    && match read {
-                        ExternalRead::None => true,
-                        ExternalRead::Read => permissions.read,
-                        ExternalRead::Take => permissions.take,
-                    }
+                    && (read == ExternalRead::None
+                        || (read == ExternalRead::Read && permissions.read)
+                        || (read == ExternalRead::Take && permissions.take))
             }
             _ => false,
         },

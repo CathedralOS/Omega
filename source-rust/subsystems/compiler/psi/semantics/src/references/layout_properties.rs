@@ -362,22 +362,21 @@ impl<'a> PrecomputeState<'a> {
         {
             return Ok(false);
         }
-        match &declaration.shape {
+        let valid = match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => {
-                Ok(is_total_scalar(*scalar) && !self.is_primitive_qualified(declaration.id))
+                is_total_scalar(*scalar) && !self.is_primitive_qualified(declaration.id)
             }
             StructuralTypeShape::FixedArray { element, .. } => {
                 match self.visit_child_slot(*element) {
                     ChildSlotState::Ready(child_slot) => {
                         let raw = self.entries[child_slot];
                         if (raw & INTERNAL_MISSING_DECLARATION) != 0 {
-                            Err(())
-                        } else {
-                            Ok((raw & TYF_ALL_BITS_VALID) != 0)
+                            return Err(());
                         }
+                        (raw & TYF_ALL_BITS_VALID) != 0
                     }
-                    ChildSlotState::Cycle => Ok(false),
-                    ChildSlotState::Missing => Err(()),
+                    ChildSlotState::Cycle => false,
+                    ChildSlotState::Missing => return Err(()),
                 }
             }
             StructuralTypeShape::Record { fields, storage }
@@ -391,8 +390,8 @@ impl<'a> PrecomputeState<'a> {
                     if self.is_field_qualified(field.id) {
                         any_qualified = true;
                     }
-                    match field.field_type {
-                        StructuralFieldType::Scalar(scalar) if is_total_scalar(scalar) => {}
+                    let field_valid = match field.field_type {
+                        StructuralFieldType::Scalar(scalar) if is_total_scalar(scalar) => true,
                         StructuralFieldType::Structural(child) => {
                             match self.visit_child_slot(child) {
                                 ChildSlotState::Ready(child_slot) => {
@@ -400,21 +399,23 @@ impl<'a> PrecomputeState<'a> {
                                     if (raw & INTERNAL_MISSING_DECLARATION) != 0 {
                                         return Err(());
                                     }
-                                    if (raw & TYF_ALL_BITS_VALID) == 0 {
-                                        return Ok(false);
-                                    }
+                                    (raw & TYF_ALL_BITS_VALID) != 0
                                 }
-                                ChildSlotState::Cycle => return Ok(false),
+                                ChildSlotState::Cycle => false,
                                 ChildSlotState::Missing => return Err(()),
                             }
                         }
-                        _ => return Ok(false),
+                        _ => false,
+                    };
+                    if !field_valid {
+                        return Ok(false);
                     }
                 }
-                Ok(!any_qualified)
+                !any_qualified
             }
-            _ => Ok(false),
-        }
+            _ => false,
+        };
+        Ok(valid)
     }
 
     fn compute_no_padding_and_geometry(

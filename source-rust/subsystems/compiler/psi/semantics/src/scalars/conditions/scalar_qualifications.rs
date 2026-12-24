@@ -289,15 +289,18 @@ fn validate_transfers(
     }
     for primitive in &catalog.primitives {
         let declaration = types.find(primitive.structural_type);
-        if declaration.is_none_or(|ty| match ty.shape {
-            terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) => {
-                carrier != primitive.value_type.scalar_type
-            }
-            // A standalone atomic cell is the home of one resident.
-            terminal_psi::StructuralTypeShape::AtomicCell(cell) => {
-                cell.scalar_type() != primitive.value_type.scalar_type
-            }
-            _ => true,
+        if declaration.is_none_or(|ty| {
+            let carrier_matches = match ty.shape {
+                terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) => {
+                    carrier == primitive.value_type.scalar_type
+                }
+                // A standalone atomic cell is the home of one resident.
+                terminal_psi::StructuralTypeShape::AtomicCell(cell) => {
+                    cell.scalar_type() == primitive.value_type.scalar_type
+                }
+                _ => false,
+            };
+            !carrier_matches
         }) || primitive.value_type.qualifications.is_empty()
             || qualification_domains(module, primitive.value_type.qualifications).is_none_or(
                 |domains| {

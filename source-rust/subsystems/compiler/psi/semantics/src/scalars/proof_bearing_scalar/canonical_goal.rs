@@ -48,44 +48,44 @@ impl CanonicalScalarGoal {
     pub fn for_term(term: &ScalarTerm) -> Result<Option<Self>, OperationSemanticError> {
         term.validate_after_operands()
             .map_err(OperationSemanticError::InvalidProposition)?;
-        Ok(Some(match term {
+        Ok(match term {
             ScalarTerm::IntegerExactCast {
                 source_type,
                 target_type,
                 operand,
-            } => Self::ExactCastRepresentable {
+            } => Some(Self::ExactCastRepresentable {
                 source_type: *source_type,
                 target_type: *target_type,
                 operand: operand.as_ref().clone(),
-            },
+            }),
             ScalarTerm::ExactIntegerShiftRight {
                 value_type,
                 count_type,
                 count,
                 ..
-            } => Self::ExactShiftCount {
+            } => Some(Self::ExactShiftCount {
                 value_type: *value_type,
                 count_type: *count_type,
                 count: count.as_ref().clone(),
-            },
+            }),
             ScalarTerm::ExactIntegerShiftLeft {
                 value_type,
                 count_type,
                 value,
                 count,
-            } => Self::ExactShiftLeftRepresentable {
+            } => Some(Self::ExactShiftLeftRepresentable {
                 value_type: *value_type,
                 count_type: *count_type,
                 value: value.as_ref().clone(),
                 count: count.as_ref().clone(),
-            },
+            }),
             ScalarTerm::ExactIntegerAdd { scalar_type, .. }
             | ScalarTerm::ExactIntegerSubtract { scalar_type, .. }
             | ScalarTerm::ExactIntegerMultiply { scalar_type, .. } => {
-                Self::ExactArithmeticRepresentable {
+                Some(Self::ExactArithmeticRepresentable {
                     integer_type: *scalar_type,
                     expression: term.clone(),
-                }
+                })
             }
             ScalarTerm::ExactIntegerDivide {
                 scalar_type,
@@ -96,11 +96,11 @@ impl CanonicalScalarGoal {
                 scalar_type,
                 left,
                 right,
-            } => Self::ExactDivisionDefined {
+            } => Some(Self::ExactDivisionDefined {
                 integer_type: *scalar_type,
                 left: left.as_ref().clone(),
                 right: right.as_ref().clone(),
-            },
+            }),
             ScalarTerm::WrappingIntegerDivide {
                 scalar_type, right, ..
             }
@@ -112,12 +112,12 @@ impl CanonicalScalarGoal {
             }
             | ScalarTerm::SaturatingIntegerRemainder {
                 scalar_type, right, ..
-            } => Self::NonzeroDivisor {
+            } => Some(Self::NonzeroDivisor {
                 integer_type: *scalar_type,
                 divisor: right.as_ref().clone(),
-            },
-            _ => return Ok(None),
-        }))
+            }),
+            _ => None,
+        })
     }
 
     pub const fn shape(&self) -> ScalarLeafGoalShape {

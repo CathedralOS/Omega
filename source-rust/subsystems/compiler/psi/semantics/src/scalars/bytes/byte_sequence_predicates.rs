@@ -561,14 +561,16 @@ pub fn byte_transfer_qualifications_hold(
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Result<Option<bool>, &'static str> {
-    let (source, source_path, access) = match &operation.kind {
+    let Some((source, source_path, access)) = (match &operation.kind {
         OperationKind::StructuralLeafCopy { source, path } => {
-            (*source, path.as_slice(), StructuralAccess::SharedBorrow)
+            Some((*source, path.as_slice(), StructuralAccess::SharedBorrow))
         }
         OperationKind::MoveStructuralValue { source } => {
-            (source.place, source.path.as_slice(), source.access)
+            Some((source.place, source.path.as_slice(), source.access))
         }
-        _ => return Ok(None),
+        _ => None,
+    }) else {
+        return Ok(None);
     };
     let result = operation
         .result

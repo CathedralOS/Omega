@@ -89,10 +89,12 @@ pub fn default_domain_clause_with_index(
             ScalarTerm::Boolean(true),
         ));
     }
-    match clauses.len() {
-        0 => Err("a named default has no predicate clause"),
-        1 => Ok(clauses.pop().expect("one predicate")),
-        _ => Ok(Proposition::Conjunction(clauses)),
+    if clauses.is_empty() {
+        Err("a named default has no predicate clause")
+    } else if clauses.len() == 1 {
+        Ok(clauses.pop().expect("one predicate"))
+    } else {
+        Ok(Proposition::Conjunction(clauses))
     }
 }
 

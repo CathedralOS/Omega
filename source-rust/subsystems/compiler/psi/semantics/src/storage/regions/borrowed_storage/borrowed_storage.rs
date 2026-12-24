@@ -809,13 +809,12 @@ fn published_writes_may_reach_sum(
             let Some(declaration) = types.find(current) else {
                 return true;
             };
-            let record_fields = match &declaration.shape {
-                StructuralTypeShape::Record { fields, .. } => fields,
-                StructuralTypeShape::Sum { .. }
-                | StructuralTypeShape::Mixed { .. }
-                | StructuralTypeShape::TargetSum { .. }
-                | StructuralTypeShape::TypeParameter => return true,
-                _ => return true,
+            let StructuralTypeShape::Record {
+                fields: record_fields,
+                ..
+            } = &declaration.shape
+            else {
+                return true;
             };
             let Some(field) = record_fields.iter().find(|field| field.id == field_id) else {
                 return true;
@@ -3537,7 +3536,7 @@ fn index_within_fixed_extent(
                 terminal_psi::StructuralTypeShape::Reference { referent, .. } => {
                     current = referent;
                 }
-                _ => return true,
+                _ => break,
             }
         }
         return true;

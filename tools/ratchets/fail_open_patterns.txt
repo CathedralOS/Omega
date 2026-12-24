@@ -3,29 +3,3 @@
 # per non-test file. Counts may only fall: match every valid variant exhaustively
 # and fail closed when unsure (AGENTS.md Law of completion).
 # Written by `./target/release/xtask check-rules --update-fail-open-patterns`.
-1 source-rust/subsystems/compiler/compiler.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/state.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/transfer.rs
-8 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/write_frames.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/location_map.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/scalar_captures.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/transfer_sources.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/validation.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/owned_activation/owned_activation.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/owned_activation/progress.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/references/layout_properties.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/references/reference_storage_geometry.rs
-3 source-rust/subsystems/compiler/psi/semantics/src/references/representation_geometry.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/byte_sequence_predicates.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/operation_bounds.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/scalars/conditions/scalar_qualifications.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/scalars/proof_bearing_scalar/canonical_goal.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/regions/regions.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/walk/operations.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/storage/regions/borrowed_storage/borrowed_storage.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/regions/native_borrows/native_borrows.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/structural/content_transformations/partition/returns/returns.rs
-3 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/access_policies.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/caller_matching.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/default_bindings.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/default_operations.rs

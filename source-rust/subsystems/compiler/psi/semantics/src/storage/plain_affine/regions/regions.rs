@@ -690,16 +690,17 @@ impl State {
             .regions
             .iter()
             .zip(&other.regions)
-            .map(|pair| match pair {
-                (Some(mine), Some(theirs)) => {
+            .map(|pair| {
+                if let (Some(mine), Some(theirs)) = pair {
                     if !mine.same_partitions(theirs) {
                         return Err(Error::unsupported(
                             "arrivals disagree on the nominal component partition",
                         ));
                     }
                     Ok(Some(mine.intersection(theirs)))
+                } else {
+                    Ok(None)
                 }
-                _ => Ok(None),
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut active = Vec::with_capacity(self.active.len());

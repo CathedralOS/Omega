@@ -1187,17 +1187,21 @@ impl<'a> Analysis<'a> {
     ) -> Result<Option<Components<'a>>, Error> {
         let types = self.types;
         let declaration = &types[index(structural_type.get())?];
-        let (common, cases) = match &declaration.shape {
+        let Some((common, cases)) = (match &declaration.shape {
             StructuralTypeShape::Record { fields, .. } => {
                 return Ok(Some(Components {
                     common: fields,
                     case: None,
                 }));
             }
-            StructuralTypeShape::Sum { cases } => (&[][..], cases),
+            StructuralTypeShape::Sum { cases } => Some((&[][..], cases)),
             StructuralTypeShape::Mixed { fields, cases }
-            | StructuralTypeShape::TargetSum { fields, cases, .. } => (fields.as_slice(), cases),
-            _ => return Ok(None),
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                Some((fields.as_slice(), cases))
+            }
+            _ => None,
+        }) else {
+            return Ok(None);
         };
         let root = self
             .root(place)?

@@ -288,10 +288,11 @@ impl<'p> CallableValueView<'p> {
                     let right = analysis
                         .location(caller, invocation.position, &prior)
                         .or_else(|| direct(&prior).then(|| prior.clone()));
-                    if match (&left, right) {
-                        (Some(left), Some(right)) => left.overlaps(&right),
+                    if if let (Some(left), Some(right)) = (&left, right) {
+                        left.overlaps(&right)
+                    } else {
                         // Fail closed when either projection cannot be resolved to a concrete location.
-                        _ => true,
+                        true
                     } {
                         // An earlier `InvokeOwned` cleanup may have mutated the callable's storage
                         // without retiring it, so we widen the provenance to the contract ceiling.

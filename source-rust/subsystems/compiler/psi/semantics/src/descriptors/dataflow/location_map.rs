@@ -535,9 +535,10 @@ impl<Value> LocationMap<Value> {
         iter.map(|(location, value)| (location.as_ref(), value))
             .take_while(move |(location, _)| {
                 location.root == root
-                    && match first_seg {
-                        Some(seg) => location.path.first() == Some(&seg),
-                        None => true,
+                    && if let Some(seg) = first_seg {
+                        location.path.first() == Some(&seg)
+                    } else {
+                        true
                     }
             })
     }

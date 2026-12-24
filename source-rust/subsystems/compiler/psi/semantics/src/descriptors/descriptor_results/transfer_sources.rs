@@ -27,17 +27,19 @@ pub fn validate_transfer_source_memberships(
     let Some(result) = operation.result.structural() else {
         return Ok(());
     };
-    let (source, path, leaf_copy) = match &operation.kind {
+    let Some((source, path, leaf_copy)) = (match &operation.kind {
         OperationKind::MoveStructuralValue { source } => {
-            (source.place, source.path.as_slice(), false)
+            Some((source.place, source.path.as_slice(), false))
         }
         // A copy without domains carries nothing the source must still hold.
         OperationKind::StructuralLeafCopy { source, path }
             if !result.qualifications.is_empty() || !result.projected_qualifications.is_empty() =>
         {
-            (*source, path.as_slice(), true)
+            Some((*source, path.as_slice(), true))
         }
-        _ => return Ok(()),
+        _ => None,
+    }) else {
+        return Ok(());
     };
     let position = machine
         .blocks
