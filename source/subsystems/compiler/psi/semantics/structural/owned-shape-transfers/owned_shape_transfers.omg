@@ -35,7 +35,6 @@ public const GAP_NEEDS_ROUTED_PROOF: u8 = 1u8;
 public const GAP_ABSENT_DOMAIN: u8 = 2u8;
 public const GAP_CAPACITY_OVERFLOW: u8 = 3u8;
 
-public const MAX_TYPES: u64 = 16u64;
 const EDGE_BUDGET_CAP: u64 = 1000000000000u64;
 
 public data ShapeField [copy] {
@@ -128,25 +127,6 @@ public machine check_owned_shape_with_scratch(
     }
 }
 
-/// 1:1 port of `plain_owned_shape` (`shared_byte_slots == false`) and
-/// `owned_shared_byte_descriptor_shape` (`shared_byte_slots == true`).
-public machine check_owned_shape(
-    types: @[ShapeType],
-    fields_pool: @[ShapeField],
-    root_id: u64,
-    shared_byte_slots: bool8
-) -> bool8 {
-    match types.length > MAX_TYPES {
-        true -> false,
-        false -> {
-            mutable state: [u8; 16];
-            mutable stack_idx: [u64; 16];
-            mutable stack_cur: [u64; 16];
-            check_owned_shape_with_scratch(types, fields_pool, root_id, shared_byte_slots, @mutable state [..], @mutable stack_idx[..], @mutable stack_cur[..])
-        }
-    }
-}
-
 /// Unbounded slice-backed `owned_plain_referent_shape` using caller-owned
 /// traversal scratch (`state`, `stack_idx`, `stack_cur`) and nested owned-shape
 /// scratch (`owned_state`, `owned_stack_idx`, `owned_stack_cur`), each `>= types.length`.
@@ -199,37 +179,6 @@ public machine check_owned_plain_referent_shape_with_scratch(
     }
 }
 
-/// 1:1 port of `owned_plain_referent_shape`: every mutable/write referent must
-/// satisfy `check_owned_shape(..., false)` while shared borrows recurse.
-public machine check_owned_plain_referent_shape(
-    types: @[ShapeType],
-    fields_pool: @[ShapeField],
-    root_id: u64
-) -> bool8 {
-    match types.length > MAX_TYPES {
-        true -> false,
-        false -> {
-            mutable state: [u8; 16];
-            mutable stack_idx: [u64; 16];
-            mutable stack_cur: [u64; 16];
-            mutable owned_state: [u8; 16];
-            mutable owned_stack_idx: [u64; 16];
-            mutable owned_stack_cur: [u64; 16];
-            check_owned_plain_referent_shape_with_scratch(
-                types,
-                fields_pool,
-                root_id,
-                @mutable state [..],
-                @mutable stack_idx[..],
-                @mutable stack_cur[..],
-                @mutable owned_state[..],
-                @mutable owned_stack_idx[..],
-                @mutable owned_stack_cur[..]
-            )
-        }
-    }
-}
-
 /// Unbounded slice-backed `validate_transfer_source_memberships` prerequisite gap check
 /// using caller-owned `supplied_closure_scratch`, `claim_closure_scratch`, and `out_routed`.
 /// Fails closed with `GAP_CAPACITY_OVERFLOW` if any closure or output slice overflows.
@@ -263,30 +212,6 @@ public machine classify_transfer_membership_gap_with_scratch(
             }
         }
     }
-}
-
-/// 1:1 port of `validate_transfer_source_memberships` prerequisite gap check:
-/// computes missing prerequisite closure for each claimed domain against
-/// `supplied_domains` and emits every unsupplied prerequisite that has
-/// `has_establishment_routes == true` into `out_routed`.
-public machine classify_transfer_membership_gap(
-    domains: @[DomainInfo],
-    req_edges: @[DomainReqEdge],
-    claimed_domains: @[u64],
-    supplied_domains: @[u64],
-    out_routed: @mutable [u64]
-) -> TransferGapOut {
-    mutable supplied_closure: [u64; 64];
-    mutable claim_closure: [u64; 16];
-    classify_transfer_membership_gap_with_scratch(
-        domains,
-        req_edges,
-        claimed_domains,
-        supplied_domains,
-        @mutable supplied_closure[..],
-        @mutable claim_closure[..],
-        out_routed
-    )
 }
 
 machine count_shape_edges(

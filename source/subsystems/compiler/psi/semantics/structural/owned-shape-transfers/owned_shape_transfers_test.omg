@@ -147,13 +147,50 @@ public machine test_owned_shape_and_plain_referent_shape()
         }
     ];
 
-    require_true(|ost|::check_owned_shape(@types[..], @fields[..], 1u64, false));
-    require_true(!|ost|::check_owned_shape(@types[..], @fields[..], 9u64, false));
-    require_true(|ost|::check_owned_shape(@types[..], @fields[..], 9u64, true));
+    mutable st: [u8; 9];
+    mutable si: [u64; 9];
+    mutable sc: [u64; 9];
+    mutable ost: [u8; 9];
+    mutable osi: [u64; 9];
+    mutable osc: [u64; 9];
 
-    require_true(|ost|::check_owned_plain_referent_shape(@types[..], @fields[..], 4u64));
-    require_true(!|ost|::check_owned_plain_referent_shape(@types[..], @fields[..], 7u64));
-    require_true(!|ost|::check_owned_plain_referent_shape(@types[..], @fields[..], 8u64));
+    require_true(|ost|::check_owned_shape_with_scratch(@types[..], @fields[..], 1u64, false, @mutable st[..], @mutable si[..], @mutable sc[..]));
+    require_true(!|ost|::check_owned_shape_with_scratch(@types[..], @fields[..], 9u64, false, @mutable st[..], @mutable si[..], @mutable sc[..]));
+    require_true(|ost|::check_owned_shape_with_scratch(@types[..], @fields[..], 9u64, true, @mutable st[..], @mutable si[..], @mutable sc[..]));
+
+    require_true(|ost|::check_owned_plain_referent_shape_with_scratch(
+        @types[..],
+        @fields[..],
+        4u64,
+        @mutable st[..],
+        @mutable si[..],
+        @mutable sc[..],
+        @mutable ost[..],
+        @mutable osi[..],
+        @mutable osc[..]
+    ));
+    require_true(!|ost|::check_owned_plain_referent_shape_with_scratch(
+        @types[..],
+        @fields[..],
+        7u64,
+        @mutable st[..],
+        @mutable si[..],
+        @mutable sc[..],
+        @mutable ost[..],
+        @mutable osi[..],
+        @mutable osc[..]
+    ));
+    require_true(!|ost|::check_owned_plain_referent_shape_with_scratch(
+        @types[..],
+        @fields[..],
+        8u64,
+        @mutable st[..],
+        @mutable si[..],
+        @mutable sc[..],
+        @mutable ost[..],
+        @mutable osi[..],
+        @mutable osc[..]
+    ));
 }
 
 public machine test_transfer_source_membership_gaps()
@@ -190,27 +227,61 @@ public machine test_transfer_source_membership_gaps()
         |ost|::DomainReqEdge { from_domain: 2u64, req_domain: 3u64 },
         |ost|::DomainReqEdge { from_domain: 4u64, req_domain: 3u64 }
     ];
+    mutable sup_closure: [u64; 16];
+    mutable claim_closure: [u64; 16];
     mutable routed: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // Claiming pure domain 1 with nothing supplied -> GAP_OK
     let c_pure: [u64; 1] = [1u64];
     let s_none: [u64; 0] = [];
-    let g1: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(@domains[..], @edges[..], @c_pure[..], @s_none[..], @mutable routed[..]);
+    let g1: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap_with_scratch(
+        @domains[..],
+        @edges[..],
+        @c_pure[..],
+        @s_none[..],
+        @mutable sup_closure[..],
+        @mutable claim_closure[..],
+        @mutable routed[..]
+    );
     require_true(g1.status == |ost|::GAP_OK && g1.routed_count == 0u64);
 
     // Claiming domain 4 (requires routed 3) with nothing supplied -> GAP_NEEDS_ROUTED_PROOF with [3]
     let c_need3: [u64; 1] = [4u64];
-    let g2: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(@domains[..], @edges[..], @c_need3[..], @s_none[..], @mutable routed[..]);
+    let g2: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap_with_scratch(
+        @domains[..],
+        @edges[..],
+        @c_need3[..],
+        @s_none[..],
+        @mutable sup_closure[..],
+        @mutable claim_closure[..],
+        @mutable routed[..]
+    );
     require_true(g2.status == |ost|::GAP_NEEDS_ROUTED_PROOF && g2.routed_count == 1u64 && routed[0u64] == 3u64);
 
     // Claiming domain 4 when source holds domain 2 (which supplies 3!) -> GAP_OK!
     let s_dom2: [u64; 1] = [2u64];
-    let g3: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(@domains[..], @edges[..], @c_need3[..], @s_dom2[..], @mutable routed[..]);
+    let g3: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap_with_scratch(
+        @domains[..],
+        @edges[..],
+        @c_need3[..],
+        @s_dom2[..],
+        @mutable sup_closure[..],
+        @mutable claim_closure[..],
+        @mutable routed[..]
+    );
     require_true(g3.status == |ost|::GAP_OK && g3.routed_count == 0u64);
 
     // Claiming absent domain 99 -> GAP_ABSENT_DOMAIN
     let c_absent: [u64; 1] = [99u64];
-    let g4: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(@domains[..], @edges[..], @c_absent[..], @s_dom2[..], @mutable routed[..]);
+    let g4: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap_with_scratch(
+        @domains[..],
+        @edges[..],
+        @c_absent[..],
+        @s_dom2[..],
+        @mutable sup_closure[..],
+        @mutable claim_closure[..],
+        @mutable routed[..]
+    );
     require_true(g4.status == |ost|::GAP_ABSENT_DOMAIN);
 
     // Multi-hop transitive closure: 10 -> 11 -> 12 (routed), 13 -> 14 (routed);
@@ -249,11 +320,13 @@ public machine test_transfer_source_membership_gaps()
     ];
     let multi_claimed: [u64; 2] = [10u64, 13u64];
     let multi_supplied: [u64; 1] = [10u64];
-    let g5: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(
+    let g5: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap_with_scratch(
         @multi_domains[..],
         @multi_edges[..],
         @multi_claimed[..],
         @multi_supplied[..],
+        @mutable sup_closure[..],
+        @mutable claim_closure[..],
         @mutable routed[..]
     );
     require_true(g5.status == |ost|::GAP_NEEDS_ROUTED_PROOF && g5.routed_count == 1u64 && routed[0u64] == 14u64);
@@ -385,10 +458,6 @@ public machine test_unbounded_owned_shape_and_transfer_gaps_past_caps()
         fields_len: 1u64
     };
 
-    // Legacy fixed-16 wrappers fail closed on 24 types.
-    require_true(!|ost|::check_owned_shape(@types24[..], @fields22[..], 20u64, false));
-    require_true(!|ost|::check_owned_plain_referent_shape(@types24[..], @fields22[..], 22u64));
-
     mutable st24: [u8; 24];
     mutable si24: [u64; 24];
     mutable sc24: [u64; 24];
@@ -446,9 +515,6 @@ public machine test_unbounded_owned_shape_and_transfer_gaps_past_caps()
     mutable sup_buf72: [u64; 72];
     mutable claim_buf72: [u64; 72];
     mutable routed4: [u64; 4];
-
-    // Legacy wrapper overflows its 16-slot claim closure cleanly with GAP_CAPACITY_OVERFLOW.
-    require_true(|ost|::classify_transfer_membership_gap(@doms72[..], @edges71[..], @claim1[..], @sup_none[..], @mutable routed4[..]).status == |ost|::GAP_CAPACITY_OVERFLOW);
 
     // Unbounded scratch finds both deep routed prerequisites [71, 72].
     let g_need: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap_with_scratch(

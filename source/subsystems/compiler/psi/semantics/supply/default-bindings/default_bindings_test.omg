@@ -90,18 +90,21 @@ public machine zero_defaults_and_type_defaults_dfs_test()
     fields[1u64] = |db|::DbFieldRow { field_kind: |db|::DB_FIELD_STRUCTURAL, nested_type: 4u32 };
     fields[2u64] = |db|::DbFieldRow { field_kind: |db|::DB_FIELD_STRUCTURAL, nested_type: 5u32 };
 
+    mutable stack: [|db|::DfsFrame; 8];
+    mutable marks: [u8; 8];
+
     // Leaf primitive, symbolic array of plain primitive, and record of primitives support zero defaults.
-    expect(|db|::zero_defaults_supported(@types[..], @fields[..], 1u32));
-    expect(|db|::zero_defaults_supported(@types[..], @fields[..], 2u32));
-    expect(|db|::zero_defaults_supported(@types[..], @fields[..], 3u32));
+    expect(|db|::zero_defaults_supported_with_scratch(@types[..], @fields[..], 1u32, @mutable stack[..], @mutable marks[..]));
+    expect(|db|::zero_defaults_supported_with_scratch(@types[..], @fields[..], 2u32, @mutable stack[..], @mutable marks[..]));
+    expect(|db|::zero_defaults_supported_with_scratch(@types[..], @fields[..], 3u32, @mutable stack[..], @mutable marks[..]));
     // Cyclic record refused.
-    expect(!|db|::zero_defaults_supported(@types[..], @fields[..], 5u32));
+    expect(!|db|::zero_defaults_supported_with_scratch(@types[..], @fields[..], 5u32, @mutable stack[..], @mutable marks[..]));
 
     // type_has_defaults: 1 & 2 have no defaults; 3 transitively reaches 4 (has_requires); 5 detects cycle.
-    expect(|db|::type_has_defaults(@types[..], @fields[..], 1u32) == |db|::DEF_FALSE);
-    expect(|db|::type_has_defaults(@types[..], @fields[..], 2u32) == |db|::DEF_FALSE);
-    expect(|db|::type_has_defaults(@types[..], @fields[..], 3u32) == |db|::DEF_TRUE);
-    expect(|db|::type_has_defaults(@types[..], @fields[..], 5u32) == |db|::DEF_CYCLE_ERR);
+    expect(|db|::type_has_defaults_with_scratch(@types[..], @fields[..], 1u32, @mutable stack[..], @mutable marks[..]) == |db|::DEF_FALSE);
+    expect(|db|::type_has_defaults_with_scratch(@types[..], @fields[..], 2u32, @mutable stack[..], @mutable marks[..]) == |db|::DEF_FALSE);
+    expect(|db|::type_has_defaults_with_scratch(@types[..], @fields[..], 3u32, @mutable stack[..], @mutable marks[..]) == |db|::DEF_TRUE);
+    expect(|db|::type_has_defaults_with_scratch(@types[..], @fields[..], 5u32, @mutable stack[..], @mutable marks[..]) == |db|::DEF_CYCLE_ERR);
 }
 
 public machine displayed_subject_classification_test()
@@ -218,11 +221,14 @@ public machine fail_closed_malformed_inputs_test()
         nested_type: 0u32
     };
 
+    mutable stack: [|db|::DfsFrame; 8];
+    mutable marks: [u8; 8];
+
     // Unsorted or duplicate type_id tables must fail closed in both DFS entry points.
-    expect(!|db|::zero_defaults_supported(@unsorted_types[..], @empty_fields[..], 1u32));
-    expect(!|db|::zero_defaults_supported(@dup_types[..], @empty_fields[..], 1u32));
-    expect(|db|::type_has_defaults(@unsorted_types[..], @empty_fields[..], 1u32) == |db|::DEF_MISSING_ERR);
-    expect(|db|::type_has_defaults(@dup_types[..], @empty_fields[..], 1u32) == |db|::DEF_MISSING_ERR);
+    expect(!|db|::zero_defaults_supported_with_scratch(@unsorted_types[..], @empty_fields[..], 1u32, @mutable stack[..], @mutable marks[..]));
+    expect(!|db|::zero_defaults_supported_with_scratch(@dup_types[..], @empty_fields[..], 1u32, @mutable stack[..], @mutable marks[..]));
+    expect(|db|::type_has_defaults_with_scratch(@unsorted_types[..], @empty_fields[..], 1u32, @mutable stack[..], @mutable marks[..]) == |db|::DEF_MISSING_ERR);
+    expect(|db|::type_has_defaults_with_scratch(@dup_types[..], @empty_fields[..], 1u32, @mutable stack[..], @mutable marks[..]) == |db|::DEF_MISSING_ERR);
 
     // Unknown DbTypeRow.shape must fail closed in type_has_defaults.
     mutable bad_shape_types: [|db|::DbTypeRow; 1];
@@ -237,8 +243,8 @@ public machine fail_closed_malformed_inputs_test()
         fields_start: 0u64,
         fields_len: 0u64
     };
-    expect(!|db|::zero_defaults_supported(@bad_shape_types[..], @empty_fields[..], 1u32));
-    expect(|db|::type_has_defaults(@bad_shape_types[..], @empty_fields[..], 1u32) == |db|::DEF_MISSING_ERR);
+    expect(!|db|::zero_defaults_supported_with_scratch(@bad_shape_types[..], @empty_fields[..], 1u32, @mutable stack[..], @mutable marks[..]));
+    expect(|db|::type_has_defaults_with_scratch(@bad_shape_types[..], @empty_fields[..], 1u32, @mutable stack[..], @mutable marks[..]) == |db|::DEF_MISSING_ERR);
 
     // Unknown DbFieldRow.field_kind must fail closed in type_has_defaults.
     mutable bad_field_types: [|db|::DbTypeRow; 1];
@@ -255,8 +261,8 @@ public machine fail_closed_malformed_inputs_test()
     };
     mutable bad_fields: [|db|::DbFieldRow; 1];
     bad_fields[0u64] = |db|::DbFieldRow { field_kind: 99u8, nested_type: 0u32 };
-    expect(!|db|::zero_defaults_supported(@bad_field_types[..], @bad_fields[..], 1u32));
-    expect(|db|::type_has_defaults(@bad_field_types[..], @bad_fields[..], 1u32) == |db|::DEF_MISSING_ERR);
+    expect(!|db|::zero_defaults_supported_with_scratch(@bad_field_types[..], @bad_fields[..], 1u32, @mutable stack[..], @mutable marks[..]));
+    expect(|db|::type_has_defaults_with_scratch(@bad_field_types[..], @bad_fields[..], 1u32, @mutable stack[..], @mutable marks[..]) == |db|::DEF_MISSING_ERR);
 }
 
 public machine test_wired_all_default_bindings_entrypoints()
@@ -274,8 +280,22 @@ public machine test_wired_all_default_bindings_entrypoints()
 
     let empty_types: [|db|::DbTypeRow; 0] = [];
     let empty_fields: [|db|::DbFieldRow; 0] = [];
-    expect(!|entrypoints|::default_bindings_zero_defaults_supported(@empty_types[..], @empty_fields[..], 1u32));
-    expect(|entrypoints|::default_bindings_type_has_defaults(@empty_types[..], @empty_fields[..], 1u32) == |db|::DEF_MISSING_ERR);
+    mutable empty_stack: [|db|::DfsFrame; 1];
+    mutable empty_marks: [u8; 1];
+    expect(!|entrypoints|::default_bindings_zero_defaults_supported_with_scratch(
+        @empty_types[..],
+        @empty_fields[..],
+        1u32,
+        @mutable empty_stack[..],
+        @mutable empty_marks[..]
+    ));
+    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(
+        @empty_types[..],
+        @empty_fields[..],
+        1u32,
+        @mutable empty_stack[..],
+        @mutable empty_marks[..]
+    ) == |db|::DEF_MISSING_ERR);
 }
 
 machine fill_db_diamond_dag_80(
