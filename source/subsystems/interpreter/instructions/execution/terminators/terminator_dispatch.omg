@@ -3,9 +3,6 @@
 // Lazy runtime-index argument resolution, conditional branch target selection,
 // and sorted frontier lower-bound validation for Crash / ExternalCompletion.
 
-public const MAX_EDGE_STRUCT_ARGS: u64 = 8u64;
-public const MAX_CLAIM_BOUND: u64 = 8u64;
-
 public data EdgeStructArg [copy] {
     place_id: u64;
     has_runtime_index: bool8;
@@ -52,22 +49,6 @@ public machine prepare_successor_arguments_slice(
         cloned_args: resolved > 0u64,
         runtime_resolved_count: resolved,
         capacity_exceeded: false
-    }
-}
-
-// Mirrors `settle_successor_with_scalars`: avoids cloning structural arguments
-// whenever no outgoing argument contains a runtime index segment.
-public machine prepare_successor_arguments(
-    args: [EdgeStructArg; 8],
-    count: u64
-) -> SuccessorSelection {
-    transition (count > MAX_EDGE_STRUCT_ARGS) {
-        true -> SuccessorSelection {
-                cloned_args: false,
-                runtime_resolved_count: 0u64,
-                capacity_exceeded: true
-            },
-        false -> prepare_successor_arguments_slice(@args[..], count)
     }
 }
 
@@ -196,19 +177,6 @@ public machine holds_frontier_lower_bound_sorted_slices(
     requires bound_len <= lower_bound.length
     requires live_len <= live_claims.length {
     check_bound_sorted_loop(lower_bound, 0u64, bound_len, live_claims, 0u64, live_len)
-}
-
-// Mirrors `holds_frontier_lower_bound`: strictly ascending claim IDs, each live.
-public machine holds_frontier_lower_bound(
-    lower_bound: [u64; 8],
-    bound_len: u64,
-    live_claims: [u64; 8],
-    live_len: u64
-) -> bool8 {
-    transition (bound_len > MAX_CLAIM_BOUND || live_len > MAX_CLAIM_BOUND) {
-        true -> false,
-        false -> holds_frontier_lower_bound_slices(@lower_bound[..], bound_len, @live_claims[..], live_len)
-    }
 }
 
 // ============================================================================

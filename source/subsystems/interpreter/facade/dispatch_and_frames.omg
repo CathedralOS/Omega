@@ -510,30 +510,10 @@ public machine transition_block_and_terminate(
                                 homes_disjoint: false
                             },
                         false -> {
-                            let zero_arg: |term_disp|::EdgeStructArg = |term_disp|::EdgeStructArg { place_id: 0u64, has_runtime_index: false };
-                            let successor_args: [|term_disp|::EdgeStructArg; 8] = [
-                                |term_disp|::EdgeStructArg { place_id: request.returned_place, has_runtime_index: true },
-                                zero_arg,
-                                zero_arg,
-                                zero_arg,
-                                zero_arg,
-                                zero_arg,
-                                zero_arg,
-                                zero_arg
-                            ];
-                            let successor_sel: |term_disp|::SuccessorSelection = |term_disp|::prepare_successor_arguments(successor_args, 1u64);
-                            let zero_row: |term_sret|::ReturnFrontierRow = |term_sret|::ReturnFrontierRow { place_id: 0u64, path_tag: 0u64 };
-                            let ret_rows: [|term_sret|::ReturnFrontierRow; 8] = [
-                                zero_row,
-                                zero_row,
-                                zero_row,
-                                zero_row,
-                                zero_row,
-                                zero_row,
-                                zero_row,
-                                zero_row
-                            ];
-                            let dest_vacant: bool8 = |term_sret|::destination_frontier_is_vacant(@ret_rows, 0u64, request.returned_place);
+                            let successor_args: [|term_disp|::EdgeStructArg; 1] = [|term_disp|::EdgeStructArg { place_id: request.returned_place, has_runtime_index: true }];
+                            let successor_sel: |term_disp|::SuccessorSelection = |term_disp|::prepare_successor_arguments_slice(@successor_args[..], 1u64);
+                            let ret_rows: [|term_sret|::ReturnFrontierRow; 0] = [];
+                            let dest_vacant: bool8 = |term_sret|::destination_frontier_is_vacant_slice(@ret_rows[..], 0u64, request.returned_place);
                             let linear_places: [u64; 1] = [request.linear_place_id];
                             let structural_places: [u64; 1] = [request.structural_place_id];
                             let homes_disjoint: bool8 = |term_delta|::verify_homes_disjoint(@linear_places[..], @structural_places[..]);
