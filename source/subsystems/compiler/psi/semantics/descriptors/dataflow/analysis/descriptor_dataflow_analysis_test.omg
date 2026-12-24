@@ -23,43 +23,35 @@ public machine test_write_target_normalization_and_flow_cache()
     satisfies DescriptorDataflowAnalysisTests::run
     crashes? Trap {
     // Target 0: root 1, [Field(2), Case(5), Field(9)] -> truncates to [Field(2)]
-    let wt0: |sr|::WriteTarget = |sr|::WriteTarget {
-        root: 1u64,
-        len: 3u64,
-        kinds: [0u64, 1u64, 0u64, 0u64],
-        ids: [2u64, 5u64, 9u64, 0u64]
-    };
     // Target 1: root 1, [Field(2), Field(3)] -> subsumed by Target 0's [Field(2)]
-    let wt1: |sr|::WriteTarget = |sr|::WriteTarget {
-        root: 1u64,
-        len: 2u64,
-        kinds: [0u64, 0u64, 0u64, 0u64],
-        ids: [2u64, 3u64, 0u64, 0u64]
-    };
     // Target 2: root 2, [Field(4)] -> kept
-    let wt2: |sr|::WriteTarget = |sr|::WriteTarget {
-        root: 2u64,
-        len: 1u64,
-        kinds: [0u64, 0u64, 0u64, 0u64],
-        ids: [4u64, 0u64, 0u64, 0u64]
-    };
-    let empty: |sr|::WriteTarget = |sr|::write_target_empty();
-    let list: |sr|::WriteTargetList = |sr|::WriteTargetList { len: 3u64, items: [wt0, wt1, wt2, empty] };
-    let norm: |sr|::WriteTargetList = |sr|::normalize_sorted_write_targets(list);
-    assert_true(norm.len == 2u64);
-    assert_true(norm.items[0u64].root == 1u64 && norm.items[0u64].len == 1u64);
-    assert_true(norm.items[1u64].root == 2u64 && norm.items[1u64].len == 1u64);
+    let seg_kinds: [u64; 6] = [0u64, 1u64, 0u64, 0u64, 0u64, 0u64];
+    let seg_ids: [u64; 6] = [2u64, 5u64, 9u64, 2u64, 3u64, 4u64];
+    let spans: [|sr|::WriteTargetSpan; 3] = [
+        |sr|::WriteTargetSpan { root: 1u64, seg_start: 0u64, seg_len: 3u64 },
+        |sr|::WriteTargetSpan { root: 1u64, seg_start: 3u64, seg_len: 2u64 },
+        |sr|::WriteTargetSpan { root: 2u64, seg_start: 5u64, seg_len: 1u64 }
+    ];
+    mutable norm_out: [|sr|::WriteTargetSpan; 3];
+    let norm: |sr|::WriteTargetNormResult = |sr|::normalize_sorted_write_targets_slices(@spans[..], @seg_kinds[..], @seg_ids[..], @mutable norm_out[..]);
+    assert_true(norm.ok && norm.out_len == 2u64);
+    assert_true(norm_out[0u64].root == 1u64 && norm_out[0u64].seg_len == 1u64);
+    assert_true(norm_out[1u64].root == 2u64 && norm_out[1u64].seg_len == 1u64);
 
     // PreparedFlowCache O(1) append, mid-insert, and overwrite
-    let c0: |sr|::PreparedFlowCache = |sr|::flow_cache_empty();
-    let c1: |sr|::PreparedFlowCache = |sr|::install_prepared_flow(c0, 2u64, 20u64);
-    let c2: |sr|::PreparedFlowCache = |sr|::install_prepared_flow(c1, 5u64, 50u64);
-    let c3: |sr|::PreparedFlowCache = |sr|::install_prepared_flow(c2, 3u64, 30u64);
-    let c4: |sr|::PreparedFlowCache = |sr|::install_prepared_flow(c3, 3u64, 33u64);
-    assert_true(c4.len == 3u64);
-    assert_true(c4.ids[0u64] == 2u64 && c4.handles[0u64] == 20u64);
-    assert_true(c4.ids[1u64] == 3u64 && c4.handles[1u64] == 33u64);
-    assert_true(c4.ids[2u64] == 5u64 && c4.handles[2u64] == 50u64);
+    mutable c_ids: [u64; 8];
+    mutable c_handles: [u64; 8];
+    let c1: |sr|::PreparedFlowCacheSliceResult = |sr|::install_prepared_flow_slices(@mutable c_ids[..], @mutable c_handles[..], 0u64, 2u64, 20u64);
+    assert_true(c1.ok && c1.len == 1u64);
+    let c2: |sr|::PreparedFlowCacheSliceResult = |sr|::install_prepared_flow_slices(@mutable c_ids[..], @mutable c_handles[..], c1.len, 5u64, 50u64);
+    assert_true(c2.ok && c2.len == 2u64);
+    let c3: |sr|::PreparedFlowCacheSliceResult = |sr|::install_prepared_flow_slices(@mutable c_ids[..], @mutable c_handles[..], c2.len, 3u64, 30u64);
+    assert_true(c3.ok && c3.len == 3u64);
+    let c4: |sr|::PreparedFlowCacheSliceResult = |sr|::install_prepared_flow_slices(@mutable c_ids[..], @mutable c_handles[..], c3.len, 3u64, 33u64);
+    assert_true(c4.ok && c4.len == 3u64);
+    assert_true(c_ids[0u64] == 2u64 && c_handles[0u64] == 20u64);
+    assert_true(c_ids[1u64] == 3u64 && c_handles[1u64] == 33u64);
+    assert_true(c_ids[2u64] == 5u64 && c_handles[2u64] == 50u64);
 }
 
 public machine test_local_return_backing_classification()
@@ -69,16 +61,21 @@ public machine test_local_return_backing_classification()
     let alt_obs: |sr|::ReturnSlotObservation = |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: false };
     let def_obs: |sr|::ReturnSlotObservation = |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: true };
 
+    let all_def: [|sr|::ReturnSlotObservation; 2] = [def_obs, def_obs];
+    let def_alt: [|sr|::ReturnSlotObservation; 2] = [def_obs, alt_obs];
+    let def_none: [|sr|::ReturnSlotObservation; 2] = [def_obs, none_obs];
+    let all_none: [|sr|::ReturnSlotObservation; 2] = [none_obs, none_obs];
+
     // 0 returns -> Unobserved (0)
-    assert_true(|sr|::classify_local_return_backing(0u64, [def_obs, def_obs, def_obs, def_obs]) == 0u64);
+    assert_true(|sr|::classify_local_return_backing_slice(@all_def[0u64..0u64]) == 0u64);
     // All returns definitely local -> EveryReturn (2)
-    assert_true(|sr|::classify_local_return_backing(2u64, [def_obs, def_obs, none_obs, none_obs]) == 2u64);
+    assert_true(|sr|::classify_local_return_backing_slice(@all_def[..]) == 2u64);
     // One definite + one alternative -> Alternative (1)
-    assert_true(|sr|::classify_local_return_backing(2u64, [def_obs, alt_obs, none_obs, none_obs]) == 1u64);
+    assert_true(|sr|::classify_local_return_backing_slice(@def_alt[..]) == 1u64);
     // One definite + one non-local -> Alternative (1)
-    assert_true(|sr|::classify_local_return_backing(2u64, [def_obs, none_obs, none_obs, none_obs]) == 1u64);
+    assert_true(|sr|::classify_local_return_backing_slice(@def_none[..]) == 1u64);
     // None local -> Unobserved (0)
-    assert_true(|sr|::classify_local_return_backing(2u64, [none_obs, none_obs, none_obs, none_obs]) == 0u64);
+    assert_true(|sr|::classify_local_return_backing_slice(@all_none[..]) == 0u64);
 }
 
 public machine test_invocation_effect_and_authority_rules()
@@ -176,24 +173,37 @@ public machine test_invocation_effect_and_authority_rules()
 }
 
 machine install_flow_range_reverse_step(
-    table: @mutable |sr|::PreparedFlowTable,
+    rows: @mutable [|sr|::PreparedFlowRow],
+    slots: @mutable [u64],
+    hdr: |sr|::PreparedFlowTableHeader,
     remaining: u64
-)
+) -> |sr|::PreparedFlowTableHeader
     requires remaining <= 40u64
     terminates by remaining
     crashes? Trap {
     transition remaining == 0u64 {
-        true -> {},
+        true -> hdr,
         false -> {
             let machine_id: u64 = remaining;
-            assert_true(|sr|::prepared_flow_table_install(table, machine_id, machine_id * 10u64));
-            install_flow_range_reverse_step(table, remaining - 1u64)
+            let res: |sr|::PreparedFlowInstallSliceResult = |sr|::prepared_flow_table_install_slices(rows, slots, hdr, machine_id, machine_id * 10u64);
+            assert_true(res.ok);
+            install_flow_range_reverse_step(
+                rows,
+                slots,
+                |sr|::PreparedFlowTableHeader {
+                    row_count: res.row_count,
+                    using_open_slots: res.using_open_slots
+                },
+                remaining - 1u64
+            )
         }
     }
 }
 
 machine verify_flow_range_step(
-    table: @|sr|::PreparedFlowTable,
+    rows: @[|sr|::PreparedFlowRow],
+    slots: @[u64],
+    hdr: |sr|::PreparedFlowTableHeader,
     machine_id: u64,
     limit: u64
 )
@@ -208,9 +218,9 @@ machine verify_flow_range_step(
                 true -> 777u64,
                 false -> machine_id * 10u64
             };
-            let hit: |sr|::PreparedFlowLookup = |sr|::prepared_flow_table_get(table, machine_id);
+            let hit: |sr|::PreparedFlowLookup = |sr|::prepared_flow_table_get_slices(rows, slots, hdr, machine_id);
             assert_true(hit.found && hit.flow_handle == expected);
-            verify_flow_range_step(table, machine_id + 1u64, limit)
+            verify_flow_range_step(rows, slots, hdr, machine_id + 1u64, limit)
         }
     }
 }
@@ -218,19 +228,25 @@ machine verify_flow_range_step(
 public machine test_prepared_flow_table_open_promotion()
     satisfies DescriptorDataflowAnalysisTests::run
     crashes? Trap {
-    mutable table: |sr|::PreparedFlowTable;
-    |sr|::prepared_flow_table_init(@mutable table);
-    install_flow_range_reverse_step(@mutable table, 32u64);
-    assert_true(table.row_count == 32u64);
-    assert_true(table.using_open_slots);
-    assert_true(|sr|::prepared_flow_table_install(@mutable table, 7u64, 777u64));
-    verify_flow_range_step(@table, 1u64, 32u64);
-    let miss: |sr|::PreparedFlowLookup = |sr|::prepared_flow_table_get(@table, 99u64);
+    mutable rows: [|sr|::PreparedFlowRow; 64];
+    mutable slots: [u64; 128];
+    let h0: |sr|::PreparedFlowTableHeader = |sr|::prepared_flow_table_header_empty();
+    let h32: |sr|::PreparedFlowTableHeader = install_flow_range_reverse_step(@mutable rows[..], @mutable slots[..], h0, 32u64);
+    assert_true(h32.row_count == 32u64);
+    assert_true(h32.using_open_slots);
+    let upd: |sr|::PreparedFlowInstallSliceResult = |sr|::prepared_flow_table_install_slices(@mutable rows[..], @mutable slots[..], h32, 7u64, 777u64);
+    assert_true(upd.ok && upd.row_count == 32u64 && upd.using_open_slots);
+    let h_upd: |sr|::PreparedFlowTableHeader = |sr|::PreparedFlowTableHeader {
+        row_count: upd.row_count,
+        using_open_slots: upd.using_open_slots
+    };
+    verify_flow_range_step(@rows[..], @slots[..], h_upd, 1u64, 32u64);
+    let miss: |sr|::PreparedFlowLookup = |sr|::prepared_flow_table_get_slices(@rows[..], @slots[..], h_upd, 99u64);
     assert_true(!miss.found);
-    |sr|::prepared_flow_table_clear(@mutable table);
-    assert_true(table.row_count == 0u64);
-    assert_true(!table.using_open_slots);
-    let after_clear: |sr|::PreparedFlowLookup = |sr|::prepared_flow_table_get(@table, 7u64);
+    let cleared: |sr|::PreparedFlowTableHeader = |sr|::prepared_flow_table_header_empty();
+    assert_true(cleared.row_count == 0u64);
+    assert_true(!cleared.using_open_slots);
+    let after_clear: |sr|::PreparedFlowLookup = |sr|::prepared_flow_table_get_slices(@rows[..], @slots[..], cleared, 7u64);
     assert_true(!after_clear.found);
 }
 
@@ -303,30 +319,17 @@ public machine test_wired_all_descriptor_dataflow_analysis_entrypoints()
     copy_in.step_may_escape = false;
     assert_true(!|ep|::can_resolve_copied_field_step(copy_in));
 
-    // storage_and_results: write_target_empty, write_target_contains, classify_local_return_backing, flow_cache_empty
-    mutable t1: |sr|::WriteTarget = |ep|::write_target_empty();
-    t1.root = 1u64;
-    mutable t2: |sr|::WriteTarget = |ep|::write_target_empty();
-    t2.root = 2u64;
-    assert_true(|ep|::write_target_contains(t1, t1));
-    assert_true(!|ep|::write_target_contains(t1, t2));
+    // storage_and_results: write_target_contains_slices, classify_local_return_backing_slice, prepared_flow_table_header_empty
+    let empty_segs: [u64; 0] = [];
+    assert_true(|ep|::write_target_contains_slices(1u64, @empty_segs[..], @empty_segs[..], 1u64, @empty_segs[..], @empty_segs[..]));
+    assert_true(!|ep|::write_target_contains_slices(1u64, @empty_segs[..], @empty_segs[..], 2u64, @empty_segs[..], @empty_segs[..]));
 
-    let obs: [|sr|::ReturnSlotObservation; 4] = [
-        |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: true },
-        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
-        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
-        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false }
-    ];
-    let obs_none: [|sr|::ReturnSlotObservation; 4] = [
-        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
-        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
-        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
-        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false }
-    ];
-    assert_true(|ep|::classify_local_return_backing(1u64, obs) != |ep|::classify_local_return_backing(1u64, obs_none));
+    let obs: [|sr|::ReturnSlotObservation; 1] = [|sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: true }];
+    let obs_none: [|sr|::ReturnSlotObservation; 1] = [|sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false }];
+    assert_true(|ep|::classify_local_return_backing_slice(@obs[..]) != |ep|::classify_local_return_backing_slice(@obs_none[..]));
 
-    let cache: |sr|::PreparedFlowCache = |ep|::flow_cache_empty();
-    assert_true(cache.len == 0u64);
+    let hdr: |sr|::PreparedFlowTableHeader = |ep|::prepared_flow_table_header_empty();
+    assert_true(hdr.row_count == 0u64 && !hdr.using_open_slots);
 }
 
 public machine test_unbounded_storage_and_results_slices_past_caps()

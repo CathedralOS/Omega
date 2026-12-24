@@ -28,35 +28,6 @@ public machine can_resolve_copied_field_step(
     |fi|::can_resolve_copied_field_step(input)
 }
 
-public machine write_target_empty(
-) -> |sr|::WriteTarget
-    ensures result.len == 0u64 {
-    |sr|::write_target_empty()
-}
-
-public machine write_target_contains(
-    prior: |sr|::WriteTarget,
-    other: |sr|::WriteTarget
-) -> bool8
-    requires prior.len <= 4u64
-    requires other.len <= 4u64 {
-    |sr|::write_target_contains(prior, other)
-}
-
-public machine classify_local_return_backing(
-    return_count: u64,
-    obs: [|sr|::ReturnSlotObservation; 4]
-) -> u64
-    requires return_count <= 4u64 {
-    |sr|::classify_local_return_backing(return_count, obs)
-}
-
-public machine flow_cache_empty(
-) -> |sr|::PreparedFlowCache
-    ensures result.len == 0u64 {
-    |sr|::flow_cache_empty()
-}
-
 public machine leading_field_count_slice(
     kinds: @[u64]
 ) -> u64
