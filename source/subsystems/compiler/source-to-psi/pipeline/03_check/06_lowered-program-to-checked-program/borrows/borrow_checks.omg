@@ -2056,6 +2056,27 @@ machine finish_call_temporaries(
                                 _ -> none
                             }
                         },
+                        |value_storage|::mutable_reference_free(program, facts, formal) ->
+                            finish_call_temporaries(
+                                program,
+                                facts,
+                                workspace,
+                                call,
+                                call_id,
+                                block_idx,
+                                first,
+                                remaining - 1,
+                                active,
+                                isolated,
+                                true,
+                                callee_preserves,
+                                peeled_values,
+                                peeled_count,
+                                peeled_locals,
+                                peeled_local_count,
+                                deferred,
+                                deferred_count
+                            ),
                         _ -> none
                     }
                 }

@@ -39,7 +39,23 @@ machine reference_free(
         root == 0 || root > facts.pool.count || (root as u64) > |types|::MAX_TYPES -> false,
         scalar(@facts.pool, root) -> true,
         |types|::type_kind(@facts.pool, root) == |types|::TY_KIND_REFERENCE -> false,
-        _ -> walk(program, facts, root)
+        _ -> walk(program, facts, root, false)
+    }
+}
+
+// True when `root` cannot carry any writable (`@mutable`) reference at any
+// nesting depth. Shared (`@`) references are read-only and cannot receive a
+// stored temporary loan during a call.
+machine mutable_reference_free(
+    program: @|lpir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    root: u32
+) -> bool8 {
+    transition {
+        root == 0 || root > facts.pool.count || (root as u64) > |types|::MAX_TYPES -> false,
+        scalar(@facts.pool, root) -> true,
+        |types|::type_kind(@facts.pool, root) == |types|::TY_KIND_REFERENCE -> |types|::type_data_b(@facts.pool, root) == |types|::REF_ACCESS_SHARED,
+        _ -> walk(program, facts, root, true)
     }
 }
 
@@ -48,7 +64,8 @@ const SMALL_VISIT_CAP: u64 = 256u64;
 machine walk(
     program: @|lpir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    root: u32
+    root: u32,
+    allow_shared_refs: bool8
 ) -> bool8
     requires root > 0 && (root as u64) <= |types|::MAX_TYPES {
     // Each carrier finishes once. Allow even overlapping case field spans,
@@ -58,9 +75,9 @@ machine walk(
         true -> {
             mutable small_visits: [Visit; SMALL_VISIT_CAP];
             small_visits[(root as u64) - 1].parent = root;
-            visit(program, facts, @mutable small_visits[..], root, SMALL_VISIT_CAP * steps)
+            visit(program, facts, @mutable small_visits[..], root, allow_shared_refs, SMALL_VISIT_CAP * steps)
         },
-        false -> walk_large(program, facts, root, steps, 0u8)
+        false -> walk_large(program, facts, root, allow_shared_refs, steps, 0u8)
     }
 
     // 1-step recursion barrier prevents acyclic call inlining from hoisting
@@ -69,18 +86,19 @@ machine walk(
         program: @|lpir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         root: u32,
+        allow_shared_refs: bool8,
         steps: u64,
         enter: u8
     ) -> bool8
         requires root > 0 && (root as u64) <= |types|::MAX_TYPES && enter <= 1u8
         terminates by 1u8 - enter {
         transition enter == 0u8 {
-            true -> walk_large(program, facts, root, steps, 1u8),
+            true -> walk_large(program, facts, root, allow_shared_refs, steps, 1u8),
             false -> {
                 mutable visits: [Visit; |types|::MAX_TYPES];
                 visits[(root as u64) - 1].parent = root;
                 let max_steps: u64 = (|lpir|::MAX_RECORD_CASES + 1) * (|lpir|::MAX_RECORD_FIELDS + 1) + |types|::MAX_TYPE_ARGS + 2;
-                visit(program, facts, @mutable visits[..], root, |types|::MAX_TYPES * max_steps)
+                visit(program, facts, @mutable visits[..], root, allow_shared_refs, |types|::MAX_TYPES * max_steps)
             }
         }
     }
@@ -91,6 +109,7 @@ machine visit(
     facts: @|types|::LoweredTypes,
     visits: @mutable [Visit],
     current: u32,
+    allow_shared_refs: bool8,
     remaining: u64
 ) -> bool8
     terminates by remaining {
@@ -98,27 +117,27 @@ machine visit(
     transition {
         current == 0 || slot >= visits.length || remaining == 0 -> false,
         _ -> {
-            let step: Step = next(program, facts, current, @mutable visits[slot]);
+            let step: Step = next(program, facts, current, allow_shared_refs, @mutable visits[slot]);
             transition step {
                 Step::MayCarryReference -> false,
-                Step::Advance -> visit(program, facts, visits, current, remaining - 1),
+                Step::Advance -> visit(program, facts, visits, current, allow_shared_refs, remaining - 1),
                 Step::Finished -> {
                     let parent: u32 = visits[slot].parent;
                     visits[slot].complete = true;
                     transition parent == current {
                         true -> true,
-                        false -> visit(program, facts, visits, parent, remaining - 1)
+                        false -> visit(program, facts, visits, parent, allow_shared_refs, remaining - 1)
                     }
                 },
                 Step::Child { carrier } -> {
                     let child: u64 = (carrier as u64) -| 1;
                     transition {
                         carrier == 0 || carrier > facts.pool.count || child >= visits.length -> false,
-                        visits[child].complete -> visit(program, facts, visits, current, remaining - 1),
+                        visits[child].complete -> visit(program, facts, visits, current, allow_shared_refs, remaining - 1),
                         visits[child].parent != 0 -> false,
                         _ -> {
                             visits[child].parent = current;
-                            visit(program, facts, visits, carrier, remaining - 1)
+                            visit(program, facts, visits, carrier, allow_shared_refs, remaining - 1)
                         }
                     }
                 }
@@ -131,12 +150,14 @@ machine next(
     program: @|lpir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     carrier: u32,
+    allow_shared_refs: bool8,
     cursor: @mutable Visit
 ) -> Step {
     let kind: u8 = |types|::type_kind(@facts.pool, carrier);
     let owner: u32 = |types|::type_data_a(@facts.pool, carrier);
     transition {
         scalar(@facts.pool, carrier) || |types|::is_erased_data_type(facts, carrier) -> Step::Finished,
+        allow_shared_refs && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, carrier) == |types|::REF_ACCESS_SHARED -> Step::Finished,
         kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_ATOMIC || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER -> {
             transition cursor.field == 0 {
                 false -> Step::Finished,
