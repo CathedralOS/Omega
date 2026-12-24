@@ -96,9 +96,9 @@ machine index_in_bounds(
         true ->
             match offset < limit - start {
                 true -> start + offset,
-                _ -> limit
+                false -> limit
             },
-        _ -> limit
+        false -> limit
     }
 }
 
@@ -126,16 +126,16 @@ machine search_defer_anchor_loop(
                     let row: UnitInstLiveness = insts[pos];
                     match row.touches_victim_reg {
                         true -> DeferSearchResult { found: false, deferred_inst_id: 0u32, anchor_index: 0u64 },
-                        _ ->
+                        false ->
                             match (row.unit_live_out_mask & store_clobber_mask) == 0u64 {
                                 true -> DeferSearchResult { found: true, deferred_inst_id: row.inst_id, anchor_index: k },
-                                _ -> search_defer_anchor_loop(insts, istart, ilen, store_clobber_mask, k + 1u64)
+                                false -> search_defer_anchor_loop(insts, istart, ilen, store_clobber_mask, k + 1u64)
                             }
                     }
                 }
             }
         },
-        _ -> DeferSearchResult { found: false, deferred_inst_id: 0u32, anchor_index: 0u64 }
+        false -> DeferSearchResult { found: false, deferred_inst_id: 0u32, anchor_index: 0u64 }
     }
 }
 
@@ -162,14 +162,14 @@ machine check_defs_live_units_loop(
                     let ilen: u64 = blk.inst_len as u64;
                     let step_status: u8 = match def_spec.position_kind > STORAGE_POS_AFTER_USE_DEF {
                         true -> UNIT_STATUS_SOURCE_MISMATCH,
-                        _ ->
+                        false ->
                             match def_spec.position_kind == STORAGE_POS_BLOCK_START {
                                 true ->
                                     match (blk.unit_live_in_mask & store_clobber_mask) != 0u64 {
                                         true -> UNIT_STATUS_UNSUPPORTED_USE,
-                                        _ -> UNIT_STATUS_OK
+                                        false -> UNIT_STATUS_OK
                                     },
-                                _ -> {
+                                false -> {
                                     let pos: u64 = index_in_bounds(istart, def_spec.inst_index, insts.length);
                                     match istart <= insts.length && ilen <= insts.length - istart && def_spec.inst_index < ilen && pos < insts.length {
                                         false -> UNIT_STATUS_SOURCE_MISMATCH,
@@ -177,7 +177,7 @@ machine check_defs_live_units_loop(
                                             let row: UnitInstLiveness = insts[pos];
                                             match (row.unit_live_out_mask & store_clobber_mask) == 0u64 {
                                                 true -> UNIT_STATUS_OK,
-                                                _ ->
+                                                false ->
                                                     match allow_defer && def_spec.position_kind == STORAGE_POS_AFTER_INST && def_spec.inst_index < ilen {
                                                         false -> UNIT_STATUS_UNSUPPORTED_USE,
                                                         true -> {
@@ -198,7 +198,7 @@ machine check_defs_live_units_loop(
                                                                     $defer_count = $defer_count + 1u64;
                                                                     UNIT_STATUS_OK
                                                                 },
-                                                                _ -> UNIT_STATUS_UNSUPPORTED_USE
+                                                                false -> UNIT_STATUS_UNSUPPORTED_USE
                                                             }
                                                         }
                                                     }
@@ -210,12 +210,12 @@ machine check_defs_live_units_loop(
                     };
                     match step_status != UNIT_STATUS_OK {
                         true -> step_status,
-                        _ -> check_defs_live_units_loop(allow_defer, blocks, insts, defs, store_clobber_mask, out_defers, defer_count, def_ordinal + 1u64)
+                        false -> check_defs_live_units_loop(allow_defer, blocks, insts, defs, store_clobber_mask, out_defers, defer_count, def_ordinal + 1u64)
                     }
                 }
             }
         },
-        _ -> UNIT_STATUS_OK
+        false -> UNIT_STATUS_OK
     }
 }
 
@@ -239,13 +239,13 @@ machine check_uses_live_units_loop(
                         true ->
                             match !blk.has_terminator {
                                 true -> UNIT_STATUS_SOURCE_MISMATCH,
-                                _ ->
+                                false ->
                                     match ((blk.term_live_in_mask | blk.term_live_out_mask) & reload_clobber_mask) != 0u64 {
                                         true -> UNIT_STATUS_UNSUPPORTED_USE,
-                                        _ -> UNIT_STATUS_OK
+                                        false -> UNIT_STATUS_OK
                                     }
                             },
-                        _ -> {
+                        false -> {
                             let ilen: u64 = blk.inst_len as u64;
                             let pos: u64 = index_in_bounds(blk.inst_start as u64, site.inst_index, insts.length);
                             match site.inst_index < ilen && pos < insts.length {
@@ -253,19 +253,19 @@ machine check_uses_live_units_loop(
                                 true ->
                                     match (insts[pos].unit_live_in_mask & reload_clobber_mask) != 0u64 {
                                         true -> UNIT_STATUS_UNSUPPORTED_USE,
-                                        _ -> UNIT_STATUS_OK
+                                        false -> UNIT_STATUS_OK
                                     }
                             }
                         }
                     };
                     match step_status != UNIT_STATUS_OK {
                         true -> step_status,
-                        _ -> check_uses_live_units_loop(blocks, insts, uses, reload_clobber_mask, use_index + 1u64)
+                        false -> check_uses_live_units_loop(blocks, insts, uses, reload_clobber_mask, use_index + 1u64)
                     }
                 }
             }
         },
-        _ -> UNIT_STATUS_OK
+        false -> UNIT_STATUS_OK
     }
 }
 
@@ -284,21 +284,21 @@ public machine preserve_or_defer_live_units(
     $defer_count = 0u64;
     match (reload_clobber_mask | store_clobber_mask) == 0u64 {
         true -> UNIT_STATUS_OK,
-        _ -> {
+        false -> {
             let def_st: u8 = check_defs_live_units_loop(allow_defer, blocks, insts, defs, store_clobber_mask, out_defers, defer_count, 0u64);
             match def_st != UNIT_STATUS_OK {
                 true -> {
                     $defer_count = 0u64;
                     def_st
                 },
-                _ -> {
+                false -> {
                     let use_st: u8 = check_uses_live_units_loop(blocks, insts, uses, reload_clobber_mask, 0u64);
                     match use_st != UNIT_STATUS_OK {
                         true -> {
                             $defer_count = 0u64;
                             use_st
                         },
-                        _ -> UNIT_STATUS_OK
+                        false -> UNIT_STATUS_OK
                     }
                 }
             }
@@ -320,7 +320,7 @@ public machine spill_slot_descriptor(
                 direct_frame_store: true,
                 direct_float_frame: false
             },
-        _ ->
+        false ->
             match transfer_kind == SPILL_TRANSFER_GPR_WORD_INDIRECT_LOAD || transfer_kind == SPILL_TRANSFER_FLOAT_WORD_CARRIER_INDIRECT_LOAD {
                 true -> SpillSlotDescriptor {
                         byte_size: 8u32,
@@ -329,7 +329,7 @@ public machine spill_slot_descriptor(
                         direct_frame_store: true,
                         direct_float_frame: false
                     },
-                _ ->
+                false ->
                     match transfer_kind == SPILL_TRANSFER_FLOAT_WORD_DIRECT_FRAME {
                         true ->
                             SpillSlotDescriptor {
@@ -339,7 +339,7 @@ public machine spill_slot_descriptor(
                                 direct_frame_store: true,
                                 direct_float_frame: true
                             },
-                        _ ->
+                        false ->
                             match transfer_kind == SPILL_TRANSFER_PACKED128_DIRECT_FRAME {
                                 true ->
                                     SpillSlotDescriptor {
@@ -349,7 +349,7 @@ public machine spill_slot_descriptor(
                                         direct_frame_store: true,
                                         direct_float_frame: false
                                     },
-                                _ ->
+                                false ->
                                     match transfer_kind == SPILL_TRANSFER_PACKED128_INDIRECT {
                                         true ->
                                             SpillSlotDescriptor {
@@ -359,7 +359,7 @@ public machine spill_slot_descriptor(
                                                 direct_frame_store: false,
                                                 direct_float_frame: false
                                             },
-                                        _ ->
+                                        false ->
                                             match transfer_kind == SPILL_TRANSFER_PACKED256_INDIRECT {
                                                 true ->
                                                     SpillSlotDescriptor {
@@ -369,7 +369,7 @@ public machine spill_slot_descriptor(
                                                         direct_frame_store: false,
                                                         direct_float_frame: false
                                                     },
-                                                _ ->
+                                                false ->
                                                     match transfer_kind == SPILL_TRANSFER_PACKED512_INDIRECT {
                                                         true ->
                                                             SpillSlotDescriptor {
@@ -379,7 +379,7 @@ public machine spill_slot_descriptor(
                                                                 direct_frame_store: false,
                                                                 direct_float_frame: false
                                                             },
-                                                        _ ->
+                                                        false ->
                                                             SpillSlotDescriptor {
                                                                 byte_size: 0u32,
                                                                 alignment: 0u16,
@@ -404,7 +404,7 @@ machine effective_row_clobbers(
     let flags_only: bool8 = x86_align_one && flags_mask != 0u64 && raw_clobbers != 0u64 && (raw_clobbers & (~flags_mask)) == 0u64;
     match flags_only {
         true -> 0u64,
-        _ -> raw_clobbers
+        false -> raw_clobbers
     }
 }
 
@@ -449,7 +449,7 @@ public machine derive_spill_access_plan(
     };
     match arch > SPILL_ARCH_AARCH64 || width > SPILL_WIDTH_PACKED512 || store_operand_count == 0u64 || store_operand_count > 2u64 {
         true -> mismatch,
-        _ -> {
+        false -> {
             let packed: bool8 = width != SPILL_WIDTH_WORD;
             let direct_float_frame: bool8 = width == SPILL_WIDTH_WORD && victim_class != carrier_class && victim_is_ieee_float && has_direct_float_frame;
             let direct_packed_load: bool8 = width == SPILL_WIDTH_PACKED128 && has_packed_load128_frame;
@@ -461,65 +461,65 @@ public machine derive_spill_access_plan(
                 true ->
                     match direct_float_frame {
                         true -> SPILL_TRANSFER_FLOAT_WORD_DIRECT_FRAME,
-                        _ ->
+                        false ->
                             match victim_class == carrier_class {
                                 true ->
                                     match direct_frame_load {
                                         true -> SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME,
-                                        _ -> SPILL_TRANSFER_GPR_WORD_INDIRECT_LOAD
+                                        false -> SPILL_TRANSFER_GPR_WORD_INDIRECT_LOAD
                                     },
-                                _ ->
+                                false ->
                                     match direct_frame_load {
                                         true -> SPILL_TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME,
-                                        _ -> SPILL_TRANSFER_FLOAT_WORD_CARRIER_INDIRECT_LOAD
+                                        false -> SPILL_TRANSFER_FLOAT_WORD_CARRIER_INDIRECT_LOAD
                                     }
                             }
                     },
-                _ ->
+                false ->
                     match width == SPILL_WIDTH_PACKED128 {
                         true ->
                             match direct_packed_load && direct_packed_store {
                                 true -> SPILL_TRANSFER_PACKED128_DIRECT_FRAME,
-                                _ -> SPILL_TRANSFER_PACKED128_INDIRECT
+                                false -> SPILL_TRANSFER_PACKED128_INDIRECT
                             },
-                        _ ->
+                        false ->
                             match width == SPILL_WIDTH_PACKED256 {
                                 true -> SPILL_TRANSFER_PACKED256_INDIRECT,
-                                _ -> SPILL_TRANSFER_PACKED512_INDIRECT
+                                false -> SPILL_TRANSFER_PACKED512_INDIRECT
                             }
                     }
             };
             let desc: SpillSlotDescriptor = spill_slot_descriptor(transfer_kind);
             let load_uses_ok: bool8 = match direct_frame_load {
                 true -> load_uses_mask == addr_uses_mask,
-                _ -> load_uses_mask == 0u64
+                false -> load_uses_mask == 0u64
             };
             let store_uses_ok: bool8 = match packed || direct_float_frame {
                 false -> true,
                 true ->
                     match direct_frame_store {
                         true -> store_uses_mask == addr_uses_mask,
-                        _ -> store_uses_mask == 0u64
+                        false -> store_uses_mask == 0u64
                     }
             };
             let load_operands_ok: bool8 = match direct_frame_load {
                 true ->
                     match direct_float_frame || direct_packed_load {
                         true -> load_operand_count == 1u64 || load_operand_count == 2u64,
-                        _ -> load_operand_count == 1u64
+                        false -> load_operand_count == 1u64
                     },
-                _ -> load_operand_count == 2u64
+                false -> load_operand_count == 2u64
             };
             let store_operands_ok: bool8 = match packed && !direct_frame_store {
                 true -> store_operand_count == 2u64,
-                _ -> store_operand_count == 1u64 || store_operand_count == 2u64
+                false -> store_operand_count == 1u64 || store_operand_count == 2u64
             };
             let all_uses: u64 = addr_uses_mask | load_uses_mask | store_uses_mask;
             let all_raw_clobbers: u64 = addr_clobbers_mask | load_clobbers_mask | store_clobbers_mask;
             let clobber_conflict: bool8 = (all_raw_clobbers & all_uses) != 0u64;
             match !load_uses_ok || !store_uses_ok || !load_operands_ok || !store_operands_ok || clobber_conflict {
                 true -> mismatch,
-                _ -> {
+                false -> {
                     let needs_bits: bool8 = !packed && !direct_float_frame && victim_class != carrier_class;
                     let x86_align_one: bool8 = arch == SPILL_ARCH_X86_64 && desc.alignment <= 16u16;
                     let eff_addr: u64 = effective_row_clobbers(addr_clobbers_mask, x86_align_one, condition_flags_mask);
@@ -527,26 +527,26 @@ public machine derive_spill_access_plan(
                     let eff_store: u64 = effective_row_clobbers(store_clobbers_mask, x86_align_one, condition_flags_mask);
                     let reload_clob: u64 = match direct_frame_load {
                         true -> eff_load,
-                        _ -> eff_addr | eff_load
+                        false -> eff_addr | eff_load
                     };
                     let store_clob: u64 = match direct_frame_store {
                         true -> eff_store,
-                        _ -> eff_addr | eff_store
+                        false -> eff_addr | eff_store
                     };
                     let base_word_cost: u64 = match needs_bits {
                         true -> 3u64,
-                        _ -> 1u64
+                        false -> 1u64
                     };
                     let store_cost: u64 = match packed {
                         true ->
                             match direct_frame_store {
                                 true -> store_operand_count,
-                                _ -> 3u64
+                                false -> 3u64
                             },
-                        _ ->
+                        false ->
                             match direct_float_frame {
                                 true -> store_operand_count,
-                                _ -> base_word_cost + (store_operand_count - 1u64)
+                                false -> base_word_cost + (store_operand_count - 1u64)
                             }
                     };
                     SpillAccessPlan {

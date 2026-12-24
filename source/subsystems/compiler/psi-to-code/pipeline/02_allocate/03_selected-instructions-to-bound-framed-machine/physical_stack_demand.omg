@@ -88,7 +88,7 @@ public machine architecture_linkage_bytes(
 ) -> u32 {
     match is_x86_64 {
         true -> 8u32,
-        _ -> 0u32
+        false -> 0u32
     }
 }
 
@@ -125,7 +125,7 @@ public machine is_sorted_machine_ids(
 ) -> bool8 {
     transition machine_ids.length <= 1u64 {
         true -> true,
-        _ -> check_loop(machine_ids, 1u64)
+        false -> check_loop(machine_ids, 1u64)
     }
 
     machine check_loop(
@@ -138,9 +138,9 @@ public machine is_sorted_machine_ids(
             true ->
                 match ids[idx - 1u64] > ids[idx] {
                     true -> false,
-                    _ -> check_loop(ids, idx + 1u64)
+                    false -> check_loop(ids, idx + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -162,23 +162,23 @@ machine bsearch_machine_id(
                     let cur: u64 = ids[mid];
                     match cur == target {
                         true -> true,
-                        _ ->
+                        false ->
                             match cur < target {
                                 true -> {
                                     let rem: u64 = span - half;
                                     transition rem >= 1u64 {
                                         true -> bsearch_machine_id(ids, target, mid + 1u64, rem - 1u64),
-                                        _ -> false
+                                        false -> false
                                     }
                                 },
-                                _ -> bsearch_machine_id(ids, target, lo, half)
+                                false -> bsearch_machine_id(ids, target, lo, half)
                             }
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -193,9 +193,9 @@ machine linear_has_machine_id(
         true ->
             match ids[idx] == target {
                 true -> true,
-                _ -> linear_has_machine_id(ids, target, idx + 1u64)
+                false -> linear_has_machine_id(ids, target, idx + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -212,23 +212,23 @@ public machine has_retained_function(
                 true ->
                     match machine_ids[probe] == target {
                         true -> true,
-                        _ ->
+                        false ->
                             match sorted {
                                 true -> bsearch_machine_id(machine_ids, target, 0u64, machine_ids.length),
-                                _ -> linear_has_machine_id(machine_ids, target, 0u64)
+                                false -> linear_has_machine_id(machine_ids, target, 0u64)
                             }
                     },
-                _ ->
+                false ->
                     match sorted {
                         true -> bsearch_machine_id(machine_ids, target, 0u64, machine_ids.length),
-                        _ -> linear_has_machine_id(machine_ids, target, 0u64)
+                        false -> linear_has_machine_id(machine_ids, target, 0u64)
                     }
             }
         },
-        _ ->
+        false ->
             match sorted {
                 true -> bsearch_machine_id(machine_ids, target, 0u64, machine_ids.length),
-                _ -> linear_has_machine_id(machine_ids, target, 0u64)
+                false -> linear_has_machine_id(machine_ids, target, 0u64)
             }
     }
 }
@@ -253,16 +253,16 @@ machine find_call_contract(
                             let rem: u64 = span - half;
                             transition rem >= 1u64 {
                                 true -> find_call_contract(contracts, inst_id, mid + 1u64, rem - 1u64),
-                                _ -> lo
+                                false -> lo
                             }
                         },
-                        _ -> find_call_contract(contracts, inst_id, lo, half)
+                        false -> find_call_contract(contracts, inst_id, lo, half)
                     }
                 },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -292,7 +292,7 @@ machine emit_target_list(
                         call_count: out_idx,
                         foreign_call_count: 0u64
                     },
-                _ -> {
+                false -> {
                     transition out_idx < out_calls.length {
                         true -> {
                             out_calls[out_idx] = PhysicalStackCallOut {
@@ -303,7 +303,7 @@ machine emit_target_list(
                             };
                             let next_local: u32 = match edge_caller_live_bytes > local {
                                 true -> edge_caller_live_bytes,
-                                _ -> local
+                                false -> local
                             };
                             emit_target_list(
                                 machine_ids,
@@ -318,7 +318,7 @@ machine emit_target_list(
                                 next_local
                             )
                         },
-                        _ ->
+                        false ->
                             FunctionStackPlanResult {
                                 error: STACK_ERR_OUTPUT_CAPACITY,
                                 local_bytes: local,
@@ -330,7 +330,7 @@ machine emit_target_list(
                 }
             }
         },
-        _ -> FunctionStackPlanResult {
+        false -> FunctionStackPlanResult {
                 error: STACK_OK,
                 local_bytes: local,
                 has_hosted_instruction: false,
@@ -373,10 +373,10 @@ machine process_calls_loop(
                         out_idx,
                         local
                     ),
-                _ -> {
+                false -> {
                     let edge_live: u32 = match inst.is_tail_call {
                         true -> 0u32,
-                        _ -> caller_live_bytes
+                        false -> caller_live_bytes
                     };
                     let c_idx: u64 = find_call_contract(contracts_sorted, inst.instruction_id, 0u64, contracts_sorted.length);
                     transition c_idx < contracts_sorted.length {
@@ -391,7 +391,7 @@ machine process_calls_loop(
                                         call_count: out_idx,
                                         foreign_call_count: 0u64
                                     },
-                                _ ->
+                                false ->
                                     match c.call_kind != inst.call_kind || c.target_or_contract != inst.selected_target_or_contract {
                                         true ->
                                             FunctionStackPlanResult {
@@ -401,7 +401,7 @@ machine process_calls_loop(
                                                 call_count: out_idx,
                                                 foreign_call_count: 0u64
                                             },
-                                        _ ->
+                                        false ->
                                             match c.call_kind == CALL_KIND_MACHINE {
                                                 true ->
                                                     match !has_retained_function(machine_ids, machines_sorted, c.target_or_contract) {
@@ -413,7 +413,7 @@ machine process_calls_loop(
                                                                 call_count: out_idx,
                                                                 foreign_call_count: 0u64
                                                             },
-                                                        _ -> {
+                                                        false -> {
                                                             transition out_idx < out_calls.length {
                                                                 true -> {
                                                                     out_calls[out_idx] = PhysicalStackCallOut {
@@ -424,7 +424,7 @@ machine process_calls_loop(
                                                                     };
                                                                     let next_local: u32 = match edge_live > local {
                                                                         true -> edge_live,
-                                                                        _ -> local
+                                                                        false -> local
                                                                     };
                                                                     process_calls_loop(
                                                                         machine_ids,
@@ -440,7 +440,7 @@ machine process_calls_loop(
                                                                         next_local
                                                                     )
                                                                 },
-                                                                _ ->
+                                                                false ->
                                                                     FunctionStackPlanResult {
                                                                         error: STACK_ERR_OUTPUT_CAPACITY,
                                                                         local_bytes: local,
@@ -451,7 +451,7 @@ machine process_calls_loop(
                                                             }
                                                         }
                                                     },
-                                                _ ->
+                                                false ->
                                                     match c.call_kind == CALL_KIND_CALLABLE {
                                                         false ->
                                                             FunctionStackPlanResult {
@@ -471,7 +471,7 @@ machine process_calls_loop(
                                                                         call_count: out_idx,
                                                                         foreign_call_count: 0u64
                                                                     },
-                                                                _ ->
+                                                                false ->
                                                                     match !c.callable_site_present {
                                                                         true ->
                                                                             match function_reached {
@@ -483,7 +483,7 @@ machine process_calls_loop(
                                                                                         call_count: out_idx,
                                                                                         foreign_call_count: 0u64
                                                                                     },
-                                                                                _ ->
+                                                                                false ->
                                                                                     process_calls_loop(
                                                                                         machine_ids,
                                                                                         machines_sorted,
@@ -498,7 +498,7 @@ machine process_calls_loop(
                                                                                         local
                                                                                     )
                                                                             },
-                                                                        _ ->
+                                                                        false ->
                                                                             match !c.callable_targets_resolved {
                                                                                 true ->
                                                                                     FunctionStackPlanResult {
@@ -508,7 +508,7 @@ machine process_calls_loop(
                                                                                         call_count: out_idx,
                                                                                         foreign_call_count: 0u64
                                                                                     },
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     let t_start: u64 = c.callable_targets_start;
                                                                                     let t_len: u64 = c.callable_targets_len;
                                                                                     let pool_len: u64 = callable_targets_pool.length;
@@ -543,10 +543,10 @@ machine process_calls_loop(
                                                                                                         emitted.call_count,
                                                                                                         emitted.local_bytes
                                                                                                     ),
-                                                                                                _ -> emitted
+                                                                                                false -> emitted
                                                                                             }
                                                                                         },
-                                                                                        _ ->
+                                                                                        false ->
                                                                                             FunctionStackPlanResult {
                                                                                                 error: STACK_ERR_UNRESOLVED_CALLABLE,
                                                                                                 local_bytes: local,
@@ -564,7 +564,7 @@ machine process_calls_loop(
                                     }
                             }
                         },
-                        _ ->
+                        false ->
                             FunctionStackPlanResult {
                                 error: STACK_ERR_NO_CALL_CONTRACT,
                                 local_bytes: local,
@@ -576,7 +576,7 @@ machine process_calls_loop(
                 }
             }
         },
-        _ -> FunctionStackPlanResult {
+        false -> FunctionStackPlanResult {
                 error: STACK_OK,
                 local_bytes: local,
                 has_hosted_instruction: false,
@@ -629,7 +629,7 @@ machine process_foreign_calls_loop(
                         call_count: call_count,
                         foreign_call_count: idx
                     },
-                _ ->
+                false ->
                     match frame_size_bytes < red_zone_resident_bytes {
                         true ->
                             FunctionStackPlanResult {
@@ -639,11 +639,11 @@ machine process_foreign_calls_loop(
                                 call_count: call_count,
                                 foreign_call_count: idx
                             },
-                        _ -> {
+                        false -> {
                             let base: u64 = frame_size_bytes - red_zone_resident_bytes;
                             let link_add: u64 = match fc.is_system_call {
                                 true -> 0u64,
-                                _ -> linkage as u64
+                                false -> linkage as u64
                             };
                             match link_add > 18446744073709551615u64 - base {
                                 true ->
@@ -654,7 +654,7 @@ machine process_foreign_calls_loop(
                                         call_count: call_count,
                                         foreign_call_count: idx
                                     },
-                                _ -> {
+                                false -> {
                                     let committed: u64 = base + link_add;
                                     match committed > U32_MAX_U64 {
                                         true ->
@@ -665,7 +665,7 @@ machine process_foreign_calls_loop(
                                                 call_count: call_count,
                                                 foreign_call_count: idx
                                             },
-                                        _ -> {
+                                        false -> {
                                             out_foreign[idx] = PhysicalForeignStackOut {
                                                 instruction_id: fc.instruction_id,
                                                 caller_live_bytes: committed as u32
@@ -691,7 +691,7 @@ machine process_foreign_calls_loop(
                     }
             }
         },
-        _ ->
+        false ->
             FunctionStackPlanResult {
                 error: STACK_OK,
                 local_bytes: local_bytes,
@@ -755,7 +755,7 @@ public machine plan_function_physical_stack_for_arch(
                                 call_count: 0u64,
                                 foreign_call_count: 0u64
                             },
-                        _ -> {
+                        false -> {
                             let frame_bytes: u32 = frame_size_bytes as u32;
                             let linkage: u32 = architecture_linkage_bytes(arch == ARCH_X86_64);
                             let has_hosted: bool8 = arch == ARCH_AARCH64 && insts_has_cpu_feature_probe(insts);
@@ -768,7 +768,7 @@ public machine plan_function_physical_stack_for_arch(
                                         call_count: 0u64,
                                         foreign_call_count: 0u64
                                     },
-                                _ ->
+                                false ->
                                     match linkage > 4294967295u32 - frame_bytes {
                                         true ->
                                             FunctionStackPlanResult {
@@ -778,7 +778,7 @@ public machine plan_function_physical_stack_for_arch(
                                                 call_count: 0u64,
                                                 foreign_call_count: 0u64
                                             },
-                                        _ -> {
+                                        false -> {
                                             let init_local: u32 = frame_bytes + temporary_bytes;
                                             let caller_live_bytes: u32 = frame_bytes + linkage;
                                             let eff_machines_sorted: bool8 = machines_sorted && is_sorted_machine_ids(machine_ids);
@@ -797,7 +797,7 @@ public machine plan_function_physical_stack_for_arch(
                                             );
                                             match calls_res.error != STACK_OK {
                                                 true -> calls_res,
-                                                _ ->
+                                                false ->
                                                     process_foreign_calls_loop(
                                                         frame_size_bytes,
                                                         red_zone_resident_bytes,

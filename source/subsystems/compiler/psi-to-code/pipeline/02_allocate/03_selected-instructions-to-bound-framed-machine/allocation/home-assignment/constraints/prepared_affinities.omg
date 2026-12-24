@@ -70,12 +70,12 @@ machine lookup_domain(
     let id64: u64 = vreg as u64;
     match id64 < domain_of.length {
         false -> DOMAIN_NONE,
-        _ -> {
+        true -> {
             let d: u32 = domain_of[id64];
             let d64: u64 = d as u64;
             match d != DOMAIN_NONE && d64 < domain_count {
                 true -> d,
-                _ -> DOMAIN_NONE
+                false -> DOMAIN_NONE
             }
         }
     }
@@ -93,7 +93,7 @@ machine zero_offsets_loop(
             offsets[idx] = 0u32;
             zero_offsets_loop(offsets, len, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -111,10 +111,10 @@ machine maybe_bump_count(
                 true -> {
                     offsets[d64 + 1u64] = c + 1u32;
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -135,12 +135,12 @@ machine count_affinities_loop(
             maybe_bump_count(offsets, domain_count, sd);
             let dd_distinct: u32 = match dd != sd {
                 true -> dd,
-                _ -> DOMAIN_NONE
+                false -> DOMAIN_NONE
             };
             maybe_bump_count(offsets, domain_count, dd_distinct);
             count_affinities_loop(affinities, domain_of, domain_count, idx + 1u64, offsets)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -155,7 +155,7 @@ machine maybe_add_prefix(
         true -> {
             offsets[slot] = cur + prev;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -172,7 +172,7 @@ machine prefix_sum_loop(
             maybe_add_prefix(offsets, idx + 1u64, prev);
             prefix_sum_loop(offsets, domain_count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -202,10 +202,10 @@ machine maybe_scatter_entry(
                     };
                     offsets[d64] = wpos + 1u32;
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -229,12 +229,12 @@ machine scatter_affinities_loop(
             maybe_scatter_entry(offsets, entries, domain_count, sd, aff.destination, dd, weight, true);
             let dd_distinct: u32 = match dd != sd {
                 true -> dd,
-                _ -> DOMAIN_NONE
+                false -> DOMAIN_NONE
             };
             maybe_scatter_entry(offsets, entries, domain_count, dd_distinct, aff.source, sd, weight, false);
             scatter_affinities_loop(affinities, domain_of, block_depths, domain_count, idx + 1u64, offsets, entries)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -249,7 +249,7 @@ machine shift_right_loop(
             offsets[pos] = offsets[pos - 1u64];
             shift_right_loop(offsets, pos - 1u64)
         },
-        _ -> {
+        false -> {
             offsets[0u64] = 0u32;
         }
     }
@@ -269,7 +269,7 @@ public machine build_prepared_affinities_weighted(
     zero_offsets_loop(offsets, domain_count + 1u64, 0u64);
     match affinities.length == 0u64 || domain_count == 0u64 {
         true -> 0u64,
-        _ -> {
+        false -> {
             count_affinities_loop(affinities, domain_of, domain_count, 0u64, offsets);
             prefix_sum_loop(offsets, domain_count, 0u64);
             let total: u64 = offsets[domain_count] as u64;
@@ -278,7 +278,7 @@ public machine build_prepared_affinities_weighted(
                     zero_offsets_loop(offsets, domain_count + 1u64, 0u64);
                     0u64
                 },
-                _ -> {
+                false -> {
                     scatter_affinities_loop(affinities, domain_of, block_depths, domain_count, 0u64, offsets, entries);
                     shift_right_loop(offsets, domain_count);
                     total
@@ -309,7 +309,7 @@ public machine get_domain_affinity_range(
 ) -> AffinityRange {
     match total_entries == 0u64 || offsets.length < 2u64 || domain >= offsets.length - 1u64 {
         true -> AffinityRange { start: 0u64, end: 0u64 },
-        _ -> AffinityRange {
+        false -> AffinityRange {
                 start: offsets[domain] as u64,
                 end: offsets[domain + 1u64] as u64
             }

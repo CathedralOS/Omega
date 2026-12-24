@@ -57,7 +57,7 @@ machine u64_min(
 ) -> u64 {
     match a <= b {
         true -> a,
-        _ -> b
+        false -> b
     }
 }
 
@@ -72,7 +72,7 @@ machine fill_tree_empty(
             tree[idx] = PACKED_EMPTY;
             fill_tree_empty(tree, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -89,7 +89,7 @@ machine copy_leaves_loop(
             tree[base + idx] = keys[idx];
             copy_leaves_loop(keys, base, idx + 1u64, tree)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -107,11 +107,11 @@ machine build_internal_nodes_loop(
                 true -> {
                     tree[idx] = u64_min(tree[left_idx], tree[right_idx]);
                 },
-                _ -> {}
+                false -> {}
             };
             build_internal_nodes_loop(idx - 1u64, tree)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -140,20 +140,20 @@ machine sift_up_loop(
                     let winner: u64 = u64_min(tree[left_idx], tree[right_idx]);
                     match tree[idx] == winner {
                         true -> {},
-                        _ -> {
+                        false -> {
                             tree[idx] = winner;
                             let parent_idx: u64 = idx >> 1u64;
                             match parent_idx < idx {
                                 true -> sift_up_loop(parent_idx, tree),
-                                _ -> {}
+                                false -> {}
                             }
                         }
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -183,26 +183,26 @@ machine sift_up_increased_loop(
                 true -> {
                     match tree[idx] != old_key {
                         true -> {},
-                        _ -> {
+                        false -> {
                             let winner: u64 = u64_min(tree[left_idx], tree[right_idx]);
                             match tree[idx] == winner {
                                 true -> {},
-                                _ -> {
+                                false -> {
                                     tree[idx] = winner;
                                     let parent_idx: u64 = idx >> 1u64;
                                     match parent_idx < idx {
                                         true -> sift_up_increased_loop(parent_idx, old_key, tree),
-                                        _ -> {}
+                                        false -> {}
                                     }
                                 }
                             }
                         }
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -227,14 +227,14 @@ public machine tree_pop_first(
     let best: u64 = tree[1u64];
     match best == PACKED_EMPTY {
         true -> POP_NONE,
-        _ -> {
+        false -> {
             let domain_index: u64 = packed_key_domain_index(best);
             match domain_index < base {
                 true -> {
                     tree_set_key(base, tree, domain_index, PACKED_EMPTY);
                     domain_index
                 },
-                _ -> POP_NONE
+                false -> POP_NONE
             }
         }
     }
@@ -347,13 +347,13 @@ machine strands_any_neighbor_loop(
                     let rem: u64 = viable_masks[scan] & (view_bit ^ 18446744073709551615u64);
                     match rem == 0u64 {
                         true -> true,
-                        _ -> strands_any_neighbor_loop(domain_count, conflict_mask, view_bit, active, viable_masks, scan + 1u64)
+                        false -> strands_any_neighbor_loop(domain_count, conflict_mask, view_bit, active, viable_masks, scan + 1u64)
                     }
                 },
-                _ -> strands_any_neighbor_loop(domain_count, conflict_mask, view_bit, active, viable_masks, scan + 1u64)
+                false -> strands_any_neighbor_loop(domain_count, conflict_mask, view_bit, active, viable_masks, scan + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -375,13 +375,13 @@ machine compute_non_stranding_mask_loop(
                 true -> {
                     match !strands_any_neighbor_loop(domain_count, conflict_mask, bit, active, viable_masks, 0u64) {
                         true -> compute_non_stranding_mask_loop(domain_count, conflict_mask, candidates, active, viable_masks, view + 1u64, acc | bit),
-                        _ -> compute_non_stranding_mask_loop(domain_count, conflict_mask, candidates, active, viable_masks, view + 1u64, acc)
+                        false -> compute_non_stranding_mask_loop(domain_count, conflict_mask, candidates, active, viable_masks, view + 1u64, acc)
                     }
                 },
-                _ -> compute_non_stranding_mask_loop(domain_count, conflict_mask, candidates, active, viable_masks, view + 1u64, acc)
+                false -> compute_non_stranding_mask_loop(domain_count, conflict_mask, candidates, active, viable_masks, view + 1u64, acc)
             }
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -408,24 +408,24 @@ machine pick_best_view_loop(
                 true -> {
                     let aff_bonus: u64 = match partner_view != VIEW_NONE && affinity_views_match(views, view as u16, partner_view) {
                         true -> 1000u64,
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     let is_fresh_cs: bool8 = (callee_saved_mask & bit) != 0u64 && (used_preserved_mask & bit) == 0u64;
                     let pres_bonus: u64 = match is_fresh_cs {
                         true -> 0u64,
-                        _ -> 100u64
+                        false -> 100u64
                     };
                     let tie_bonus: u64 = 64u64 - view;
                     let score: u64 = aff_bonus + pres_bonus + tie_bonus;
                     match best_view == VIEW_NONE || score > best_score {
                         true -> pick_best_view_loop(pool, partner_view, views, callee_saved_mask, used_preserved_mask, view + 1u64, view as u16, score),
-                        _ -> pick_best_view_loop(pool, partner_view, views, callee_saved_mask, used_preserved_mask, view + 1u64, best_view, best_score)
+                        false -> pick_best_view_loop(pool, partner_view, views, callee_saved_mask, used_preserved_mask, view + 1u64, best_view, best_score)
                     }
                 },
-                _ -> pick_best_view_loop(pool, partner_view, views, callee_saved_mask, used_preserved_mask, view + 1u64, best_view, best_score)
+                false -> pick_best_view_loop(pool, partner_view, views, callee_saved_mask, used_preserved_mask, view + 1u64, best_view, best_score)
             }
         },
-        _ -> best_view
+        false -> best_view
     }
 }
 
@@ -458,7 +458,7 @@ machine update_neighbors_loop(
                     let old_deg: u16 = degrees[scan];
                     let new_deg: u16 = match old_deg > 0u16 {
                         true -> old_deg - 1u16,
-                        _ -> 0u16
+                        false -> 0u16
                     };
                     degrees[scan] = new_deg;
                     let old_mask: u64 = viable_masks[scan];
@@ -470,16 +470,16 @@ machine update_neighbors_loop(
                             viable_masks[scan] = new_mask;
                             tree_set_key(base, tree, scan, new_key);
                         },
-                        _ -> {
+                        false -> {
                             tree_set_key_increased(base, tree, scan, new_key);
                         }
                     }
                 },
-                _ -> {}
+                false -> {}
             };
             update_neighbors_loop(domain_count, base, conflict_mask, view_bit, specs, active, viable_masks, degrees, tree, scan + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -512,7 +512,7 @@ machine init_domains_loop(
             homes[idx] = VIEW_NONE;
             init_domains_loop(specs, idx + 1u64, active, viable_masks, degrees, init_keys, homes)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -540,14 +540,14 @@ machine assign_loop(
             let dom: u64 = tree_pop_first(16u64, tree);
             match dom == POP_NONE {
                 true -> ASSIGN_OK,
-                _ -> {
+                false -> {
                     match dom < specs.length {
                         true -> {
                             active[dom] = false;
                             let cands: u64 = viable_masks[dom];
                             match cands == 0u64 {
                                 true -> ASSIGN_NO_COMPATIBLE_HOME,
-                                _ -> {
+                                false -> {
                                     let s: DomainSpec = specs[dom];
                                     let keeping: u64 = compute_non_stranding_mask_loop(
                                         specs.length,
@@ -560,17 +560,17 @@ machine assign_loop(
                                     );
                                     let pool: u64 = match keeping != 0u64 {
                                         true -> keeping,
-                                        _ -> cands
+                                        false -> cands
                                     };
                                     let partner_view: u16 = match s.affinity_partner != NO_PARTNER {
                                         true -> {
                                             let p64: u64 = s.affinity_partner as u64;
                                             match p64 < specs.length {
                                                 true -> homes[p64],
-                                                _ -> VIEW_NONE
+                                                false -> VIEW_NONE
                                             }
                                         },
-                                        _ -> VIEW_NONE
+                                        false -> VIEW_NONE
                                     };
                                     let chosen: u16 = pick_best_view_loop(
                                         pool,
@@ -584,12 +584,12 @@ machine assign_loop(
                                     );
                                     match chosen == VIEW_NONE || chosen >= 64u16 {
                                         true -> ASSIGN_NO_COMPATIBLE_HOME,
-                                        _ -> {
+                                        false -> {
                                             homes[dom] = chosen;
                                             let chosen_bit: u64 = 1u64 << (chosen as u64);
                                             let next_used_preserved: u64 = match (callee_saved_mask & chosen_bit) != 0u64 {
                                                 true -> used_preserved_mask | chosen_bit,
-                                                _ -> used_preserved_mask
+                                                false -> used_preserved_mask
                                             };
                                             update_neighbors_loop(
                                                 specs.length,
@@ -620,15 +620,15 @@ machine assign_loop(
                                 }
                             }
                         },
-                        _ -> ASSIGN_NO_COMPATIBLE_HOME
+                        false -> ASSIGN_NO_COMPATIBLE_HOME
                     }
                 }
             }
         },
-        _ ->
+        false ->
             match tree[1u64] == PACKED_EMPTY {
                 true -> ASSIGN_OK,
-                _ -> ASSIGN_NO_COMPATIBLE_HOME
+                false -> ASSIGN_NO_COMPATIBLE_HOME
             }
     }
 }
@@ -685,58 +685,13 @@ public machine assign_homes_packed_with_views(
         true -> ASSIGN_NO_COMPATIBLE_HOME,
         false -> {
             mutable active: [bool8; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
+                false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
             ];
             mutable viable_masks: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
+                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
             ];
             mutable degrees: [u16; 16] = [
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u16
+                0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16
             ];
             mutable init_keys: [u64; 16] = [
                 PACKED_EMPTY,

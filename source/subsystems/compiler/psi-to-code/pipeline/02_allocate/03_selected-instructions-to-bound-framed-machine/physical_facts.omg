@@ -54,11 +54,11 @@ public machine function_temporary_stack_bound(
                 let row: TempStackInstRow = insts[inst_index];
                 let next: u32 = match row.is_temp_bytes && row.byte_count > best {
                     true -> row.byte_count,
-                    _ -> best
+                    false -> best
                 };
                 scan(insts, inst_index + 1u64, next)
             },
-            _ -> best
+            false -> best
         }
     }
 }
@@ -81,10 +81,10 @@ public machine validate_port_write_provenance(
                 let row: PortWriteCandidateRow = insts[inst_index];
                 transition row.is_port_write && row.provenance_op_count != 1u32 {
                     true -> false,
-                    _ -> scan(insts, inst_index + 1u64)
+                    false -> scan(insts, inst_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -107,14 +107,14 @@ public machine validate_hardware_entry(
 ) -> u8 {
     transition !input.is_x86_64 {
         true -> HW_ENTRY_ERR_ARCH,
-        _ -> {
+        false -> {
             transition input.layout_frame_bytes != 0u64 || input.layout_red_zone_bytes != 0u64 || input.callee_save_count != 0u64 || input.local_slot_count != 0u64
                     || input.outgoing_abi_bytes != 0u64 {
                 true -> HW_ENTRY_ERR_FRAME_NONZERO,
-                _ -> {
+                false -> {
                     transition !input.recipe_is_x86 || input.recipe_frame_bytes != 0u64 || input.recipe_slot_count != 0u64 || input.recipe_probe_touches != 0u64 {
                         true -> HW_ENTRY_ERR_RECIPE_NONZERO,
-                        _ -> scan_controls(control_effects, 0u64, false)
+                        false -> scan_controls(control_effects, 0u64, false)
                     }
                 }
             }
@@ -133,13 +133,13 @@ public machine validate_hardware_entry(
                 let eff: u8 = effects[effect_index];
                 transition eff == CTRL_RETURN || eff > CTRL_PRIVILEGED_STOP {
                     true -> HW_ENTRY_ERR_ORDINARY_RETURN,
-                    _ -> scan_controls(effects, effect_index + 1u64, saw_stop || eff == CTRL_PRIVILEGED_STOP)
+                    false -> scan_controls(effects, effect_index + 1u64, saw_stop || eff == CTRL_PRIVILEGED_STOP)
                 }
             },
-            _ ->
+            false ->
                 match saw_stop {
                     true -> HW_ENTRY_OK,
-                    _ -> HW_ENTRY_ERR_NO_PRIVILEGED_STOP
+                    false -> HW_ENTRY_ERR_NO_PRIVILEGED_STOP
                 }
         }
     }

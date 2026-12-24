@@ -99,8 +99,11 @@ public machine check_policy_signature_capacities(
         counts.callback_binder_count > |btd|::CALLBACK_MATERIALIZATION_CAPACITY -> PS_ERR_CAP_CALLBACK_BINDERS,
         counts.callback_demand_count > |btd|::CALLBACK_MATERIALIZATION_CAPACITY -> PS_ERR_CAP_CALLBACK_DEMANDS,
         counts.callback_demand_count != demands.length -> PS_ERR_STALE_STORAGE,
-        !check_demand_step_caps(demands, 0u64) -> PS_ERR_CAP_CALLBACK_FIELD_STEPS,
-        _ -> PS_OK
+        _ ->
+            match !check_demand_step_caps(demands, 0u64) {
+                true -> PS_ERR_CAP_CALLBACK_FIELD_STEPS,
+                false -> PS_OK
+            }
     }
 }
 

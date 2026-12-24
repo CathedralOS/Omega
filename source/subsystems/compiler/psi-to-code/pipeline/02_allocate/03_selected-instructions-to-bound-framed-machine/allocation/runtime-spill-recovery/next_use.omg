@@ -109,7 +109,7 @@ machine cost_min(
 ) -> CostPair {
     match cost_less(b_exits, b_steps, a.exits, a.steps) {
         true -> CostPair { exits: b_exits, steps: b_steps },
-        _ -> a
+        false -> a
     }
 }
 
@@ -119,7 +119,7 @@ machine sat_add_u32(
 ) -> u32 {
     match b > U32_MAX_COST - a {
         true -> U32_MAX_COST,
-        _ -> a + b
+        false -> a + b
     }
 }
 
@@ -129,7 +129,7 @@ machine sat_add_u64(
 ) -> u64 {
     match b > U64_MAX_COST - a {
         true -> U64_MAX_COST,
-        _ -> a + b
+        false -> a + b
     }
 }
 
@@ -139,7 +139,7 @@ machine span_u64(
 ) -> u64 {
     match end_pt >= start_pt {
         true -> (end_pt - start_pt) as u64,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -153,9 +153,9 @@ public machine range_for_index(
         true ->
             match reg_ids[direct] == reg {
                 true -> |cb|::OptU64 { some: true, value: direct },
-                _ -> linear_loop(reg_ids, reg, 0u64)
+                false -> linear_loop(reg_ids, reg, 0u64)
             },
-        _ -> linear_loop(reg_ids, reg, 0u64)
+        false -> linear_loop(reg_ids, reg, 0u64)
     }
 
     machine linear_loop(
@@ -169,9 +169,9 @@ public machine range_for_index(
             true ->
                 match ids[idx] == target {
                     true -> |cb|::OptU64 { some: true, value: idx },
-                    _ -> linear_loop(ids, target, idx + 1u64)
+                    false -> linear_loop(ids, target, idx + 1u64)
                 },
-            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+            false -> |cb|::OptU64 { some: false, value: 0u64 }
         }
     }
 }
@@ -186,9 +186,9 @@ public machine find_block_domain(
         true ->
             match block_domains[direct].block_id == block_id {
                 true -> |cb|::OptU64 { some: true, value: direct },
-                _ -> scan(block_domains, block_id, 0u64)
+                false -> scan(block_domains, block_id, 0u64)
             },
-        _ -> scan(block_domains, block_id, 0u64)
+        false -> scan(block_domains, block_id, 0u64)
     }
 
     machine scan(
@@ -202,9 +202,9 @@ public machine find_block_domain(
             true ->
                 match domains[idx].block_id == target {
                     true -> |cb|::OptU64 { some: true, value: idx },
-                    _ -> scan(domains, target, idx + 1u64)
+                    false -> scan(domains, target, idx + 1u64)
                 },
-            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+            false -> |cb|::OptU64 { some: false, value: 0u64 }
         }
     }
 }
@@ -276,10 +276,10 @@ public machine find_block_domain_for_point(
                 let d: BlockPointDomain = domains[idx];
                 match d.start <= pt && pt < d.end {
                     true -> |cb|::OptU64 { some: true, value: idx },
-                    _ -> scan(domains, pt, idx + 1u64)
+                    false -> scan(domains, pt, idx + 1u64)
                 }
             },
-            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+            false -> |cb|::OptU64 { some: false, value: 0u64 }
         }
     }
 }
@@ -362,10 +362,10 @@ public machine exits_on_edge(
                 let e: LoopExitEdge = edges[idx];
                 match e.source == src && e.target == tgt {
                     true -> e.exits,
-                    _ -> scan(edges, src, tgt, idx + 1u64)
+                    false -> scan(edges, src, tgt, idx + 1u64)
                 }
             },
-            _ -> 0u32
+            false -> 0u32
         }
     }
 }
@@ -442,19 +442,19 @@ public machine pressure_site_at_definition(
                                                 };
                                                 scan(domains, is_sorted, depths, occs, idx + 1u64, depth, cand_site)
                                             },
-                                            _ -> scan(domains, is_sorted, depths, occs, idx + 1u64, best_depth, best)
+                                            false -> scan(domains, is_sorted, depths, occs, idx + 1u64, best_depth, best)
                                         }
                                     },
-                                    _ -> scan(domains, is_sorted, depths, occs, idx + 1u64, best_depth, best)
+                                    false -> scan(domains, is_sorted, depths, occs, idx + 1u64, best_depth, best)
                                 }
                             },
-                            _ -> scan(domains, is_sorted, depths, occs, idx + 1u64, best_depth, best)
+                            false -> scan(domains, is_sorted, depths, occs, idx + 1u64, best_depth, best)
                         }
                     },
-                    _ -> scan(domains, is_sorted, depths, occs, idx + 1u64, best_depth, best)
+                    false -> scan(domains, is_sorted, depths, occs, idx + 1u64, best_depth, best)
                 }
             },
-            _ -> best
+            false -> best
         }
     }
 }
@@ -472,10 +472,10 @@ machine fragment_covers_site(
             let f: LiveRangeFragment = fragments[idx];
             match f.block_id == block_id && f.start <= point && point < f.end {
                 true -> true,
-                _ -> fragment_covers_site(fragments, block_id, point, idx + 1u64)
+                false -> fragment_covers_site(fragments, block_id, point, idx + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -586,7 +586,7 @@ machine find_next_occurrence(
             };
             find_next_occurrence(occurrences, start, domain_end, is_initial_step, site_point, idx + 1u64, next_best)
         },
-        _ -> best
+        false -> best
     }
 }
 
@@ -670,7 +670,7 @@ machine scan_edge_transfers(
             };
             scan_edge_transfers(edge_transfers, loop_exits, exits_sorted, block_id, virtual_register, exits, end_steps, idx + 1u64, next_best)
         },
-        _ -> best
+        false -> best
     }
 }
 
@@ -685,9 +685,9 @@ machine has_outgoing_connector(
         true ->
             match edge_connectors[idx].source == block_id {
                 true -> true,
-                _ -> has_outgoing_connector(edge_connectors, block_id, idx + 1u64)
+                false -> has_outgoing_connector(edge_connectors, block_id, idx + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -708,7 +708,7 @@ machine reset_entries(
             };
             reset_entries(entries, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1158,7 +1158,7 @@ machine relax_connectors(
             );
             relax_connectors(block_domains, loop_exits, exits_sorted, edge_connectors, block_id, exits, end_steps, best, entries, next_unsettled, idx + 1u64)
         },
-        _ -> unsettled_count
+        false -> unsettled_count
     }
 }
 
@@ -1204,16 +1204,16 @@ machine relax_one_connector(
                                         false -> unsettled_count
                                     }
                                 },
-                                _ -> unsettled_count
+                                false -> unsettled_count
                             }
                         },
-                        _ -> unsettled_count
+                        false -> unsettled_count
                     }
                 },
-                _ -> unsettled_count
+                false -> unsettled_count
             }
         },
-        _ -> unsettled_count
+        false -> unsettled_count
     }
 }
 
@@ -1235,7 +1235,7 @@ machine pick_min_unsettled(
             };
             pick_min_unsettled(entries, count, idx + 1u64, next_state)
         },
-        _ -> |cb|::OptU64 { some: state.found == true, value: state.best_idx }
+        false -> |cb|::OptU64 { some: state.found == true, value: state.best_idx }
     }
 }
 
@@ -1274,7 +1274,7 @@ machine dijkstra_loop(
                             let cur: DistanceEntry = entries[next_opt.value];
                             match !cost_less(cur.exits, cur.steps, best.exits, best.steps) {
                                 true -> best,
-                                _ -> {
+                                false -> {
                                     entries[next_opt.value] = DistanceEntry {
                                         visited: true,
                                         settled: true,
@@ -1289,7 +1289,7 @@ machine dijkstra_loop(
                                         true -> {
                                             let updated_best: CostPair = match next_occ.reads {
                                                 true -> cost_min(best, cur.exits, sat_add_u64(cur.steps, span_u64(next_occ.point, dom.start))),
-                                                _ -> best
+                                                false -> best
                                             };
                                             dijkstra_loop(
                                                 site_block,
@@ -1309,7 +1309,7 @@ machine dijkstra_loop(
                                                 updated_best
                                             )
                                         },
-                                        _ -> {
+                                        false -> {
                                             let end_steps: u64 = sat_add_u64(cur.steps, span_u64(dom.end, dom.start));
                                             let updated_best: CostPair = match has_transfers && cost_less(cur.exits, end_steps, best.exits, best.steps) {
                                                 true ->
@@ -1324,7 +1324,7 @@ machine dijkstra_loop(
                                                         0u64,
                                                         best
                                                     ),
-                                                _ -> best
+                                                false -> best
                                             };
                                             let next_unsettled: u64 = match cost_less(cur.exits, end_steps, updated_best.exits, updated_best.steps) {
                                                 true ->
@@ -1341,7 +1341,7 @@ machine dijkstra_loop(
                                                         after_settle,
                                                         0u64
                                                     ),
-                                                _ -> after_settle
+                                                false -> after_settle
                                             };
                                             dijkstra_loop(
                                                 site_block,
@@ -1365,12 +1365,12 @@ machine dijkstra_loop(
                                 }
                             }
                         },
-                        _ -> best
+                        false -> best
                     }
                 },
                 false -> best
             },
-        _ -> best
+        false -> best
     }
 }
 
@@ -1395,7 +1395,7 @@ public machine next_use_distance(
                 exits: U32_MAX_COST,
                 steps: U64_MAX_COST
             },
-        _ -> {
+        false -> {
             let start_dom_opt: |cb|::OptU64 = find_block_domain(block_domains, site.block_id);
             transition start_dom_opt.some && start_dom_opt.value < block_domains.length {
                 true -> {
@@ -1410,9 +1410,9 @@ public machine next_use_distance(
                                         exits: 0u32,
                                         steps: span_u64(first_occ.point, site.point)
                                     },
-                                _ -> NextUseDistance { live_at_site: true, exits: U32_MAX_COST, steps: U64_MAX_COST }
+                                false -> NextUseDistance { live_at_site: true, exits: U32_MAX_COST, steps: U64_MAX_COST }
                             },
-                        _ -> {
+                        false -> {
                             let end_steps: u64 = span_u64(start_dom.end, site.point);
                             let exits_sorted: bool8 = loop_exits_strictly_sorted(loop_exits, 0u64);
                             let start_xfer: StartTransferScan = scan_start_edge_transfers(
@@ -1436,142 +1436,22 @@ public machine next_use_distance(
                                         exits: init_best.exits,
                                         steps: init_best.steps
                                     },
-                                _ -> {
+                                false -> {
                                     let dom_len: u64 = block_domains.length;
                                     reset_entries(entries, dom_len, 0u64);
                                     let final_best: CostPair = match dom_len <= 64u64 {
                                         true -> {
                                             mutable heap: [u64; 64] = [
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64
+                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                                             ];
                                             mutable heap_pos: [u64; 64] = [
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64,
-                                                0u64
+                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                                             ];
                                             init_heap_positions(@mutable heap_pos[..], dom_len, dom_len, 0u64);
                                             let init_heap_len: u64 = relax_connectors_heap(
@@ -1652,7 +1532,7 @@ public machine next_use_distance(
                         }
                     }
                 },
-                _ -> NextUseDistance { live_at_site: true, exits: U32_MAX_COST, steps: U64_MAX_COST }
+                false -> NextUseDistance { live_at_site: true, exits: U32_MAX_COST, steps: U64_MAX_COST }
             }
         }
     }

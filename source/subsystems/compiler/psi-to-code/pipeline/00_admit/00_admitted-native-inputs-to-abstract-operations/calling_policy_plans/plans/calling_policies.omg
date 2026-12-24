@@ -49,21 +49,21 @@ machine match_non_callback_formals_loop(
             let f: FormalParamRow = formals[fi];
             match f.is_callback {
                 true -> match_non_callback_formals_loop(formals, operands, fi + 1u64, oi),
-                _ -> {
+                false -> {
                     match oi < operands.length {
                         true -> {
                             let op: OperandRow = operands[oi];
                             match f.ordinal == op.ordinal && f.kind == op.kind {
                                 true -> match_non_callback_formals_loop(formals, operands, fi + 1u64, oi + 1u64),
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
         },
-        _ -> {
+        false -> {
             oi == operands.length
         }
     }
@@ -87,7 +87,7 @@ public machine check_binding_entry_control(
         binding_kind == BINDING_IMPORT || binding_kind == BINDING_FUNCTION_FIELD ->
             match entry_control == CTRL_CALL_RETURN {
                 true -> CTRL_OK,
-                _ -> CTRL_REQUIRES_CALL_RETURN
+                false -> CTRL_REQUIRES_CALL_RETURN
             },
         binding_kind == BINDING_SYSCALL -> {
             transition {
@@ -95,17 +95,17 @@ public machine check_binding_entry_control(
                 arch == ARCH_X86_64 ->
                     match entry_control == CTRL_SUPERVISOR_X86_RAX && syscall_immediate == 0u32 {
                         true -> CTRL_OK,
-                        _ -> CTRL_REQUIRES_SUPERVISOR_CALL
+                        false -> CTRL_REQUIRES_SUPERVISOR_CALL
                     },
                 arch == ARCH_AARCH64 ->
                     match entry_control == CTRL_SUPERVISOR_AARCH64_X8 && syscall_immediate == 0u32 {
                         true -> CTRL_OK,
-                        _ -> CTRL_REQUIRES_SUPERVISOR_CALL
+                        false -> CTRL_REQUIRES_SUPERVISOR_CALL
                     },
                 arch == ARCH_RISCV64 ->
                     match entry_control == CTRL_SUPERVISOR_RISCV_A7 && syscall_immediate == 0u32 {
                         true -> CTRL_OK,
-                        _ -> CTRL_REQUIRES_SUPERVISOR_CALL
+                        false -> CTRL_REQUIRES_SUPERVISOR_CALL
                     },
                 _ -> CTRL_REQUIRES_SUPERVISOR_CALL
             }
@@ -158,10 +158,10 @@ machine fields_valid_loop(
             let f: ByteInterval = fields[idx];
             match f.start < f.end {
                 true -> fields_valid_loop(fields, idx + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -178,10 +178,10 @@ machine overlaps_any_field_loop(
             let f: ByteInterval = fields[idx];
             match intervals_overlap(f.start, f.end, start, end) {
                 true -> true,
-                _ -> overlaps_any_field_loop(fields, start, end, idx + 1u64)
+                false -> overlaps_any_field_loop(fields, start, end, idx + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -198,16 +198,16 @@ machine check_prior_slots_loop(
             let prior: PrivateSlotDesc = slots[scan];
             match intervals_overlap(prior.start, prior.end, cur.start, cur.end) {
                 true -> LAYOUT_OVERLAPS_SLOT,
-                _ -> {
+                false -> {
                     let id_collision: bool8 = prior.slot_id == cur.slot_id || (prior.requirement_id == cur.requirement_id && prior.requirement_text_hash != cur.requirement_text_hash);
                     match id_collision {
                         true -> LAYOUT_IDENTITY_COLLISION,
-                        _ -> check_prior_slots_loop(slots, cur, limit, scan + 1u64)
+                        false -> check_prior_slots_loop(slots, cur, limit, scan + 1u64)
                     }
                 }
             }
         },
-        _ -> LAYOUT_OK
+        false -> LAYOUT_OK
     }
 }
 
@@ -223,20 +223,20 @@ machine validate_slots_loop(
             let cur: PrivateSlotDesc = slots[idx];
             match cur.start >= cur.end {
                 true -> LAYOUT_INVALID_INTERVAL,
-                _ ->
+                false ->
                     match overlaps_any_field_loop(fields, cur.start, cur.end, 0u64) {
                         true -> LAYOUT_OVERLAPS_FIELD,
-                        _ -> {
+                        false -> {
                             let prior_status: u32 = check_prior_slots_loop(slots, cur, idx, 0u64);
                             match prior_status != LAYOUT_OK {
                                 true -> prior_status,
-                                _ -> validate_slots_loop(fields, slots, idx + 1u64)
+                                false -> validate_slots_loop(fields, slots, idx + 1u64)
                             }
                         }
                     }
             }
         },
-        _ -> LAYOUT_OK
+        false -> LAYOUT_OK
     }
 }
 
@@ -246,7 +246,7 @@ public machine validate_callback_private_slots(
 ) -> u32 {
     match fields_valid_loop(occupied_fields, 0u64) {
         true -> validate_slots_loop(occupied_fields, private_slots, 0u64),
-        _ -> LAYOUT_INVALID_INTERVAL
+        false -> LAYOUT_INVALID_INTERVAL
     }
 }
 
@@ -796,7 +796,7 @@ machine policy_cache_strictly_sorted(
     requires len <= rows.length {
     match len <= 1u64 {
         true -> true,
-        _ -> step(rows, len, 1u64)
+        false -> step(rows, len, 1u64)
     }
 
     machine step(
@@ -813,7 +813,7 @@ machine policy_cache_strictly_sorted(
                 let cur: PolicyCacheRow = rows[idx];
                 match key_lt(prev.key_hi, prev.key_lo, cur.key_hi, cur.key_lo) {
                     true -> step(rows, len, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -840,13 +840,13 @@ machine binary_lower_bound(
                     let next_low: u64 = mid + 1u64;
                     match next_low <= high_index && high_index - next_low < high_index - low_index {
                         true -> binary_lower_bound(rows, next_low, high_index, key_hi, key_lo),
-                        _ -> high_index
+                        false -> high_index
                     }
                 },
-                _ ->
+                false ->
                     match mid - low_index < high_index - low_index {
                         true -> binary_lower_bound(rows, low_index, mid, key_hi, key_lo),
-                        _ -> low_index
+                        false -> low_index
                     }
             }
         }
@@ -875,10 +875,10 @@ public machine cache_lookup_sorted(
             let r: PolicyCacheRow = rows[pos];
             match r.key_hi == key_hi && r.key_lo == key_lo {
                 true -> r.value_index,
-                _ -> CACHE_MISS
+                false -> CACHE_MISS
             }
         },
-        _ -> CACHE_MISS
+        false -> CACHE_MISS
     }
 }
 
@@ -907,7 +907,7 @@ machine shift_right_loop(
             rows[cursor] = rows[cursor - 1u64];
             shift_right_loop(rows, pos, cursor - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -927,7 +927,7 @@ public machine cache_upsert_sorted(
             let last: PolicyCacheRow = rows[len - 1u64];
             key_lt(last.key_hi, last.key_lo, key_hi, key_lo)
         },
-        _ -> true
+        false -> true
     };
     match append_fast {
         true ->
@@ -936,9 +936,9 @@ public machine cache_upsert_sorted(
                     rows[len] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
                     len + 1u64
                 },
-                _ -> len
+                false -> len
             },
-        _ -> {
+        false -> {
             let pos: u64 = binary_lower_bound(@rows[..], 0u64, len, key_hi, key_lo);
             match pos < len {
                 true -> {
@@ -948,24 +948,24 @@ public machine cache_upsert_sorted(
                             rows[pos] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
                             len
                         },
-                        _ ->
+                        false ->
                             match len < rows.length {
                                 true -> {
                                     shift_right_loop(rows, pos, len);
                                     rows[pos] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
                                     len + 1u64
                                 },
-                                _ -> len
+                                false -> len
                             }
                     }
                 },
-                _ ->
+                false ->
                     match len < rows.length {
                         true -> {
                             rows[len] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
                             len + 1u64
                         },
-                        _ -> len
+                        false -> len
                     }
             }
         }
@@ -1134,19 +1134,19 @@ public machine validate_calling_policy_entry_contract(
 ) -> u32 {
     match missing_provider_count > 0u64 {
         true -> CALLING_EXEC_REFUSE_MISSING_PROVIDER,
-        _ ->
+        false ->
             match scalar_param_count > 0u64 {
                 true -> CALLING_EXEC_REFUSE_NON_EMPTY_SCALAR_PARAMS,
-                _ ->
+                false ->
                     match structural_param_count != 1u64 {
                         true -> CALLING_EXEC_REFUSE_REQUIRES_ONE_STRUCTURAL_PARAM,
-                        _ ->
+                        false ->
                             match !result_is_structural {
                                 true -> CALLING_EXEC_REFUSE_NON_STRUCTURAL_RESULT,
-                                _ ->
+                                false ->
                                     match signature_target_id != invocation_target_id {
                                         true -> CALLING_EXEC_REFUSE_TARGET_MISMATCH,
-                                        _ -> CALLING_EXEC_OK
+                                        false -> CALLING_EXEC_OK
                                     }
                             }
                     }

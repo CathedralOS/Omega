@@ -35,26 +35,26 @@ public machine classify_spill_width(
 ) -> u8 {
     match scalar_kind == |cand|::SCALAR_CALLABLE || scalar_kind == |cand|::SCALAR_BOOL || scalar_kind == |cand|::SCALAR_FLOAT {
         true -> SPILL_WIDTH_WORD,
-        _ ->
+        false ->
             match scalar_kind == |cand|::SCALAR_INTEGER {
                 true ->
                     match integer_bits >= 1u16 && integer_bits <= 64u16 {
                         true -> SPILL_WIDTH_WORD,
-                        _ ->
+                        false ->
                             match integer_bits == 128u16 {
                                 true -> SPILL_WIDTH_PACKED128,
-                                _ ->
+                                false ->
                                     match integer_bits == 256u16 {
                                         true -> SPILL_WIDTH_PACKED256,
-                                        _ ->
+                                        false ->
                                             match integer_bits == 512u16 {
                                                 true -> SPILL_WIDTH_PACKED512,
-                                                _ -> SPILL_WIDTH_NONE
+                                                false -> SPILL_WIDTH_NONE
                                             }
                                     }
                             }
                     },
-                _ -> SPILL_WIDTH_NONE
+                false -> SPILL_WIDTH_NONE
             }
     }
 }
@@ -91,7 +91,7 @@ public machine collect_established_stores_with_scratch(
             let est_count: u64 = sort_and_dedup_op(establishing, est_raw.value);
             match est_count == 0u64 {
                 true -> |cb|::OptU64 { some: true, value: 0u64 },
-                _ -> {
+                false -> {
                     let wr_raw: |cb|::OptU64 = collect_writes(accesses, 0u64, access_count, @establishing[..], est_count, out_stores, 0u64);
                     match wr_raw.some && wr_raw.value <= out_stores.length {
                         false -> wr_raw,
@@ -116,9 +116,9 @@ public machine collect_established_stores_with_scratch(
             true ->
                 match op_place_less(buf[idx - 1u64], buf[idx]) {
                     true -> is_strictly_sorted_op(buf, len, idx + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -139,10 +139,10 @@ public machine collect_established_stores_with_scratch(
                         let right_child: u64 = heap_len - (tail_count - 1u64);
                         match op_place_less(buf[left_child], buf[right_child]) {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 transition heap_len - largest_child < heap_len - root_index && op_place_less(buf[root_index], buf[largest_child]) {
                     true -> {
@@ -151,10 +151,10 @@ public machine collect_established_stores_with_scratch(
                         buf[largest_child] = tmp;
                         sift_down_op(buf, largest_child, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -167,7 +167,7 @@ public machine collect_established_stores_with_scratch(
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_op(buf, root, len);
                 heapify_op(buf, len, root)
@@ -183,7 +183,7 @@ public machine collect_established_stores_with_scratch(
         terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let last: u64 = heap_len - 1u64;
                 let max_elem: OpPlace = buf[0u64];
                 buf[0u64] = buf[last];
@@ -211,10 +211,10 @@ public machine collect_established_stores_with_scratch(
                         buf[write_idx] = cur;
                         dedup_sorted_op(buf, len, read_idx + 1u64, write_idx + 1u64)
                     },
-                    _ -> dedup_sorted_op(buf, len, read_idx + 1u64, write_idx)
+                    false -> dedup_sorted_op(buf, len, read_idx + 1u64, write_idx)
                 }
             },
-            _ -> write_idx
+            false -> write_idx
         }
     }
 
@@ -226,10 +226,10 @@ public machine collect_established_stores_with_scratch(
         ensures result <= len {
         transition len <= 1u64 {
             true -> len,
-            _ ->
+            false ->
                 match is_strictly_sorted_op(@buf[..], len, 1u64) {
                     true -> len,
-                    _ -> {
+                    false -> {
                         heapify_op(buf, len, len / 2u64);
                         drain_heap_op(buf, len);
                         dedup_sorted_op(buf, len, 1u64, 1u64)
@@ -248,7 +248,7 @@ public machine collect_established_stores_with_scratch(
         terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
-            _ -> {
+            false -> {
                 let half_span: u64 = remaining_span / 2u64;
                 transition half_span < remaining_span && half_span <= buf.length - low_index {
                     false -> false,
@@ -257,10 +257,10 @@ public machine collect_established_stores_with_scratch(
                         let cur: OpPlace = buf[mid_index];
                         match op_place_eq(cur, target) {
                             true -> true,
-                            _ ->
+                            false ->
                                 match op_place_less(cur, target) {
                                     true -> contains_op_place(buf, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
-                                    _ -> contains_op_place(buf, low_index, half_span, target)
+                                    false -> contains_op_place(buf, low_index, half_span, target)
                                 }
                         }
                     }
@@ -307,10 +307,10 @@ public machine collect_established_stores_with_scratch(
                             }
                         }
                     },
-                    _ -> collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, len)
+                    false -> collect_establishing(accesses, i + 1u64, n, definition_inst, establishing, len)
                 }
             },
-            _ -> |cb|::OptU64 { some: true, value: len }
+            false -> |cb|::OptU64 { some: true, value: len }
         }
     }
 
@@ -325,9 +325,9 @@ public machine collect_established_stores_with_scratch(
             true ->
                 match buf[idx - 1u64] < buf[idx] {
                     true -> is_strictly_sorted_u32(buf, len, idx + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -348,10 +348,10 @@ public machine collect_established_stores_with_scratch(
                         let right_child: u64 = heap_len - (tail_count - 1u64);
                         match buf[right_child] > buf[left_child] {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 transition heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
                     true -> {
@@ -360,10 +360,10 @@ public machine collect_established_stores_with_scratch(
                         buf[largest_child] = tmp;
                         sift_down_u32(buf, largest_child, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -376,7 +376,7 @@ public machine collect_established_stores_with_scratch(
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_u32(buf, root, len);
                 heapify_u32(buf, len, root)
@@ -392,7 +392,7 @@ public machine collect_established_stores_with_scratch(
         terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let last: u64 = heap_len - 1u64;
                 let max_elem: u32 = buf[0u64];
                 buf[0u64] = buf[last];
@@ -420,10 +420,10 @@ public machine collect_established_stores_with_scratch(
                         buf[write_idx] = cur;
                         dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx + 1u64)
                     },
-                    _ -> dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx)
+                    false -> dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx)
                 }
             },
-            _ -> write_idx
+            false -> write_idx
         }
     }
 
@@ -435,10 +435,10 @@ public machine collect_established_stores_with_scratch(
         ensures result <= len {
         transition len <= 1u64 {
             true -> len,
-            _ ->
+            false ->
                 match is_strictly_sorted_u32(@buf[..], len, 1u64) {
                     true -> len,
-                    _ -> {
+                    false -> {
                         heapify_u32(buf, len, len / 2u64);
                         drain_heap_u32(buf, len);
                         dedup_sorted_u32(buf, len, 1u64, 1u64)
@@ -490,10 +490,10 @@ public machine collect_established_stores_with_scratch(
                                 }
                             }
                         },
-                    _ -> collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, written)
+                    false -> collect_writes(accesses, i + 1u64, n, establishing, est_count, out_stores, written)
                 }
             },
-            _ -> |cb|::OptU64 { some: true, value: written }
+            false -> |cb|::OptU64 { some: true, value: written }
         }
     }
 }
@@ -529,7 +529,7 @@ public machine contains_u32(
         terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
-            _ -> {
+            false -> {
                 let half_span: u64 = remaining_span / 2u64;
                 transition half_span < remaining_span && half_span <= sorted.length - low_index {
                     false -> false,
@@ -538,10 +538,10 @@ public machine contains_u32(
                         let v: u32 = sorted[mid_index];
                         match v == target {
                             true -> true,
-                            _ ->
+                            false ->
                                 match v < target {
                                     true -> bsearch(sorted, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
-                                    _ -> bsearch(sorted, low_index, half_span, target)
+                                    false -> bsearch(sorted, low_index, half_span, target)
                                 }
                         }
                     }

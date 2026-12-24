@@ -39,13 +39,13 @@ public machine paths_prefix_overlap(
 ) -> bool8 {
     match len_a == 0u8 || len_b == 0u8 {
         true -> true,
-        _ -> {
+        false -> {
             match a0 != b0 {
                 true -> false,
-                _ -> {
+                false -> {
                     match len_a == 1u8 || len_b == 1u8 {
                         true -> true,
-                        _ -> a1 == b1
+                        false -> a1 == b1
                     }
                 }
             }
@@ -74,10 +74,10 @@ machine find_entry_row(
             let r: AccessViewInputRow = entry_rows[idx];
             match r.machine_id == machine_id && r.position == position {
                 true -> idx,
-                _ -> find_entry_row(entry_rows, machine_id, position, idx + 1u64)
+                false -> find_entry_row(entry_rows, machine_id, position, idx + 1u64)
             }
         },
-        _ -> entry_rows.length
+        false -> entry_rows.length
     }
 }
 
@@ -97,16 +97,16 @@ machine match_establishments_loop(
                 true -> {
                     match matched[slot] != SLOT_UNSET {
                         true -> EST_DUPLICATE,
-                        _ -> {
+                        false -> {
                             matched[slot] = idx;
                             match_establishments_loop(entry_rows, ests, idx + 1u64, matched)
                         }
                     }
                 },
-                _ -> EST_UNEXPECTED
+                false -> EST_UNEXPECTED
             }
         },
-        _ -> EST_OK
+        false -> EST_OK
     }
 }
 
@@ -128,13 +128,13 @@ machine check_aliases_against_prefix(
                     let either_excl: bool8 = entry_rows[cur_slot].is_exclusive || entry_rows[scan].is_exclusive;
                     match either_excl && referents_overlap(cur_est, ests[prev_idx]) {
                         true -> true,
-                        _ -> check_aliases_against_prefix(entry_rows, ests, matched, cur_slot, cur_est, scan + 1u64)
+                        false -> check_aliases_against_prefix(entry_rows, ests, matched, cur_slot, cur_est, scan + 1u64)
                     }
                 },
-                _ -> check_aliases_against_prefix(entry_rows, ests, matched, cur_slot, cur_est, scan + 1u64)
+                false -> check_aliases_against_prefix(entry_rows, ests, matched, cur_slot, cur_est, scan + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -153,13 +153,13 @@ machine check_complete_and_aliasing_loop(
                 true -> {
                     match check_aliases_against_prefix(entry_rows, ests, matched, slot, ests[est_idx], 0u64) {
                         true -> EST_ALIASING,
-                        _ -> check_complete_and_aliasing_loop(entry_rows, ests, matched, slot + 1u64)
+                        false -> check_complete_and_aliasing_loop(entry_rows, ests, matched, slot + 1u64)
                     }
                 },
-                _ -> EST_MISSING
+                false -> EST_MISSING
             }
         },
-        _ -> EST_OK
+        false -> EST_OK
     }
 }
 
@@ -176,7 +176,7 @@ machine fill_u64_prefix(
             buf[idx] = value;
             fill_u64_prefix(buf, count, value, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -187,15 +187,15 @@ public machine validate_access_view_establishments(
 ) -> u32 {
     match entry_rows.length == 0u64 && ests.length == 0u64 {
         true -> EST_OK,
-        _ ->
+        false ->
             match entry_rows.length > matched_scratch.length {
                 true -> EST_CAPACITY,
-                _ -> {
+                false -> {
                     fill_u64_prefix(matched_scratch, entry_rows.length, SLOT_UNSET, 0u64);
                     let match_status: u32 = match_establishments_loop(entry_rows, ests, 0u64, matched_scratch);
                     match match_status != EST_OK {
                         true -> match_status,
-                        _ -> check_complete_and_aliasing_loop(entry_rows, ests, @matched_scratch[..], 0u64)
+                        false -> check_complete_and_aliasing_loop(entry_rows, ests, @matched_scratch[..], 0u64)
                     }
                 }
             }
@@ -242,10 +242,10 @@ machine fact_seen_earlier(
             let g: ReachingFact = facts[scan];
             match g.kind == f.kind && g.op_id == f.op_id {
                 true -> true,
-                _ -> fact_seen_earlier(facts, f, limit, scan + 1u64)
+                false -> fact_seen_earlier(facts, f, limit, scan + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -267,38 +267,38 @@ machine dedup_and_check_unknown_loop(
                         single_op_id: 0u32,
                         source_count: 0u64
                     },
-                _ -> {
+                false -> {
                     match fact_seen_earlier(facts, f, idx, 0u64) {
                         true -> dedup_and_check_unknown_loop(facts, idx + 1u64, unique_count, first_kind, first_op),
-                        _ -> {
+                        false -> {
                             match unique_count == 0u64 {
                                 true -> dedup_and_check_unknown_loop(facts, idx + 1u64, 1u64, f.kind, f.op_id),
-                                _ -> dedup_and_check_unknown_loop(facts, idx + 1u64, unique_count + 1u64, first_kind, first_op)
+                                false -> dedup_and_check_unknown_loop(facts, idx + 1u64, unique_count + 1u64, first_kind, first_op)
                             }
                         }
                     }
                 }
             }
         },
-        _ -> {
+        false -> {
             match unique_count == 0u64 {
                 true -> ResidencyEdgeSummary {
                         edge_kind: EDGE_ERROR,
                         single_op_id: 0u32,
                         source_count: 0u64
                     },
-                _ -> {
+                false -> {
                     match unique_count == 1u64 {
                         true -> {
                             let ek: u8 = match first_kind == REACHING_INITIAL {
                                 true -> EDGE_INITIAL,
-                                _ -> {
+                                false -> {
                                     match first_kind == REACHING_ATOMIC {
                                         true -> EDGE_WRITE,
-                                        _ -> {
+                                        false -> {
                                             match first_kind == REACHING_EFFECT {
                                                 true -> EDGE_AFTER_EFFECT,
-                                                _ -> EDGE_ERROR
+                                                false -> EDGE_ERROR
                                             }
                                         }
                                     }
@@ -310,10 +310,10 @@ machine dedup_and_check_unknown_loop(
                                         single_op_id: 0u32,
                                         source_count: 0u64
                                     },
-                                _ -> ResidencyEdgeSummary { edge_kind: ek, single_op_id: first_op, source_count: 1u64 }
+                                false -> ResidencyEdgeSummary { edge_kind: ek, single_op_id: first_op, source_count: 1u64 }
                             }
                         },
-                        _ -> ResidencyEdgeSummary {
+                        false -> ResidencyEdgeSummary {
                                 edge_kind: EDGE_ALTERNATIVES,
                                 single_op_id: 0u32,
                                 source_count: unique_count
@@ -331,7 +331,7 @@ public machine collapse_residency_edge(
 ) -> ResidencyEdgeSummary {
     match !observes_or_joins {
         true -> ResidencyEdgeSummary { edge_kind: EDGE_NONE, single_op_id: 0u32, source_count: 0u64 },
-        _ -> dedup_and_check_unknown_loop(facts, 0u64, 0u64, REACHING_INITIAL, 0u32)
+        false -> dedup_and_check_unknown_loop(facts, 0u64, 0u64, REACHING_INITIAL, 0u32)
     }
 }
 
