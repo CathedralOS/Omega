@@ -135,38 +135,21 @@ public machine test_opened_reference_fields_and_access_formals()
         },
         |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 2u64, demand_matches: true }
     ];
-    mutable out: |oar|::AccessFormalsResult;
-    require_true(|oar|::resolve_access_formals(7u64, @param_places[..], @inputs[0u64..0u64], @mutable out) == |oar|::ERR_OK);
-    require_true(out.count == 0u64);
-    require_true(|oar|::resolve_access_formals(7u64, @param_places[..], @inputs[..], @mutable out) == |oar|::ERR_OK);
-    require_true(out.count == 2u64 && out.places[0u64] == 10u64 && out.places[1u64] == 30u64);
+    mutable out_places: [u64; 16];
+    let empty_res: |oar|::AccessFormalsWriteOutcome = |oar|::resolve_access_formals_into(7u64, @param_places[..], @inputs[0u64..0u64], @mutable out_places[..]);
+    require_true(empty_res.status == |oar|::ERR_OK && empty_res.count == 0u64);
+    let ok_res: |oar|::AccessFormalsWriteOutcome = |oar|::resolve_access_formals_into(7u64, @param_places[..], @inputs[..], @mutable out_places[..]);
+    require_true(ok_res.status == |oar|::ERR_OK && ok_res.count == 2u64 && out_places[0u64] == 10u64 && out_places[1u64] == 30u64);
 
     let dup_inputs: [|oar|::AccessViewInputRow; 2] = [
         |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 0u64, demand_matches: true },
         |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 0u64, demand_matches: true }
     ];
-    require_true(|oar|::resolve_access_formals(7u64, @param_places[..], @dup_inputs[..], @mutable out) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|oar|::resolve_access_formals_into(7u64, @param_places[..], @dup_inputs[..], @mutable out_places[..]).status == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // resolve_access_formals_into lifts the 16-param / 16-input fixed cap.
     let wide_params: [u64; 18] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64,
-        18u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64
     ];
     let wide_inputs: [|oar|::AccessViewInputRow; 18] = [
         |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 0u64, demand_matches: true },
@@ -197,80 +180,90 @@ public machine test_observations_and_shared_owner_byte_views()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
     reaches none {
-    let empty_se: |oar|::ScalarEntry = |oar|::ScalarEntry { value_id: 0u64, kind: |oar|::SCALAR_NONE, payload: 0u64 };
-    mutable sv: |oar|::ScalarValuesTable = |oar|::ScalarValuesTable {
-        has_inserted: false,
-        inserted_id: 0u64,
-        inserted_kind: |oar|::SCALAR_NONE,
-        inserted_payload: 0u64,
-        overflow_count: 0u64,
-        overflow: [
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se
-        ],
-        live_count: 1u64,
-        live: [
-            |oar|::ScalarEntry {
-                value_id: 11u64,
-                kind: |oar|::SCALAR_INT_RUNTIME,
-                payload: 42u64
-            },
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se,
-            empty_se
-        ]
-    };
-    require_true(|oar|::scalar_values_get(@sv, 11u64).payload == 42u64);
-    require_true(!|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 21u64, kind: |oar|::SCALAR_NONE, payload: 0u64 }));
-    require_true(!|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 21u64, kind: 99u8, payload: 0u64 }));
-    require_true(|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 22u64, kind: |oar|::SCALAR_BOOL_IMM, payload: 1u64 }));
-    require_true(!|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 22u64, kind: |oar|::SCALAR_BOOL_IMM, payload: 0u64 }));
-    require_true(|oar|::scalar_values_get(@sv, 22u64).kind == |oar|::SCALAR_BOOL_IMM);
+    mutable sv: |oar|::ScalarValuesState = |oar|::scalar_values_state_init();
+    mutable overflow: [|oar|::ScalarEntry; 16];
+    let live: [|oar|::ScalarEntry; 1] = [|oar|::ScalarEntry { value_id: 11u64, kind: |oar|::SCALAR_INT_RUNTIME, payload: 42u64 }];
+    require_true(|oar|::scalar_values_get_from(@sv, @overflow[..], @live[..], 11u64).payload == 42u64);
+    require_true(!|oar|::scalar_values_insert_into(
+        @mutable sv,
+        @mutable overflow[..],
+        @live[..],
+        |oar|::ScalarEntry { value_id: 21u64, kind: |oar|::SCALAR_NONE, payload: 0u64 }
+    ));
+    require_true(!|oar|::scalar_values_insert_into(
+        @mutable sv,
+        @mutable overflow[..],
+        @live[..],
+        |oar|::ScalarEntry { value_id: 21u64, kind: 99u8, payload: 0u64 }
+    ));
+    require_true(|oar|::scalar_values_insert_into(
+        @mutable sv,
+        @mutable overflow[..],
+        @live[..],
+        |oar|::ScalarEntry { value_id: 22u64, kind: |oar|::SCALAR_BOOL_IMM, payload: 1u64 }
+    ));
+    require_true(!|oar|::scalar_values_insert_into(
+        @mutable sv,
+        @mutable overflow[..],
+        @live[..],
+        |oar|::ScalarEntry { value_id: 22u64, kind: |oar|::SCALAR_BOOL_IMM, payload: 0u64 }
+    ));
+    require_true(|oar|::scalar_values_get_from(@sv, @overflow[..], @live[..], 22u64).kind == |oar|::SCALAR_BOOL_IMM);
 
     // Out-of-order overflow inserts stay sorted for binary search and removal.
-    require_true(|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 40u64, kind: |oar|::SCALAR_INT_RUNTIME, payload: 400u64 }));
-    require_true(|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 15u64, kind: |oar|::SCALAR_INT_RUNTIME, payload: 150u64 }));
-    require_true(|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 30u64, kind: |oar|::SCALAR_INT_RUNTIME, payload: 300u64 }));
-    require_true(!|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 30u64, kind: |oar|::SCALAR_INT_RUNTIME, payload: 999u64 }));
-    require_true(sv.overflow_count == 3u64 && sv.overflow[0u64].value_id == 15u64 && sv.overflow[1u64].value_id == 30u64 && sv.overflow[2u64].value_id == 40u64);
-    require_true(|oar|::scalar_values_get(@sv, 30u64).payload == 300u64);
-    require_true(|oar|::scalar_values_get(@sv, 15u64).payload == 150u64);
-    require_true(|oar|::scalar_values_get(@sv, 40u64).payload == 400u64);
+    require_true(|oar|::scalar_values_insert_into(
+        @mutable sv,
+        @mutable overflow[..],
+        @live[..],
+        |oar|::ScalarEntry {
+            value_id: 40u64,
+            kind: |oar|::SCALAR_INT_RUNTIME,
+            payload: 400u64
+        }
+    ));
+    require_true(|oar|::scalar_values_insert_into(
+        @mutable sv,
+        @mutable overflow[..],
+        @live[..],
+        |oar|::ScalarEntry {
+            value_id: 15u64,
+            kind: |oar|::SCALAR_INT_RUNTIME,
+            payload: 150u64
+        }
+    ));
+    require_true(|oar|::scalar_values_insert_into(
+        @mutable sv,
+        @mutable overflow[..],
+        @live[..],
+        |oar|::ScalarEntry {
+            value_id: 30u64,
+            kind: |oar|::SCALAR_INT_RUNTIME,
+            payload: 300u64
+        }
+    ));
+    require_true(!|oar|::scalar_values_insert_into(
+        @mutable sv,
+        @mutable overflow[..],
+        @live[..],
+        |oar|::ScalarEntry {
+            value_id: 30u64,
+            kind: |oar|::SCALAR_INT_RUNTIME,
+            payload: 999u64
+        }
+    ));
+    require_true(sv.overflow_count == 3u64 && overflow[0u64].value_id == 15u64 && overflow[1u64].value_id == 30u64 && overflow[2u64].value_id == 40u64);
+    require_true(|oar|::scalar_values_get_from(@sv, @overflow[..], @live[..], 30u64).payload == 300u64);
+    require_true(|oar|::scalar_values_get_from(@sv, @overflow[..], @live[..], 15u64).payload == 150u64);
+    require_true(|oar|::scalar_values_get_from(@sv, @overflow[..], @live[..], 40u64).payload == 400u64);
 
-    let removed_mid: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted(@mutable sv, 30u64);
+    let removed_mid: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted_into(@mutable sv, @mutable overflow[..], 30u64);
     require_true(removed_mid.value_id == 30u64 && removed_mid.payload == 300u64 && sv.overflow_count == 2u64);
-    require_true(|oar|::scalar_values_get(@sv, 30u64).kind == |oar|::SCALAR_NONE);
-    require_true(sv.overflow[0u64].value_id == 15u64 && sv.overflow[1u64].value_id == 40u64);
-    let removed_missing: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted(@mutable sv, 30u64);
+    require_true(|oar|::scalar_values_get_from(@sv, @overflow[..], @live[..], 30u64).kind == |oar|::SCALAR_NONE);
+    require_true(overflow[0u64].value_id == 15u64 && overflow[1u64].value_id == 40u64);
+    let removed_missing: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted_into(@mutable sv, @mutable overflow[..], 30u64);
     require_true(removed_missing.kind == |oar|::SCALAR_NONE);
 
-    let removed: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted(@mutable sv, 22u64);
+    let removed: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted_into(@mutable sv, @mutable overflow[..], 22u64);
     require_true(removed.value_id == 22u64 && !sv.has_inserted);
 
     // Byte sequence operand gate: u64 non-address + matching field length op.
@@ -343,45 +336,42 @@ public machine test_observations_and_shared_owner_byte_views()
     ) == |oar|::ERR_OK);
 
     // Shared bounded-owner byte view arguments.
-    let valid_q: |oar|::SharedOwnerViewQuery = |oar|::SharedOwnerViewQuery {
+    let valid_spec: |oar|::SharedOwnerViewSpec = |oar|::SharedOwnerViewSpec {
+        bounded_capacity: 32u64,
+        source_byte_offset: 8u32,
+        root_byte_size: 48u32,
         argument_access: |oar|::ACCESS_SHARED_BORROW,
-        path: [|oar|::PATH_FIELD, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
-        path_len: 1u64,
         declaration_access: |oar|::ACCESS_SHARED_BORROW,
-        declaration_is_readable_byte_view: true,
         declaration_multiplicity: |oar|::MULTIPLICITY_UNRESTRICTED,
-        declaration_has_projected_quals: false,
-        has_source_origin: true,
         source_access: |oar|::ACCESS_OWNED,
         source_multiplicity: |oar|::MULTIPLICITY_UNRESTRICTED,
+        declaration_is_readable_byte_view: true,
+        declaration_has_projected_quals: false,
+        has_source_origin: true,
         source_has_projected_quals: false,
         home_has_claims_or_quals: false,
         pointer_slots_empty: true,
         selected_is_bounded_owned: true,
-        bounded_capacity: 32u64,
-        source_byte_offset: 8u32,
-        root_byte_size: 48u32,
         destination_is_borrowed_16_8: true
     };
-    require_true(|oar|::check_shared_owner_view(valid_q) == |oar|::ERR_OK);
+    let field_path: [u8; 1] = [|oar|::PATH_FIELD];
+    require_true(|oar|::check_shared_owner_view_with_path(valid_spec, @field_path[..]) == |oar|::ERR_OK);
 
     // Reject path containing Referent or unknown segment tag -> NOT_APPLICABLE.
-    mutable ref_path_q: |oar|::SharedOwnerViewQuery = valid_q;
-    ref_path_q.path[0u64] = |oar|::PATH_REFERENT;
-    require_true(|oar|::check_shared_owner_view(ref_path_q) == |oar|::ERR_NOT_APPLICABLE);
-    mutable bad_tag_path_q: |oar|::SharedOwnerViewQuery = valid_q;
-    bad_tag_path_q.path[0u64] = 99u8;
-    require_true(|oar|::check_shared_owner_view(bad_tag_path_q) == |oar|::ERR_NOT_APPLICABLE);
+    let ref_path: [u8; 1] = [|oar|::PATH_REFERENT];
+    require_true(|oar|::check_shared_owner_view_with_path(valid_spec, @ref_path[..]) == |oar|::ERR_NOT_APPLICABLE);
+    let bad_tag_path: [u8; 1] = [99u8];
+    require_true(|oar|::check_shared_owner_view_with_path(valid_spec, @bad_tag_path[..]) == |oar|::ERR_NOT_APPLICABLE);
 
     // Reject overflow beyond root_byte_size -> UNSUPPORTED_CONTROL_FLOW.
-    mutable overflow_q: |oar|::SharedOwnerViewQuery = valid_q;
-    overflow_q.bounded_capacity = 33u64;
-    require_true(|oar|::check_shared_owner_view(overflow_q) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
+    mutable overflow_spec: |oar|::SharedOwnerViewSpec = valid_spec;
+    overflow_spec.bounded_capacity = 33u64;
+    require_true(|oar|::check_shared_owner_view_with_path(overflow_spec, @field_path[..]) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // Reject home with claims/qualifications -> UNSUPPORTED_CONTROL_FLOW.
-    mutable claims_q: |oar|::SharedOwnerViewQuery = valid_q;
-    claims_q.home_has_claims_or_quals = true;
-    require_true(|oar|::check_shared_owner_view(claims_q) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
+    mutable claims_spec: |oar|::SharedOwnerViewSpec = valid_spec;
+    claims_spec.home_has_claims_or_quals = true;
+    require_true(|oar|::check_shared_owner_view_with_path(claims_spec, @field_path[..]) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
 }
 
 public machine test_stored_calls_catalog_and_staging_policies()
@@ -674,16 +664,7 @@ public machine test_byte_and_element_views_and_backings()
     // Flat CSR reverse-edge propagation for reference-bearing structural types.
     // Graph: 0=scalar, 1=ref(seed), 2=rec->1, 3=zero-arr(no edge), 4=arr->2, 5=plain->0, 6=cycle<->7, 8=type_param(seed), 9=elem_view->8
     let seeds: [bool8; 10] = [
-        false,
-        true,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        true,
-        false
+        false, true, false, false, false, false, false, false, true, false
     ];
     let child_edges: [|oar|::TypeChildEdge; 6] = [
         |oar|::TypeChildEdge { parent_slot: 2u32, child_slot: 1u32 },
@@ -693,15 +674,43 @@ public machine test_byte_and_element_views_and_backings()
         |oar|::TypeChildEdge { parent_slot: 7u32, child_slot: 6u32 },
         |oar|::TypeChildEdge { parent_slot: 9u32, child_slot: 8u32 }
     ];
-    let prop: |oar|::ReferenceBearingPropagationResult = |oar|::propagate_reference_bearing_types_csr(10u64, @seeds[..], @child_edges[..]);
-    require_true(prop.marked_count == 5u64);
-    require_true(!prop.marked[0u64] && prop.marked[1u64] && prop.marked[2u64] && !prop.marked[3u64] && prop.marked[4u64]);
-    require_true(!prop.marked[5u64] && !prop.marked[6u64] && !prop.marked[7u64] && prop.marked[8u64] && prop.marked[9u64]);
+    mutable prop_marked: [bool8; 10];
+    mutable prop_worklist: [u32; 10];
+    mutable prop_offsets: [u64; 11];
+    mutable prop_cursors: [u64; 10];
+    mutable prop_parents: [u32; 6];
+    let prop: |oar|::ReferenceBearingSliceOutcome = |oar|::propagate_reference_bearing_types_csr_into(
+        10u64,
+        @seeds[..],
+        @child_edges[..],
+        @mutable prop_marked[..],
+        @mutable prop_worklist[..],
+        @mutable prop_offsets[..],
+        @mutable prop_cursors[..],
+        @mutable prop_parents[..]
+    );
+    require_true(!prop.overflow && prop.marked_count == 5u64);
+    require_true(!prop_marked[0u64] && prop_marked[1u64] && prop_marked[2u64] && !prop_marked[3u64] && prop_marked[4u64]);
+    require_true(!prop_marked[5u64] && !prop_marked[6u64] && !prop_marked[7u64] && prop_marked[8u64] && prop_marked[9u64]);
 
     // Zero-seed fast path marks nothing.
     let no_seeds: [bool8; 4] = [false, false, false, false];
-    let empty_prop: |oar|::ReferenceBearingPropagationResult = |oar|::propagate_reference_bearing_types_csr(4u64, @no_seeds[..], @child_edges[0..1]);
-    require_true(empty_prop.marked_count == 0u64 && !empty_prop.marked[0u64] && !empty_prop.marked[1u64]);
+    mutable empty_marked: [bool8; 4];
+    mutable empty_worklist: [u32; 4];
+    mutable empty_offsets: [u64; 5];
+    mutable empty_cursors: [u64; 4];
+    mutable empty_parents: [u32; 1];
+    let empty_prop: |oar|::ReferenceBearingSliceOutcome = |oar|::propagate_reference_bearing_types_csr_into(
+        4u64,
+        @no_seeds[..],
+        @child_edges[0..1],
+        @mutable empty_marked[..],
+        @mutable empty_worklist[..],
+        @mutable empty_offsets[..],
+        @mutable empty_cursors[..],
+        @mutable empty_parents[..]
+    );
+    require_true(!empty_prop.overflow && empty_prop.marked_count == 0u64 && !empty_marked[0u64] && !empty_marked[1u64]);
 }
 
 public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_closed()
@@ -747,10 +756,6 @@ public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_
         @mutable tiny_parents[..]
     );
     require_true(ov.overflow && ov.marked_count == 24u64 && ov_marked[0u64] && ov_marked[23u64]);
-
-    // 16-type fixed wrapper also fails closed when type_count > 16.
-    let fc: |oar|::ReferenceBearingPropagationResult = |oar|::propagate_reference_bearing_types_csr(24u64, @seeds[..], @edges[..]);
-    require_true(fc.marked_count == 16u64 && fc.marked[0u64] && fc.marked[15u64]);
 
     machine fill_chain_edges(
         buf: @mutable [|oar|::TypeChildEdge],

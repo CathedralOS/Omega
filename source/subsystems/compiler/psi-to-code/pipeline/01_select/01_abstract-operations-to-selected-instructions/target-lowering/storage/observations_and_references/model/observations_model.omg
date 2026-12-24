@@ -7,13 +7,6 @@
 // - `target_lowering/control_flow/references/package_fields.rs`
 // - `target_lowering/control_flow/calls/byte_arguments.rs`
 
-public const MAX_TYPES: u64 = 16u64;
-public const MAX_INPUTS: u64 = 16u64;
-public const MAX_PARAMS: u64 = 16u64;
-public const MAX_VALUES: u64 = 16u64;
-public const MAX_OPS: u64 = 16u64;
-public const MAX_PATH: u64 = 8u64;
-
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;
 public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
@@ -201,12 +194,6 @@ public data AccessViewInputRow [copy] {
     demand_matches: bool8;
 }
 
-public data AccessFormalsResult [copy] {
-    status: u8;
-    count: u64;
-    places: [u64; 16];
-}
-
 public data AccessFormalsWriteOutcome [copy] {
     status: u8;
     count: u64;
@@ -282,18 +269,6 @@ public machine resolve_access_formals_into(
     }
 }
 
-public machine resolve_access_formals(
-    machine: u64,
-    param_places: @[u64],
-    inputs: @[AccessViewInputRow],
-    out: @mutable AccessFormalsResult
-) -> u8 {
-    let outcome: AccessFormalsWriteOutcome = resolve_access_formals_into(machine, param_places, inputs, @mutable out.places[..]);
-    out.count = outcome.count;
-    out.status = outcome.status;
-    outcome.status
-}
-
 // ---------------------------------------------------------------------------
 // 3. On-demand scalar values & byte sequence operand gate (`observations.rs`)
 // ---------------------------------------------------------------------------
@@ -307,17 +282,6 @@ public data ScalarEntry [copy] {
     value_id: u64;
     kind: u8;
     payload: u64;
-}
-
-public data ScalarValuesTable [copy] {
-    has_inserted: bool8;
-    inserted_id: u64;
-    inserted_kind: u8;
-    inserted_payload: u64;
-    overflow_count: u64;
-    overflow: [ScalarEntry; 16];
-    live_count: u64;
-    live: [ScalarEntry; 16];
 }
 
 machine find_scalar_loop(
@@ -563,70 +527,6 @@ public machine scalar_values_remove_inserted_into(
     }
 }
 
-public machine scalar_values_get(
-    table: @ScalarValuesTable,
-    value_id: u64
-) -> ScalarEntry
-    requires table.overflow_count <= MAX_VALUES
-    requires table.live_count <= MAX_VALUES {
-    let st: ScalarValuesState = ScalarValuesState {
-        inserted_id: table.inserted_id,
-        inserted_payload: table.inserted_payload,
-        overflow_count: table.overflow_count,
-        inserted_kind: table.inserted_kind,
-        has_inserted: table.has_inserted
-    };
-    scalar_values_get_from(@st, @table.overflow[..], @table.live[0u64..table.live_count], value_id)
-}
-
-public machine scalar_values_insert(
-    table: @mutable ScalarValuesTable,
-    entry: ScalarEntry
-) -> bool8
-    requires table.overflow_count <= MAX_VALUES
-    requires table.live_count <= MAX_VALUES
-    ensures table.overflow_count <= MAX_VALUES
-    ensures table.live_count <= MAX_VALUES {
-    mutable st: ScalarValuesState = ScalarValuesState {
-        inserted_id: table.inserted_id,
-        inserted_payload: table.inserted_payload,
-        overflow_count: table.overflow_count,
-        inserted_kind: table.inserted_kind,
-        has_inserted: table.has_inserted
-    };
-    let ok: bool8 = scalar_values_insert_into(@mutable st, @mutable table.overflow[..], @table.live[0u64..table.live_count], entry);
-    table.has_inserted = st.has_inserted;
-    table.inserted_id = st.inserted_id;
-    table.inserted_kind = st.inserted_kind;
-    table.inserted_payload = st.inserted_payload;
-    table.overflow_count = st.overflow_count;
-    ok
-}
-
-public machine scalar_values_remove_inserted(
-    table: @mutable ScalarValuesTable,
-    value_id: u64
-) -> ScalarEntry
-    requires table.overflow_count <= MAX_VALUES
-    requires table.live_count <= MAX_VALUES
-    ensures table.overflow_count <= MAX_VALUES
-    ensures table.live_count <= MAX_VALUES {
-    mutable st: ScalarValuesState = ScalarValuesState {
-        inserted_id: table.inserted_id,
-        inserted_payload: table.inserted_payload,
-        overflow_count: table.overflow_count,
-        inserted_kind: table.inserted_kind,
-        has_inserted: table.has_inserted
-    };
-    let removed: ScalarEntry = scalar_values_remove_inserted_into(@mutable st, @mutable table.overflow[..], value_id);
-    table.has_inserted = st.has_inserted;
-    table.inserted_id = st.inserted_id;
-    table.inserted_kind = st.inserted_kind;
-    table.inserted_payload = st.inserted_payload;
-    table.overflow_count = st.overflow_count;
-    removed
-}
-
 public data FieldLengthOpRow [copy] {
     source_place: u64;
     field_id: u64;
@@ -682,27 +582,6 @@ public machine validate_byte_sequence_field_operand(
 // ---------------------------------------------------------------------------
 // 4. Shared bounded-owner byte view arguments (`byte_arguments.rs`)
 // ---------------------------------------------------------------------------
-
-public data SharedOwnerViewQuery [copy] {
-    argument_access: u8;
-    path: [u8; 8];
-    path_len: u64;
-    declaration_access: u8;
-    declaration_is_readable_byte_view: bool8;
-    declaration_multiplicity: u8;
-    declaration_has_projected_quals: bool8;
-    has_source_origin: bool8;
-    source_access: u8;
-    source_multiplicity: u8;
-    source_has_projected_quals: bool8;
-    home_has_claims_or_quals: bool8;
-    pointer_slots_empty: bool8;
-    selected_is_bounded_owned: bool8;
-    bounded_capacity: u64;
-    source_byte_offset: u32;
-    root_byte_size: u32;
-    destination_is_borrowed_16_8: bool8;
-}
 
 machine path_has_forbidden_segment_loop(
     path: @[u8],
@@ -775,46 +654,14 @@ public machine check_shared_owner_view_with_path(
     }
 }
 
-public machine check_shared_owner_view(
-    q: SharedOwnerViewQuery
-) -> u8
-    requires q.path_len <= MAX_PATH {
-    let spec: SharedOwnerViewSpec = SharedOwnerViewSpec {
-        bounded_capacity: q.bounded_capacity,
-        source_byte_offset: q.source_byte_offset,
-        root_byte_size: q.root_byte_size,
-        argument_access: q.argument_access,
-        declaration_access: q.declaration_access,
-        declaration_multiplicity: q.declaration_multiplicity,
-        source_access: q.source_access,
-        source_multiplicity: q.source_multiplicity,
-        declaration_is_readable_byte_view: q.declaration_is_readable_byte_view,
-        declaration_has_projected_quals: q.declaration_has_projected_quals,
-        has_source_origin: q.has_source_origin,
-        source_has_projected_quals: q.source_has_projected_quals,
-        home_has_claims_or_quals: q.home_has_claims_or_quals,
-        pointer_slots_empty: q.pointer_slots_empty,
-        selected_is_bounded_owned: q.selected_is_bounded_owned,
-        destination_is_borrowed_16_8: q.destination_is_borrowed_16_8
-    };
-    check_shared_owner_view_with_path(spec, @q.path[0u64..q.path_len])
-}
-
 // ---------------------------------------------------------------------------
 // 5. Flat CSR reverse-edge propagation for reference-bearing structural types
 //    (`structural_type_lookup.rs::compute_reference_bearing_types`)
 // ---------------------------------------------------------------------------
 
-public const MAX_TYPE_EDGES: u64 = 64u64;
-
 public data TypeChildEdge [copy] {
     parent_slot: u32;
     child_slot: u32;
-}
-
-public data ReferenceBearingPropagationResult [copy] {
-    marked: [bool8; 16];
-    marked_count: u64;
 }
 
 public data ReferenceBearingSliceOutcome [copy] {
@@ -1070,28 +917,4 @@ public machine propagate_reference_bearing_types_csr_into(
             _ -> tail_index
         }
     }
-}
-
-public machine propagate_reference_bearing_types_csr(
-    type_count: u64,
-    is_direct_seed: @[bool8],
-    edges: @[TypeChildEdge]
-) -> ReferenceBearingPropagationResult {
-    mutable result: ReferenceBearingPropagationResult;
-    mutable worklist: [u32; 16];
-    mutable reverse_offsets: [u64; 17];
-    mutable write_cursors: [u64; 16];
-    mutable reverse_parents: [u32; 64];
-    let outcome: ReferenceBearingSliceOutcome = propagate_reference_bearing_types_csr_into(
-        type_count,
-        is_direct_seed,
-        edges,
-        @mutable result.marked[..],
-        @mutable worklist[..],
-        @mutable reverse_offsets[..],
-        @mutable write_cursors[..],
-        @mutable reverse_parents[..]
-    );
-    result.marked_count = outcome.marked_count;
-    result
 }
