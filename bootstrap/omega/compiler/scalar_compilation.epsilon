@@ -427,7 +427,7 @@ data OmegaScalarCompiler {
     dynamic_frames: i32;
     direct_storage_full: i32;
     emit_current_state: i32;
-    word_helper_labels: [i32; 7];
+    word_helper_labels: [i32; 10];
     wide128_helper_labels: [i32; 10];
     literal_w2: i32;
     literal_w3: i32;
@@ -5244,6 +5244,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.word_helper_labels[4] = -1;
     self.word_helper_labels[5] = -1;
     self.word_helper_labels[6] = -1;
+    self.word_helper_labels[7] = -1;
+    self.word_helper_labels[8] = -1;
+    self.word_helper_labels[9] = -1;
     self.wide128_helper_labels[0] = -1;
     self.wide128_helper_labels[1] = -1;
     self.wide128_helper_labels[2] = -1;
@@ -11099,52 +11102,38 @@ machine OmegaScalarCompiler::emit_store_at(@mutable self, kind: i32, size: i32) 
 }
 
 machine OmegaScalarCompiler::emit_copy_words(@mutable self, size: i32) -> i32 {
-    self.emission_resource = 14;
-    let loop: i32 = self.tape.new_label();
-    transition loop >= 0 {
-        true -> emit(loop)
-        _ -> 0
+    transition size {
+        8 -> one_word()
+        16 -> self.emit_word_helper_slot(8)
+        _ -> loop_copy()
     }
-    machine emit(loop: i32) {
+    machine one_word() {
         self.emission_resource = 12;
-        transition (self.tape.emit_rr(2, 3, 0) == 1) &&
-            (self.tape.emit_rr(2, 4, 1) == 1) &&
-            (self.tape.emit_imm(5, size, 0) == 1) &&
-            (self.tape.emit_imm(6, 8, 0) == 1) &&
-            (self.tape.define_label(loop) == 1) &&
-            (self.tape.emit_rr(10, 7, 3) == 1) &&
-            (self.tape.emit_rr(11, 4, 7) == 1) &&
-            (self.tape.emit_rr(3, 3, 6) == 1) &&
-            (self.tape.emit_rr(3, 4, 6) == 1) &&
-            (self.tape.emit_rr(4, 5, 6) == 1) &&
-            (self.tape.emit_rx_label(14, 5, loop) == 1) {
-            true -> 1
-            _ -> 0
-        }
+        return (self.tape.emit_rr(10, 7, 0) == 1) && (self.tape.emit_rr(11, 1, 7) == 1);
+    }
+    machine loop_copy() {
+        self.emission_resource = 12;
+        return (self.tape.emit_imm(5, size, 0) == 1) && (self.emit_word_helper_slot(7) == 1);
     }
 }
 
 machine OmegaScalarCompiler::emit_zero_cell(@mutable self, cell: i32) -> i32 {
-    self.emission_resource = 14;
-    let loop: i32 = self.tape.new_label();
-    transition loop >= 0 {
-        true -> emit(loop)
-        _ -> 0
+    let size: i32 = self.cell_sizes[cell];
+    transition size {
+        8 -> one_word()
+        _ -> many_words(size)
     }
-    machine emit(loop: i32) {
+    machine one_word() {
         self.emission_resource = 12;
-        transition (self.tape.emit_imm(0, 0, 0) == 1) &&
+        return (self.tape.emit_imm(0, 0, 0) == 1) &&
             (self.emit_cell_address(1, self.cell_address(cell)) == 1) &&
-            (self.tape.emit_imm(5, self.cell_sizes[cell], 0) == 1) &&
-            (self.tape.emit_imm(6, 8, 0) == 1) &&
-            (self.tape.define_label(loop) == 1) &&
-            (self.tape.emit_rr(11, 1, 0) == 1) &&
-            (self.tape.emit_rr(3, 1, 6) == 1) &&
-            (self.tape.emit_rr(4, 5, 6) == 1) &&
-            (self.tape.emit_rx_label(14, 5, loop) == 1) {
-            true -> 1
-            _ -> 0
-        }
+            (self.tape.emit_rr(11, 1, 0) == 1);
+    }
+    machine many_words(bytes: i32) {
+        self.emission_resource = 12;
+        return (self.emit_cell_address(1, self.cell_address(cell)) == 1) &&
+            (self.tape.emit_imm(5, bytes, 0) == 1) &&
+            (self.emit_word_helper_slot(9) == 1);
     }
 }
 
@@ -11173,6 +11162,12 @@ machine OmegaScalarCompiler::emit_place_address(@mutable self, expression: i32) 
         }
     }
     machine offset() {
+        transition self.place_offsets[expression] {
+            0 -> 1
+            _ -> add_offset()
+        }
+    }
+    machine add_offset() {
         transition (self.tape.emit_imm(1, self.place_offsets[expression], 0) == 1) &&
             (self.tape.emit_rr(3, 0, 1) == 1) {
             true -> 1
@@ -11183,9 +11178,21 @@ machine OmegaScalarCompiler::emit_place_address(@mutable self, expression: i32) 
 
 machine OmegaScalarCompiler::emit_projection_address(@mutable self, expression: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    return (self.emit_place_address(row.payload0) == 1) &&
-        (self.tape.emit_imm(1, self.field_offsets[self.place_fields[expression]], 0) == 1) &&
-        (self.tape.emit_rr(3, 0, 1) == 1);
+    let delta: i32 = self.field_offsets[self.place_fields[expression]];
+    transition self.emit_place_address(row.payload0) {
+        1 -> offset(delta)
+        _ -> 0
+    }
+    machine offset(bytes: i32) {
+        transition bytes {
+            0 -> 1
+            _ -> add_offset(bytes)
+        }
+    }
+    machine add_offset(bytes: i32) {
+        return (self.tape.emit_imm(1, bytes, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 1) == 1);
+    }
 }
 
 // Computed selectors retain their backing. A known index can loan one element.
