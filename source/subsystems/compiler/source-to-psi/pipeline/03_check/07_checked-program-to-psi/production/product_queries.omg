@@ -44,7 +44,10 @@ public machine author_of(
     let slot: u64 = (caller as u64) -| 1;
     transition {
         caller == 0 || caller > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |syntax|::Origin { .. },
-        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE -> |syntax|::Origin { .. },
+        // Nested helper machines (e.g. `bind_windows_x86_64` inside `build`) are
+        // indexed as `KIND_STATE` with a body; keep bodyless trait states rejected.
+        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE && (resolved.symbol_kind[slot] != |symbols|::KIND_STATE || !|symbols|::has_body_at(resolved, slot)) ->
+            |syntax|::Origin { .. },
         _ -> |symbols|::machine_origin_at(resolved, slot)
     }
 }
