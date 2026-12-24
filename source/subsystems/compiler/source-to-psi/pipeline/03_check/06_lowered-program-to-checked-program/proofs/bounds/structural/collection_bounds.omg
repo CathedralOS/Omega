@@ -229,6 +229,25 @@ machine nonwrapping_u64_sub_minuend(
     }
 }
 
+// A non-wrapping unsigned `u64` subtraction `collection.length - subtrahend`
+// (exact-proved or saturating) is always `<= collection.length`.
+machine stop_sub_at_most_length(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    stop_val: u32,
+    collection_val: u32,
+    collection_local: u32
+) -> bool8 {
+    let minuend: u32 = nonwrapping_u64_sub_minuend(program, verdict, stop_val);
+    let min_init: u32 = |bounds|::unique_immutable_init(program, minuend);
+    let min_slot: u64 = (min_init as u64) -| 1u64;
+    min_init != 0u32 && min_slot < program.insts.length && program.insts[min_slot].op == |ir|::OP_COLLECTION_LENGTH && program.insts[min_slot].type_id == |types|::TYPE_U64
+        && ((collection_local != 0u32 && |bounds|::stable_collection_local(program, facts, program.insts[min_slot].arg_a) == collection_local)
+        || same_window_endpoint(program, facts, history, program.insts[min_slot].arg_a, collection_val, 8u64))
+}
+
 machine side_stop_at_most_length(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -694,20 +713,34 @@ public machine window(
         negative
     )) || branch_start_at_most_stop(program, facts, history, stop_unwrapped as u32, col_prefix_end, branches, positive, negative, 0u64));
     let returned: ReturnedOrder = result_order(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32, length.local);
-    let stop_le_length: bool8 = instruction.imm_u64 == 0 || stop_le_prefix || returned.bounded || scalar_result_bounded(
+    let stop_le_length: bool8 = instruction.imm_u64 == 0 || stop_le_prefix || stop_sub_at_most_length(
         program,
         facts,
+        history,
+        verdict,
+        stop_unwrapped as u32,
+        instruction.arg_a,
+        length.local
+    ) || returned.bounded || scalar_result_bounded(program, facts, machine_idx, stop_unwrapped as u32, length.local) || join_result_bounded(
+        program,
+        facts,
+        verdict,
         machine_idx,
         stop_unwrapped as u32,
         length.local
-    ) || join_result_bounded(program, facts, verdict, machine_idx, stop_unwrapped as u32, length.local) || fits_window(
+    ) || fits_window(program, machine_idx, stop, length.local, 0) || ordered(order(
         program,
+        facts,
+        verdict,
         machine_idx,
         stop,
-        length.local,
-        0
-    ) || ordered(order(program, facts, verdict, machine_idx, stop, stop_length, length, true, branches, positive, negative)) || (sum_upper.local != 0u32
-        && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(
+        stop_length,
+        length,
+        true,
+        branches,
+        positive,
+        negative
+    )) || (sum_upper.local != 0u32 && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(
         program,
         machine_idx,
         sum_upper.local,
