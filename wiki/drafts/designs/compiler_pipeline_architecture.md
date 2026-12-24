@@ -6,9 +6,9 @@ compiler in [source/](../../../source/README.md). Both compilers keep one
 architecture with numbered `NN_x-to-y` and `NN_x-to-x` stages, allocate only
 two frontend representations (`Ast` and `TerminalPsi`), pass prior
 tables forward by zero-copy ownership move with additive side-tables, and
-backport measured improvements from `source/` into `source-rust/` when they pay
-back during active maintenance (with large Rust-side structural rewrites gated
-by explicit owner approval).
+transfer measured silicon-native architecture directly between `source/` and
+`source-rust/` (including structural data-layout rewrites that preserve stage
+boundaries, soundness verdicts, and sample gates).
 
 Historically, separating the frontend into three cloned AST crates (`syntax-trees`,
 `symbol-resolved-trees`, and `typed-trees`, totaling ~133k lines of Rust)
@@ -235,13 +235,39 @@ its enclosing stage in place.
 
 ---
 
-## 5. Data-Layout and Measurement Invariants
+## 5. Silicon-Native Target Architecture and Data-Layout Invariants
 
-Self-hosting `source/` is ~10 MB across ~400 `.omg` files (~25 KB/file average).
-At that scale, a single file's working set fits in L1/L2 cache and the whole
-self-hosting frontend fits inside L3 cache (~20–30 MB) **if** the data layout
-stays compact. Lock these ten invariants across both `source-rust/` and
-`source/` from the start rather than retrofitting them after porting:
+Both `source/` and `source-rust/` target the same **CPU-only, single-core-first
+silicon-native architecture** (`RAYON_NUM_THREADS=1 OMEGA_WORKERS=1`) inside the
+strict `NN_x-to-y` / `NN_x-to-x` stage boundaries — zero fact dropout, zero
+checker weakening, zero monolith shortcuts, and never masking heap-graph churn
+with thread pools.
+
+Every stage operates over the same ten data-layout primitives, converging
+end-to-end on L2-tiled per-unit streaming, hardware SIMD structural filtering,
+canonical `PropId(u32)` Fact DAG checking, zero-copy `mmap` flat binary slabs,
+and `O(1)` incremental modular Proof DAG reuse:
+
+### The 10 Green-Lit Silicon-Native Data Structures
+
+Lock these ten data structures across both `source-rust/` and `source/`:
+
+1. **Dense `u32` handle-indexed flat SoA tables** — contiguous arrays indexed by `u32` IDs; ban `HashMap`/`BTreeMap`/`HashSet` and pointer-chasing graphs on hot paths.
+2. **Disjoint additive zero-copy side-tables** over frozen `Ast` and `TerminalPsi` — never clone trees across stages.
+3. **Flat CSR slices (`offsets[] + items[]`)** — pack variable-length edges, operands, children, and spans contiguously with zero per-node `Vec`s.
+4. **L2-tiled `offset = 0` bump scratch arenas** — size per-machine / per-function scratch to the local machine domain (`inst_slot - machine_inst_start`), never whole-program `MAX_LOWERED_INSTS`; reset via `offset = 0` with `0` steady-state page faults and `0` stack `zero_value`.
+5. **Fixed L1d open-addressing linear-probe tables** (`<= 50%` load) or tightly packed sorted key arrays for hot symbol/interner/constraint lookups.
+6. **Hot/cold column splitting & `<= 64 B` inline cache-line packing** — keep cold spans (`(start_byte: u32, byte_length: u32)`), diagnostics, and rare metadata out of hot loops; pack hot instruction/legality rows into `16–64 B` `Copy` POD slabs.
+7. **`O(1)` `u32` epoch-stamped generation arrays (ban gratuitous bitsets)** — per-node visited/active/membership flags use `u32` epoch arrays (`mark[id] == epoch`, `epoch += 1` instant reset) or compact `u8`/`u16` tables, **not** bitsets. Bitsets add shift/mask/RMW instructions per access plus `memset(0)` clears; reserve bitmasks strictly for hardware SIMD structural masks (`vpmovmskb`/`tzcnt`/`blsr`), narrow register masks, or rare bulk bitwise `AND`/`OR` over thousands of dense flags.
+8. **Hardware SIMD structural bitmasks & homogeneous kind buckets** — in-register trivia masking (`starts & !(ws | comments)` → `tzcnt`/`blsr`) across `00 -> 01`, plus `op_kind: [u8]` SoA columns for branchless sparse-pass filtering.
+9. **Canonical interned `PropId(u32)` Fact DAG & flat dominator trail** — intern propositions into a flat deduplicated `u32`-ID arena (`O(1)` ID equality instead of cloning heap `Proposition` trees) with an append-only dominator trail rewound by `trail_len` on block exit.
+10. **Zero-copy `mmap` flat binary slabs & modular Proof DAG** — naturally aligned pointer-free slabs (`(PackageId: u32, LocalId: u32)` + `u64` byte offsets) so on-disk and in-memory layouts are byte-for-byte identical.
+
+### Operational Data-Layout Invariants
+
+Self-hosting `source/` is ~33 MB across ~1,846 `.omg` files (~18 KB/file average).
+At that scale, a single file's or machine's working set fits in L1/L2 cache **if**
+the layout stays compact:
 
 1. **Cold byte-offset spans only:** Store spans as `(start_byte: u32, byte_length: u32)`
    in a separate cold parallel array (`expr_spans`, `stmt_spans`), never inline
@@ -354,16 +380,14 @@ architecture rather than evolving as separate designs:
    | Modular `.psi` Section 6 (`MachineSummary` 64 B `mmap` with `abi_hash` + `content_sha256`), `ProjectPool` 224 KiB source window, and $O(N)$ `LineCursor` | **4.** Re-parsing raw source spans downstream instead of trusting predecessor stage outputs ([stage_trust.md](stage_trust.md)) |
    | Inline fast paths (`u64` masks, 16-limb `BigInt`/`BigRational`, open-addressed FNV-1a tables, dynamic CFG pools) paired with automatic growable spill | **5.** Fixed hard compile-time caps (`MAX_DECLS`, `MAX_BLOCKS`, `MAX_PLACES`, `MAX_LOANS`, `MAX_VARIANTS`) without growable spill |
    | Per-machine body streaming (`ProgramArena` headers + reused `ScratchArena`) and scoped `(PackageId: u32, LocalId: u32)` / `u64` byte offsets | **6.** Checking only instantiated generic call sites instead of universal generic declaration checking |
-4. **Measured backport to `source-rust/` when it pays back (owner-gated for
-   large Rust rewrites):** Backport proven wins from `source/` into
-   `source-rust/` with benchmark or memory evidence whenever they pay back
-   while `source-rust/` is the active host compiler and differential oracle —
-   including soundness/bug fixes, `X -> X` optimization passes, targeted
-   arena/allocation cleanups (`Box`/`Rc`/`BTreeMap`/`Vec` churn), and
-   localized backend simplifications. Large Rust-side structural rewrites
-   require explicit owner approval rather than running automatically (the
-   frontend side-table migration off cloned ASTs is already complete in
-   `source-rust/`).
+4. **Direct architectural transfer between `source/` and `source-rust/`:**
+   Transfer proven silicon-native data-layout and architectural wins directly
+   between `source/` and `source-rust/` — including structural slab/arena/Fact-DAG
+   rewrites — whenever measured on 1 core (`RAYON_NUM_THREADS=1 OMEGA_WORKERS=1`)
+   with exact bit-exact parity, `sample-gate --canary`, and all stage boundaries
+   and soundness verdicts preserved. Avoid low-ROI micro-shaves on legacy heap
+   graphs when replacing the underlying representation removes the work
+   structurally.
 
 ---
 
@@ -388,8 +412,7 @@ architecture rather than evolving as separate designs:
    winners:** Bring `source/subsystems/compiler/psi-to-code/` to full
    six-target parity under the four numbered backend stages (with nested
    `x-to-x` optimization sub-stages), benchmark against `source-rust/`, and
-   backport measured wins that pay back into `source-rust/` (escalating any
-   large Rust-side structural rewrite for owner sign-off first).
+   transfer measured silicon-native wins directly across both trees.
 
 ---
 
