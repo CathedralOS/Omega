@@ -355,7 +355,7 @@ machine ordered(
                     false -> false,
                     true -> {
                         let upper: |branches|::Operand = |branches|::Operand { local: local, .. };
-                        let bounds: Bounds = seed(program, query, upper, edges, positive, negative, Bounds { .. }, 0);
+                        let bounds: Bounds = close(program, query, seed(program, query, upper, edges, positive, negative, Bounds { .. }, 0));
                         let reached: u64 = match !strict || (known.below & position) != 0 {
                             true -> bounds.at_most,
                             false -> bounds.below | (bounds.at_most & known.different)
