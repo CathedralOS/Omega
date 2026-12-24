@@ -142,9 +142,9 @@ machine matches_domain(
     value: |ir|::LoweredInst
 ) -> bool8 {
     transition {
-        symbol == 0 || symbol > typed.byte_field_domains.length -> false,
+        symbol == 0 || symbol > |types|::MAX_SYMBOLS -> false,
         _ -> {
-            let domain: u32 = typed.byte_field_domains[symbol - 1];
+            let domain: u32 = |types|::byte_field_domain_at(typed, symbol - 1);
             domain == 0 || (value.op == |ir|::OP_CAST && value.imm_u64 == (domain as u64))
         }
     }

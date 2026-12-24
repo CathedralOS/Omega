@@ -701,10 +701,10 @@ machine symbol_byte_domain_mask(
     symbol: u32
 ) -> u8 {
     let sym_slot: u64 = symbol as u64;
-    transition sym_slot == 0u64 || sym_slot > facts.byte_field_domains.length {
+    transition sym_slot == 0u64 || sym_slot > |lowered_types|::MAX_SYMBOLS {
         true -> 0u8,
         false -> {
-            let dom_sym: u64 = facts.byte_field_domains[sym_slot - 1u64] as u64;
+            let dom_sym: u64 = |lowered_types|::byte_field_domain_at(facts, sym_slot - 1u64) as u64;
             match dom_sym > 0u64 && dom_sym <= facts.domain_predicates.length {
                 true -> facts.domain_predicates[dom_sym - 1u64].byte_mask,
                 false -> 0u8
@@ -891,10 +891,10 @@ machine field_implies(
                                 true -> false,
                                 false -> {
                                     let field_sym: u64 = program.fields[field_idx].symbol as u64;
-                                    transition field_sym == 0u64 || field_sym > facts.byte_field_domains.length {
+                                    transition field_sym == 0u64 || field_sym > |lowered_types|::MAX_SYMBOLS {
                                         true -> false,
                                         false -> {
-                                            let src_dom: u64 = facts.byte_field_domains[field_sym - 1u64] as u64;
+                                            let src_dom: u64 = |lowered_types|::byte_field_domain_at(facts, field_sym - 1u64) as u64;
                                             transition src_dom == 0u64 || src_dom > facts.domain_predicates.length {
                                                 true -> false,
                                                 false -> {
@@ -1298,8 +1298,8 @@ machine closed_symbol(
     binding: u64
 ) -> bool8 {
     transition {
-        binding == 0 || binding > facts.callable_contracts.length -> false,
-        _ -> facts.callable_contracts[binding - 1].plain_closed
+        binding == 0 || binding > |lowered_types|::MAX_SYMBOLS -> false,
+        _ -> |lowered_types|::callable_contract_at(facts, binding - 1).plain_closed
     }
 }
 
@@ -1487,10 +1487,11 @@ machine valid_stored_contract(
     ) -> |lpir|::CallableBound {
         let binding: u64 = (local.sym_id as u64) -| 1;
         transition {
-            local.sym_id == 0 || binding >= facts.callable_contracts.length || binding >= facts.sym_types.length -> |lpir|::CallableBound::Absent,
-            facts.sym_types[binding] != local.type_id || !facts.callable_contracts[binding].service_reach_is_explicit -> |lpir|::CallableBound::Absent,
+            local.sym_id == 0 || binding >= |lowered_types|::MAX_SYMBOLS || binding >= facts.sym_types.length -> |lpir|::CallableBound::Absent,
+            facts.sym_types[binding] != local.type_id || !|lowered_types|::callable_contract_at(facts, binding).service_reach_is_explicit ->
+                |lpir|::CallableBound::Absent,
             _ -> {
-                let scope: u64 = facts.callable_contracts[binding].signature as u64;
+                let scope: u64 = |lowered_types|::callable_contract_at(facts, binding).signature as u64;
                 let slot: u64 = scope -| 1;
                 transition {
                     scope == 0 || slot >= |lpir|::MAX_RECORD_SYMBOLS || slot >= facts.sym_types.length -> |lpir|::CallableBound::Absent,

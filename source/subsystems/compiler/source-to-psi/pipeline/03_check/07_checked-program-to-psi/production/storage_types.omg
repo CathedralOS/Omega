@@ -1122,7 +1122,7 @@ machine visit(
                     }
                 },
                 owner == 0 || owner > resolved.symbol_count || index >= |resolved_table|::MAX_SYMBOLS -> Declaration::Unsupported,
-                resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || !|applications|::known_owner(resolved, owner) || typed.has_cleanup[index] ->
+                resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || !|applications|::known_owner(resolved, owner) || |typed_table|::has_cleanup_at(typed, index) ->
                     Declaration::Unsupported,
                 row.shape_tag == |type_wire|::TAG_OPAQUE && (kind != |typed_table|::TY_KIND_DATA || resolved.data_lifetime_count[index] != 0 || resolved.parameter_count[index] != 0) ->
                     Declaration::Unsupported,
@@ -1478,11 +1478,12 @@ machine members(
                         false -> erased_res
                     }
                 },
-                view && (application.owner == 0 || (!nominal_ref && resolved.stored_view_owner[index] != application.owner)) -> Declaration::Unsupported,
+                view && (application.owner == 0 || (!nominal_ref && |resolved_table|::stored_view_owner_at(resolved, index) != application.owner)) ->
+                    Declaration::Unsupported,
                 _ -> {
                     let name: Name = push_name(resolved, field.symbol, "", input);
                     let child: u64 = map.ids[ty - 1];
-                    let domain: u32 = typed.byte_field_domains[index];
+                    let domain: u32 = |typed_table|::byte_field_domain_at(typed, index);
                     let bits: u8 = byte_predicate(resolved, typed, owner, domain);
                     transition {
                         name.full -> Declaration::Full,
@@ -1495,8 +1496,8 @@ machine members(
                             let value: |field_wire|::FieldType = match child > 0 {
                                 true -> {
                                     let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[child - 1];
-                                    match application.owner != 0 && resolved.stored_view_owner[index] == application.owner && applied == field.type_id
-                                            && row.id == child && retains_lifetime(resolved, typed, applied, row) {
+                                    match application.owner != 0 && |resolved_table|::stored_view_owner_at(resolved, index) == application.owner
+                                            && applied == field.type_id && row.id == child && retains_lifetime(resolved, typed, applied, row) {
                                         true -> {
                                             application.witnessed = true;
                                         },

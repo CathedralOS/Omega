@@ -82,8 +82,8 @@ machine check_requirement_ceilings(
                     let allowed: u8 = match ceiling.member == req_sym {
                         true -> ceiling.allowed_crashes,
                         false ->
-                            match boundary && req_id <= facts.boundary_crashes.length {
-                                true -> facts.boundary_crashes[req_id - 1u64],
+                            match boundary && req_id <= |lowered_types|::MAX_SYMBOLS {
+                                true -> |lowered_types|::boundary_crash_at(facts, req_id - 1u64),
                                 false -> 0u8
                             }
                     };

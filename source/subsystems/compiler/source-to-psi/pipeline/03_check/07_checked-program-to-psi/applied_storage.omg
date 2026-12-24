@@ -55,7 +55,7 @@ public machine is_integer_parameter(
     transition owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS {
         true -> false,
         false -> {
-            let param_start: u32 = resolved.parameter_start[owner_slot];
+            let param_start: u32 = |symbols|::parameter_start_at(resolved, owner_slot);
             let decl_index: u64 = ((param_start as u64) -| 1u64) +| offset;
             transition param_start == 0u32 || decl_index > 4294967295u64 {
                 true -> false,

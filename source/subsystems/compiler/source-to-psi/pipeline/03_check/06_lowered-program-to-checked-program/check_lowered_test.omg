@@ -1579,12 +1579,16 @@ public machine test_closed_callable_refuses_an_aborting_target_at_assignment()
     let signature: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, 0, 0, |lowered_types|::TYPE_UNIT);
     program.types.sym_types[1] = signature;
     program.types.sym_types[2] = signature;
-    program.types.callable_contracts[2] = |lowered_types|::CallableContract {
-        may_diverge: false,
-        signature: 3,
-        service_reach_is_explicit: true,
-        plain_closed: true
-    };
+    _ = |lowered_types|::set_callable_contract(
+        @mutable program.types,
+        2u64,
+        |lowered_types|::CallableContract {
+            may_diverge: false,
+            signature: 3,
+            service_reach_is_explicit: true,
+            plain_closed: true
+        }
+    );
     |lpir|::init_lowered_program(@mutable program);
     let binding: u32 = |lpir|::append_local(@mutable program, 3, signature, false, false);
     let entry: u32 = |lpir|::append_block(@mutable program);
@@ -4759,7 +4763,7 @@ public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
     let signature: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, first, 0u32, |lowered_types|::TYPE_U64);
     program.types.sym_types[1] = signature;
     program.types.boundary_owner[1] = 1u32;
-    program.types.boundary_crashes[1] = |lowered_types|::BOUNDARY_CRASH_TRAP;
+    _ = |lowered_types|::set_boundary_crash(@mutable program.types, 1u64, |lowered_types|::BOUNDARY_CRASH_TRAP);
     |fixture_types|::boundary(@mutable program.types, 2u32, signature);
 
     |lpir|::init_lowered_program(@mutable program);
@@ -4793,7 +4797,7 @@ public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin 2: caller declaring `crashes? Trap` calling `BOUNDARY_CRASH_ABORT` requirement is refused.
-    program.types.boundary_crashes[1] = |lowered_types|::BOUNDARY_CRASH_ABORT;
+    _ = |lowered_types|::set_boundary_crash(@mutable program.types, 1u64, |lowered_types|::BOUNDARY_CRASH_ABORT);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
 
@@ -5707,11 +5711,11 @@ public machine test_param_binding_domain_seeding()
             complete: true
         }
     );
-    prog_dom.types.binding_domains[4] = 1u32;
+    _ = |lowered_types|::set_binding_domain(@mutable prog_dom.types, 4u64, 1u32);
     |checker|::check_lowered_program(@prog_dom, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
 
-    prog_dom.types.binding_domains[4] = 0u32;
+    _ = |lowered_types|::set_binding_domain(@mutable prog_dom.types, 4u64, 0u32);
     |checker|::check_lowered_program(@prog_dom, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -5874,13 +5878,13 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
 
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
-    program.types.callable_contracts[19].may_diverge = true;
+    _ = |lowered_types|::set_callable_contract(@mutable program.types, 19u64, |lowered_types|::CallableContract { may_diverge: true,.. });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING);
     program.progress[0].may_diverge = true;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
-    program.types.callable_contracts[19].may_diverge = false;
+    _ = |lowered_types|::set_callable_contract(@mutable program.types, 19u64, |lowered_types|::CallableContract { .. });
     program.progress[0].may_diverge = false;
 
     // Negative twin C1: calling a non-machine SSA value refuses INVALID_CALL_TARGET.
@@ -10047,7 +10051,7 @@ public machine test_byte_field_subslice_qualification_twins()
     program.types.sym_types[1] = arr_ty;
     program.types.sym_types[2] = arr_ty;
     program.types.sym_types[3] = slice_ty;
-    program.types.byte_field_domains[1] = src_dom;
+    _ = |lowered_types|::set_byte_field_domain(@mutable program.types, 1u64, src_dom);
     program.types.domain_predicates[2].byte_mask = 4u8;
     program.types.domain_predicates[3].byte_mask = 4u8;
 

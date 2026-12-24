@@ -27,6 +27,7 @@ public machine freeze(
             output.selection_count = input.selection_count;
             |publication|::clear_publication_sparse_tables(@mutable output.publication);
             |frozen|::clear_boundary_methods(@mutable output.boundary_types);
+            |frozen|::clear_lowered_types_sparse_tables(output);
             match symbols < output.symbol_count {
                 true -> clear_tail(output, symbols, output.symbol_count),
                 false -> {}
@@ -89,11 +90,21 @@ machine symbols_into(
                 suspend_modality: input.waiting[index].suspend_modality,
                 block_modality: input.waiting[index].block_modality
             };
-            output.callable_contracts[index] = |frozen|::CallableContract {
-                may_diverge: input.callable_contracts[index].may_diverge,
-                signature: input.callable_contracts[index].signature,
-                service_reach_is_explicit: input.callable_contracts[index].service_reach_is_explicit,
-                plain_closed: input.callable_contracts[index].plain_closed
+            match input.callable_contracts[index].may_diverge || input.callable_contracts[index].signature != 0u32 || input.callable_contracts[index].service_reach_is_explicit
+                    || input.callable_contracts[index].plain_closed {
+                true -> {
+                    _ = |frozen|::set_callable_contract(
+                        output,
+                        index,
+                        |frozen|::CallableContract {
+                            may_diverge: input.callable_contracts[index].may_diverge,
+                            signature: input.callable_contracts[index].signature,
+                            service_reach_is_explicit: input.callable_contracts[index].service_reach_is_explicit,
+                            plain_closed: input.callable_contracts[index].plain_closed
+                        }
+                    );
+                },
+                false -> {}
             };
             let name: u32 = resolved.symbol_name[index];
             output.publication.symbol_kind[index] = resolved.symbol_kind[index];
@@ -107,7 +118,12 @@ machine symbols_into(
             output.publication.symbol_decl_index[index] = resolved.symbol_decl_index[index];
             output.publication.module_filename[index] = resolved.module_filename[index];
             output.publication.data_lifetime_count[index] = resolved.data_lifetime_count[index];
-            output.publication.stored_view_owner[index] = resolved.stored_view_owner[index];
+            match resolved.stored_view_owner[index] != 0u32 {
+                true -> {
+                    _ = |publication|::set_stored_view_owner(@mutable output.publication, index, resolved.stored_view_owner[index]);
+                },
+                false -> {}
+            };
             output.publication.multiplicity[index] = resolved.multiplicity[index];
             output.publication.build_prelude_data[index] = resolved.build_prelude_data[index];
             output.publication.machine_attached_data[index] = resolved.machine_attached_data[index];
@@ -117,11 +133,35 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            output.publication.first_member[index] = |declarations|::first_child_symbol(resolved, (index + 1) as u32);
-            output.publication.next_member[index] = |declarations|::next_sibling_symbol(resolved, (index + 1) as u32);
-            output.publication.parameter_start[index] = resolved.type_parameters[index].start.arena_index;
+            let fm: u32 = |declarations|::first_child_symbol(resolved, (index + 1) as u32);
+            match fm != 0u32 {
+                true -> {
+                    _ = |publication|::set_first_member(@mutable output.publication, index, fm);
+                },
+                false -> {}
+            };
+            let nm: u32 = |declarations|::next_sibling_symbol(resolved, (index + 1) as u32);
+            match nm != 0u32 {
+                true -> {
+                    _ = |publication|::set_next_member(@mutable output.publication, index, nm);
+                },
+                false -> {}
+            };
+            let ps: u32 = resolved.type_parameters[index].start.arena_index;
+            match ps != 0u32 {
+                true -> {
+                    _ = |publication|::set_parameter_start(@mutable output.publication, index, ps);
+                },
+                false -> {}
+            };
             output.publication.parameter_count[index] = resolved.type_parameters[index].count;
-            output.publication.lifetime_count[index] = resolved.generic_binders[index].lifetimes;
+            let lc: u32 = resolved.generic_binders[index].lifetimes;
+            match lc != 0u32 {
+                true -> {
+                    _ = |publication|::set_lifetime_count(@mutable output.publication, index, lc);
+                },
+                false -> {}
+            };
             output.publication.has_body[index] = resolved.machine_overloads[index].has_body;
             output.publication.contract[index] = |declarations|::contract_module(resolved, (index + 1) as u32);
             let m_origin: |publication|::Origin = origin(resolved.machine_name_spans[index]);
@@ -134,7 +174,12 @@ machine symbols_into(
             output.publication.build_role[index] = build_role(resolved, index, name);
             output.publication.protocol_id[index] = protocol_id(resolved, index, name);
             output.publication.installed_core[index] = installed_core(resolved, index);
-            output.has_cleanup[index] = input.access_policies[index].application.arena_index != 0;
+            match input.access_policies[index].application.arena_index != 0 {
+                true -> {
+                    _ = |frozen|::set_has_cleanup(output, index, true);
+                },
+                false -> {}
+            };
             match input.boundary_types.methods[index] {
                 |tside|::DeclaredBoundary::Absent -> {},
                 |tside|::DeclaredBoundary::Unsupported -> {
@@ -162,10 +207,25 @@ machine symbols_into(
                 request: request_member(@resolved.build_names, name)
             };
             output.sym_types[index] = input.sym_types[index];
-            output.binding_domains[index] = input.binding_domains[index];
-            output.byte_field_domains[index] = input.byte_field_domains[index];
+            match input.binding_domains[index] != 0u32 {
+                true -> {
+                    _ = |frozen|::set_binding_domain(output, index, input.binding_domains[index]);
+                },
+                false -> {}
+            };
+            match input.byte_field_domains[index] != 0u32 {
+                true -> {
+                    _ = |frozen|::set_byte_field_domain(output, index, input.byte_field_domains[index]);
+                },
+                false -> {}
+            };
             output.boundary_owner[index] = input.boundary_owner[index];
-            output.boundary_crashes[index] = input.boundary_crashes[index];
+            match input.boundary_crashes[index] != 0u8 {
+                true -> {
+                    _ = |frozen|::set_boundary_crash(output, index, input.boundary_crashes[index]);
+                },
+                false -> {}
+            };
             output.variant_owner[index] = input.variant_owner[index];
             output.variant_arity[index] = input.variant_arity[index];
             output.domain_predicates[index] = |frozen|::DomainPredicate { byte_mask: input.domain_predicates[index].byte_mask };
@@ -353,13 +413,9 @@ machine clear_tail(
         true -> {
             output.data_parameters[index] = |frozen|::DataParameters { .. };
             output.waiting[index] = |frozen|::WaitingContract { .. };
-            output.callable_contracts[index] = |frozen|::CallableContract { .. };
             output.declarations[index] = |frozen|::Declaration { .. };
             output.sym_types[index] = 0;
-            output.binding_domains[index] = 0;
-            output.byte_field_domains[index] = 0;
             output.boundary_owner[index] = 0;
-            output.boundary_crashes[index] = 0;
             output.variant_owner[index] = 0;
             output.variant_arity[index] = 0;
             output.domain_predicates[index] = |frozen|::DomainPredicate { .. };

@@ -113,8 +113,8 @@ machine accepts_target(
         true -> |types|::type_data_a(@typed.pool, local.type_id) as u64,
         false -> 0
     };
-    let closed: bool8 = (binding > 0 && binding <= typed.callable_contracts.length && typed.callable_contracts[binding - 1].plain_closed) || (alias > 0
-        && alias <= typed.callable_contracts.length && typed.callable_contracts[alias - 1].plain_closed);
+    let closed: bool8 = (binding > 0 && binding <= |types|::MAX_SYMBOLS && |types|::callable_contract_at(typed, binding - 1).plain_closed) || (alias > 0
+        && alias <= |types|::MAX_SYMBOLS && |types|::callable_contract_at(typed, alias - 1).plain_closed);
     let machine_id: u64 = |ir|::find_machine_by_spec(program, target) as u64;
     transition {
         machine_id == 0 || machine_id > program.machines.length -> false,
@@ -318,9 +318,9 @@ machine bound_matches_target(
     let target: u64 = |ir|::find_machine_by_spec(program, stored) as u64;
     transition {
         target == 0 || target > program.machines.length || target > program.guarantees.length || target > program.result_ranges.length -> false,
-        binding >= typed.callable_contracts.length || binding >= typed.sym_types.length || typed.sym_types[binding] != local.type_id -> false,
+        binding >= |types|::MAX_SYMBOLS || binding >= typed.sym_types.length || typed.sym_types[binding] != local.type_id -> false,
         _ -> {
-            let contract: |types|::CallableContract = typed.callable_contracts[binding];
+            let contract: |types|::CallableContract = |types|::callable_contract_at(typed, binding);
             let scope: u64 = contract.signature as u64;
             let row: |ir|::LoweredMachine = program.machines[target -1];
             let position: u64 = row.param_start as u64;
@@ -371,8 +371,8 @@ machine verified_local(
             let symbol: u64 = program.locals[id - 1].sym_id as u64;
             let symbol_slot: u64 = symbol -| 1;
             transition {
-                symbol == 0 || symbol_slot >= typed.callable_contracts.length -> 0,
-                typed.callable_contracts[symbol_slot].plain_closed -> stored,
+                symbol == 0 || symbol_slot >= |types|::MAX_SYMBOLS -> 0,
+                |types|::callable_contract_at(typed, symbol_slot).plain_closed -> stored,
                 checked && bound_matches_target(typed, program, program.locals[id - 1], symbol_slot, stored) -> stored,
                 _ -> 0
             }

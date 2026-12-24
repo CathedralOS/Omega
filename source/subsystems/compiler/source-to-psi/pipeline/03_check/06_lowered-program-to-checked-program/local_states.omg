@@ -69,9 +69,9 @@ machine init_local_states(
             };
             let param_sym: u32 = program.locals[slot].sym_id;
             let param_slot: u64 = (param_sym as u64) -| 1u64;
-            match |cverdict|::is_ok(verdict) && program.locals[slot].is_param && param_sym > 0u32 && param_slot < facts.binding_domains.length {
+            match |cverdict|::is_ok(verdict) && program.locals[slot].is_param && param_sym > 0u32 && param_slot < |lowered_types|::MAX_SYMBOLS {
                 true -> {
-                    let dom_sym: u32 = facts.binding_domains[param_slot];
+                    let dom_sym: u32 = |lowered_types|::binding_domain_at(facts, param_slot);
                     match dom_sym > 0u32 {
                         true -> {
                             let dom: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);

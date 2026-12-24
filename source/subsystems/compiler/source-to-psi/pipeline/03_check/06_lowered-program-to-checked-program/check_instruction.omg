@@ -1947,7 +1947,7 @@ machine check_instruction(
                     match (operand.op == |lpir|::OP_PARAM || operand.op == |lpir|::OP_LOAD_LOCAL) && local > 0 && local <= program.locals.length {
                         true -> {
                             let binding: u64 = program.locals[local - 1].sym_id as u64;
-                            match binding > 0 && binding <= facts.callable_contracts.length && facts.callable_contracts[binding - 1].may_diverge
+                            match binding > 0 && binding <= |lowered_types|::MAX_SYMBOLS && |lowered_types|::callable_contract_at(facts, binding - 1).may_diverge
                                     && machine_idx > 0 && (machine_idx as u64) <= program.progress.length && !program.progress[(machine_idx as u64) - 1].may_diverge {
                                 true ->
                                     |cverdict|::record_refusal(
