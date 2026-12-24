@@ -170,17 +170,17 @@ public machine recursive_site_follows_the_ordinary_call(
         work: @mutable |frontend|::Stage06Workspace,
         slot: u64
     )
-        requires slot <= work.verdict.progress_calls.length
-        terminates by work.verdict.progress_calls.length - slot
+        requires slot <= work.verdict.progress_calls.count
+        terminates by work.verdict.progress_calls.count - slot
         crashes? Trap {
         transition {
-            slot == work.verdict.progress_calls.length -> {
+            slot == work.verdict.progress_calls.count || slot >= work.verdict.progress_calls.values.length -> {
                 crash Trap;
             },
-            work.verdict.progress_calls[slot].component != 0 -> {
-                work.verdict.progress_calls[slot].callee = 1;
+            work.verdict.progress_calls.values[slot].component != 0u32 -> {
+                work.verdict.progress_calls.values[slot].callee = 1u32;
             },
-            _ -> change_target(work, slot + 1)
+            _ -> change_target(work, slot + 1u64)
         }
     }
 }

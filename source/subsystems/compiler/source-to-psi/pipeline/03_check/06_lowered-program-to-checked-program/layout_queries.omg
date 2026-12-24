@@ -68,7 +68,7 @@ machine resolve_window_length(
                     transition {
                         // Full view `@col[..]` or `@col[0..]` preserves the source collection's length.
                         end == 0u64 && start_zero && win.arg_a != |lpir|::VALUE_NONE -> SymbolicLength { value: win.arg_a, is_length: true },
-                        !allow_scalar || end == 0u64 || end > program.insts.length || (win_id - 1u64) >= verdict.window_end.length || (verdict.window_end[win_id - 1u64] as u64) != end ->
+                        !allow_scalar || end == 0u64 || end > program.insts.length || (win_id - 1u64) >= |cverdict|::MAX_CHECKED_VALUES || (|cverdict|::window_end_at(verdict, win_id - 1u64) as u64) != end ->
                             unchanged,
                         // Prefix `@col[..end]` or `@col[0..end]` has exact u64 length `end`.
                         start_zero ->

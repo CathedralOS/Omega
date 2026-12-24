@@ -1202,7 +1202,7 @@ machine moved_on_path(
     current_block_local: u64
 ) -> bool8
     requires slot < |lpir|::MAX_LOWERED_INSTS && current_block_local < |check_workspace|::MAX_MACHINE_BLOCKS {
-    let moved: bool8 = verdict.moved_into_argument[slot] != 0u32 || verdict.moved_into_local[slot] != 0u32;
+    let moved: bool8 = |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32;
     transition moved {
         false -> false,
         true -> {

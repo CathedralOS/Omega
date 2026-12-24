@@ -140,6 +140,124 @@ public data ValueExtent [copy] {
     case Rows(count: u64);
 }
 
+// Sparse open-addressing verdict tables for facts populated on only a small
+// fraction of lowered instructions. Keys store one-based instruction IDs
+// (`value_slot + 1u64`) so zero keys remain empty. Each table tracks the
+// exact bucket slot for every inserted entry so clearing touches only
+// populated rows (`O(count)`), never faulting unused pages.
+public const MAX_SPARSE_PROGRESS_CALLS: u64 = 16384u64;
+public const PROGRESS_CALL_BUCKETS: u64 = 32768u64;
+public const MAX_SPARSE_WINDOWS: u64 = 16384u64;
+public const WINDOW_BUCKETS: u64 = 32768u64;
+public const MAX_SPARSE_INDEX_PROOFS: u64 = 32768u64;
+public const INDEX_PROOF_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_VALUE_ORDERS: u64 = 32768u64;
+public const VALUE_ORDER_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_BOUNDED_SUMS: u64 = 32768u64;
+public const BOUNDED_SUM_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_MOVES: u64 = 32768u64;
+public const MOVE_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_PAYLOAD_CASES: u64 = 16384u64;
+public const PAYLOAD_CASE_BUCKETS: u64 = 32768u64;
+public const MAX_SPARSE_LITERAL_DOMAINS: u64 = 16384u64;
+public const LITERAL_DOMAIN_BUCKETS: u64 = 32768u64;
+
+public data SparseU32WindowTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; WINDOW_BUCKETS];
+    keys: [u32; MAX_SPARSE_WINDOWS];
+    entry_buckets: [u16; MAX_SPARSE_WINDOWS];
+    values: [u32; MAX_SPARSE_WINDOWS];
+}
+
+public data SparseU32MoveTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; MOVE_BUCKETS];
+    keys: [u32; MAX_SPARSE_MOVES];
+    entry_buckets: [u16; MAX_SPARSE_MOVES];
+    values: [u32; MAX_SPARSE_MOVES];
+}
+
+public data SparseU32PayloadCaseTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; PAYLOAD_CASE_BUCKETS];
+    keys: [u32; MAX_SPARSE_PAYLOAD_CASES];
+    entry_buckets: [u16; MAX_SPARSE_PAYLOAD_CASES];
+    values: [u32; MAX_SPARSE_PAYLOAD_CASES];
+}
+
+public data SparseU32LiteralDomainTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; LITERAL_DOMAIN_BUCKETS];
+    keys: [u32; MAX_SPARSE_LITERAL_DOMAINS];
+    entry_buckets: [u16; MAX_SPARSE_LITERAL_DOMAINS];
+    values: [u32; MAX_SPARSE_LITERAL_DOMAINS];
+}
+
+public data SparseU64IndexTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; INDEX_PROOF_BUCKETS];
+    keys: [u32; MAX_SPARSE_INDEX_PROOFS];
+    entry_buckets: [u16; MAX_SPARSE_INDEX_PROOFS];
+    values: [u64; MAX_SPARSE_INDEX_PROOFS];
+}
+
+public data SparseWindowOriginTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; WINDOW_BUCKETS];
+    keys: [u32; MAX_SPARSE_WINDOWS];
+    entry_buckets: [u16; MAX_SPARSE_WINDOWS];
+    values: [WindowOrigin; MAX_SPARSE_WINDOWS];
+}
+
+public data SparseGuardedIndexTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; INDEX_PROOF_BUCKETS];
+    keys: [u32; MAX_SPARSE_INDEX_PROOFS];
+    entry_buckets: [u16; MAX_SPARSE_INDEX_PROOFS];
+    values: [GuardedIndex; MAX_SPARSE_INDEX_PROOFS];
+}
+
+public data SparseValueOrderTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; VALUE_ORDER_BUCKETS];
+    keys: [u32; MAX_SPARSE_VALUE_ORDERS];
+    entry_buckets: [u16; MAX_SPARSE_VALUE_ORDERS];
+    values: [ValueOrder; MAX_SPARSE_VALUE_ORDERS];
+}
+
+public data SparseBoundedSumTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; BOUNDED_SUM_BUCKETS];
+    keys: [u32; MAX_SPARSE_BOUNDED_SUMS];
+    entry_buckets: [u16; MAX_SPARSE_BOUNDED_SUMS];
+    values: [BoundedSum; MAX_SPARSE_BOUNDED_SUMS];
+}
+
+public data SparseProgressCallTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; PROGRESS_CALL_BUCKETS];
+    keys: [u32; MAX_SPARSE_PROGRESS_CALLS];
+    entry_buckets: [u16; MAX_SPARSE_PROGRESS_CALLS];
+    values: [ProgressCall; MAX_SPARSE_PROGRESS_CALLS];
+}
+
+data SparseInsert [copy] {
+    entry_index: u64;
+    inserted: bool8;
+    ok: bool8;
+}
+
 public data CheckedProgramVerdict {
     initialized: bool8;
     admitted: bool8;
@@ -152,27 +270,27 @@ public data CheckedProgramVerdict {
     ranges: [Interval; MAX_CHECKED_VALUES];
     // Guaranteed source length at an indexed read, write or window.
     // Zero records no positive lower bound, including for an empty suffix.
-    index_minimum_length: [u64; MAX_CHECKED_VALUES];
-    guarded_index: [GuardedIndex; MAX_CHECKED_VALUES];
-    window_origin: [WindowOrigin; MAX_CHECKED_VALUES];
+    index_minimum_length: SparseU64IndexTable;
+    guarded_index: SparseGuardedIndexTable;
+    window_origin: SparseWindowOriginTable;
     // Zero denotes the source length for an omitted exclusive endpoint.
-    window_end: [u32; MAX_CHECKED_VALUES];
+    window_end: SparseU32WindowTable;
     // Definedness and a known result range are separate proof facts.
     exact_arithmetic_proved: [bool8; MAX_CHECKED_VALUES];
-    operand_order: [ValueOrder; MAX_CHECKED_VALUES];
-    bounded_sum: [BoundedSum; MAX_CHECKED_VALUES];
+    operand_order: SparseValueOrderTable;
+    bounded_sum: SparseBoundedSumTable;
     // Indexed by SSA definition. Zero means no transfer. A move names
     // the one-based call or array argument slot consuming the whole value.
-    moved_into_argument: [u32; MAX_CHECKED_VALUES];
+    moved_into_argument: SparseU32MoveTable;
     // A whole affine local load names the one store that consumes it.
     // Zero means the load does not transfer its resident to a local.
-    moved_into_local: [u32; MAX_CHECKED_VALUES];
+    moved_into_local: SparseU32MoveTable;
     // The proven case symbol for this payload read. Zero means unproved.
-    payload_case: [u32; MAX_CHECKED_VALUES];
+    payload_case: SparseU32PayloadCaseTable;
     // The exact domain proved at this literal qualification, zero otherwise.
-    literal_domain: [u32; MAX_CHECKED_VALUES];
+    literal_domain: SparseU32LiteralDomainTable;
     calls: CheckedCalls;
-    progress_calls: [ProgressCall; MAX_CHECKED_VALUES];
+    progress_calls: SparseProgressCallTable;
     refusal: CheckRefusal;
 }
 
@@ -221,94 +339,18 @@ machine clear_ranges(
     verdict.ranges = zero_value::<[Interval; MAX_CHECKED_VALUES]>();
 }
 
-machine clear_window_origin(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.window_origin = zero_value::<[WindowOrigin; MAX_CHECKED_VALUES]>();
-}
-
-machine clear_window_end(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.window_end = zero_value::<[u32; MAX_CHECKED_VALUES]>();
-}
-
-machine clear_guarded_index(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.guarded_index = zero_value::<[GuardedIndex; MAX_CHECKED_VALUES]>();
-}
-
-machine clear_index_minimum_length(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.index_minimum_length = zero_value::<[u64; MAX_CHECKED_VALUES]>();
-}
-
 machine clear_exact_arithmetic_proved(
     verdict: @mutable CheckedProgramVerdict
 ) {
     verdict.exact_arithmetic_proved = zero_value::<[bool8; MAX_CHECKED_VALUES]>();
 }
 
-machine clear_operand_order(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.operand_order = zero_value::<[ValueOrder; MAX_CHECKED_VALUES]>();
-}
-
-machine clear_bounded_sum(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.bounded_sum = zero_value::<[BoundedSum; MAX_CHECKED_VALUES]>();
-}
-
-machine clear_moved_into_argument(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.moved_into_argument = zero_value::<[u32; MAX_CHECKED_VALUES]>();
-}
-
-machine clear_moved_into_local(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.moved_into_local = zero_value::<[u32; MAX_CHECKED_VALUES]>();
-}
-
-machine clear_payload_case(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.payload_case = zero_value::<[u32; MAX_CHECKED_VALUES]>();
-}
-
-machine clear_literal_domain(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.literal_domain = zero_value::<[u32; MAX_CHECKED_VALUES]>();
-}
-
-machine clear_progress_calls(
-    verdict: @mutable CheckedProgramVerdict
-) {
-    verdict.progress_calls = zero_value::<[ProgressCall; MAX_CHECKED_VALUES]>();
-}
-
 machine clear_all_value_columns(
     verdict: @mutable CheckedProgramVerdict
 ) {
     clear_ranges(verdict);
-    clear_window_origin(verdict);
-    clear_window_end(verdict);
-    clear_guarded_index(verdict);
-    clear_index_minimum_length(verdict);
     clear_exact_arithmetic_proved(verdict);
-    clear_operand_order(verdict);
-    clear_bounded_sum(verdict);
-    clear_moved_into_argument(verdict);
-    clear_moved_into_local(verdict);
-    clear_payload_case(verdict);
-    clear_literal_domain(verdict);
-    clear_progress_calls(verdict);
+    clear_all_sparse_tables(verdict);
 }
 
 machine clear_value_prefix(
@@ -322,18 +364,7 @@ machine clear_value_prefix(
         false -> {},
         true -> {
             verdict.ranges[value_index] = Interval { known: false, minimum: 0i128, maximum: 0i128 };
-            verdict.window_origin[value_index] = WindowOrigin { collection: 0u32, start: 0u32 };
-            verdict.window_end[value_index] = 0u32;
-            verdict.guarded_index[value_index] = GuardedIndex { collection: 0u32, index: 0u32 };
-            verdict.index_minimum_length[value_index] = 0u64;
             verdict.exact_arithmetic_proved[value_index] = false;
-            verdict.operand_order[value_index] = ValueOrder { lower: 0u32, upper: 0u32 };
-            verdict.bounded_sum[value_index] = BoundedSum { left: 0u32, right: 0u32 };
-            verdict.moved_into_argument[value_index] = 0u32;
-            verdict.moved_into_local[value_index] = 0u32;
-            verdict.payload_case[value_index] = 0u32;
-            verdict.literal_domain[value_index] = 0u32;
-            verdict.progress_calls[value_index] = ProgressCall { caller: 0u32, callee: 0u32, component: 0u32 };
             clear_value_prefix(verdict, value_index + 1u64, value_limit)
         }
     }
@@ -384,7 +415,7 @@ machine init_checked_verdict_with_extent(
     let previous_extent: ValueExtent = verdict.exposed_values;
     let reused: bool8 = was_initialized || extent_is_known(previous_extent) || verdict.admitted || verdict.refusal.kind != CHECK_REFUSAL_NONE
         || verdict.checked_machine_count != 0 || verdict.checked_block_count != 0 || verdict.checked_inst_count != 0 || verdict.discharged_obligations != 0
-        || verdict.unproved_obligations != 0 || verdict.calls.count != 0;
+        || verdict.unproved_obligations != 0 || verdict.calls.count != 0 || has_sparse_state(verdict);
     verdict.initialized = true;
     verdict.admitted = false;
     verdict.checked_machine_count = 0u32;
@@ -415,7 +446,10 @@ machine init_checked_verdict_with_extent(
                         ValueExtent::Unknown -> clear_all_value_columns(verdict),
                         ValueExtent::Rows { count } ->
                             match count < MAX_CHECKED_VALUES {
-                                true -> clear_value_prefix(verdict, 0u64, count),
+                                true -> {
+                                    clear_value_prefix(verdict, 0u64, count);
+                                    clear_all_sparse_tables(verdict);
+                                },
                                 false -> clear_all_value_columns(verdict)
                             }
                     }
@@ -448,5 +482,961 @@ public machine set_value_range(
             verdict.ranges[id - 1] = range;
         },
         false -> {}
+    }
+}
+
+machine sparse_hash(
+    key: u32,
+    bucket_len: u64
+) -> u64
+    requires bucket_len > 0u64 {
+    let mixed: u64 = (key as u64) * 2654435761u64;
+    let folded: u64 = mixed ^ (mixed >> 16u64);
+    let mask: u64 = bucket_len - 1u64;
+    let raw: u64 = folded & mask;
+    match raw < bucket_len {
+        true -> raw,
+        false -> 0u64
+    }
+}
+
+machine sparse_next_bucket(
+    pos: u64,
+    bucket_len: u64
+) -> u64
+    requires bucket_len > 0u64 {
+    match pos < bucket_len - 1u64 {
+        true -> pos + 1u64,
+        false -> 0u64
+    }
+}
+
+machine sparse_probe_find(
+    buckets: @[u16],
+    keys: @[u32],
+    count: u64,
+    key: u32,
+    pos: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> 0u64,
+        _ -> {
+            let raw: u64 = buckets[pos] as u64;
+            transition {
+                raw == 0u64 -> 0u64,
+                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key -> raw,
+                _ -> sparse_probe_find(buckets, keys, count, key, sparse_next_bucket(pos, buckets.length), remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine sparse_find_entry(
+    buckets: @[u16],
+    keys: @[u32],
+    count: u64,
+    slot: u64
+) -> u64 {
+    transition slot >= MAX_CHECKED_VALUES || count > keys.length || buckets.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let key: u32 = (slot + 1u64) as u32;
+            let start: u64 = sparse_hash(key, buckets.length);
+            sparse_probe_find(buckets, keys, count, key, start, buckets.length)
+        }
+    }
+}
+
+machine sparse_probe_insert(
+    buckets: @mutable [u16],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u16],
+    count: u64,
+    key: u32,
+    pos: u64,
+    remaining: u64
+) -> SparseInsert
+    terminates by remaining {
+    transition {
+        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> SparseInsert { .. },
+        _ -> {
+            let raw: u64 = buckets[pos] as u64;
+            transition {
+                raw == 0u64 -> {
+                    transition count < keys.length && count < entry_buckets.length && count < 65535u64 && pos <= 65535u64 {
+                        true -> {
+                            keys[count] = key;
+                            entry_buckets[count] = pos as u16;
+                            buckets[pos] = (count + 1u64) as u16;
+                            SparseInsert { entry_index: count, inserted: true, ok: true }
+                        },
+                        false -> SparseInsert { .. }
+                    }
+                },
+                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key ->
+                    SparseInsert { entry_index: raw - 1u64, inserted: false, ok: true },
+                _ -> sparse_probe_insert(buckets, keys, entry_buckets, count, key, sparse_next_bucket(pos, buckets.length), remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine sparse_insert_entry(
+    buckets: @mutable [u16],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u16],
+    count: u64,
+    slot: u64
+) -> SparseInsert {
+    transition slot >= MAX_CHECKED_VALUES || count > keys.length || buckets.length == 0u64 {
+        true -> SparseInsert { .. },
+        false -> {
+            let key: u32 = (slot + 1u64) as u32;
+            let start: u64 = sparse_hash(key, buckets.length);
+            sparse_probe_insert(buckets, keys, entry_buckets, count, key, start, buckets.length)
+        }
+    }
+}
+
+machine clear_sparse_index_arrays(
+    buckets: @mutable [u16],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u16],
+    entry: u64,
+    limit: u64
+)
+    requires entry <= limit
+    terminates by limit - entry {
+    transition entry < limit && entry < keys.length && entry < entry_buckets.length {
+        true -> {
+            let bucket: u64 = entry_buckets[entry] as u64;
+            match bucket < buckets.length {
+                true -> {
+                    buckets[bucket] = 0u16;
+                },
+                false -> {}
+            };
+            entry_buckets[entry] = 0u16;
+            keys[entry] = 0u32;
+            clear_sparse_index_arrays(buckets, keys, entry_buckets, entry + 1u64, limit)
+        },
+        false -> {}
+    }
+}
+
+machine clear_sparse_u32_window(
+    table: @mutable SparseU32WindowTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_WINDOWS {
+                true -> table.count,
+                false -> MAX_SPARSE_WINDOWS
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_sparse_u32_move(
+    table: @mutable SparseU32MoveTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_MOVES {
+                true -> table.count,
+                false -> MAX_SPARSE_MOVES
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_sparse_u32_payload_case(
+    table: @mutable SparseU32PayloadCaseTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_PAYLOAD_CASES {
+                true -> table.count,
+                false -> MAX_SPARSE_PAYLOAD_CASES
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_sparse_u32_literal_domain(
+    table: @mutable SparseU32LiteralDomainTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_LITERAL_DOMAINS {
+                true -> table.count,
+                false -> MAX_SPARSE_LITERAL_DOMAINS
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_sparse_u64_index(
+    table: @mutable SparseU64IndexTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_INDEX_PROOFS {
+                true -> table.count,
+                false -> MAX_SPARSE_INDEX_PROOFS
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_sparse_window_origin(
+    table: @mutable SparseWindowOriginTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_WINDOWS {
+                true -> table.count,
+                false -> MAX_SPARSE_WINDOWS
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_sparse_guarded_index(
+    table: @mutable SparseGuardedIndexTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_INDEX_PROOFS {
+                true -> table.count,
+                false -> MAX_SPARSE_INDEX_PROOFS
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_sparse_value_order(
+    table: @mutable SparseValueOrderTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_VALUE_ORDERS {
+                true -> table.count,
+                false -> MAX_SPARSE_VALUE_ORDERS
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_sparse_bounded_sum(
+    table: @mutable SparseBoundedSumTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_BOUNDED_SUMS {
+                true -> table.count,
+                false -> MAX_SPARSE_BOUNDED_SUMS
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_sparse_progress_call(
+    table: @mutable SparseProgressCallTable
+) {
+    transition table.count == 0u64 && !table.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match table.count <= MAX_SPARSE_PROGRESS_CALLS {
+                true -> table.count,
+                false -> MAX_SPARSE_PROGRESS_CALLS
+            };
+            clear_sparse_index_arrays(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    }
+}
+
+machine clear_all_sparse_tables(
+    verdict: @mutable CheckedProgramVerdict
+) {
+    clear_sparse_window_origin(@mutable verdict.window_origin);
+    clear_sparse_u32_window(@mutable verdict.window_end);
+    clear_sparse_guarded_index(@mutable verdict.guarded_index);
+    clear_sparse_u64_index(@mutable verdict.index_minimum_length);
+    clear_sparse_value_order(@mutable verdict.operand_order);
+    clear_sparse_bounded_sum(@mutable verdict.bounded_sum);
+    clear_sparse_u32_move(@mutable verdict.moved_into_argument);
+    clear_sparse_u32_move(@mutable verdict.moved_into_local);
+    clear_sparse_u32_payload_case(@mutable verdict.payload_case);
+    clear_sparse_u32_literal_domain(@mutable verdict.literal_domain);
+    clear_sparse_progress_call(@mutable verdict.progress_calls);
+}
+
+public machine has_sparse_overflow(
+    verdict: @CheckedProgramVerdict
+) -> bool8 {
+    verdict.window_origin.overflowed || verdict.window_end.overflowed || verdict.guarded_index.overflowed || verdict.index_minimum_length.overflowed
+        || verdict.operand_order.overflowed || verdict.bounded_sum.overflowed || verdict.moved_into_argument.overflowed || verdict.moved_into_local.overflowed
+        || verdict.payload_case.overflowed || verdict.literal_domain.overflowed || verdict.progress_calls.overflowed
+}
+
+machine has_sparse_state(
+    verdict: @CheckedProgramVerdict
+) -> bool8 {
+    verdict.window_origin.count != 0u64 || verdict.window_end.count != 0u64 || verdict.guarded_index.count != 0u64 || verdict.index_minimum_length.count != 0u64
+        || verdict.operand_order.count != 0u64 || verdict.bounded_sum.count != 0u64 || verdict.moved_into_argument.count != 0u64 || verdict.moved_into_local.count != 0u64
+        || verdict.payload_case.count != 0u64 || verdict.literal_domain.count != 0u64 || verdict.progress_calls.count != 0u64 || has_sparse_overflow(verdict)
+}
+
+public machine clear_payload_cases(
+    verdict: @mutable CheckedProgramVerdict
+) {
+    clear_sparse_u32_payload_case(@mutable verdict.payload_case);
+}
+
+public machine index_minimum_length_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> u64 {
+    let raw: u64 = sparse_find_entry(
+        @verdict.index_minimum_length.buckets[..],
+        @verdict.index_minimum_length.keys[..],
+        verdict.index_minimum_length.count,
+        slot
+    );
+    match raw > 0u64 && raw - 1u64 < verdict.index_minimum_length.values.length {
+        true -> verdict.index_minimum_length.values[raw - 1u64],
+        false -> 0u64
+    }
+}
+
+public machine set_index_minimum_length(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: u64
+) {
+    transition value == 0u64 {
+        true -> {
+            let raw: u64 = sparse_find_entry(
+                @verdict.index_minimum_length.buckets[..],
+                @verdict.index_minimum_length.keys[..],
+                verdict.index_minimum_length.count,
+                slot
+            );
+            match raw > 0u64 && raw - 1u64 < verdict.index_minimum_length.values.length {
+                true -> {
+                    verdict.index_minimum_length.values[raw - 1u64] = 0u64;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.index_minimum_length.buckets[..],
+                @mutable verdict.index_minimum_length.keys[..],
+                @mutable verdict.index_minimum_length.entry_buckets[..],
+                verdict.index_minimum_length.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.index_minimum_length.values.length {
+                true -> {
+                    verdict.index_minimum_length.values[res.entry_index] = value;
+                    match res.inserted && verdict.index_minimum_length.count < verdict.index_minimum_length.keys.length {
+                        true -> {
+                            verdict.index_minimum_length.count = verdict.index_minimum_length.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    verdict.index_minimum_length.overflowed = true;
+                    record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine guarded_index_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> GuardedIndex {
+    let raw: u64 = sparse_find_entry(@verdict.guarded_index.buckets[..], @verdict.guarded_index.keys[..], verdict.guarded_index.count, slot);
+    match raw > 0u64 && raw - 1u64 < verdict.guarded_index.values.length {
+        true -> verdict.guarded_index.values[raw - 1u64],
+        false -> GuardedIndex { collection: 0u32, index: 0u32 }
+    }
+}
+
+public machine set_guarded_index(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: GuardedIndex
+) {
+    transition value.collection == 0u32 && value.index == 0u32 {
+        true -> {
+            let raw: u64 = sparse_find_entry(@verdict.guarded_index.buckets[..], @verdict.guarded_index.keys[..], verdict.guarded_index.count, slot);
+            match raw > 0u64 && raw - 1u64 < verdict.guarded_index.values.length {
+                true -> {
+                    verdict.guarded_index.values[raw - 1u64] = GuardedIndex { collection: 0u32, index: 0u32 };
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.guarded_index.buckets[..],
+                @mutable verdict.guarded_index.keys[..],
+                @mutable verdict.guarded_index.entry_buckets[..],
+                verdict.guarded_index.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.guarded_index.values.length {
+                true -> {
+                    verdict.guarded_index.values[res.entry_index] = value;
+                    match res.inserted && verdict.guarded_index.count < verdict.guarded_index.keys.length {
+                        true -> {
+                            verdict.guarded_index.count = verdict.guarded_index.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    verdict.guarded_index.overflowed = true;
+                    record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine window_origin_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> WindowOrigin {
+    let raw: u64 = sparse_find_entry(@verdict.window_origin.buckets[..], @verdict.window_origin.keys[..], verdict.window_origin.count, slot);
+    match raw > 0u64 && raw - 1u64 < verdict.window_origin.values.length {
+        true -> verdict.window_origin.values[raw - 1u64],
+        false -> WindowOrigin { collection: 0u32, start: 0u32 }
+    }
+}
+
+public machine set_window_origin(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: WindowOrigin
+) {
+    transition value.collection == 0u32 && value.start == 0u32 {
+        true -> {
+            let raw: u64 = sparse_find_entry(@verdict.window_origin.buckets[..], @verdict.window_origin.keys[..], verdict.window_origin.count, slot);
+            match raw > 0u64 && raw - 1u64 < verdict.window_origin.values.length {
+                true -> {
+                    verdict.window_origin.values[raw - 1u64] = WindowOrigin { collection: 0u32, start: 0u32 };
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.window_origin.buckets[..],
+                @mutable verdict.window_origin.keys[..],
+                @mutable verdict.window_origin.entry_buckets[..],
+                verdict.window_origin.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.window_origin.values.length {
+                true -> {
+                    verdict.window_origin.values[res.entry_index] = value;
+                    match res.inserted && verdict.window_origin.count < verdict.window_origin.keys.length {
+                        true -> {
+                            verdict.window_origin.count = verdict.window_origin.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    verdict.window_origin.overflowed = true;
+                    record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine window_end_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> u32 {
+    let raw: u64 = sparse_find_entry(@verdict.window_end.buckets[..], @verdict.window_end.keys[..], verdict.window_end.count, slot);
+    match raw > 0u64 && raw - 1u64 < verdict.window_end.values.length {
+        true -> verdict.window_end.values[raw - 1u64],
+        false -> 0u32
+    }
+}
+
+public machine set_window_end(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: u32
+) {
+    transition value == 0u32 {
+        true -> {
+            let raw: u64 = sparse_find_entry(@verdict.window_end.buckets[..], @verdict.window_end.keys[..], verdict.window_end.count, slot);
+            match raw > 0u64 && raw - 1u64 < verdict.window_end.values.length {
+                true -> {
+                    verdict.window_end.values[raw - 1u64] = 0u32;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.window_end.buckets[..],
+                @mutable verdict.window_end.keys[..],
+                @mutable verdict.window_end.entry_buckets[..],
+                verdict.window_end.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.window_end.values.length {
+                true -> {
+                    verdict.window_end.values[res.entry_index] = value;
+                    match res.inserted && verdict.window_end.count < verdict.window_end.keys.length {
+                        true -> {
+                            verdict.window_end.count = verdict.window_end.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    verdict.window_end.overflowed = true;
+                    record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine operand_order_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> ValueOrder {
+    let raw: u64 = sparse_find_entry(@verdict.operand_order.buckets[..], @verdict.operand_order.keys[..], verdict.operand_order.count, slot);
+    match raw > 0u64 && raw - 1u64 < verdict.operand_order.values.length {
+        true -> verdict.operand_order.values[raw - 1u64],
+        false -> ValueOrder { lower: 0u32, upper: 0u32 }
+    }
+}
+
+public machine set_operand_order(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: ValueOrder
+) {
+    transition value.lower == 0u32 && value.upper == 0u32 {
+        true -> {
+            let raw: u64 = sparse_find_entry(@verdict.operand_order.buckets[..], @verdict.operand_order.keys[..], verdict.operand_order.count, slot);
+            match raw > 0u64 && raw - 1u64 < verdict.operand_order.values.length {
+                true -> {
+                    verdict.operand_order.values[raw - 1u64] = ValueOrder { lower: 0u32, upper: 0u32 };
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.operand_order.buckets[..],
+                @mutable verdict.operand_order.keys[..],
+                @mutable verdict.operand_order.entry_buckets[..],
+                verdict.operand_order.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.operand_order.values.length {
+                true -> {
+                    verdict.operand_order.values[res.entry_index] = value;
+                    match res.inserted && verdict.operand_order.count < verdict.operand_order.keys.length {
+                        true -> {
+                            verdict.operand_order.count = verdict.operand_order.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    verdict.operand_order.overflowed = true;
+                    record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine bounded_sum_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> BoundedSum {
+    let raw: u64 = sparse_find_entry(@verdict.bounded_sum.buckets[..], @verdict.bounded_sum.keys[..], verdict.bounded_sum.count, slot);
+    match raw > 0u64 && raw - 1u64 < verdict.bounded_sum.values.length {
+        true -> verdict.bounded_sum.values[raw - 1u64],
+        false -> BoundedSum { left: 0u32, right: 0u32 }
+    }
+}
+
+public machine set_bounded_sum(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: BoundedSum
+) {
+    transition value.left == 0u32 && value.right == 0u32 {
+        true -> {
+            let raw: u64 = sparse_find_entry(@verdict.bounded_sum.buckets[..], @verdict.bounded_sum.keys[..], verdict.bounded_sum.count, slot);
+            match raw > 0u64 && raw - 1u64 < verdict.bounded_sum.values.length {
+                true -> {
+                    verdict.bounded_sum.values[raw - 1u64] = BoundedSum { left: 0u32, right: 0u32 };
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.bounded_sum.buckets[..],
+                @mutable verdict.bounded_sum.keys[..],
+                @mutable verdict.bounded_sum.entry_buckets[..],
+                verdict.bounded_sum.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.bounded_sum.values.length {
+                true -> {
+                    verdict.bounded_sum.values[res.entry_index] = value;
+                    match res.inserted && verdict.bounded_sum.count < verdict.bounded_sum.keys.length {
+                        true -> {
+                            verdict.bounded_sum.count = verdict.bounded_sum.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    verdict.bounded_sum.overflowed = true;
+                    record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine moved_into_argument_in(
+    table: @SparseU32MoveTable,
+    slot: u64
+) -> u32 {
+    let raw: u64 = sparse_find_entry(@table.buckets[..], @table.keys[..], table.count, slot);
+    match raw > 0u64 && raw - 1u64 < table.values.length {
+        true -> table.values[raw - 1u64],
+        false -> 0u32
+    }
+}
+
+public machine moved_into_argument_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> u32 {
+    moved_into_argument_in(@verdict.moved_into_argument, slot)
+}
+
+public machine set_moved_into_argument(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: u32
+) {
+    transition value == 0u32 {
+        true -> {
+            let raw: u64 = sparse_find_entry(
+                @verdict.moved_into_argument.buckets[..],
+                @verdict.moved_into_argument.keys[..],
+                verdict.moved_into_argument.count,
+                slot
+            );
+            match raw > 0u64 && raw - 1u64 < verdict.moved_into_argument.values.length {
+                true -> {
+                    verdict.moved_into_argument.values[raw - 1u64] = 0u32;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.moved_into_argument.buckets[..],
+                @mutable verdict.moved_into_argument.keys[..],
+                @mutable verdict.moved_into_argument.entry_buckets[..],
+                verdict.moved_into_argument.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.moved_into_argument.values.length {
+                true -> {
+                    verdict.moved_into_argument.values[res.entry_index] = value;
+                    match res.inserted && verdict.moved_into_argument.count < verdict.moved_into_argument.keys.length {
+                        true -> {
+                            verdict.moved_into_argument.count = verdict.moved_into_argument.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    verdict.moved_into_argument.overflowed = true;
+                    record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine moved_into_local_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> u32 {
+    let raw: u64 = sparse_find_entry(@verdict.moved_into_local.buckets[..], @verdict.moved_into_local.keys[..], verdict.moved_into_local.count, slot);
+    match raw > 0u64 && raw - 1u64 < verdict.moved_into_local.values.length {
+        true -> verdict.moved_into_local.values[raw - 1u64],
+        false -> 0u32
+    }
+}
+
+public machine set_moved_into_local(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: u32
+) {
+    transition value == 0u32 {
+        true -> {
+            let raw: u64 = sparse_find_entry(@verdict.moved_into_local.buckets[..], @verdict.moved_into_local.keys[..], verdict.moved_into_local.count, slot);
+            match raw > 0u64 && raw - 1u64 < verdict.moved_into_local.values.length {
+                true -> {
+                    verdict.moved_into_local.values[raw - 1u64] = 0u32;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.moved_into_local.buckets[..],
+                @mutable verdict.moved_into_local.keys[..],
+                @mutable verdict.moved_into_local.entry_buckets[..],
+                verdict.moved_into_local.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.moved_into_local.values.length {
+                true -> {
+                    verdict.moved_into_local.values[res.entry_index] = value;
+                    match res.inserted && verdict.moved_into_local.count < verdict.moved_into_local.keys.length {
+                        true -> {
+                            verdict.moved_into_local.count = verdict.moved_into_local.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    verdict.moved_into_local.overflowed = true;
+                    record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine payload_case_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> u32 {
+    let raw: u64 = sparse_find_entry(@verdict.payload_case.buckets[..], @verdict.payload_case.keys[..], verdict.payload_case.count, slot);
+    match raw > 0u64 && raw - 1u64 < verdict.payload_case.values.length {
+        true -> verdict.payload_case.values[raw - 1u64],
+        false -> 0u32
+    }
+}
+
+public machine set_payload_case(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: u32
+) {
+    transition value == 0u32 {
+        true -> {
+            let raw: u64 = sparse_find_entry(@verdict.payload_case.buckets[..], @verdict.payload_case.keys[..], verdict.payload_case.count, slot);
+            match raw > 0u64 && raw - 1u64 < verdict.payload_case.values.length {
+                true -> {
+                    verdict.payload_case.values[raw - 1u64] = 0u32;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.payload_case.buckets[..],
+                @mutable verdict.payload_case.keys[..],
+                @mutable verdict.payload_case.entry_buckets[..],
+                verdict.payload_case.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.payload_case.values.length {
+                true -> {
+                    verdict.payload_case.values[res.entry_index] = value;
+                    match res.inserted && verdict.payload_case.count < verdict.payload_case.keys.length {
+                        true -> {
+                            verdict.payload_case.count = verdict.payload_case.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    verdict.payload_case.overflowed = true;
+                    record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine literal_domain_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> u32 {
+    let raw: u64 = sparse_find_entry(@verdict.literal_domain.buckets[..], @verdict.literal_domain.keys[..], verdict.literal_domain.count, slot);
+    match raw > 0u64 && raw - 1u64 < verdict.literal_domain.values.length {
+        true -> verdict.literal_domain.values[raw - 1u64],
+        false -> 0u32
+    }
+}
+
+public machine set_literal_domain(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: u32
+) {
+    transition value == 0u32 {
+        true -> {
+            let raw: u64 = sparse_find_entry(@verdict.literal_domain.buckets[..], @verdict.literal_domain.keys[..], verdict.literal_domain.count, slot);
+            match raw > 0u64 && raw - 1u64 < verdict.literal_domain.values.length {
+                true -> {
+                    verdict.literal_domain.values[raw - 1u64] = 0u32;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.literal_domain.buckets[..],
+                @mutable verdict.literal_domain.keys[..],
+                @mutable verdict.literal_domain.entry_buckets[..],
+                verdict.literal_domain.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.literal_domain.values.length {
+                true -> {
+                    verdict.literal_domain.values[res.entry_index] = value;
+                    match res.inserted && verdict.literal_domain.count < verdict.literal_domain.keys.length {
+                        true -> {
+                            verdict.literal_domain.count = verdict.literal_domain.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    verdict.literal_domain.overflowed = true;
+                    record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine progress_call_at(
+    verdict: @CheckedProgramVerdict,
+    slot: u64
+) -> ProgressCall {
+    let raw: u64 = sparse_find_entry(@verdict.progress_calls.buckets[..], @verdict.progress_calls.keys[..], verdict.progress_calls.count, slot);
+    match raw > 0u64 && raw - 1u64 < verdict.progress_calls.values.length {
+        true -> verdict.progress_calls.values[raw - 1u64],
+        false -> ProgressCall { caller: 0u32, callee: 0u32, component: 0u32 }
+    }
+}
+
+public machine set_progress_call(
+    verdict: @mutable CheckedProgramVerdict,
+    slot: u64,
+    value: ProgressCall
+) -> bool8 {
+    transition value.caller == 0u32 && value.callee == 0u32 && value.component == 0u32 {
+        true -> {
+            let raw: u64 = sparse_find_entry(@verdict.progress_calls.buckets[..], @verdict.progress_calls.keys[..], verdict.progress_calls.count, slot);
+            match raw > 0u64 && raw - 1u64 < verdict.progress_calls.values.length {
+                true -> {
+                    verdict.progress_calls.values[raw - 1u64] = ProgressCall { caller: 0u32, callee: 0u32, component: 0u32 };
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            let res: SparseInsert = sparse_insert_entry(
+                @mutable verdict.progress_calls.buckets[..],
+                @mutable verdict.progress_calls.keys[..],
+                @mutable verdict.progress_calls.entry_buckets[..],
+                verdict.progress_calls.count,
+                slot
+            );
+            match res.ok && res.entry_index < verdict.progress_calls.values.length {
+                true -> {
+                    verdict.progress_calls.values[res.entry_index] = value;
+                    match res.inserted && verdict.progress_calls.count < verdict.progress_calls.keys.length {
+                        true -> {
+                            verdict.progress_calls.count = verdict.progress_calls.count + 1u64;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                false -> {
+                    verdict.progress_calls.overflowed = true;
+                    false
+                }
+            }
+        }
     }
 }

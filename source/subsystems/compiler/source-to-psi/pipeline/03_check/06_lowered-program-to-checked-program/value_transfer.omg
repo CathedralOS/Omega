@@ -239,10 +239,10 @@ machine transfer_value(
         owner == 0 || record >= |lpir|::MAX_RECORD_SYMBOLS || !program.affine_records[record] -> {},
         field && root == 0 -> {
             transition {
-                position == 0 || (source.imm_u64 != 0 && verdict.payload_case[slot] == 0) || verdict.moved_into_argument[slot] != 0 ->
+                position == 0 || (source.imm_u64 != 0 && |cverdict|::payload_case_at(verdict, slot) == 0u32) || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
                 _ -> {
-                    verdict.moved_into_argument[slot] = position;
+                    |cverdict|::set_moved_into_argument(verdict, slot, position);
                     |check_workspace|::mark_val_dirty(workspace, slot);
                     |check_workspace|::set_val_moved_block(workspace, slot, (block_local + 1u64) as u32);
                 }
@@ -250,13 +250,13 @@ machine transfer_value(
         },
         op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_PARAM || field -> {
             transition {
-                root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || verdict.moved_into_argument[slot] != 0 || verdict.moved_into_local[slot] != 0 ->
+                root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 position == 0 && !local_store(program, slot, inst_id, source.type_id, resident, block_idx) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !|check_workspace|::state_init_at(states, resident) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
-                field && ((source.imm_u64 != 0 && verdict.payload_case[slot] == 0) || !owned_field(program, facts, source, root, slot, block_idx)) ->
+                field && ((source.imm_u64 != 0 && |cverdict|::payload_case_at(verdict, slot) == 0u32) || !owned_field(program, facts, source, root, slot, block_idx)) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
                 _ -> {
                     |borrow_checks|::check_write_against_active_loans(
@@ -275,10 +275,10 @@ machine transfer_value(
                             |check_workspace|::set_state_init(states, resident, false);
                             match position == 0 {
                                 true -> {
-                                    verdict.moved_into_local[slot] = inst_id;
+                                    |cverdict|::set_moved_into_local(verdict, slot, inst_id);
                                 },
                                 false -> {
-                                    verdict.moved_into_argument[slot] = position;
+                                    |cverdict|::set_moved_into_argument(verdict, slot, position);
                                 }
                             };
                             |check_workspace|::mark_val_dirty(workspace, slot);
@@ -294,10 +294,10 @@ machine transfer_value(
             }
         },
         op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_CASE_INIT || op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
-            transition verdict.moved_into_argument[slot] != 0 || verdict.moved_into_local[slot] != 0 {
+            transition |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, (slot + 1u64) as u32),
                 false -> {
-                    verdict.moved_into_argument[slot] = position;
+                    |cverdict|::set_moved_into_argument(verdict, slot, position);
                     |check_workspace|::mark_val_dirty(workspace, slot);
                     |check_workspace|::set_val_moved_block(workspace, slot, (block_local + 1u64) as u32);
                 }

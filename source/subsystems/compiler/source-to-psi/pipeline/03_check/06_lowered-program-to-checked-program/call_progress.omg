@@ -1322,17 +1322,27 @@ public machine record(
             // but cannot supply an ordinary progress proof to a consumer.
             match kind != EDGE_UNPROVED && !program.progress[caller_slot].may_diverge {
                 true -> {
-                    transition value > verdict.progress_calls.length || caller > |ir|::MAX_LOWERED_MACHINES || callee > |ir|::MAX_LOWERED_MACHINES {
+                    transition value > |checked|::MAX_CHECKED_VALUES || caller > |ir|::MAX_LOWERED_MACHINES || callee > |ir|::MAX_LOWERED_MACHINES {
                         true -> {
                             workspace.calls.overflowed = true;
                         },
                         false -> {
-                            verdict.progress_calls[value - 1] = |checked|::ProgressCall { caller: caller as u32, callee: callee as u32, .. };
-                            match workspace.calls.compared_limit < value {
-                                true -> {
-                                    workspace.calls.compared_limit = value;
+                            match |checked|::set_progress_call(
+                                    verdict,
+                                    value - 1u64,
+                                    |checked|::ProgressCall { caller: caller as u32, callee: callee as u32, .. }
+                                ) {
+                                false -> {
+                                    workspace.calls.overflowed = true;
                                 },
-                                false -> {}
+                                true -> {
+                                    match workspace.calls.compared_limit < value {
+                                        true -> {
+                                            workspace.calls.compared_limit = value;
+                                        },
+                                        false -> {}
+                                    }
+                                }
                             }
                         }
                     }
@@ -1985,7 +1995,7 @@ public machine check(
         };
         report_first_failure(program, facts, 0u64, count, cyclic_fail, verdict);
         match |checked|::is_ok(verdict) {
-            true -> retain_progress(@graph.component[..], @mutable verdict.progress_calls[..], 0, graph.compared_limit),
+            true -> retain_progress(@graph.component[..], @mutable verdict.progress_calls, 0u64, verdict.progress_calls.count),
             false -> {}
         }
     }
@@ -1994,22 +2004,22 @@ public machine check(
     // publication can name its exact ordinal in the body call summary.
     machine retain_progress(
         components: @[u64],
-        calls: @mutable [|checked|::ProgressCall],
+        calls: @mutable |checked|::SparseProgressCallTable,
         slot: u64,
         limit: u64
     )
         requires slot <= limit
         terminates by limit - slot {
-        transition slot < limit && slot < calls.length {
+        transition slot < limit && slot < calls.values.length {
             true -> {
-                let caller: u64 = calls[slot].caller as u64;
-                let callee: u64 = calls[slot].callee as u64;
+                let caller: u64 = calls.values[slot].caller as u64;
+                let callee: u64 = calls.values[slot].callee as u64;
                 match caller > 0 && caller <= components.length && callee > 0 && callee <= components.length && components[caller - 1] == components[callee - 1] {
                     true -> {
                         let component: u64 = components[caller - 1];
                         match component <= |ir|::MAX_LOWERED_MACHINES {
                             true -> {
-                                calls[slot].component = component as u32;
+                                calls.values[slot].component = component as u32;
                             },
                             false -> {}
                         }
@@ -2605,19 +2615,29 @@ machine refine_inherited_scc_ranks(
                                     Comparison::Unknown -> EDGE_UNPROVED
                                 };
                                 add_csr_edge(graph, @mutable verdict.calls, m_slot, callee_slot, edge_k);
-                                match edge_k != EDGE_UNPROVED && i_slot < verdict.progress_calls.length && m_slot + 1u64 <= |ir|::MAX_LOWERED_MACHINES
+                                match edge_k != EDGE_UNPROVED && i_slot < |checked|::MAX_CHECKED_VALUES && m_slot + 1u64 <= |ir|::MAX_LOWERED_MACHINES
                                         && callee_slot + 1u64 <= |ir|::MAX_LOWERED_MACHINES {
                                     true -> {
-                                        verdict.progress_calls[i_slot] = |checked|::ProgressCall {
-                                            caller: (m_slot + 1u64) as u32,
-                                            callee: (callee_slot + 1u64) as u32,
-                                            ..
-                                        };
-                                        match graph.compared_limit < i_slot + 1u64 {
-                                            true -> {
-                                                graph.compared_limit = i_slot + 1u64;
+                                        match |checked|::set_progress_call(
+                                                verdict,
+                                                i_slot,
+                                                |checked|::ProgressCall {
+                                                    caller: (m_slot + 1u64) as u32,
+                                                    callee: (callee_slot + 1u64) as u32,
+                                                    ..
+                                                }
+                                            ) {
+                                            false -> {
+                                                graph.overflowed = true;
                                             },
-                                            false -> {}
+                                            true -> {
+                                                match graph.compared_limit < i_slot + 1u64 {
+                                                    true -> {
+                                                        graph.compared_limit = i_slot + 1u64;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            }
                                         };
                                     },
                                     false -> {}

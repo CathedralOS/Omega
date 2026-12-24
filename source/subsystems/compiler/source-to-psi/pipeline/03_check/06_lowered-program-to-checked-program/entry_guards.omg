@@ -1573,8 +1573,9 @@ public machine payload_equal(
     transition {
         left.op != |ir|::OP_FIELD_READ || right.op != |ir|::OP_FIELD_READ || left.arg_a != right.arg_a || left.type_id != right.type_id -> false,
         variant == 0 || variant != right.imm_u64 || variant > facts.variant_owner.length -> false,
-        first_id == 0 || second_id == 0 || first_id > verdict.payload_case.length || second_id > verdict.payload_case.length -> false,
-        (verdict.payload_case[first_id - 1] as u64) != variant || (verdict.payload_case[second_id - 1] as u64) != variant -> false,
+        first_id == 0 || second_id == 0 || first_id > |checks|::MAX_CHECKED_VALUES || second_id > |checks|::MAX_CHECKED_VALUES -> false,
+        (|checks|::payload_case_at(verdict, first_id - 1u64) as u64) != variant || (|checks|::payload_case_at(verdict, second_id - 1u64) as u64) != variant ->
+            false,
         _ -> {
             let owner: u32 = facts.variant_owner[variant - 1];
             match |ir|::field_bound_index_ready(program) {

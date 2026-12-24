@@ -83,20 +83,20 @@ public machine test_literal_qualification_checks_the_decoded_bytes()
     program.types.sym_types[2] = slice;
     program.types.domain_predicates[2].byte_mask = 1;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict) && verdict.literal_domain[1] == 3);
+    require_ok(|checker|::is_admitted(@verdict) && |cverdict|::literal_domain_at(@verdict, 1) == 3);
     program.literal_bytes[0] = 255;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[1] == 0);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 1) == 0);
     program.types.domain_predicates[2].byte_mask = 2;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict) && verdict.literal_domain[1] == 3);
+    require_ok(|checker|::is_admitted(@verdict) && |cverdict|::literal_domain_at(@verdict, 1) == 3);
     program.insts[1].imm_u64 = 4294967299u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[1] == 0);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 1) == 0);
     program.insts[1].imm_u64 = 3;
     program.types.domain_predicates[2].byte_mask = 0;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[1] == 0);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 1) == 0);
 
     // The same observer can qualify an owned literal, but a proof for
     // the slice declaration cannot be reused for the array.
@@ -111,13 +111,13 @@ public machine test_literal_qualification_checks_the_decoded_bytes()
     program.literal_bytes[0] = 65;
     program.types.domain_predicates[2].byte_mask = 1;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[1] == 0);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 1) == 0);
     program.types.sym_types[2] = array;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict) && verdict.literal_domain[1] == 3);
+    require_ok(|checker|::is_admitted(@verdict) && |cverdict|::literal_domain_at(@verdict, 1) == 3);
     program.literal_bytes[0] = 255;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[1] == 0);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 1) == 0);
 }
 
 machine require_ok(
@@ -722,7 +722,7 @@ public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
     require_ok(|checker|::is_admitted(@verdict));
     // 3 discharged obligations: OP_DIV + OP_SHL + OP_INDEX_READ.
     require_ok(verdict.discharged_obligations == 3u32);
-    require_ok(elem_val == 12 && verdict.index_minimum_length[11] == 4 && verdict.index_minimum_length[10] == 0);
+    require_ok(elem_val == 12 && |cverdict|::index_minimum_length_at(@verdict, 11) == 4 && |cverdict|::index_minimum_length_at(@verdict, 10) == 0);
 
     // A bounded parameter expression discharges the trapping shift. Removing
     // the count mask brings back the operation's own Trap obligation.
@@ -1199,15 +1199,18 @@ public machine test_length_guard_is_retained_at_the_index_read()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
-    require_ok(guard == 4 && read == 6 && verdict.index_minimum_length[5] == 4);
-    require_ok(verdict.index_minimum_length[1] == 0 && verdict.index_minimum_length[2] == 0 && verdict.index_minimum_length[4] == 0);
+    require_ok(guard == 4 && read == 6 && |cverdict|::index_minimum_length_at(@verdict, 5) == 4);
+    require_ok(|cverdict|::index_minimum_length_at(@verdict, 1) == 0 && |cverdict|::index_minimum_length_at(@verdict, 2) == 0 && |cverdict|::index_minimum_length_at(
+        @verdict,
+        4
+    ) == 0);
     program.insts[3].type_id = |fixture_types|::intern_boolean(@mutable program.types.pool, 8);
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.index_minimum_length[5] == 4);
+    require_ok(verdict.admitted && |cverdict|::index_minimum_length_at(@verdict, 5) == 4);
     program.insts[3].op = |lpir|::OP_GE;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    require_ok(verdict.refusal.inst_index == read && verdict.index_minimum_length[5] == 0);
+    require_ok(verdict.refusal.inst_index == read && |cverdict|::index_minimum_length_at(@verdict, 5) == 0);
     require_ok(verdict.refusal.evidence in |cverdict|::RefusalEvidence::Unknown);
 
     program.insts[3].type_id = |lowered_types|::TYPE_BOOL;
@@ -1219,12 +1222,12 @@ public machine test_length_guard_is_retained_at_the_index_read()
     |lpir|::set_block_terminator(@mutable program, enough, |lpir|::TERM_RETURN, guard, 0, 0, 0);
     |lpir|::set_block_terminator(@mutable program, short, |lpir|::TERM_RETURN, guard, 0, 0, 0);
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict) && verdict.index_minimum_length[5] == 3);
-    require_ok(verdict.index_minimum_length[1] == 0 && verdict.index_minimum_length[4] == 0);
+    require_ok(|checker|::is_admitted(@verdict) && |cverdict|::index_minimum_length_at(@verdict, 5) == 3);
+    require_ok(|cverdict|::index_minimum_length_at(@verdict, 1) == 0 && |cverdict|::index_minimum_length_at(@verdict, 4) == 0);
     program.insts[3].op = |lpir|::OP_LT;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    require_ok(verdict.refusal.inst_index == read && verdict.index_minimum_length[5] == 0);
+    require_ok(verdict.refusal.inst_index == read && |cverdict|::index_minimum_length_at(@verdict, 5) == 0);
 }
 
 public machine test_suffix_keeps_only_a_strict_start_bound_for_its_first_element()
@@ -1268,10 +1271,10 @@ public machine test_suffix_keeps_only_a_strict_start_bound_for_its_first_element
     };
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && suffix == 4 && first == 6 && verdict.index_minimum_length[5] == 1);
+    require_ok(verdict.admitted && suffix == 4 && first == 6 && |cverdict|::index_minimum_length_at(@verdict, 5) == 1);
     program.insts[3].imm_u64 = length as u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.index_minimum_length[5] == 1);
+    require_ok(verdict.admitted && |cverdict|::index_minimum_length_at(@verdict, 5) == 1);
     program.comparisons[0].relation = |lpir|::ParameterRelation::LessOrEqual;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == first);
@@ -1319,7 +1322,7 @@ public machine test_indexed_record_retains_the_parent_place()
     finish_write_test(@mutable program, block);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict) && verdict.index_minimum_length[3] == 2);
+    require_ok(|checker|::is_admitted(@verdict) && |cverdict|::index_minimum_length_at(@verdict, 3) == 2);
     program.insts[2].imm_u64 = 2;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == element);
@@ -1410,11 +1413,11 @@ public machine test_reference_index_write_preserves_bounds()
     program.insts[1].imm_u64 = 4294967296;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
-    require_ok(verdict.index_minimum_length[3] == 4294967297);
+    require_ok(|cverdict|::index_minimum_length_at(@verdict, 3) == 4294967297);
     program.insts[1].imm_u64 = 4294967297;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    require_ok(verdict.index_minimum_length[3] == 0);
+    require_ok(|cverdict|::index_minimum_length_at(@verdict, 3) == 0);
     require_exact_index(verdict.refusal, 4294967297, 4294967297);
     let symbolic: u32 = |fixture_types|::intern_array(
         @mutable program.types.pool,
@@ -2440,7 +2443,7 @@ public machine test_affine_local_binding_consumes_one_live_resident()
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && store == 4 && verdict.moved_into_local[2] == store && verdict.moved_into_argument[2] == 0);
+    require_ok(verdict.admitted && store == 4 && |cverdict|::moved_into_local_at(@verdict, 2) == store && |cverdict|::moved_into_argument_at(@verdict, 2) == 0);
     program.blocks[0].term_val_a = actual;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
@@ -2453,7 +2456,7 @@ public machine test_affine_local_binding_consumes_one_live_resident()
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
     program.affine_records[50] = false;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.moved_into_local[2] == 0);
+    require_ok(verdict.admitted && |cverdict|::moved_into_local_at(@verdict, 2) == 0);
     program.affine_records[50] = true;
     program.insts[4].arg_a = output;
     program.insts[3].arg_b = prior;
@@ -2468,7 +2471,7 @@ public machine test_affine_local_binding_consumes_one_live_resident()
         ..
     };
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT && verdict.moved_into_local[2] == 0);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT && |cverdict|::moved_into_local_at(@verdict, 2) == 0);
 
     // A jump may carry the destination. An earlier SSA definition
     // cannot restore the moved source in the successor.
@@ -2483,7 +2486,7 @@ public machine test_affine_local_binding_consumes_one_live_resident()
     |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_JUMP, 0, 0, next, 0);
     |lpir|::set_block_terminator(@mutable program, next, |lpir|::TERM_RETURN, result, 0, 0, 0);
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.moved_into_local[2] == store);
+    require_ok(verdict.admitted && |cverdict|::moved_into_local_at(@verdict, 2) == store);
     program.blocks[1].term_val_a = prior;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
@@ -2533,7 +2536,7 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     program.machine_count = 2;
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.moved_into_argument[0] == 1);
+    require_ok(verdict.admitted && |cverdict|::moved_into_argument_at(@verdict, 0) == 1);
 
     // A second load cannot revive the resident. Reusing the original
     // operand directly must fail even if there is no second load.
@@ -2546,7 +2549,7 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
     program.affine_records[50] = false;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.moved_into_argument[0] == 0);
+    require_ok(verdict.admitted && |cverdict|::moved_into_argument_at(@verdict, 0) == 0);
 
     let outer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 52, 0, 0);
     program.affine_records[50] = true;
@@ -2560,7 +2563,7 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     program.insts[1] = |lpir|::LoweredInst { op: |lpir|::OP_FIELD_READ, type_id: record, arg_a: actual, .. };
     program.args[0] = 2;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.moved_into_argument[1] == 1);
+    require_ok(verdict.admitted && |cverdict|::moved_into_argument_at(@verdict, 1) == 1);
     // The ordinary return schedule cannot be attached to a crash.
     |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_CRASH, 0, 0, 0, 0);
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -2756,12 +2759,12 @@ public machine test_reversed_guard_protects_only_its_original_operands()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && verdict.exact_arithmetic_proved[6]);
-    require_ok(verdict.operand_order[6].lower == used && verdict.operand_order[6].upper == capacity);
-    require_ok(verdict.operand_order[2].lower == 0 && verdict.operand_order[2].upper == 0);
+    require_ok(|cverdict|::operand_order_at(@verdict, 6).lower == used && |cverdict|::operand_order_at(@verdict, 6).upper == capacity);
+    require_ok(|cverdict|::operand_order_at(@verdict, 2).lower == 0 && |cverdict|::operand_order_at(@verdict, 2).upper == 0);
 
     program.insts[4].arg_a = other;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.operand_order[6].lower == 0 && verdict.operand_order[6].upper == 0);
+    require_ok(|cverdict|::operand_order_at(@verdict, 6).lower == 0 && |cverdict|::operand_order_at(@verdict, 6).upper == 0);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     program.insts[4].arg_a = length;
     program.locals[1].is_mutable = true;
@@ -2782,7 +2785,7 @@ public machine test_reversed_guard_protects_only_its_original_operands()
     |lpir|::set_block_terminator(@mutable program, take, |lpir|::TERM_RETURN, middle, 0, 0, 0);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && verdict.exact_arithmetic_proved[12]);
-    require_ok(verdict.bounded_sum[12].left == base && verdict.bounded_sum[12].right == step);
+    require_ok(|cverdict|::bounded_sum_at(@verdict, 12).left == base && |cverdict|::bounded_sum_at(@verdict, 12).right == step);
     program.insts[10].op = |lpir|::OP_MOD;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -2790,11 +2793,11 @@ public machine test_reversed_guard_protects_only_its_original_operands()
     program.insts[12].arg_a = distance;
     program.insts[12].arg_b = base;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.bounded_sum[12].left == distance && verdict.bounded_sum[12].right == base);
+    require_ok(verdict.admitted && |cverdict|::bounded_sum_at(@verdict, 12).left == distance && |cverdict|::bounded_sum_at(@verdict, 12).right == base);
     program.insts[11].arg_a = other;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
-    require_ok(verdict.bounded_sum[12].left == 0 && verdict.bounded_sum[12].right == 0);
+    require_ok(|cverdict|::bounded_sum_at(@verdict, 12).left == 0 && |cverdict|::bounded_sum_at(@verdict, 12).right == 0);
     program.insts[11].arg_a = count;
     program.insts[6].imm_u64 = 1;
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -3881,7 +3884,7 @@ public machine test_saved_length_only_bounds_indices_of_the_measured_slice()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && index == 7 && receiver == 8);
-    require_ok(verdict.guarded_index[8].collection == receiver && verdict.guarded_index[8].index == index);
+    require_ok(|cverdict|::guarded_index_at(@verdict, 8).collection == receiver && |cverdict|::guarded_index_at(@verdict, 8).index == index);
     program.insts[7].arg_a = other;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == read);
@@ -3892,11 +3895,11 @@ public machine test_saved_length_only_bounds_indices_of_the_measured_slice()
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == read);
     program.insts[7].arg_a = items;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.guarded_index[8].collection == receiver && verdict.guarded_index[8].index == index);
+    require_ok(verdict.admitted && |cverdict|::guarded_index_at(@verdict, 8).collection == receiver && |cverdict|::guarded_index_at(@verdict, 8).index == index);
     program.locals[2].is_mutable = true;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == read);
-    require_ok(verdict.guarded_index[8].collection == 0 && verdict.guarded_index[8].index == 0);
+    require_ok(|cverdict|::guarded_index_at(@verdict, 8).collection == 0 && |cverdict|::guarded_index_at(@verdict, 8).index == 0);
 }
 
 public machine test_parameter_carrier_discharges_exactly_the_indices_it_covers()
@@ -4977,11 +4980,11 @@ public machine test_narrow_index_preserves_the_measured_slice()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && last == 6 && read == 4);
-    require_ok(verdict.guarded_index[3].collection == base && verdict.guarded_index[3].index == offset);
+    require_ok(|cverdict|::guarded_index_at(@verdict, 3).collection == base && |cverdict|::guarded_index_at(@verdict, 3).index == offset);
     program.insts[3].arg_b = widened;
     |lpir|::rebuild_comparison_index(@mutable program);
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.guarded_index[3].collection == base && verdict.guarded_index[3].index == widened);
+    require_ok(verdict.admitted && |cverdict|::guarded_index_at(@verdict, 3).collection == base && |cverdict|::guarded_index_at(@verdict, 3).index == widened);
     program.insts[5].imm_u64 = 4;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
@@ -9752,18 +9755,18 @@ public machine test_literal_window_qualification_twins()
     // Positive twin: full-range `[..]` window over a valid ASCII literal qualifies.
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict) && verdict.literal_domain[3] == 3u32);
+    require_ok(|checker|::is_admitted(@verdict) && |cverdict|::literal_domain_at(@verdict, 3) == 3u32);
 
     // Negative twin 1: non-ASCII byte fails closed.
     program.literal_bytes[0] = 255u8;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[3] == 0u32);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 3) == 0u32);
 
     // Negative twin 2: subrange window (`imm_u64 != 0`) fails closed.
     program.literal_bytes[0] = 65u8;
     program.insts[2].imm_u64 = bound as u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[3] == 0u32);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 3) == 0u32);
 }
 
 public trait NotEqualGuardTests {
@@ -9956,12 +9959,12 @@ public machine test_const_byte_array_init_qualification_twins()
     // Positive twin: [27u8, 91u8, 72u8] is valid ASCII/UTF-8 and qualifies.
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict) && verdict.literal_domain[4] == 3u32);
+    require_ok(|checker|::is_admitted(@verdict) && |cverdict|::literal_domain_at(@verdict, 4) == 3u32);
 
     // Negative twin: non-ASCII byte (255u8) fails closed.
     program.insts[1].imm_u64 = 255u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[4] == 0u32);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 4) == 0u32);
 }
 
 public trait ByteFieldSubsliceQualificationTests {
@@ -10056,19 +10059,19 @@ public machine test_byte_field_subslice_qualification_twins()
     // Positive twin: prefix window of shared @Record.storage in Ascii re-qualifies as Ascii.
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(|checker|::is_admitted(@verdict) && verdict.literal_domain[6] == dst_dom);
+    require_ok(|checker|::is_admitted(@verdict) && |cverdict|::literal_domain_at(@verdict, 6) == dst_dom);
 
     // Negative twin 1: ValidUtf8 (1) is not preserved by arbitrary sub-slicing.
     program.types.domain_predicates[2].byte_mask = 1u8;
     program.types.domain_predicates[3].byte_mask = 1u8;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[6] == 0u32);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 6) == 0u32);
 
     // Negative twin 2: NonEmpty (8) is not preserved by arbitrary sub-slicing.
     program.types.domain_predicates[2].byte_mask = 8u8;
     program.types.domain_predicates[3].byte_mask = 8u8;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[6] == 0u32);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 6) == 0u32);
 
     // Negative twin 3: @mutable record borrow fails closed.
     program.types.domain_predicates[2].byte_mask = 4u8;
@@ -10076,7 +10079,7 @@ public machine test_byte_field_subslice_qualification_twins()
     program.locals[0].type_id = mut_rec;
     program.insts[0].type_id = mut_rec;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[6] == 0u32);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 6) == 0u32);
 }
 
 public trait ResultLowerBoundCheckTests {
@@ -11632,7 +11635,7 @@ public machine test_rvalue_sum_payload_move_and_guarded_lower_field_bound()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
-    require_ok(payload == 4u32 && verdict.moved_into_argument[3u64] == 2u32);
+    require_ok(payload == 4u32 && |cverdict|::moved_into_argument_at(@verdict, 3u64) == 2u32);
 }
 
 public machine test_guarded_lower_field_bound_rejects_strict_gt()

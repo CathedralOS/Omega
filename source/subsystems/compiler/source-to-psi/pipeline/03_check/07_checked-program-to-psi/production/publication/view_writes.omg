@@ -205,7 +205,7 @@ machine emit_projected_element_view_write(
                 id: state.next_value_id,
                 scalar_type: |scalar_body|::unsigned_type(64)
             };
-            let guard: |checked_verdict|::GuardedIndex = verdict.guarded_index[root];
+            let guard: |checked_verdict|::GuardedIndex = |checked_verdict|::guarded_index_at(verdict, root);
             let limit: u64 = match declared != 0 && guard.collection == index_inst.arg_a && guard.index == index_inst.arg_b {
                 true -> measured.id,
                 false -> 0
@@ -217,7 +217,7 @@ machine emit_projected_element_view_write(
                 source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
                 index_inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
                 path.root != root || path.count == 0 || workspace.value_places[root].storage != declared || workspace.needs_value[root] -> invalid,
-                verdict.index_minimum_length[root] == 0 && limit == 0 -> invalid,
+                |checked_verdict|::index_minimum_length_at(verdict, root) == 0 && limit == 0 -> invalid,
                 workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
                 stored == 0 || !|scalar_body|::same_type(field_scalar, |value_bindings|::lookup_remapped_type(@workspace.val_types[..], write_inst.arg_b)) ->
                     invalid,
@@ -242,7 +242,7 @@ machine emit_projected_element_view_write(
                         source,
                         path,
                         bound,
-                        verdict.index_minimum_length[root],
+                        |checked_verdict|::index_minimum_length_at(verdict, root),
                         limit,
                         index,
                         stored,
@@ -280,7 +280,7 @@ machine emit_element_view_write(
                 id: state.next_value_id,
                 scalar_type: |scalar_body|::unsigned_type(64)
             };
-            let guard: |checked_verdict|::GuardedIndex = verdict.guarded_index[slot];
+            let guard: |checked_verdict|::GuardedIndex = |checked_verdict|::guarded_index_at(verdict, slot);
             let limit: u64 = match declared != 0 && guard.collection == inst.arg_a && guard.index == inst.arg_b {
                 true -> measured.id,
                 false -> 0
@@ -289,7 +289,7 @@ machine emit_element_view_write(
                 declared == 0 || !|collection_views|::scalar_slice(@typed.pool, ty) -> invalid,
                 source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
                 inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
-                verdict.index_minimum_length[slot] == 0 && limit == 0 -> invalid,
+                |checked_verdict|::index_minimum_length_at(verdict, slot) == 0 && limit == 0 -> invalid,
                 workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
                 !|collection_views|::measure(@mutable workspace.input, source, |structural|::OP_ELEMENT_VIEW_LENGTH, state.next_op_id, measured) ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
@@ -317,7 +317,7 @@ machine emit_element_view_write(
                                 source,
                                 @empty_path,
                                 bound,
-                                verdict.index_minimum_length[slot],
+                                |checked_verdict|::index_minimum_length_at(verdict, slot),
                                 limit,
                                 index,
                                 value,
@@ -358,7 +358,7 @@ machine emit_record_view_write(
                 id: state.next_value_id,
                 scalar_type: |scalar_body|::unsigned_type(64)
             };
-            let guard: |checked_verdict|::GuardedIndex = verdict.guarded_index[slot];
+            let guard: |checked_verdict|::GuardedIndex = |checked_verdict|::guarded_index_at(verdict, slot);
             let limit: u64 = match declared != 0 && guard.collection == inst.arg_a && guard.index == inst.arg_b {
                 true -> measured.id,
                 false -> 0
@@ -370,7 +370,7 @@ machine emit_record_view_write(
                 source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
                 inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
                 rhs.id == 0 || rhs.id == source.id || rhs.access != |declaration|::ACCESS_OWNED || rhs.storage != declared -> invalid,
-                verdict.index_minimum_length[slot] == 0 && limit == 0 -> invalid,
+                |checked_verdict|::index_minimum_length_at(verdict, slot) == 0 && limit == 0 -> invalid,
                 workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
                 !|collection_views|::measure(@mutable workspace.input, source, |structural|::OP_ELEMENT_VIEW_LENGTH, state.next_op_id, measured) ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
@@ -391,7 +391,7 @@ machine emit_record_view_write(
                             index,
                             obligation,
                             measured.id,
-                            verdict.index_minimum_length[slot],
+                            |checked_verdict|::index_minimum_length_at(verdict, slot),
                             bound,
                             limit
                         ) {
