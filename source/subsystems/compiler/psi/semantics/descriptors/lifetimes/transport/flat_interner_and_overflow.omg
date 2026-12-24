@@ -6,8 +6,6 @@
 //   from `descriptors/descriptor_lifetimes/residences.rs`.
 
 public const LOC_LINEAR_LIMIT: u64 = 8u64;
-public const LOC_MAX_ENTRIES: u64 = 16u64;
-public const LOC_BUCKET_CAP: u64 = 32u64;
 public const LOC_EMPTY_BUCKET: u64 = 4294967295u64;
 
 public data TransportLocKey [copy] {
@@ -28,14 +26,6 @@ machine loc_key_hash(
     let f_low: u64 = k.field & 1048575u64;
     let a: u64 = k.root ^ (f_low << 5u64) ^ (k.field >> 3u64);
     a ^ (a >> 16u64) ^ (a >> 7u64)
-}
-
-public data FlatTransportLocTable [copy] {
-    locs: [TransportLocKey; 16];
-    hashes: [u64; 16];
-    len: u64;
-    buckets: [u64; 32];
-    table_active: bool8;
 }
 
 public data LocLookupResult [copy] {
@@ -216,13 +206,6 @@ public machine loc_table_lookup_slices(
     }
 }
 
-public machine loc_table_lookup(
-    tbl: @FlatTransportLocTable,
-    key: TransportLocKey
-) -> LocLookupResult {
-    loc_table_lookup_slices(@tbl.locs[..], @tbl.hashes[..], tbl.len, @tbl.buckets[..], tbl.table_active, key)
-}
-
 public machine loc_table_intern_slices(
     locs: @mutable [TransportLocKey],
     hashes: @mutable [u64],
@@ -310,38 +293,11 @@ public machine loc_table_intern_slices(
     }
 }
 
-public machine loc_table_intern(
-    tbl: @mutable FlatTransportLocTable,
-    key: TransportLocKey
-) -> LocLookupResult {
-    let res: LocInternSliceResult = loc_table_intern_slices(
-        @mutable tbl.locs[..],
-        @mutable tbl.hashes[..],
-        tbl.len,
-        @mutable tbl.buckets[..],
-        tbl.table_active,
-        key
-    );
-    match res.ok {
-        true -> {
-            tbl.len = res.next_len;
-            tbl.table_active = res.table_active;
-            LocLookupResult { found: true, id: res.id }
-        },
-        false -> LocLookupResult { found: false, id: 0u64 }
-    }
-}
-
 // 1:1 port of flat sorted `OverflowLocations = Vec<(DescriptorPosition, LocSet)>`
 public data OverflowEntry [copy] {
     block: u64;
     ordinal: u64;
     mask: u64;
-}
-
-public data FlatOverflowTable [copy] {
-    entries: [OverflowEntry; 16];
-    len: u64;
 }
 
 public data OverflowUpdateSliceResult [copy] {
@@ -484,22 +440,6 @@ public machine overflow_union_mask_slices(
     }
 }
 
-public machine overflow_union_mask(
-    tbl: @mutable FlatOverflowTable,
-    block: u64,
-    ordinal: u64,
-    mask: u64
-) -> bool8 {
-    let res: OverflowUpdateSliceResult = overflow_union_mask_slices(@mutable tbl.entries[..], tbl.len, block, ordinal, mask);
-    match res.ok {
-        true -> {
-            tbl.len = res.next_len;
-            true
-        },
-        false -> false
-    }
-}
-
 public machine overflow_get_mask_slices(
     entries: @[OverflowEntry],
     len: u64,
@@ -529,14 +469,6 @@ public machine overflow_get_mask_slices(
     }
 }
 
-public machine overflow_get_mask(
-    tbl: FlatOverflowTable,
-    block: u64,
-    ordinal: u64
-) -> u64 {
-    overflow_get_mask_slices(@tbl.entries[..], tbl.len, block, ordinal)
-}
-
 // 1:1 port of flat sorted `DescriptorResidenceRules::captures`
 // (`insert_capture`, zero-clone `contains_capture`).
 public data ResidenceCaptureKey [copy] {
@@ -558,11 +490,6 @@ machine cap_lt(
 ) -> bool8 {
     (a.position < b.position) || (a.position == b.position && a.source_id < b.source_id) || (a.position == b.position && a.source_id == b.source_id
         && a.dest_id < b.dest_id)
-}
-
-public data FlatResidenceCaptureTable [copy] {
-    entries: [ResidenceCaptureKey; 16];
-    len: u64;
 }
 
 public data ResidenceCaptureInsertSliceResult [copy] {
@@ -686,20 +613,6 @@ public machine residence_capture_insert_slices(
     }
 }
 
-public machine residence_capture_insert(
-    tbl: @mutable FlatResidenceCaptureTable,
-    key: ResidenceCaptureKey
-) -> bool8 {
-    let res: ResidenceCaptureInsertSliceResult = residence_capture_insert_slices(@mutable tbl.entries[..], tbl.len, key);
-    match res.ok {
-        true -> {
-            tbl.len = res.next_len;
-            true
-        },
-        false -> false
-    }
-}
-
 public machine residence_capture_contains_slices(
     entries: @[ResidenceCaptureKey],
     len: u64,
@@ -720,11 +633,4 @@ public machine residence_capture_contains_slices(
             }
         }
     }
-}
-
-public machine residence_capture_contains(
-    tbl: FlatResidenceCaptureTable,
-    key: ResidenceCaptureKey
-) -> bool8 {
-    residence_capture_contains_slices(@tbl.entries[..], tbl.len, key)
 }
