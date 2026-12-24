@@ -25,7 +25,7 @@ public const BRIDGE_ERR_UNSUPPORTED_PROFILE: u32 = |admitted_bridge|::BRIDGE_ERR
 public data PsiartCanonicalNativeWorkspace {
     parameters: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
     operations: [|scalar_body|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
-    arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
+    arguments: [u64; |abstract_ir|::BACKEND_MAX_ARGS];
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     pipeline_workspace: |driver|::CanonicalNativeWorkspace;
 }

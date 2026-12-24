@@ -253,6 +253,10 @@ public const MAX_BATCH_OPERATIONS: u64 = 2560u64;
 public const MAX_BATCH_FACTS: u64 = 2560u64;
 public const MAX_BATCH_BINDINGS: u64 = 4096u64;
 public const MAX_BATCH_ARGUMENTS: u64 = 4096u64;
+// Backend inspection workspaces size raw wire arguments to match the 49,152-op
+// admitted program ceiling with headroom for pre-lowering record arguments.
+// `scalar_inspection` and `psi/artifact/wire` enforce `arguments.length` dynamically.
+public const BACKEND_MAX_ARGS: u64 = 65536u64;
 
 public data ScalarTypePool {
     count: u64;
