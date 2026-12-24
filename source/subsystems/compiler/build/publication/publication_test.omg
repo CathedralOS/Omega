@@ -2,6 +2,8 @@ use alpha.omg as alpha_pub;
 use components_wasm.omg as cw;
 use output.omg as out_mod;
 use output_directory.omg as od;
+use psi_section_stream.omg as psi_stream;
+use {wire}/hashes/digest_encoder.omg as de;
 use publication.omg as pub_mod;
 use publication.omg as entrypoints;
 
@@ -495,4 +497,67 @@ public machine test_wired_publication_entrypoints()
 
     require_true(|entrypoints|::requirement_is_tsv_safe("clean_name"));
     require_true(!|entrypoints|::requirement_is_tsv_safe("bad\tname"));
+}
+
+public machine test_psi_section_stream_roundtrip_and_refusals()
+    satisfies PublicationTests::run
+    crashes? Trap {
+    mutable enc: |de|::DomainDigestEncoder = zero_value::<|de|::DomainDigestEncoder>();
+    mutable frame_a: [u8; 128] = zero_value::<[u8; 128]>();
+    mutable frame_b: [u8; 128] = zero_value::<[u8; 128]>();
+    let payload_a: [u8; 5] = "alpha";
+    let payload_b: [u8; 8] = "beta1234";
+
+    // Stream two sections independently without concatenating them in memory.
+    let w_a: |psi_stream|::StreamWriteResult = |psi_stream|::stream_encode_section(@mutable enc, 1u32, 7u16, 0u64, @payload_a[..], @mutable frame_a[..]);
+    require_true(w_a.status == |psi_stream|::STREAM_OK && w_a.frame_len == 72u64);
+    let w_b: |psi_stream|::StreamWriteResult = |psi_stream|::stream_encode_section(
+        @mutable enc,
+        6u32,
+        7u16,
+        w_a.frame_len,
+        @payload_b[..],
+        @mutable frame_b[..]
+    );
+    require_true(w_b.status == |psi_stream|::STREAM_OK && w_b.frame_len == 72u64);
+
+    // Verify each streamed frame independently via AlignedSlabCursor + BLAKE3.
+    let r_a: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 0u64, @frame_a[0u64..72u64]);
+    require_true(r_a.status == |psi_stream|::STREAM_OK && r_a.entry.section_id == 1u32);
+    require_true(r_a.payload_start == 64u64 && r_a.payload_end == 69u64 && |cw|::bytes_eq(@frame_a[64u64..69u64], @payload_a[..]));
+    let r_b: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, w_a.frame_len, @frame_b[0u64..72u64]);
+    require_true(r_b.status == |psi_stream|::STREAM_OK && r_b.entry.section_id == 6u32);
+
+    // Verify directory order and offset continuity.
+    let good_dir: [|psi_stream|::SectionDirectoryEntry; 2] = [w_a.entry, w_b.entry];
+    require_true(|psi_stream|::stream_directory_verify_order(@good_dir[..]) == |psi_stream|::STREAM_OK);
+
+    // Out-of-order sections with valid offsets refused as ORDER_OR_DUPLICATE;
+    // unrewound offsets refused as OFFSET_MISMATCH.
+    let bad_dir: [|psi_stream|::SectionDirectoryEntry; 2] = [w_b.entry, w_a.entry];
+    require_true(|psi_stream|::stream_directory_verify_order(@bad_dir[..]) == |psi_stream|::STREAM_ERR_OFFSET_MISMATCH);
+    mutable dup_entry: |psi_stream|::SectionDirectoryEntry = w_b.entry;
+    dup_entry.section_id = w_a.entry.section_id;
+    let dup_dir: [|psi_stream|::SectionDirectoryEntry; 2] = [w_a.entry, dup_entry];
+    require_true(|psi_stream|::stream_directory_verify_order(@dup_dir[..]) == |psi_stream|::STREAM_ERR_ORDER_OR_DUPLICATE);
+
+    // Corrupted payload refused by BLAKE3 digest check.
+    frame_a[64u64] = frame_a[64u64] ^ 1u8;
+    let r_bad_dig: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 0u64, @frame_a[0u64..72u64]);
+    require_true(r_bad_dig.status == |psi_stream|::STREAM_ERR_DIGEST_MISMATCH);
+    frame_a[64u64] = frame_a[64u64] ^ 1u8;
+
+    // Non-zero padding refused.
+    frame_a[71u64] = 1u8;
+    let r_bad_pad: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 0u64, @frame_a[0u64..72u64]);
+    require_true(r_bad_pad.status == |psi_stream|::STREAM_ERR_BAD_PADDING);
+    frame_a[71u64] = 0u8;
+
+    // Trailing bytes refused.
+    let r_trail: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 0u64, @frame_a[0u64..73u64]);
+    require_true(r_trail.status == |psi_stream|::STREAM_ERR_TRAILING_BYTES);
+
+    // Wrong stream offset refused.
+    let r_off: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable enc, 8u64, @frame_a[0u64..72u64]);
+    require_true(r_off.status == |psi_stream|::STREAM_ERR_OFFSET_MISMATCH);
 }

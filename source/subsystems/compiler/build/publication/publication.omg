@@ -14,6 +14,8 @@ use alpha.omg;
 use components_wasm.omg as cw;
 use output.omg;
 use output_directory.omg;
+use psi_section_stream.omg as psi_stream;
+use {wire}/hashes/digest_encoder.omg as de;
 
 const U64_MAX: u64 = 18446744073709551615u64;
 
@@ -395,4 +397,29 @@ public machine check_owner_record(
     requested_root: @[u8]
 ) -> |output_directory|::OwnerCheckResult {
     |output_directory|::check_owner_record(contents, requested_root)
+}
+
+public machine stream_encode_psi_section(
+    enc: @mutable |de|::DomainDigestEncoder,
+    section_id: u32,
+    vocabulary_marker: u16,
+    stream_offset: u64,
+    payload: @[u8],
+    out_frame: @mutable [u8]
+) -> |psi_stream|::StreamWriteResult {
+    |psi_stream|::stream_encode_section(enc, section_id, vocabulary_marker, stream_offset, payload, out_frame)
+}
+
+public machine stream_decode_and_verify_psi_section(
+    enc: @mutable |de|::DomainDigestEncoder,
+    expected_stream_offset: u64,
+    frame: @[u8]
+) -> |psi_stream|::StreamReadResult {
+    |psi_stream|::stream_decode_and_verify_section(enc, expected_stream_offset, frame)
+}
+
+public machine stream_verify_psi_directory(
+    entries: @[|psi_stream|::SectionDirectoryEntry]
+) -> u8 {
+    |psi_stream|::stream_directory_verify_order(entries)
 }
