@@ -179,6 +179,8 @@ machine collect(
                     let valid: bool8 = match locator {
                         |requests|::Locator::Import { value } ->
                             row.kind == |vocabulary|::EXT_BIND_FOREIGN && valid_import(selected.locator, value, pool, start),
+                        |requests|::Locator::Export { value, end } ->
+                            row.kind == |vocabulary|::EXT_BIND_FOREIGN_EXPORT && end <= pool.length && valid_export(selected.locator, value, pool, start, end),
                         |requests|::Locator::FunctionField { value, end } ->
                             row.kind == |vocabulary|::EXT_BIND_FUNCTION_FIELD && (selected.locator in |native|::Locator::FunctionField) && |functions|::retained(
                                 value,
@@ -242,6 +244,43 @@ machine valid_import(
                         c
                     );
                     decoded.status == |decoder|::LOC_OK && decoded.import_kind == value.import_kind && decoded.ordinal == value.ordinal && decoded.syscall_number == value.syscall_number
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine valid_export(
+    published: |native|::Locator,
+    value: |decoder|::DecodedExportLocator,
+    pool: @[u8],
+    start: u64,
+    end: u64
+) -> bool8 {
+    transition published {
+        |native|::Locator::Export { symbol_length, version_length, section_length } -> {
+            let a: |decoder|::LocatorSpan = value.symbol;
+            let b: |decoder|::LocatorSpan = value.version;
+            let c: |decoder|::LocatorSpan = value.section;
+            let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: symbol_length, w1: version_length, w2: section_length };
+            transition {
+                value.status != |decoder|::LOC_OK || end < start || end - start != symbol_length +| version_length +| section_length -> false,
+                a.len != 0 && a.offset != start -> false,
+                b.len != 0 && b.offset != start +| symbol_length -> false,
+                c.len != 0 && c.offset != start +| symbol_length +| version_length -> false,
+                _ -> {
+                    let decoded: |decoder|::DecodedExportLocator = |decoder|::decode_foreign_export_locator(
+                        value.export_kind,
+                        widths,
+                        false,
+                        value.ordinal as u64,
+                        pool,
+                        a,
+                        b,
+                        c
+                    );
+                    decoded.status == |decoder|::LOC_OK && decoded.export_kind == value.export_kind && decoded.ordinal == value.ordinal
                 }
             }
         },

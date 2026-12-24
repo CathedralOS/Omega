@@ -468,3 +468,25 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
         |selected|::response(@buffers.companion, @mutable buffers.session.host, "", @f.semantic[..], @f.identities[..], @f.records[..], @buffers.vm)
     }
 }
+
+public machine test_aud5_foreign_export_locator_decoding_and_validation(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies NativeRequestTests::run
+    terminates?
+    crashes? Trap {
+    mutable f: Fixture;
+    stage(@mutable f, @mutable buffers.vm);
+    // Reuse decoder validation directly for PE/ELF/Mach-O/Wasm export target exclusivity.
+    check(|decoder|::export_kind_matches_target(|decoder|::EXPORT_PE_BY_NAME, |decoder|::TARGET_FAMILY_PE));
+    check(!|decoder|::export_kind_matches_target(|decoder|::EXPORT_PE_BY_NAME, |decoder|::TARGET_FAMILY_ELF));
+    check(|decoder|::export_kind_matches_target(|decoder|::EXPORT_ELF_VERSIONED, |decoder|::TARGET_FAMILY_ELF));
+    check(|decoder|::export_kind_matches_target(|decoder|::EXPORT_MACHO_SYMBOL, |decoder|::TARGET_FAMILY_MACHO));
+    check(|decoder|::export_kind_matches_target(|decoder|::EXPORT_WASM_EXPORT, |decoder|::TARGET_FAMILY_WASM));
+    check(!|decoder|::export_kind_matches_target(|decoder|::EXPORT_WASM_EXPORT, |decoder|::TARGET_FAMILY_PE));
+
+    // Negative twin: empty pool/unknown case rejects ForeignExport commit cleanly.
+    f.published.locator = |native|::Locator::Export { symbol_length: 3, version_length: 0, section_length: 0 };
+    check(!commit(@mutable f, @buffers.vm));
+    check(f.host.native_count == 0);
+}

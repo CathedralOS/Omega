@@ -25,6 +25,7 @@ public const LOCATOR_BINDING_DLL_IMPORT: u8 = |decoder|::BINDING_DLL_IMPORT;
 public data Locator [copy] {
     case Invalid;
     case Import(value: |decoder|::DecodedImportLocator);
+    case Export(value: |decoder|::DecodedExportLocator, end: u64);
     case FunctionField(value: |source|::FunctionFieldBinding, end: u64);
 }
 
@@ -72,6 +73,7 @@ public machine commit(
             let value: Locator = read(semantic, identities, records, vm, home, published.locator, @mutable pool.bytes[..], start);
             let kind: u8 = match value {
                 Locator::Import { .. } -> |vocabulary|::EXT_BIND_FOREIGN,
+                Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
                 Locator::FunctionField { .. } -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
                 _ -> 0
             };
@@ -105,6 +107,7 @@ machine end_offset(
 ) -> u64 {
     transition locator {
         Locator::Import { value } -> start +| value.part0.len +| value.part1.len +| value.part2.len,
+        Locator::Export { end,.. } -> end,
         Locator::FunctionField { end,.. } -> end,
         _ -> 0
     }
@@ -130,6 +133,20 @@ machine read(
                     let value: |decoder|::DecodedImportLocator = read_import(semantic, identities, records, vm, home, widths, bytes, start);
                     transition value.status == |decoder|::LOC_OK {
                         true -> Locator::Import { value: value },
+                        false -> Locator::Invalid
+                    }
+                }
+            }
+        },
+        |native|::Locator::Export { symbol_length, version_length, section_length } -> {
+            let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: symbol_length, w1: version_length, w2: section_length };
+            let budget: |snapshot|::BudgetResult = |snapshot|::compute_widths_budget(widths.w0, widths.w1, widths.w2);
+            transition {
+                budget.status != |snapshot|::SNAP_OK || start > bytes.length || budget.total_bytes > bytes.length - start -> Locator::Invalid,
+                _ -> {
+                    let value: |decoder|::DecodedExportLocator = |imports|::read_export(semantic, identities, records, vm, home, widths, bytes, start);
+                    transition value.status == |decoder|::LOC_OK {
+                        true -> Locator::Export { value: value, end: start +| budget.total_bytes },
                         false -> Locator::Invalid
                     }
                 }
