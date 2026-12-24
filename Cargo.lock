@@ -1984,6 +1984,7 @@ dependencies = [
 name = "psi-publication-records"
 version = "0.1.0"
 dependencies = [
+ "arena",
  "record-storage",
  "semantic-vocabulary",
  "source-text",
@@ -3080,6 +3081,7 @@ dependencies = [
 name = "terminal-codec"
 version = "0.1.0"
 dependencies = [
+ "arena",
  "diagnostics",
  "optimization",
  "psi-publication-records",

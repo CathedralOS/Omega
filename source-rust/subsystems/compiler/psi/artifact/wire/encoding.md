@@ -4178,8 +4178,27 @@ tables follow in wire order (no `HashMap`/`BTreeMap`, no hard caps):
 | 9 | Sum |
 | 10 | Callable |
 
+The per-row digests commit to canonical `PSITERM\0` rows, so equal counts never
+stand in for equal rows:
+
+- **Machine `abi_hash`:** the first eight little-endian digest bytes over the
+  machine's ID, assembly-target requirement, attachment and complete contract row
+  (parameter and result types, clauses, effects and termination), followed by the
+  summary's masks and flags. A body edit that leaves these alone keeps it.
+- **Machine `content_sha256`:** the machine's complete canonical row, header and
+  body. An edit to one machine leaves every other machine's digest unchanged.
+- **Type declaration `abi_hash`:** the structural type's complete canonical row.
+
+Rows name identities, types and callees by module-local index, and several module
+tables hold facts about a machine outside its row. Equal per-machine digests
+therefore do not by themselves permit reuse of an earlier verdict. That also needs
+equal module declaration tables and equal digests for every machine the checker
+read while proving this one, and the checker must record that set. No reader
+admits a machine this way today. The short `abi_hash` detects change; it is
+not a trust commitment.
+
 Decoding checks canonical ordering, reserved flag/crash bits, table bounds,
-`abi_hash` recomputation, and zero trailing bytes under the host's `LoadAccount`.
+section `abi_hash` recomputation, and zero trailing bytes under the host's `LoadAccount`.
 Per [stage trust](../../../../../../wiki/drafts/designs/stage_trust.md), clean
 decoding and valid hashes grant no trust or execution authority; reusing a
 received Section 6 summary requires explicit host authorization of the exact

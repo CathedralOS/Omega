@@ -321,9 +321,42 @@ struct BoundaryProviderIndex {
     admission: Admission,
     interrupts: bool,
     verdicts: std::sync::Arc<[std::sync::atomic::AtomicU8]>, // 0 = unchecked, 1 = false, 2 = true.
-    service_offsets: std::sync::Arc<[u32]>,
-    service_boundaries: std::sync::Arc<[u32]>,
-    max_service_id: u64,
+    // Boundary slots owned by each service, in row `service_id - 1`; `None` when
+    // the module is small or its service IDs are too sparse to index.
+    service_boundaries: Option<std::sync::Arc<arena::CsrTable<u32>>>,
+}
+
+fn index_service_boundaries(module: &TerminalModule) -> Option<arena::CsrTable<u32>> {
+    let boundaries = &module.interfaces.boundary_machines;
+    let max_service_id = module
+        .interfaces
+        .services
+        .iter()
+        .map(|service| service.id.get())
+        .max()
+        .filter(|&id| id <= 65_536)?;
+    if boundaries.len() < 8 {
+        return None;
+    }
+    // A service outside the declared range owns no row, as in the linear scan.
+    let owned = || {
+        boundaries
+            .iter()
+            .zip(0u32..)
+            .filter_map(|(boundary, slot)| {
+                let service = boundary.owning_service?.get();
+                (service <= max_service_id).then_some(((service - 1) as u32, slot))
+            })
+    };
+    let mut builder = arena::CsrBuilder::new(max_service_id as u32);
+    for (service, _) in owned() {
+        builder.count(service).ok()?;
+    }
+    let mut fill = builder.start_fill().ok()?;
+    for (service, slot) in owned() {
+        fill.push(service, slot).ok()?;
+    }
+    fill.finish().ok()
 }
 
 impl BoundaryProviderIndex {
@@ -335,45 +368,6 @@ impl BoundaryProviderIndex {
             .windows(2)
             .all(|pair| pair[0].boundary <= pair[1].boundary);
         let boundary_ids_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
-        let max_service_id = module
-            .interfaces
-            .services
-            .iter()
-            .map(|service| service.id.get())
-            .max()
-            .unwrap_or(0);
-        let (service_offsets, service_boundaries) =
-            if boundaries.len() >= 8 && max_service_id > 0 && max_service_id <= 65_536 {
-                let service_slots = max_service_id as usize;
-                let mut counts = vec![0u32; service_slots];
-                for boundary in boundaries {
-                    if let Some(service) = boundary.owning_service {
-                        let raw = service.get() as usize;
-                        if raw >= 1 && raw <= service_slots {
-                            counts[raw - 1] += 1;
-                        }
-                    }
-                }
-                let mut offsets = vec![0u32; service_slots + 1];
-                for index in 0..service_slots {
-                    offsets[index + 1] = offsets[index] + counts[index];
-                }
-                let mut write = offsets[..service_slots].to_vec();
-                let mut children = vec![0u32; offsets[service_slots] as usize];
-                for (boundary_index, boundary) in boundaries.iter().enumerate() {
-                    if let Some(service) = boundary.owning_service {
-                        let raw = service.get() as usize;
-                        if raw >= 1 && raw <= service_slots {
-                            let slot = write[raw - 1] as usize;
-                            children[slot] = boundary_index as u32;
-                            write[raw - 1] += 1;
-                        }
-                    }
-                }
-                (offsets.into(), children.into())
-            } else {
-                (std::sync::Arc::from([]), std::sync::Arc::from([]))
-            };
         let verdicts = (0..boundaries.len())
             .map(|_| std::sync::atomic::AtomicU8::new(0))
             .collect::<Vec<_>>()
@@ -384,9 +378,7 @@ impl BoundaryProviderIndex {
             admission,
             interrupts,
             verdicts,
-            service_offsets,
-            service_boundaries,
-            max_service_id,
+            service_boundaries: index_service_boundaries(module).map(std::sync::Arc::new),
         }
     }
 
@@ -510,16 +502,14 @@ impl BoundaryProviderIndex {
                 if module.service(service).is_none() {
                     return false;
                 }
-                if !self.service_offsets.is_empty() {
-                    let raw = service.get();
-                    if raw >= 1 && raw <= self.max_service_id {
-                        let start = self.service_offsets[raw as usize - 1] as usize;
-                        let end = self.service_offsets[raw as usize] as usize;
-                        return self.service_boundaries[start..end].iter().all(|&child| {
-                            self.visit_entry(module, child as usize, visited, visiting)
-                        });
-                    }
-                    return true;
+                if let Some(owned) = &self.service_boundaries {
+                    let row = u32::try_from(service.get() - 1)
+                        .ok()
+                        .and_then(|row| owned.get(row));
+                    return row
+                        .into_iter()
+                        .flatten()
+                        .all(|&child| self.visit_entry(module, child as usize, visited, visiting));
                 }
                 boundaries
                     .iter()

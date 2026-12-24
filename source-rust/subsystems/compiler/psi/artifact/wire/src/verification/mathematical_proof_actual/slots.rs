@@ -30,122 +30,16 @@ fn all_distinct_fast<T: Copy + Ord>(values: impl Iterator<Item = T>, scratch: &m
     scratch.windows(2).all(|pair| pair[0] != pair[1])
 }
 
-const DENSE_CARRIER_LIMIT: usize = 65_536;
+/// Type identities that name a mathematical carrier.
+type CarrierIndex = arena::DirectProbeTable<u32, ()>;
 
-#[derive(Default)]
-struct CarrierIndex {
-    dense: Vec<bool>, // Direct-indexed bitset for `TerminalIdentityIndex < DENSE_CARRIER_LIMIT`.
-    sparse: Vec<u32>, // Sorted deduplicated fallback for identity indices `>= DENSE_CARRIER_LIMIT`.
-}
-
-impl CarrierIndex {
-    fn from_module(module: &TerminalModule) -> Self {
-        let carriers = &module.types.mathematical_carriers;
-        if carriers.is_empty() {
-            return Self::default();
-        }
-        let mut dense_max = 0usize;
-        for row in carriers {
-            let index = row.type_identity.0 as usize;
-            if index < DENSE_CARRIER_LIMIT {
-                dense_max = dense_max.max(index + 1);
-            }
-        }
-        let mut dense = vec![false; dense_max];
-        let mut sparse = Vec::new();
-        for row in carriers {
-            let index = row.type_identity.0 as usize;
-            if index < DENSE_CARRIER_LIMIT {
-                dense[index] = true;
-            } else {
-                sparse.push(row.type_identity.0);
-            }
-        }
-        if sparse.len() > 1 && !sparse.windows(2).all(|pair| pair[0] < pair[1]) {
-            if !sparse.is_sorted() {
-                sparse.sort_unstable();
-            }
-            sparse.dedup();
-        }
-        Self { dense, sparse }
+fn index_carriers(module: &TerminalModule) -> CarrierIndex {
+    let rows = &module.types.mathematical_carriers;
+    let mut carriers = CarrierIndex::with_capacity(rows.len());
+    for row in rows {
+        carriers.insert(row.type_identity.0, ());
     }
-
-    fn insert(&mut self, id: terminal_psi::TerminalIdentityIndex) -> bool {
-        let index = id.0 as usize;
-        if index < DENSE_CARRIER_LIMIT {
-            if index >= self.dense.len() {
-                self.dense.resize(index + 1, false);
-            }
-            if self.dense[index] {
-                return false;
-            }
-            self.dense[index] = true;
-            true
-        } else if let Some(&last) = self.sparse.last() {
-            if id.0 >= last {
-                if id.0 == last {
-                    false
-                } else {
-                    self.sparse.push(id.0);
-                    true
-                }
-            } else {
-                let first = self.sparse[0];
-                if id.0 <= first {
-                    if id.0 == first {
-                        return false;
-                    }
-                    self.sparse.push(id.0);
-                    self.sparse.rotate_right(1);
-                    return true;
-                }
-                let last_index = self.sparse.len() - 1;
-                if last_index <= 1 {
-                    self.sparse.push(id.0);
-                    self.sparse[1..].rotate_right(1);
-                    return true;
-                }
-                match self.sparse[1..last_index].binary_search(&id.0) {
-                    Ok(_) => false,
-                    Err(offset) => {
-                        self.sparse.push(id.0);
-                        self.sparse[1 + offset..].rotate_right(1);
-                        true
-                    }
-                }
-            }
-        } else {
-            self.sparse.push(id.0);
-            true
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.dense.is_empty() && self.sparse.is_empty()
-    }
-
-    fn contains(&self, id: terminal_psi::TerminalIdentityIndex) -> bool {
-        let index = id.0 as usize;
-        if index < DENSE_CARRIER_LIMIT {
-            self.dense.get(index).copied().unwrap_or(false)
-        } else {
-            let Some(&first) = self.sparse.first() else {
-                return false;
-            };
-            if id.0 <= first {
-                return id.0 == first;
-            }
-            let last_index = self.sparse.len() - 1;
-            let last = self.sparse[last_index];
-            if id.0 >= last {
-                return id.0 == last;
-            }
-            if last_index <= 1 {
-                return false;
-            }
-            self.sparse[1..last_index].binary_search(&id.0).is_ok()
-        }
-    }
+    carriers
 }
 
 fn find_block_by_id(blocks: &[Block], id: semantic_vocabulary::BlockId) -> Option<&Block> {
@@ -203,14 +97,14 @@ fn contains_mathematical_with(
             ProofTerm::Formal { position }
                 if caller
                     .get(*position as usize)
-                    .is_some_and(|formal| carriers.contains(formal.type_identity)) =>
+                    .is_some_and(|formal| carriers.contains_key(formal.type_identity.0)) =>
             {
                 return true;
             }
             ProofTerm::InvocationFormal { position }
                 if invocation
                     .get(*position as usize)
-                    .is_some_and(|formal| carriers.contains(formal.type_identity)) =>
+                    .is_some_and(|formal| carriers.contains_key(formal.type_identity.0)) =>
             {
                 return true;
             }
@@ -233,7 +127,7 @@ pub(crate) fn contains_mathematical(
     caller: &[ErasedProofFormal],
     invocation: &[ErasedProofFormal],
 ) -> bool {
-    let carriers = CarrierIndex::from_module(module);
+    let carriers = index_carriers(module);
     contains_mathematical_with(&carriers, term, caller, invocation)
 }
 
@@ -243,7 +137,7 @@ fn has_mathematical_with(carriers: &CarrierIndex, formals: &[ErasedProofFormal])
     }
     formals
         .iter()
-        .any(|formal| carriers.contains(formal.type_identity))
+        .any(|formal| carriers.contains_key(formal.type_identity.0))
 }
 pub(crate) fn same_formals(
     left: &TerminalModule,
@@ -313,13 +207,13 @@ pub(crate) fn bind_slot(
 }
 
 pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
-    let mut carriers = CarrierIndex::default();
+    let mut carriers = CarrierIndex::new();
     if !module.types.mathematical_carriers.is_empty() {
         let mut texts = Vec::with_capacity(module.types.mathematical_carriers.len());
         let mut texts_strictly_inc = true;
         let mut prev_text: Option<&str> = None;
         for row in &module.types.mathematical_carriers {
-            if !carriers.insert(row.type_identity) {
+            if carriers.insert(row.type_identity.0, ()).is_some() {
                 return Err(Error::KernelCarrierMismatch);
             }
             let text = module
@@ -581,8 +475,8 @@ pub(crate) fn bind_rosters(
     actual: &TerminalModule,
     expected: &TerminalModule,
 ) -> Result<(), Error> {
-    let actual_carriers = CarrierIndex::from_module(actual);
-    let expected_carriers = CarrierIndex::from_module(expected);
+    let actual_carriers = index_carriers(actual);
+    let expected_carriers = index_carriers(expected);
     let actual_by_id = super::index_carriers_by_id(&actual.types.mathematical_carriers);
     let expected_by_id = super::index_carriers_by_id(&expected.types.mathematical_carriers);
     let actual_by_text = super::index_carriers_by_text(actual);

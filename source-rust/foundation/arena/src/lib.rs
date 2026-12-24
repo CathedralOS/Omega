@@ -27,6 +27,14 @@
 //!   `NormalizedIdentitySet` provide compact sets and maps over handles and
 //!   dense numeric IDs.
 //!
+//! Four plain-data primitives serve every compiler stage. Use them before
+//! writing a private copy:
+//! - `EpochMarks` flags dense `u32` IDs and clears in O(1).
+//! - `CsrTable` packs variable-length rows into flat offsets and items.
+//! - `DirectProbeTable` maps sparse keys inline and clears in O(1).
+//! - `FlatSlab` holds a 64-byte-aligned, pointer-free format that
+//!   `AlignedSlabCursor` reads in place.
+//!
 //! Unit tests live alongside each module (`arena/tests.rs`, `paged/tests.rs`,
 //! `retained/tests.rs`, `rooted/tests.rs`), and contiguous span integration
 //! tests live in `tests/handle_spans.rs`.
@@ -74,6 +82,20 @@ pub use arena::{
 };
 pub use index_map::{BuildIndexHasher, HandleKeyMap, IndexHasher};
 pub use paged::{OwnedInterner, OwnedTextInterner, PagedArenaFrontier, PagedArenaSet};
+
+mod csr_table;
+pub use csr_table::{CsrBuilder, CsrError, CsrFill, CsrTable};
+
+mod direct_probe;
+pub use direct_probe::DirectProbeTable;
+
+mod epoch_marks;
+pub use epoch_marks::EpochMarks;
+
+mod flat_slab;
+pub use flat_slab::{
+    AlignedSlabCursor, FlatSlab, FlatSlabWriter, SLAB_ALIGNMENT, SlabError, SlabHeader,
+};
 
 mod handle_set;
 pub use handle_set::{HandleSet, HandleSetIntoIter};

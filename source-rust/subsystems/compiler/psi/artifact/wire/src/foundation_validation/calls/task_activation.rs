@@ -2,80 +2,8 @@
 // monotonicity across call edges, and live-carry crossings.
 
 use crate::codec_error::{CodecError, malformed};
+use arena::{DirectProbeTable, EpochMarks};
 use terminal_psi::*;
-
-// Cap direct-indexed sets so crafted high wire IDs fall back to sorted sparse storage instead
-// of forcing a huge allocation.
-const DENSE_ID_LIMIT: usize = 65_536;
-
-#[derive(Default)]
-struct DenseU64Set {
-    dense: Vec<bool>, // Presence flags for IDs < `DENSE_ID_LIMIT`.
-    sparse: Vec<u64>, // Sorted unique fallback for IDs >= `DENSE_ID_LIMIT`.
-}
-
-impl DenseU64Set {
-    fn insert(&mut self, raw: u64) -> bool {
-        if raw < DENSE_ID_LIMIT as u64 {
-            let index = raw as usize;
-            if index >= self.dense.len() {
-                self.dense.resize(index + 1, false);
-            }
-            if self.dense[index] {
-                return false;
-            }
-            self.dense[index] = true;
-            true
-        } else {
-            insert_sorted_unique(&mut self.sparse, raw)
-        }
-    }
-}
-
-#[derive(Default)]
-struct GenerationStateSet {
-    marks: Vec<u32>, // Per-state generation stamps; `marks[id] == generation` means present in the current frame.
-    generation: u32, // Bumped on `reset()` to clear membership in O(1); only zeroes `marks` on u32 wraparound.
-    sparse: Vec<u32>, // Sorted unique fallback for state indices >= `DENSE_ID_LIMIT`.
-}
-
-impl GenerationStateSet {
-    fn reset(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        if self.generation == 0 {
-            self.marks.fill(0);
-            self.generation = 1;
-        }
-        self.sparse.clear();
-    }
-
-    fn insert(&mut self, state: TerminalIdentityIndex) -> bool {
-        let index = state.0 as usize;
-        if index < DENSE_ID_LIMIT {
-            if index >= self.marks.len() {
-                self.marks.resize(index + 1, 0);
-            }
-            if self.marks[index] == self.generation {
-                return false;
-            }
-            self.marks[index] = self.generation;
-            true
-        } else {
-            insert_sorted_unique(&mut self.sparse, state.0)
-        }
-    }
-
-    fn contains(&self, state: TerminalIdentityIndex) -> bool {
-        let index = state.0 as usize;
-        if index < DENSE_ID_LIMIT {
-            self.marks
-                .get(index)
-                .is_some_and(|&mark| mark == self.generation)
-        } else {
-            contains_sorted_copy(&self.sparse, state.0)
-        }
-    }
-}
 
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
     let demands = &module.execution.task_activation_demands;
@@ -98,9 +26,10 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         identity(row.normalized_identity)?;
         value(row.value_type)
     };
-    let mut owned_preparations = DenseU64Set::default();
+    let mut owned_preparations = DirectProbeTable::<u64, ()>::new();
     let mut frames: Vec<(u64, bool)> = Vec::new();
-    let mut states = GenerationStateSet::default();
+    // Every marked state has already resolved in this identity table.
+    let mut states = EpochMarks::new(module.identities.entries().len());
     let mut coordinates = Vec::new();
     let mut places = Vec::new();
     for demand in demands {
@@ -115,7 +44,10 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 }
             }
             TerminalActivationOrigin::Caller(selection) => {
-                if !owned_preparations.insert(selection.preparation.get() - 1) {
+                if owned_preparations
+                    .insert(selection.preparation.get(), ())
+                    .is_some()
+                {
                     return malformed("one prepare application has more than one activation plan");
                 }
                 // The caller reserves backing from this report. Checking just its
@@ -196,10 +128,10 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             if frame.states.is_empty() {
                 return malformed("task activation frame has no resident states");
             }
-            states.reset();
+            states.clear();
             for state in &frame.states {
                 identity(state.state)?;
-                if !states.insert(state.state) {
+                if !states.mark(state.state.0) {
                     return malformed("task activation frame repeats a state");
                 }
                 for row in state
@@ -210,7 +142,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                     resident(row)?;
                 }
             }
-            if !states.contains(frame.entry) {
+            if !states.is_marked(frame.entry.0) {
                 return malformed("task activation frame omits its entry state");
             }
             for call in &frame.calls {
@@ -228,7 +160,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             let mut coords_strictly_inc = true;
             let mut prev_coord = None;
             for call in &frame.unresolved_calls {
-                if !states.contains(call.state) {
+                if !states.is_marked(call.state.0) {
                     return malformed(
                         "task activation unresolved call has no unique state coordinate",
                     );
@@ -287,65 +219,6 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         }
     }
     Ok(())
-}
-
-fn insert_sorted_unique<T: Copy + Ord>(values: &mut Vec<T>, value: T) -> bool {
-    let Some(&last) = values.last() else {
-        values.push(value);
-        return true;
-    };
-    match last.cmp(&value) {
-        std::cmp::Ordering::Less => {
-            values.push(value);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    let first = values[0];
-    match value.cmp(&first) {
-        std::cmp::Ordering::Less => {
-            values.push(value);
-            values.rotate_right(1);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = values.len() - 1;
-    if last_index <= 1 {
-        values.push(value);
-        values[1..].rotate_right(1);
-        return true;
-    }
-    match values[1..last_index].binary_search(&value) {
-        Ok(_) => false,
-        Err(offset) => {
-            values.push(value);
-            values[1 + offset..].rotate_right(1);
-            true
-        }
-    }
-}
-
-fn contains_sorted_copy<T: Copy + Ord>(values: &[T], target: T) -> bool {
-    let Some((&first, rest)) = values.split_first() else {
-        return false;
-    };
-    match target.cmp(&first) {
-        std::cmp::Ordering::Less => return false,
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Greater => {}
-    }
-    let Some((&last, middle)) = rest.split_last() else {
-        return false;
-    };
-    match target.cmp(&last) {
-        std::cmp::Ordering::Greater => return false,
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Less => {}
-    }
-    middle.binary_search(&target).is_ok()
 }
 
 fn lookup_frame_may_suspend<K: Copy + Ord>(frames: &[(K, bool)], target: K) -> Option<bool> {

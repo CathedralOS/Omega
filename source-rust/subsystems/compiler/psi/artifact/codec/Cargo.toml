@@ -10,6 +10,7 @@ name = "terminal_codec"
 path = "lib.rs"
 
 [dependencies]
+arena = { path = "../../../../../foundation/arena" }
 psi-publication-records = { path = "../publication" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 record-storage = { path = "../../../../../foundation/record-storage" }
