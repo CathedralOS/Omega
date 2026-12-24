@@ -88,16 +88,28 @@ fn build_directed_edge_csr(
 ) -> (Vec<usize>, Vec<usize>) {
     directed_edges.sort_unstable();
     directed_edges.dedup();
-    let mut offsets = vec![0usize; node_count + 1];
+    let mut builder =
+        arena::CsrBuilder::new(u32::try_from(node_count).expect("block count fits u32"));
     for &(source_node, _) in directed_edges.iter() {
-        offsets[source_node + 1] += 1;
+        builder
+            .count(source_node as u32)
+            .expect("edge source in range");
     }
+    let mut fill = builder.start_fill::<u32>().expect("edge CSR fits u32");
+    for &(source_node, target_node) in directed_edges.iter() {
+        fill.push(source_node as u32, target_node as u32)
+            .expect("edge scatter matches count");
+    }
+    let table = fill.finish().expect("edge CSR complete");
+    let mut offsets = Vec::with_capacity(node_count + 1);
+    offsets.push(0);
     for node_index in 0..node_count {
-        offsets[node_index + 1] += offsets[node_index];
+        offsets.push(offsets[node_index] + table.row(node_index as u32).len());
     }
-    let targets = directed_edges
+    let targets = table
+        .items()
         .iter()
-        .map(|&(_, target_node)| target_node)
+        .map(|&target| target as usize)
         .collect();
     (offsets, targets)
 }
@@ -436,8 +448,7 @@ impl Lowering<'_> {
         let mut block_params = BlockSlicePool::<(usize, ValueId)>::new(count);
         let mut block_field_param_specs = BlockSlicePool::<AssemblyFieldParam>::new(count);
         let mut block_field_params = BlockSlicePool::<(AssemblyFieldParam, ValueId)>::new(count);
-        let mut param_slot_stamp = vec![0u32; slot_count];
-        let mut param_slot_epoch = 0u32;
+        let mut param_slot_marks = arena::EpochMarks::new(slot_count);
         let mut param_slots: Vec<usize> = Vec::new();
 
         let is_straight_line_immediate_return = result_type.is_some()
@@ -482,26 +493,20 @@ impl Lowering<'_> {
             };
             block_ids[index] = Some(block_id);
 
-            param_slot_epoch = param_slot_epoch.wrapping_add(1);
-            if param_slot_epoch == 0 {
-                param_slot_stamp.fill(0);
-                param_slot_epoch = 1;
-            }
+            param_slot_marks.clear();
             param_slots.clear();
             param_slots.extend_from_slice(&written_outer_scalars);
             for &slot in &param_slots {
-                if let Some(stamp) = param_slot_stamp.get_mut(slot) {
-                    *stamp = param_slot_epoch;
+                if slot < slot_count {
+                    param_slot_marks.mark(slot as u32);
                 }
             }
             let base = index * word_count;
             for (bit, &slot) in sorted_scratch.iter().enumerate() {
                 if (in_init[base + bit / 64] & (1u64 << (bit % 64))) != 0
-                    && param_slot_stamp.get(slot).copied() != Some(param_slot_epoch)
+                    && slot < slot_count
+                    && param_slot_marks.mark(slot as u32)
                 {
-                    if let Some(stamp) = param_slot_stamp.get_mut(slot) {
-                        *stamp = param_slot_epoch;
-                    }
                     param_slots.push(slot);
                 }
             }
@@ -515,7 +520,7 @@ impl Lowering<'_> {
                     block.source,
                 )?;
                 for &slot in &referenced {
-                    if param_slot_stamp.get(slot).copied() == Some(param_slot_epoch) {
+                    if param_slot_marks.is_marked(slot as u32) {
                         continue;
                     }
                     if scratch_index(slot).is_some() {
@@ -526,8 +531,8 @@ impl Lowering<'_> {
                         ));
                     }
                     if !self.is_immutable_machine_parameter(&entry_slots, slot) {
-                        if let Some(stamp) = param_slot_stamp.get_mut(slot) {
-                            *stamp = param_slot_epoch;
+                        if slot < slot_count {
+                            param_slot_marks.mark(slot as u32);
                         }
                         param_slots.push(slot);
                     }
@@ -536,10 +541,7 @@ impl Lowering<'_> {
                 // entering a block with a `ScalarBlockInvariant`.
                 if param_slots.is_empty() && field_specs.is_empty() {
                     for &slot in &referenced {
-                        if param_slot_stamp.get(slot).copied() != Some(param_slot_epoch) {
-                            if let Some(stamp) = param_slot_stamp.get_mut(slot) {
-                                *stamp = param_slot_epoch;
-                            }
+                        if slot < slot_count && param_slot_marks.mark(slot as u32) {
                             param_slots.push(slot);
                         }
                     }
@@ -548,7 +550,7 @@ impl Lowering<'_> {
             // A ranked block observes its rank register on entry, so every
             // incoming edge passes that register's current value.
             if let Some(slot) = block.ranking
-                && param_slot_stamp.get(slot).copied() != Some(param_slot_epoch)
+                && !param_slot_marks.is_marked(slot as u32)
             {
                 if let Some(bit) = scratch_index(slot)
                     && (in_init[base + bit / 64] & (1u64 << (bit % 64))) == 0
@@ -559,8 +561,8 @@ impl Lowering<'_> {
                         "an assembly loop rank register must be initialized on every edge into its block",
                     ));
                 }
-                if let Some(stamp) = param_slot_stamp.get_mut(slot) {
-                    *stamp = param_slot_epoch;
+                if slot < slot_count {
+                    param_slot_marks.mark(slot as u32);
                 }
                 param_slots.push(slot);
             }

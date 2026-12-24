@@ -34,8 +34,44 @@ impl<'m> ModuleWalks<'m> {
         carried: Option<ReusableModuleAnalyses>,
         mutated_slots: &[usize],
     ) -> Self {
+        Self::from_reusable_split(module, nominal_calls, carried, &[], mutated_slots)
+    }
+
+    pub(crate) fn from_reusable_cleanup_only(
+        module: &'m TerminalModule,
+        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
+        carried: Option<ReusableModuleAnalyses>,
+        cleanup_only_slots: &[usize],
+    ) -> Self {
         let analyses = match carried {
-            Some(carried) => ModuleAnalyses::from_reusable(module, carried, mutated_slots),
+            Some(carried) => {
+                ModuleAnalyses::from_reusable_cleanup_only(module, carried, cleanup_only_slots)
+            }
+            None => ModuleAnalyses::new(module),
+        }
+        .map(|analyses| analyses.with_nominal_calls(nominal_calls))
+        .ok();
+        Self {
+            module,
+            nominal_calls,
+            analyses,
+        }
+    }
+
+    pub(crate) fn from_reusable_split(
+        module: &'m TerminalModule,
+        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
+        carried: Option<ReusableModuleAnalyses>,
+        local_only_slots: &[usize],
+        summary_changed_slots: &[usize],
+    ) -> Self {
+        let analyses = match carried {
+            Some(carried) => ModuleAnalyses::from_reusable_split(
+                module,
+                carried,
+                local_only_slots,
+                summary_changed_slots,
+            ),
             None => ModuleAnalyses::new(module),
         }
         .map(|analyses| analyses.with_nominal_calls(nominal_calls))
@@ -310,9 +346,9 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
     let mut changed: arena::IdSet<MachineId> = arena::IdSet::new();
     let mut any_changed = false;
     let mut dirty_slots: Vec<usize> = initial_dirty.to_vec();
-    // Plan each contiguous non-advance run against one shared `ModuleWalks`
-    // snapshot without cloning `TerminalMachine`, drop `walks`, then apply the
-    // planned entries in place. Only entries invalidated by an earlier
+    // Plan every machine without a usable `advance` entry against one shared
+    // `ModuleWalks` snapshot without cloning `TerminalMachine`, drop `walks`,
+    // then apply the entries in place. Only entries invalidated by an earlier
     // `AffectsCallers` edit are re-planned in a later round.
     let mut planned_run: Vec<(usize, Plan)> = Vec::new();
     let mut ordinal = 0;
@@ -368,7 +404,8 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                             && reads(item).is_some_and(|read| read.iter().all(unchanged))
                 });
                 if advance_usable {
-                    break;
+                    cursor += 1;
+                    continue;
                 }
                 let _ = advance[cursor].take();
                 planned_run.push((cursor, plan(&walks, machine)));

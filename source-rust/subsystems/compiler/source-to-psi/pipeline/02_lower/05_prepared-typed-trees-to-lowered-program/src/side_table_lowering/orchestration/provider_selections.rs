@@ -54,15 +54,19 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers_with_tail(
         Vec<String>,
     )>,
 ) -> Checked<()> {
-    let param_slices: Vec<Vec<Vec<&str>>> = prepared_provider_selections
-        .iter()
-        .map(|sel| {
-            sel.methods
-                .iter()
-                .map(|method| method.parameter_types.iter().map(String::as_str).collect())
-                .collect()
-        })
-        .collect();
+    let mut flat_params: Vec<&str> = Vec::new();
+    let mut method_param_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut selection_method_param_offsets: Vec<usize> =
+        Vec::with_capacity(prepared_provider_selections.len() + 1);
+    selection_method_param_offsets.push(0);
+    for sel in prepared_provider_selections {
+        for method in &sel.methods {
+            let start = flat_params.len();
+            flat_params.extend(method.parameter_types.iter().map(String::as_str));
+            method_param_ranges.push((start, flat_params.len()));
+        }
+        selection_method_param_offsets.push(method_param_ranges.len());
+    }
     let max_boundary_id = elaboration
         .module
         .interfaces
@@ -122,114 +126,107 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers_with_tail(
             cursor = end;
         }
     }
-    let method_inputs: Vec<Vec<SideTableProviderMethodInput<'_>>> = prepared_provider_selections
-        .iter()
-        .zip(param_slices.iter())
-        .map(|(sel, sel_params)| {
-            sel.methods
-                .iter()
-                .zip(sel_params.iter())
-                .flat_map(|(method, params)| {
-                    let applied_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> =
-                        if !sel.subject_type_args.is_empty() {
-                            roots
-                                .specialized_boundary_methods
-                                .iter()
-                                .filter(|entry| {
-                                    (entry.requirement == method.requirement
-                                        || entry.requirement.signature
-                                            == method.requirement.signature)
-                                        && entry.type_args.len() >= sel.subject_type_args.len()
-                                        && entry.type_args[..sel.subject_type_args.len()]
-                                            == sel.subject_type_args[..]
-                                        && (sel.subject_type_arg_domains.len()
-                                            != sel.subject_type_args.len()
-                                            || entry.type_arg_domains.len()
-                                                >= sel.subject_type_arg_domains.len()
-                                                && entry.type_arg_domains
-                                                    [..sel.subject_type_arg_domains.len()]
-                                                    == sel.subject_type_arg_domains[..])
-                                })
-                                .map(|entry| entry.boundary_id)
-                                .collect()
-                        } else {
-                            Vec::new()
-                        };
-                    let boundary = if !sel.subject_type_args.is_empty() {
-                        applied_boundaries.first().copied()
-                    } else {
-                        req_spans
-                            .get((
-                                method.requirement.owner.raw(),
-                                method.requirement.signature.arena_index(),
-                            ))
-                            .and_then(|&(start, end)| {
-                                sorted_reqs[start..end]
-                                    .iter()
-                                    .find(|row| row.requirement == method.requirement)
-                                    .map(|row| row.boundary)
-                            })
-                    };
-                    let conf_members_slice: &[&SideTableLoweredConformanceMember] = member_spans
-                        .get(sel.conformance_symbol_id)
-                        .map_or(&[], |&(start, end)| &sorted_members[start..end]);
-                    let has_specialized_boundary_members =
-                        conf_members_slice.iter().any(|member| {
-                            member.requirement.is_some_and(|req| {
-                                req == method.requirement
-                                    || req.signature == method.requirement.signature
-                            }) && member.boundary_id.is_some()
-                        });
-                    let boundary_identity_by_id = &boundary_identity_by_id;
-                    conf_members_slice
-                        .iter()
-                        .copied()
-                        .filter(move |member| {
-                            member.requirement.is_some_and(|req| {
-                                req == method.requirement
-                                    || req.signature == method.requirement.signature
-                            }) && (!has_specialized_boundary_members
-                                || member.boundary_id.is_some())
-                                && (sel.subject_type_args.is_empty()
-                                    || member
-                                        .boundary_id
-                                        .is_none_or(|bid| applied_boundaries.contains(&bid)))
-                        })
-                        .map(move |member| {
-                            let resolved_boundary = member.boundary_id.or(boundary);
-                            let requirement_name = if (!sel.subject_type_args.is_empty()
-                                || member.boundary_id.is_some())
-                                && let Some(bid) = resolved_boundary
-                                && let Some(Some(id_text)) =
-                                    boundary_identity_by_id.get(bid.get() as usize)
-                            {
-                                id_text.as_str()
-                            } else {
-                                method.requirement_name.as_str()
-                            };
-                            SideTableProviderMethodInput {
-                                physical_entry: sel
-                                    .physical_entry
-                                    .as_ref()
-                                    .filter(|entry| entry.method == method.requirement),
-                                method_name: method.method_name.as_str(),
-                                requirement_owner: method.requirement_owner.as_str(),
-                                requirement_name,
-                                candidate_machine: member.machine_id,
-                                boundary_id: resolved_boundary,
-                                parameter_types: params.as_slice(),
-                                result_type: method.result_type.as_deref(),
-                            }
-                        })
-                })
-                .collect()
-        })
-        .collect();
+    let mut flat_method_inputs: Vec<SideTableProviderMethodInput<'_>> = Vec::new();
+    let mut selection_method_input_ranges: Vec<(usize, usize)> =
+        Vec::with_capacity(prepared_provider_selections.len());
+    for (sel_idx, sel) in prepared_provider_selections.iter().enumerate() {
+        let sel_param_start = selection_method_param_offsets[sel_idx];
+        let input_start = flat_method_inputs.len();
+        for (method_idx, method) in sel.methods.iter().enumerate() {
+            let (param_start, param_end) = method_param_ranges[sel_param_start + method_idx];
+            let params = &flat_params[param_start..param_end];
+            let applied_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = if !sel
+                .subject_type_args
+                .is_empty()
+            {
+                roots
+                    .specialized_boundary_methods
+                    .iter()
+                    .filter(|entry| {
+                        (entry.requirement == method.requirement
+                            || entry.requirement.signature == method.requirement.signature)
+                            && entry.type_args.len() >= sel.subject_type_args.len()
+                            && entry.type_args[..sel.subject_type_args.len()]
+                                == sel.subject_type_args[..]
+                            && (sel.subject_type_arg_domains.len() != sel.subject_type_args.len()
+                                || entry.type_arg_domains.len()
+                                    >= sel.subject_type_arg_domains.len()
+                                    && entry.type_arg_domains[..sel.subject_type_arg_domains.len()]
+                                        == sel.subject_type_arg_domains[..])
+                    })
+                    .map(|entry| entry.boundary_id)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let boundary = if !sel.subject_type_args.is_empty() {
+                applied_boundaries.first().copied()
+            } else {
+                req_spans
+                    .get((
+                        method.requirement.owner.raw(),
+                        method.requirement.signature.arena_index(),
+                    ))
+                    .and_then(|&(start, end)| {
+                        sorted_reqs[start..end]
+                            .iter()
+                            .find(|row| row.requirement == method.requirement)
+                            .map(|row| row.boundary)
+                    })
+            };
+            let conf_members_slice: &[&SideTableLoweredConformanceMember] = member_spans
+                .get(sel.conformance_symbol_id)
+                .map_or(&[], |&(start, end)| &sorted_members[start..end]);
+            let has_specialized_boundary_members = conf_members_slice.iter().any(|member| {
+                member.requirement.is_some_and(|req| {
+                    req == method.requirement || req.signature == method.requirement.signature
+                }) && member.boundary_id.is_some()
+            });
+            for member in conf_members_slice {
+                let matches_req = member.requirement.is_some_and(|req| {
+                    req == method.requirement || req.signature == method.requirement.signature
+                });
+                if !matches_req
+                    || (has_specialized_boundary_members && member.boundary_id.is_none())
+                    || (!sel.subject_type_args.is_empty()
+                        && member
+                            .boundary_id
+                            .is_some_and(|bid| !applied_boundaries.contains(&bid)))
+                {
+                    continue;
+                }
+                let resolved_boundary = member.boundary_id.or(boundary);
+                let requirement_name = if (!sel.subject_type_args.is_empty()
+                    || member.boundary_id.is_some())
+                    && let Some(bid) = resolved_boundary
+                    && let Some(Some(id_text)) = boundary_identity_by_id.get(bid.get() as usize)
+                {
+                    id_text.as_str()
+                } else {
+                    method.requirement_name.as_str()
+                };
+                flat_method_inputs.push(SideTableProviderMethodInput {
+                    physical_entry: sel
+                        .physical_entry
+                        .as_ref()
+                        .filter(|entry| entry.method == method.requirement),
+                    method_name: method.method_name.as_str(),
+                    requirement_owner: method.requirement_owner.as_str(),
+                    requirement_name,
+                    candidate_machine: member.machine_id,
+                    boundary_id: resolved_boundary,
+                    parameter_types: params,
+                    result_type: method.result_type.as_deref(),
+                });
+            }
+        }
+        selection_method_input_ranges.push((input_start, flat_method_inputs.len()));
+    }
     let provider_inputs: Vec<SideTableProviderSelectionInput<'_>> = prepared_provider_selections
         .iter()
-        .zip(method_inputs.iter())
-        .filter(|(_, methods)| !methods.is_empty())
-        .map(|(sel, methods)| SideTableProviderSelectionInput {
+        .zip(selection_method_input_ranges.iter())
+        .filter(|&(_, &(start, end))| start < end)
+        .map(|(sel, &(start, end))| SideTableProviderSelectionInput {
             target_name: sel.target_name.as_str(),
             composition_mode: sel.composition_mode,
             schema_name: sel.schema_name.as_str(),
@@ -251,7 +248,7 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers_with_tail(
                 .iter()
                 .find(|(owner, _, _)| *owner == sel.trait_symbol_id)
                 .and_then(|(_, _, origin)| origin.clone()),
-            methods: methods.as_slice(),
+            methods: &flat_method_inputs[start..end],
         })
         .collect();
     let unsupported = |reason| refuse(entry, Construct::Machine, Unserved::Declaration(reason));

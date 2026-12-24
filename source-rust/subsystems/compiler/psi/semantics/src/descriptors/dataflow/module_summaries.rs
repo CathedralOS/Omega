@@ -10,10 +10,11 @@
 // state would reach the exact same result.
 //
 // When a module edits a subset of machine bodies in place, `into_reusable` /
-// `from_reusable` detaches the lifetime-free caches, runs a reverse-edge BFS
-// (`propagate_invalidated_callers_bfs`) over published callee edges to clear
-// mutated machines and their transitive callers, and drops write frames and
-// prepared flows (which depend on direct callees outside dataflow summaries).
+// `from_reusable_split` detaches the lifetime-free tables, runs CSR reverse-edge
+// reachability (`crate::dependents::mark_dependents`) over published callee edges
+// to clear summary-mutated machines and their transitive callers, clears only
+// local rows for local-only edits, and drops write frames and prepared flows
+// (which depend on direct callees outside dataflow summaries).
 
 // Scope boundary: `ModuleSummaries` serves the exact `DescriptorSlotKind` it was built for (`BorrowedStorage` or `References`)
 // over unedited rows of the exact row family (or pointer-equal types/nominal-calls
@@ -25,6 +26,7 @@
 
 use super::StorageWriteTarget;
 use super::engine::Summary;
+use crate::dependents::mark_dependents;
 use crate::descriptors::descriptor_results::{
     DescriptorFlowStep, DescriptorMachine, DescriptorPosition, DescriptorSlotKind, FlatIdMap,
 };
@@ -270,39 +272,52 @@ impl<'m> ModuleSummaries<'m> {
         }
     }
 
-    /// Rebind detached summaries to `module` after editing only `mutated_slots`.
-    /// Every mutated machine and any cached summary whose recorded callees
-    /// transitively reach a mutated machine are cleared; unaffected summaries stay
-    /// valid for the new row family.
-    pub(crate) fn from_reusable<'r>(
+    /// Rebinds retained summaries to `module`, clearing rows in both
+    /// `local_only_slots` and `summary_changed_slots` while cascading reverse-
+    /// caller invalidation only for `summary_changed_slots` (local-only edits
+    /// such as `ReleaseReference` or non-invoking cleanup rosters cannot alter
+    /// a callee's caller-visible summary or write frame).
+    pub(crate) fn from_reusable_split<'r>(
         module: &'m TerminalModule,
         family: RowFamilyIdentity,
         mut carried: ReusableSummaries,
-        mutated_slots: &[usize],
+        local_only_slots: &[usize],
+        summary_changed_slots: &[usize],
         direct_callees: impl Fn(MachineId) -> Option<&'r [MachineId]>,
     ) -> Self {
-        if !mutated_slots.is_empty() {
+        if !local_only_slots.is_empty() || !summary_changed_slots.is_empty() {
             for slot in &mut carried.tables.typed_storage_status {
                 *slot.get_mut() = 0;
             }
             for slot in &mut carried.tables.empty_interface_body_status {
                 *slot.get_mut() = 0;
             }
-            let mut invalidated = vec![false; carried.machines.len()];
-            let mut any_invalidated = false;
-            for &slot in mutated_slots {
-                if let Some(machine) = module.machines.get(slot) {
-                    let id = machine.id;
-                    if let Some(rank) = machine_rank(&carried.machines, id)
-                        && !invalidated[rank]
-                    {
-                        invalidated[rank] = true;
-                        any_invalidated = true;
-                    }
+            let machine_count = carried.machines.len();
+            let mut invalidated = vec![false; machine_count];
+            let mut local_invalidated = vec![false; machine_count];
+            let mut any_summary_invalidated = false;
+            let mut any_local_invalidated = false;
+            for &slot in summary_changed_slots {
+                if let Some(machine) = module.machines.get(slot)
+                    && let Some(rank) = machine_rank(&carried.machines, machine.id)
+                    && !invalidated[rank]
+                {
+                    invalidated[rank] = true;
+                    any_summary_invalidated = true;
                 }
             }
-            if any_invalidated {
-                let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
+            for &slot in local_only_slots {
+                if let Some(machine) = module.machines.get(slot)
+                    && let Some(rank) = machine_rank(&carried.machines, machine.id)
+                    && !invalidated[rank]
+                    && !local_invalidated[rank]
+                {
+                    local_invalidated[rank] = true;
+                    any_local_invalidated = true;
+                }
+            }
+            if any_summary_invalidated {
+                let mut reverse_edges: Vec<(u32, u32)> = Vec::new();
                 for (caller_rank, slot) in carried.tables.published.iter().enumerate() {
                     if invalidated[caller_rank] {
                         continue;
@@ -310,7 +325,7 @@ impl<'m> ModuleSummaries<'m> {
                     if let Some(entry) = slot.get() {
                         for &callee in entry.callees.iter() {
                             if let Some(callee_rank) = machine_rank(&carried.machines, callee) {
-                                reverse_edges.push((callee_rank, caller_rank));
+                                reverse_edges.push((callee_rank as u32, caller_rank as u32));
                             }
                         }
                     }
@@ -322,20 +337,23 @@ impl<'m> ModuleSummaries<'m> {
                     if let Some((_, entry)) = slot.get() {
                         for &callee in entry.callees.iter() {
                             if let Some(callee_rank) = machine_rank(&carried.machines, callee) {
-                                reverse_edges.push((callee_rank, caller_rank));
+                                reverse_edges.push((callee_rank as u32, caller_rank as u32));
                             }
                         }
                     }
                 }
-                propagate_invalidated_callers_bfs(
-                    carried.machines.len(),
-                    &reverse_edges,
-                    &mut invalidated,
-                );
+                // An unreadable edge leaves no way to tell what is stale.
+                if mark_dependents(&reverse_edges, &mut invalidated).is_err() {
+                    invalidated.fill(true);
+                }
+            }
+            if any_summary_invalidated || any_local_invalidated {
+                let is_self_invalidated =
+                    |rank: usize| invalidated[rank] || local_invalidated[rank];
                 if !carried.tables.retained_states.is_empty() {
                     let mut reclaimed_positions = 0usize;
                     for (rank, slot) in carried.tables.retained_states.iter_mut().enumerate() {
-                        if invalidated[rank]
+                        if is_self_invalidated(rank)
                             && let Some((positions, _)) =
                                 std::mem::replace(slot, OnceLock::new()).into_inner()
                         {
@@ -353,14 +371,17 @@ impl<'m> ModuleSummaries<'m> {
                     for (rank, slot) in carried.tables.published.iter_mut().enumerate() {
                         if invalidated[rank] {
                             *slot = OnceLock::new();
-                            carried.tables.validated_graphs[rank] = OnceLock::new();
+                        }
+                    }
+                    for (rank, slot) in carried.tables.validated_graphs.iter_mut().enumerate() {
+                        if is_self_invalidated(rank) {
+                            *slot = OnceLock::new();
                         }
                     }
                     // Precise write frames and prepared flows depend transitively on
                     // direct callees (which may differ from dataflow callees). Build
-                    // the direct reverse-call closure from warm row callees and drop
-                    // only affected slots; fall back to clearing all slots whenever
-                    // dynamic calls are present or a row lacks callee metadata.
+                    // the direct reverse-call closure from warm row callees for
+                    // summary-changed slots; local-only slots invalidate only themselves.
                     if !carried.dynamic.is_empty() {
                         for slot in &mut carried.tables.precise_write_frames {
                             *slot = OnceLock::new();
@@ -369,39 +390,43 @@ impl<'m> ModuleSummaries<'m> {
                             *slot = OnceLock::new();
                         }
                     } else {
-                        let mut flow_invalidated = invalidated.clone();
-                        let mut flow_reverse_edges: Vec<(usize, usize)> = Vec::new();
-                        for (caller_rank, &caller_id) in carried.machines.iter().enumerate() {
-                            if flow_invalidated[caller_rank] {
-                                continue;
-                            }
-                            let Some(callees) = direct_callees(caller_id) else {
-                                flow_invalidated[caller_rank] = true;
-                                continue;
-                            };
-                            for &callee in callees {
-                                if let Some(callee_rank) = machine_rank(&carried.machines, callee) {
-                                    flow_reverse_edges.push((callee_rank, caller_rank));
-                                } else {
+                        let mut flow_invalidated = invalidated;
+                        if any_summary_invalidated {
+                            let mut flow_reverse_edges: Vec<(u32, u32)> = Vec::new();
+                            for (caller_rank, &caller_id) in carried.machines.iter().enumerate() {
+                                if flow_invalidated[caller_rank] {
+                                    continue;
+                                }
+                                let Some(callees) = direct_callees(caller_id) else {
                                     flow_invalidated[caller_rank] = true;
-                                    break;
+                                    continue;
+                                };
+                                for &callee in callees {
+                                    if let Some(callee_rank) =
+                                        machine_rank(&carried.machines, callee)
+                                    {
+                                        flow_reverse_edges
+                                            .push((callee_rank as u32, caller_rank as u32));
+                                    } else {
+                                        flow_invalidated[caller_rank] = true;
+                                        break;
+                                    }
                                 }
                             }
+                            if mark_dependents(&flow_reverse_edges, &mut flow_invalidated).is_err()
+                            {
+                                flow_invalidated.fill(true);
+                            }
                         }
-                        propagate_invalidated_callers_bfs(
-                            carried.machines.len(),
-                            &flow_reverse_edges,
-                            &mut flow_invalidated,
-                        );
                         for (rank, slot) in
                             carried.tables.precise_write_frames.iter_mut().enumerate()
                         {
-                            if flow_invalidated[rank] {
+                            if flow_invalidated[rank] || local_invalidated[rank] {
                                 *slot = OnceLock::new();
                             }
                         }
                         for (rank, slot) in carried.tables.prepared_flows.iter_mut().enumerate() {
-                            if flow_invalidated[rank] {
+                            if flow_invalidated[rank] || local_invalidated[rank] {
                                 *slot = OnceLock::new();
                             }
                         }
@@ -678,68 +703,3 @@ impl<'m> ModuleSummaries<'m> {
 mod bundle_tests;
 #[cfg(test)]
 mod tests;
-
-fn propagate_invalidated_callers_bfs(
-    machine_count: usize,
-    callee_to_caller_edges: &[(usize, usize)],
-    invalidated: &mut [bool],
-) {
-    if machine_count == 0 || callee_to_caller_edges.is_empty() {
-        return;
-    }
-    let mut caller_counts = vec![0usize; machine_count];
-    for &(callee_rank, _) in callee_to_caller_edges {
-        caller_counts[callee_rank] += 1;
-    }
-    let mut caller_offsets = Vec::with_capacity(machine_count + 1);
-    let mut running_offset = 0usize;
-    for &count in &caller_counts {
-        caller_offsets.push(running_offset);
-        running_offset += count;
-    }
-    caller_offsets.push(running_offset);
-    let mut caller_targets = vec![0usize; running_offset];
-    let mut write_cursors = caller_offsets[..machine_count].to_vec();
-    for &(callee_rank, caller_rank) in callee_to_caller_edges {
-        let cursor = write_cursors[callee_rank];
-        caller_targets[cursor] = caller_rank;
-        write_cursors[callee_rank] = cursor + 1;
-    }
-
-    let mut worklist: Vec<usize> = invalidated
-        .iter()
-        .enumerate()
-        .filter_map(|(rank, &is_inv)| is_inv.then_some(rank))
-        .collect();
-    let mut head_index = 0usize;
-    while head_index < worklist.len() {
-        let callee_rank = worklist[head_index];
-        head_index += 1;
-        for &caller_rank in
-            &caller_targets[caller_offsets[callee_rank]..caller_offsets[callee_rank + 1]]
-        {
-            if !invalidated[caller_rank] {
-                invalidated[caller_rank] = true;
-                worklist.push(caller_rank);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod invalidation_bfs_tests {
-    use super::propagate_invalidated_callers_bfs;
-
-    #[test]
-    fn invalidation_bfs_propagates_across_chains_cycles_and_preserves_islands() {
-        // Published callers: 0 -> 1 -> 2 <-> 3; island 4 -> 5; unpublished gap blocks 6 -> 7 (no edge for 6).
-        // Edge direction is (callee_rank, caller_rank).
-        let reverse_edges = [(1, 0), (2, 1), (3, 2), (2, 3), (5, 4)];
-        let mut invalidated = [false, false, false, true, false, false, false, true];
-        propagate_invalidated_callers_bfs(8, &reverse_edges, &mut invalidated);
-        assert_eq!(
-            invalidated,
-            [true, true, true, true, false, false, false, true]
-        );
-    }
-}

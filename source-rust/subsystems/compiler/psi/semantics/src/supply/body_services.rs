@@ -195,13 +195,22 @@ impl<'module> ServiceParents<'module> {
     }
 }
 
-#[derive(Default)]
 struct ServiceClosure {
-    generation: u32,
-    marks: Vec<u32>,
+    marks: arena::EpochMarks,
     pending: Vec<usize>,
     #[cfg(test)]
     reached: Vec<ServiceId>,
+}
+
+impl Default for ServiceClosure {
+    fn default() -> Self {
+        Self {
+            marks: arena::EpochMarks::new(0),
+            pending: Vec::new(),
+            #[cfg(test)]
+            reached: Vec::new(),
+        }
+    }
 }
 
 impl ServiceClosure {
@@ -215,21 +224,14 @@ impl ServiceClosure {
         if graph.parents(start).is_empty() {
             return;
         }
-        self.marks.resize(graph.services.len(), 0);
-        if self.generation == u32::MAX {
-            self.marks.fill(0);
-            self.generation = 1;
-        } else {
-            self.generation += 1;
-        }
-        self.marks[start] = self.generation;
+        self.marks.clear_and_resize(graph.services.len());
+        self.marks.mark(start as u32);
         self.pending.push(start);
         while let Some(slot) = self.pending.pop() {
             target_bits[slot / 64] |= 1u64 << (slot % 64);
             for &parent in graph.parents(slot) {
                 // Mark on discovery so a shared parent occupies one slot.
-                if self.marks[parent] != self.generation {
-                    self.marks[parent] = self.generation;
+                if self.marks.mark(parent as u32) {
                     self.pending.push(parent);
                 }
             }
@@ -241,22 +243,15 @@ impl ServiceClosure {
         if graph.parents(start).is_empty() {
             return std::slice::from_ref(&graph.services[start].id);
         }
-        self.marks.resize(graph.services.len(), 0);
-        if self.generation == u32::MAX {
-            self.marks.fill(0);
-            self.generation = 1;
-        } else {
-            self.generation += 1;
-        }
+        self.marks.clear_and_resize(graph.services.len());
         self.reached.clear();
-        self.marks[start] = self.generation;
+        self.marks.mark(start as u32);
         self.pending.push(start);
         while let Some(slot) = self.pending.pop() {
             self.reached.push(graph.services[slot].id);
             for &parent in graph.parents(slot) {
                 // Mark on discovery so a shared parent occupies one slot.
-                if self.marks[parent] != self.generation {
-                    self.marks[parent] = self.generation;
+                if self.marks.mark(parent as u32) {
                     self.pending.push(parent);
                 }
             }
@@ -724,7 +719,7 @@ mod tests {
         assert_eq!(closure.expand(&graph, 0), &ids[..1]);
         assert!(closure.marks.is_empty());
         assert_eq!(closure.expand(&graph, 6), &ids);
-        closure.generation = u32::MAX;
+        // `arena::EpochMarks` tests cover epoch wraparound directly.
         assert_eq!(closure.expand(&graph, 5), &ids[..6]);
         assert_eq!(closure.expand(&graph, 6), &ids);
     }

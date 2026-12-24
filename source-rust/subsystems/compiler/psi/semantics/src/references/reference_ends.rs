@@ -1484,11 +1484,9 @@ fn build_dead_tail_cutoff(
     DeadTailCutoff::new(graph.is_acyclic, stops)
 }
 
-#[derive(Default)]
 struct MachineCandidatesScratch {
     raw_dead_by_pos: Vec<(u32, DescriptorLocation)>,
-    dead_or_dep_stamp: Vec<u32>,
-    dead_or_dep_epoch: u32,
+    dead_or_dep: arena::EpochMarks,
     overflow_dead: Vec<(DescriptorPosition, DescriptorLocation)>,
     live: PositionMap<Vec<DescriptorLocation>>,
     dependencies: PositionMap<Vec<(DescriptorLocation, DescriptorLocation)>>,
@@ -1507,22 +1505,41 @@ struct MachineCandidatesScratch {
     selected: Vec<(DescriptorLocation, Option<Candidate>)>,
     retained_by_pos: Vec<u32>,
     retained_overflow: arena::FlatFnvMap<(u64, u64), u32>,
-    matched_child_stamp: Vec<u32>,
-    matched_child_epoch: u32,
+    matched_child: arena::EpochMarks,
     live_parents: LiveParents,
     release_order: ReleaseOrder,
+}
+
+impl Default for MachineCandidatesScratch {
+    fn default() -> Self {
+        Self {
+            raw_dead_by_pos: Vec::new(),
+            dead_or_dep: arena::EpochMarks::new(0),
+            overflow_dead: Vec::new(),
+            live: PositionMap::default(),
+            dependencies: PositionMap::default(),
+            lifetimes: Vec::new(),
+            shared_windows: Vec::new(),
+            compact_lifetimes: Vec::new(),
+            retained_inputs: Vec::new(),
+            deferred_live_retained: Vec::new(),
+            overflow_dead_grouped: FlatLocationMap::default(),
+            dead_entries: Vec::new(),
+            selected: Vec::new(),
+            retained_by_pos: Vec::new(),
+            retained_overflow: arena::FlatFnvMap::new(),
+            matched_child: arena::EpochMarks::new(0),
+            live_parents: LiveParents::default(),
+            release_order: ReleaseOrder::default(),
+        }
+    }
 }
 
 impl MachineCandidatesScratch {
     #[inline]
     fn reset(&mut self, pos_count: usize) {
         self.raw_dead_by_pos.clear();
-        self.dead_or_dep_epoch = self.dead_or_dep_epoch.wrapping_add(1);
-        if self.dead_or_dep_epoch == 0 || self.dead_or_dep_stamp.len() < pos_count {
-            self.dead_or_dep_epoch = 1;
-            self.dead_or_dep_stamp.clear();
-            self.dead_or_dep_stamp.resize(pos_count, 0);
-        }
+        self.dead_or_dep.clear_and_resize(pos_count);
         self.overflow_dead.clear();
         self.live.reset(pos_count);
         self.dependencies.reset(pos_count);
@@ -2143,12 +2160,7 @@ fn machine_candidates(
                 inner | (1u64 << (input.root.get() & 63))
             })
         });
-        let mut matched_child_epoch = scratch.matched_child_epoch;
-        if scratch.matched_child_stamp.len() < lifetimes.len() {
-            matched_child_epoch = 1;
-            scratch.matched_child_stamp.clear();
-            scratch.matched_child_stamp.resize(lifetimes.len(), 0);
-        }
+        scratch.matched_child.clear_and_resize(lifetimes.len());
         for parent in compact_lifetimes.iter() {
             if parent.authorized.is_empty() {
                 continue;
@@ -2166,11 +2178,7 @@ fn machine_candidates(
             } else {
                 None
             };
-            matched_child_epoch = matched_child_epoch.wrapping_add(1);
-            if matched_child_epoch == 0 {
-                matched_child_epoch = 1;
-                scratch.matched_child_stamp.fill(0);
-            }
+            scratch.matched_child.clear();
             let parent_homes = ParentHomes::Compact {
                 compact: &parent.authorized,
                 predecessors: &predecessors,
@@ -2183,7 +2191,7 @@ fn machine_candidates(
                 |auth_set: &crate::descriptors::descriptor_lifetimes::LocSet,
                  inputs: &[(DescriptorLocation, usize)]| {
                     for (input, child) in inputs {
-                        if scratch.matched_child_stamp[*child] == matched_child_epoch {
+                        if scratch.matched_child.is_marked(*child as u32) {
                             continue;
                         }
                         let matched = match single_loc {
@@ -2194,7 +2202,7 @@ fn machine_candidates(
                                 .is_some_and(|id| auth_set.contains(id)),
                         };
                         if matched {
-                            scratch.matched_child_stamp[*child] = matched_child_epoch;
+                            scratch.matched_child.mark(*child as u32);
                             record_parent_homes(
                                 &predecessors,
                                 &lifetimes[*child],
@@ -2234,7 +2242,6 @@ fn machine_candidates(
                 }
             }
         }
-        scratch.matched_child_epoch = matched_child_epoch;
         for parent in &symmetry_lifetimes {
             if parent.rep.authorized.is_empty() {
                 continue;
@@ -2407,7 +2414,7 @@ fn machine_candidates(
             if lifetime.live.contains(&at) {
                 live_entries.push((at, locations));
             } else if let Some(pos_idx) = predecessors.position_index(at) {
-                scratch.dead_or_dep_stamp[pos_idx as usize] = scratch.dead_or_dep_epoch;
+                scratch.dead_or_dep.mark(pos_idx);
                 any_dead_or_dep = true;
                 for loc in locations {
                     raw_dead_by_pos.push((pos_idx, loc));
@@ -2437,7 +2444,7 @@ fn machine_candidates(
                 raw_dead_by_pos.push((pos_idx, lifetime.authorized.locs[id as usize].clone()));
             });
             if raw_dead_by_pos.len() > before_len {
-                scratch.dead_or_dep_stamp[pos_idx as usize] = scratch.dead_or_dep_epoch;
+                scratch.dead_or_dep.mark(pos_idx);
                 any_dead_or_dep = true;
             }
         }
@@ -2465,7 +2472,7 @@ fn machine_candidates(
                 raw_dead_by_pos.push((pos_idx, loc.clone()));
             });
             if raw_dead_by_pos.len() > before_len {
-                scratch.dead_or_dep_stamp[pos_idx as usize] = scratch.dead_or_dep_epoch;
+                scratch.dead_or_dep.mark(pos_idx);
                 any_dead_or_dep = true;
             }
         }
@@ -2497,7 +2504,7 @@ fn machine_candidates(
     }
     for (idx, dep_bucket) in dependencies.by_pos[..positions.len()].iter().enumerate() {
         if !dep_bucket.is_empty() {
-            scratch.dead_or_dep_stamp[idx] = scratch.dead_or_dep_epoch;
+            scratch.dead_or_dep.mark(idx as u32);
             any_dead_or_dep = true;
         }
     }
@@ -2512,7 +2519,7 @@ fn machine_candidates(
                             .get(at, &predecessors)
                             .is_some_and(|deps| !deps.is_empty())
                 },
-                |idx| scratch.dead_or_dep_stamp[idx as usize] == scratch.dead_or_dep_epoch,
+                |idx| scratch.dead_or_dep.is_marked(idx),
             );
             if active {
                 live.entry_mut(at, &predecessors).extend(locations);
@@ -2527,7 +2534,7 @@ fn machine_candidates(
             let mut live_cursor = 0usize;
             let live_pos = &lifetime.live_pos;
             for &(pos_idx, ref set) in &lifetime.authorized.by_pos {
-                if scratch.dead_or_dep_stamp[pos_idx as usize] != scratch.dead_or_dep_epoch {
+                if !scratch.dead_or_dep.is_marked(pos_idx) {
                     continue;
                 }
                 while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
@@ -2548,7 +2555,7 @@ fn machine_candidates(
             let mut live_cursor = 0usize;
             let live_pos = &sym.rep.live_pos;
             for &(pos_idx, ref set) in &sym.rep.authorized.by_pos {
-                if scratch.dead_or_dep_stamp[pos_idx as usize] != scratch.dead_or_dep_epoch {
+                if !scratch.dead_or_dep.is_marked(pos_idx) {
                     continue;
                 }
                 while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {

@@ -130,7 +130,13 @@ pub(crate) fn install(
     // the mutated slots as `dirty` for subsequent passes.
     let (planned_machines, carried) = {
         let module = &*module;
-        let walks = ModuleWalks::from_reusable(module, nominal_calls, carried, dirty);
+        let walks = match scope {
+            ReferenceEndScope::Affected {
+                summary_changed: [],
+                ..
+            } => ModuleWalks::from_reusable_cleanup_only(module, nominal_calls, carried, dirty),
+            _ => ModuleWalks::from_reusable(module, nominal_calls, carried, dirty),
+        };
         let only_machines = match scope {
             ReferenceEndScope::All => None,
             ReferenceEndScope::Only(machines) => Some(machines.to_vec()),

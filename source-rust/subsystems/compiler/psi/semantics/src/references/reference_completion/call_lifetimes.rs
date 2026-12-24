@@ -416,7 +416,7 @@ pub fn callee_may_store_references(
     callee_may_store_references_indexed(&type_index, machine)
 }
 
-fn callee_may_store_references_indexed(
+pub(crate) fn callee_may_store_references_indexed(
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
 ) -> bool {

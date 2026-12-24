@@ -20,6 +20,7 @@
 
 #[path = "access/access.rs"]
 pub(crate) mod access;
+pub mod dependents;
 #[path = "descriptors/descriptors.rs"]
 pub(crate) mod descriptors;
 #[path = "execution/execution.rs"]

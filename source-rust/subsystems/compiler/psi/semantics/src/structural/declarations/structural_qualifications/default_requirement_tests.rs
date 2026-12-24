@@ -1440,3 +1440,57 @@ fn routed_domain_weakening_checks_restoration_without_blocking_field_writes() {
         })
     );
 }
+
+#[test]
+fn indexed_membership_queries_agree_with_the_row_scan() {
+    use StructuralPathSegment::{AllElements, FixedIndex, Referent};
+    let domain = |raw| StructuralDomainId::new(raw).unwrap();
+    let field = |raw| StructuralPathSegment::Field(TerminalIdentityIndex(raw));
+    let paths: Vec<Vec<StructuralPathSegment>> = vec![
+        vec![],
+        vec![field(1)],
+        vec![field(1), field(2)],
+        vec![field(1), field(2), Referent],
+        vec![field(1), field(3)],
+        vec![field(2)],
+        vec![AllElements],
+        vec![AllElements, field(1)],
+        vec![FixedIndex(3)],
+        vec![FixedIndex(3), field(1)],
+        vec![field(1), AllElements, field(2)],
+        vec![field(1), FixedIndex(0), field(2)],
+    ];
+    let rows: Vec<_> = paths
+        .iter()
+        .rev()
+        .enumerate()
+        .flat_map(|(position, path)| {
+            [9, 1 + position as u64 % 3].map(|raw| StructuralPathQualification {
+                path: path.clone(),
+                domain: domain(raw),
+            })
+        })
+        .collect();
+    let memberships = Memberships::of(&[domain(7), domain(4)], &rows);
+    for path in paths.iter().chain([
+        &vec![field(1), field(2), field(9)],
+        &vec![field(0)],
+        &vec![Referent],
+        &vec![FixedIndex(8)],
+        &vec![field(1), FixedIndex(8), field(2)],
+    ]) {
+        let (whole, projected) =
+            StructuralPathQualification::select(&memberships.whole, &memberships.projected, path);
+        assert_eq!(
+            memberships.beneath(path),
+            Memberships {
+                whole: whole.clone(),
+                projected
+            },
+            "{path:?}"
+        );
+        if !path.is_empty() {
+            assert_eq!(memberships.whole_at(path), whole, "{path:?}");
+        }
+    }
+}

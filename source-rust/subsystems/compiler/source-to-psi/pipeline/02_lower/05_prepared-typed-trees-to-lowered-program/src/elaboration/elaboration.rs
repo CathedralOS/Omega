@@ -18,6 +18,7 @@
 // already been read from side tables, and stops once the unsealed `Elaboration`
 // has complete storage plans and obligations. It never runs Stage 06 verification.
 
+pub(crate) mod plan_ledger;
 pub(crate) mod prelude_storage;
 mod program;
 pub(crate) mod storage;
