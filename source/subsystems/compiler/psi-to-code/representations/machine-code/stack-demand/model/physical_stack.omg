@@ -20,7 +20,7 @@ public data LocalStackExtent [copy] {
 
 public data PhysicalStackCall [copy] {
     target: u64;
-    owner_id: u64;
+    owner_id: u32;
     caller_live_bytes: u32;
 }
 
@@ -40,10 +40,10 @@ public data PhysicalForeignStackCall [copy] {
 public data PhysicalStackFunction [copy] {
     machine_id: u64;
     local: LocalStackExtent;
-    call_start: u64;
-    call_count: u64;
-    foreign_start: u64;
-    foreign_count: u64;
+    call_start: u32;
+    call_count: u32;
+    foreign_start: u32;
+    foreign_count: u32;
 }
 
 public data PrivateDemandEntry [copy] {

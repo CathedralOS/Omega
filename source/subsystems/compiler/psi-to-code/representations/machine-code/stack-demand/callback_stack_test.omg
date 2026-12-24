@@ -63,11 +63,12 @@ machine function(
     id: u64,
     bytes: u64,
     count: u64
-) -> |ps|::PhysicalStackFunction {
+) -> |ps|::PhysicalStackFunction
+    requires count <= 4294967295u64 {
     |ps|::PhysicalStackFunction {
         machine_id: id,
         local: |ps|::local_finite(bytes),
-        foreign_count: count,
+        foreign_count: count as u32,
         ..
     }
 }

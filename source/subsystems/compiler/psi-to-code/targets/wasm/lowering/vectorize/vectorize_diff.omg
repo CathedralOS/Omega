@@ -98,7 +98,7 @@ machine find_block_index_by_id(
         transition idx >= limit {
             true -> OptBlockIndex { found: false, index: 0u64 },
             false -> {
-                transition items[idx].row.block_id == wanted {
+                transition (items[idx].row.block_id as u64) == wanted {
                     true -> OptBlockIndex { found: true, index: idx },
                     false -> scan(items, limit, wanted, idx + 1u64)
                 }

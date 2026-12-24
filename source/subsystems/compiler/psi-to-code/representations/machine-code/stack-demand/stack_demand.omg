@@ -296,14 +296,14 @@ public machine derive_physical_stack_demand(
                             machine_id: row.machine_id,
                             ..
                         },
-                    row.call_start > calls || row.call_count > calls - row.call_start || row.foreign_start > foreign_len || row.foreign_count > foreign_len - row.foreign_start ->
+                    (row.call_start as u64) > calls || (row.call_count as u64) > calls - (row.call_start as u64) || (row.foreign_start as u64) > foreign_len || (row.foreign_count as u64) > foreign_len - (row.foreign_start as u64) ->
                         GraphShape {
                             status: ERR_CONFLICTING_EVIDENCE,
                             machine_id: row.machine_id,
                             ..
                         },
-                    row.call_count > U64_MAX - edges -> GraphShape { status: ERR_OVERFLOW, machine_id: row.machine_id, .. },
-                    _ -> inspect_graph(fns, calls, foreign_len, idx + 1u64, edges + row.call_count)
+                    (row.call_count as u64) > U64_MAX - edges -> GraphShape { status: ERR_OVERFLOW, machine_id: row.machine_id, .. },
+                    _ -> inspect_graph(fns, calls, foreign_len, idx + 1u64, edges + (row.call_count as u64))
                 }
             }
         }
@@ -552,12 +552,13 @@ machine dfs_step(
                     },
                 true -> {
                     let func: |ps|::PhysicalStackFunction = functions[frame.func_idx as u64];
-                    transition (frame.next_call as u64) < func.call_count {
+                    transition frame.next_call < func.call_count {
                         true -> {
                             // Inspect next internal call edge.
                             let next_call_u64: u64 = frame.next_call as u64;
-                            let call_idx: u64 = func.call_start +| next_call_u64;
-                            transition func.call_start <= internal_calls.length && next_call_u64 < internal_calls.length - func.call_start && call_idx < internal_calls.length
+                            let call_start_u64: u64 = func.call_start as u64;
+                            let call_idx: u64 = call_start_u64 +| next_call_u64;
+                            transition call_start_u64 <= internal_calls.length && next_call_u64 < internal_calls.length - call_start_u64 && call_idx < internal_calls.length
                                     && frame.next_call < 4294967295u32 {
                                 false ->
                                     DfsOutcome {
@@ -580,7 +581,7 @@ machine dfs_step(
                                                 status: ERR_UNKNOWN_INTERNAL_TARGET,
                                                 error_machine: func.machine_id,
                                                 error_target: call.target,
-                                                error_owner: call.owner_id,
+                                                error_owner: call.owner_id as u64,
                                                 ceiling_bytes: 0u64,
                                                 has_hosted_bindings: has_hosted,
                                                 has_compiler_imports: has_imports,
@@ -610,7 +611,7 @@ machine dfs_step(
                                                                 status: ERR_OVERFLOW,
                                                                 error_machine: func.machine_id,
                                                                 error_target: 0u64,
-                                                                error_owner: call.owner_id,
+                                                                error_owner: call.owner_id as u64,
                                                                 ceiling_bytes: 0u64,
                                                                 has_hosted_bindings: has_hosted,
                                                                 has_compiler_imports: has_imports,
@@ -751,7 +752,7 @@ machine dfs_step(
                             // All internal calls processed; evaluate foreign calls and finish node.
                             let fsum: ForeignSummary = eval_foreign_calls(
                                 func,
-                                func.foreign_count,
+                                func.foreign_count as u64,
                                 frame.peak,
                                 frame.peak_callee,
                                 has_hosted,
@@ -857,7 +858,9 @@ machine eval_foreign_calls(
                 target_mismatch: target_mismatch
             },
         true -> {
-            transition func.foreign_start <= foreign_calls.length && idx < foreign_calls.length - func.foreign_start {
+            let foreign_start_u64: u64 = func.foreign_start as u64;
+            let fcall_idx: u64 = foreign_start_u64 +| idx;
+            transition foreign_start_u64 <= foreign_calls.length && idx < foreign_calls.length - foreign_start_u64 && fcall_idx < foreign_calls.length {
                 false ->
                     ForeignSummary {
                         status: ERR_UNACCOUNTED,
@@ -871,7 +874,7 @@ machine eval_foreign_calls(
                         target_mismatch: target_mismatch
                     },
                 true -> {
-                    let call: |ps|::PhysicalForeignStackCall = foreign_calls[func.foreign_start + idx];
+                    let call: |ps|::PhysicalForeignStackCall = foreign_calls[fcall_idx];
                     let live: u64 = call.caller_live_bytes as u64;
                     transition {
                         call.extent_kind == |ps|::FOREIGN_NONE || call.extent_kind == |ps|::FOREIGN_HOSTED || call.extent_kind == |ps|::FOREIGN_COMPILER_IMPORT -> {

@@ -8,19 +8,19 @@ public data IdRow [copy] {
 }
 
 public data AbstractBlockRow [copy] {
-    block_id: u64;
-    struct_params_start: u64;
-    struct_params_len: u64;
-    op_count: u64;
+    block_id: u32;
+    struct_params_start: u32;
+    struct_params_len: u32;
+    op_count: u32;
 }
 
 public data AbstractFunctionRow [copy] {
     machine_id: u64;
-    entry_block_id: u64;
-    struct_params_start: u64;
-    struct_params_len: u64;
-    blocks_start: u64;
-    blocks_len: u64;
+    entry_block_id: u32;
+    struct_params_start: u32;
+    struct_params_len: u32;
+    blocks_start: u32;
+    blocks_len: u32;
 }
 
 public data StructuralBindingRow [copy] {
@@ -124,7 +124,7 @@ public machine find_block_dense(
             let guess: u64 = block_id - 1u64;
             transition guess < blocks.length {
                 true -> {
-                    transition blocks[guess].block_id == block_id {
+                    transition (blocks[guess].block_id as u64) == block_id {
                         true -> OptIndex { found: true, index: guess },
                         _ -> bsearch(blocks, block_id, 0u64, blocks.length)
                     }
@@ -152,7 +152,7 @@ public machine find_block_dense(
                     false -> OptIndex { found: false, index: 0u64 },
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        let mid_id: u64 = blocks[mid].block_id;
+                        let mid_id: u64 = blocks[mid].block_id as u64;
                         transition mid_id == block_id {
                             true -> OptIndex { found: true, index: mid },
                             _ -> {
@@ -194,7 +194,7 @@ public machine plan_operation_count(
         blocks.length - i {
         transition i < blocks.length {
             true -> {
-                let c: u64 = blocks[i].op_count;
+                let c: u64 = blocks[i].op_count as u64;
                 transition c <= 18446744073709551615u64 - acc {
                     true -> sum_ops(blocks, i + 1u64, acc + c),
                     _ -> 18446744073709551615u64
@@ -220,22 +220,22 @@ public machine arrival_parameter(
     blocks: @[AbstractBlockRow],
     place: u64
 ) -> OptIndex {
-    let start: u64 = function.blocks_start;
-    let count: u64 = function.blocks_len;
+    let start: u64 = function.blocks_start as u64;
+    let count: u64 = function.blocks_len as u64;
     transition {
-        place == 0u64 || function.entry_block_id == 0u64 -> OptIndex { .. },
+        place == 0u64 || function.entry_block_id == 0u32 -> OptIndex { .. },
         start > blocks.length || count > blocks.length - start -> OptIndex { .. },
         _ -> {
             let entrance: ArrivalSearch = scan_parameters(
                 parameters,
-                function.struct_params_start,
-                function.struct_params_len,
+                function.struct_params_start as u64,
+                function.struct_params_len as u64,
                 place,
-                function.entry_block_id,
+                function.entry_block_id as u64,
                 0u64,
                 0u64
             );
-            scan_blocks(@blocks[start..start + count], parameters, place, function.entry_block_id, 0u64, entrance)
+            scan_blocks(@blocks[start..start + count], parameters, place, function.entry_block_id as u64, 0u64, entrance)
         }
     }
 
@@ -259,16 +259,16 @@ public machine arrival_parameter(
                     _ -> OptIndex { found: true, index: search.handle - 1u64 }
                 }
             },
-            blocks[index].block_id == 0u64 -> OptIndex { .. },
+            blocks[index].block_id == 0u32 -> OptIndex { .. },
             _ -> {
                 let block: AbstractBlockRow = blocks[index];
                 let next: ArrivalSearch = scan_parameters(
                     parameters,
-                    block.struct_params_start,
-                    block.struct_params_len,
+                    block.struct_params_start as u64,
+                    block.struct_params_len as u64,
                     place,
                     entry_block,
-                    block.block_id,
+                    block.block_id as u64,
                     search.handle
                 );
                 scan_blocks(blocks, parameters, place, entry_block, index + 1u64, next)

@@ -2220,9 +2220,9 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     program.operation_count = 8u64;
 
     program.functions[0].row.machine_id = 1u64;
-    program.functions[0].row.entry_block_id = 1u64;
-    program.functions[0].row.blocks_start = 0u64;
-    program.functions[0].row.blocks_len = 1u64;
+    program.functions[0].row.entry_block_id = 1u32;
+    program.functions[0].row.blocks_start = 0u32;
+    program.functions[0].row.blocks_len = 1u32;
     program.scalar_types.count = 2u64;
     program.functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 1u32);
     program.scalar_types.types[0] = |ir|::SCALAR_TYPE_U32;
@@ -2264,9 +2264,9 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     };
 
     program.functions[1].row.machine_id = 2u64;
-    program.functions[1].row.entry_block_id = 2u64;
-    program.functions[1].row.blocks_start = 1u64;
-    program.functions[1].row.blocks_len = 1u64;
+    program.functions[1].row.entry_block_id = 2u32;
+    program.functions[1].row.blocks_start = 1u32;
+    program.functions[1].row.blocks_len = 1u32;
     program.functions[1].signature.scalar_params = |ir|::scalar_type_span(1u32, 1u32);
     program.scalar_types.types[1] = |ir|::SCALAR_TYPE_U64;
     program.functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
@@ -2372,9 +2372,9 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     program.operation_count = 2u64;
 
     program.functions[0].row.machine_id = 1u64;
-    program.functions[0].row.entry_block_id = 1u64;
-    program.functions[0].row.blocks_start = 0u64;
-    program.functions[0].row.blocks_len = 1u64;
+    program.functions[0].row.entry_block_id = 1u32;
+    program.functions[0].row.blocks_start = 0u32;
+    program.functions[0].row.blocks_len = 1u32;
     program.scalar_types.count = 2u64;
     program.functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 1u32);
     program.scalar_types.types[0] = |ir|::SCALAR_TYPE_U32;
@@ -2396,9 +2396,9 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     };
 
     program.functions[1].row.machine_id = 2u64;
-    program.functions[1].row.entry_block_id = 2u64;
-    program.functions[1].row.blocks_start = 1u64;
-    program.functions[1].row.blocks_len = 1u64;
+    program.functions[1].row.entry_block_id = 2u32;
+    program.functions[1].row.blocks_start = 1u32;
+    program.functions[1].row.blocks_len = 1u32;
     program.functions[1].signature.scalar_params = |ir|::scalar_type_span(1u32, 1u32);
     program.scalar_types.types[1] = |ir|::SCALAR_TYPE_I32;
     program.functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_I64;
@@ -3176,7 +3176,7 @@ public machine test_wasm_vectorize_diff_diamond(
     mutable bindings: [|ir|::ScalarBinding; 4] = zero_value::<[|ir|::ScalarBinding; 4]>();
 
     // 1. Ordered absolute difference: `if !(a < b) { a - b } else { b - a }` on u16.
-    blocks[0u64].row.block_id = 1u64;
+    blocks[0u64].row.block_id = 1u32;
     blocks[0u64].operations_start = 0u64;
     blocks[0u64].operations_len = 2u64;
     operations[0u64].operation_kind = |ir|::ADMIT_OP_COMPARE;
@@ -3195,7 +3195,7 @@ public machine test_wasm_vectorize_diff_diamond(
     terminators[0u64].false_target_block = 3u64;
 
     // Block 1 (id=2, ge arm): op 2 = sub_exact(200, 1, 2), jump -> 4 with binding(param=300, arg=200)
-    blocks[1u64].row.block_id = 2u64;
+    blocks[1u64].row.block_id = 2u32;
     blocks[1u64].operations_start = 2u64;
     blocks[1u64].operations_len = 1u64;
     operations[2u64].operation_kind = |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
@@ -3215,7 +3215,7 @@ public machine test_wasm_vectorize_diff_diamond(
     terminators[1u64].scalar_edges.taken = |ir|::ScalarEdge { start: 0u32, count: 1u32 };
 
     // Block 2 (id=3, lt arm): op 3 = sub_exact(201, 2, 1), jump -> 4 with binding(param=300, arg=201)
-    blocks[2u64].row.block_id = 3u64;
+    blocks[2u64].row.block_id = 3u32;
     blocks[2u64].operations_start = 3u64;
     blocks[2u64].operations_len = 1u64;
     operations[3u64].operation_kind = |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
@@ -3235,7 +3235,7 @@ public machine test_wasm_vectorize_diff_diamond(
     terminators[2u64].scalar_edges.taken = |ir|::ScalarEdge { start: 1u32, count: 1u32 };
 
     // Block 3 (id=4, merge): 1 scalar param
-    blocks[3u64].row.block_id = 4u64;
+    blocks[3u64].row.block_id = 4u32;
     blocks[3u64].scalar_param_count = 1u64;
 
     let m_ord: |vdiff|::DiamondMatchResult = |entry|::wasm_match_vectorize_diff_diamond(

@@ -867,8 +867,8 @@ public machine test_sparse_block_identity_and_duplicate_refusal(
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     bufs.input_program.bindings.count = 2;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.functions[0].row.entry_block_id == 1);
-    require_ok(bufs.abstract_program.blocks[1].row.block_id == 2);
+    require_ok((bufs.abstract_program.functions[0].row.entry_block_id as u64) == 1);
+    require_ok((bufs.abstract_program.blocks[1].row.block_id as u64) == 2);
     require_ok(bufs.abstract_program.terminators[0].true_target_block == 2);
     require_ok(bufs.abstract_program.terminators[0].false_target_block == 1);
     require_ok(bufs.abstract_program.bindings.count == 2 && bufs.abstract_program.bindings.rows[1].parameter == 1);
@@ -1068,11 +1068,11 @@ public machine test_block_lookup_epoch_isolation_and_unsorted_machine_ids(
 
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
     require_ok(bufs.abstract_program.admitted);
-    require_ok(bufs.abstract_program.functions[0u64].row.entry_block_id == 1u64);
+    require_ok((bufs.abstract_program.functions[0u64].row.entry_block_id as u64) == 1u64);
     require_ok(bufs.abstract_program.terminators[0u64].true_target_block == 2u64);
-    require_ok(bufs.abstract_program.functions[1u64].row.entry_block_id == 3u64);
+    require_ok((bufs.abstract_program.functions[1u64].row.entry_block_id as u64) == 3u64);
     require_ok(bufs.abstract_program.terminators[2u64].true_target_block == 4u64);
-    require_ok(bufs.abstract_program.functions[2u64].row.entry_block_id == 5u64);
+    require_ok((bufs.abstract_program.functions[2u64].row.entry_block_id as u64) == 5u64);
     require_ok(bufs.abstract_program.terminators[4u64].true_target_block == 6u64);
 
     // Negative twin 1: Function 2 targeting Function 1's stale block ID 1 must refuse.

@@ -56,14 +56,15 @@ public machine frame(
     machine_id: u64,
     frame_bytes: u64,
     call_start: u64
-) -> |physical|::PhysicalStackFunction {
+) -> |physical|::PhysicalStackFunction
+    requires call_start <= 4294967295u64 {
     |physical|::PhysicalStackFunction {
         machine_id: machine_id,
         local: |physical|::local_finite(frame_bytes),
-        call_start: call_start,
-        call_count: 0,
-        foreign_start: 0,
-        foreign_count: 0
+        call_start: call_start as u32,
+        call_count: 0u32,
+        foreign_start: 0u32,
+        foreign_count: 0u32
     }
 }
 
@@ -76,15 +77,15 @@ public machine record_call(
 ) -> bool8 {
     let live: u64 = row.local.bytes +% outgoing;
     transition {
-        slot >= calls.length || outgoing > 2147483647 || live < outgoing || live > 4294967295 -> false,
-        row.call_start > slot || row.call_count != slot -| row.call_start -> false,
+        slot >= calls.length || slot >= 4294967295u64 || outgoing > 2147483647 || live < outgoing || live > 4294967295 -> false,
+        (row.call_start as u64) > slot || (row.call_count as u64) != slot -| (row.call_start as u64) -> false,
         _ -> {
             calls[slot] = |physical|::PhysicalStackCall {
                 target: target,
-                owner_id: slot,
+                owner_id: slot as u32,
                 caller_live_bytes: live as u32
             };
-            row.call_count = (slot + 1) -| row.call_start;
+            row.call_count = ((slot + 1) -| (row.call_start as u64)) as u32;
             true
         }
     }
