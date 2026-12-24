@@ -1,6 +1,6 @@
 use entry_roots.omg as roots_mod;
 use product_roster.omg as roster_mod;
-use entry_roots_and_product_roster_entrypoints.omg as entry;
+use entry_roots_and_product_roster.omg as entry;
 
 public trait CompilerDriverEntryRootsAndProductRosterTests {
     machine run()

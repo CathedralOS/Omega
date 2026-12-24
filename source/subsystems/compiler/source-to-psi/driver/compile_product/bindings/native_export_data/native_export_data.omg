@@ -1,5 +1,7 @@
-// Unified package entrypoints for `source-to-psi/driver/compile_product/bindings/native_export_data`.
-// Wires `layout_byte_encoder.omg` and `native_export_contracts.omg` behind a single package facade.
+// Entry point for `source-to-psi/driver/compile_product/bindings/native_export_data`.
+// Directory map:
+// - `layout_byte_encoder.omg`: unsigned integer and layout byte encoding
+// - `native_export_contracts.omg`: native export contract validation and summaries
 
 use layout_byte_encoder.omg as encoder_mod;
 use native_export_contracts.omg as contracts_mod;

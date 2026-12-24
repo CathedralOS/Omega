@@ -16,7 +16,6 @@ Positive and negative twin tests for `reflection.omg` and `domain_access_plans.o
 
 use reflection.omg;
 use demanded.omg;
-use domain_access_plans_entrypoints.omg as entry;
 use returned_plan.omg;
 use domain_access_plans.omg as access_plans;
 
@@ -1845,11 +1844,11 @@ public machine run_all_domain_access_plan_tests()
 public machine test_domain_access_plans_entrypoints_wiring()
     satisfies DomainAccessPlansTests::run
     crashes? Trap {
-    assert_true(!|entry|::access_plans_waits_for_itself());
-    let k: |reflection|::SymbolKey = |entry|::make_symbol_key(7u32, 1u32);
-    assert_true(|entry|::symbol_key_equal(k, k));
-    let row: |returned_plan|::ObservationRow = |entry|::empty_observation_row();
-    assert_true(!|entry|::observation_row_has_active_operation(row));
+    assert_true(!|access_plans|::access_plans_waits_for_itself());
+    let k: |reflection|::SymbolKey = |reflection|::make_symbol_key(7u32, 1u32);
+    assert_true(|reflection|::symbol_key_equal(k, k));
+    let row: |returned_plan|::ObservationRow = |returned_plan|::empty_observation_row();
+    assert_true(!|returned_plan|::observation_row_has_active_operation(row));
 }
 
 machine fill_80_array_elements(
@@ -1921,7 +1920,7 @@ public machine test_values_equal_with_scratch_above_64_elements()
     // Caller-supplied 80-entry stacks verify equality across all 80 elements.
     mutable left_stack: [u32; 80];
     mutable right_stack: [u32; 80];
-    assert_true(|entry|::values_equal_with_scratch(
+    assert_true(|reflection|::values_equal_with_scratch(
         @nodes[..],
         @empty_fields[..],
         @elems[..],
@@ -1934,7 +1933,7 @@ public machine test_values_equal_with_scratch_above_64_elements()
     ));
 
     // Empty stack fails closed.
-    assert_true(!|entry|::values_equal_with_scratch(
+    assert_true(!|reflection|::values_equal_with_scratch(
         @nodes[..],
         @empty_fields[..],
         @elems[..],
@@ -1948,7 +1947,7 @@ public machine test_values_equal_with_scratch_above_64_elements()
 
     // Mismatched 80th element is detected.
     elems[159u64] = 3u32;
-    assert_true(!|entry|::values_equal_with_scratch(
+    assert_true(!|reflection|::values_equal_with_scratch(
         @nodes[..],
         @empty_fields[..],
         @elems[..],
@@ -1964,7 +1963,7 @@ public machine test_values_equal_with_scratch_above_64_elements()
     let tag_pool: [u8; 6] = [100u8, 111u8, 109u8, 97u8, 105u8, 110u8];
     let ok_span: |reflection|::ByteSpan = |reflection|::ByteSpan { start_offset: 1u64, byte_length: 4u64 };
     let oob_span: |reflection|::ByteSpan = |reflection|::ByteSpan { start_offset: 4u64, byte_length: 4u64 };
-    assert_true(|entry|::byte_span_equals_slice(@tag_pool[..], ok_span, "omai"));
-    assert_true(!|entry|::byte_span_equals_slice(@tag_pool[..], ok_span, "oman"));
-    assert_true(!|entry|::byte_span_equals_slice(@tag_pool[..], oob_span, "in"));
+    assert_true(|reflection|::byte_span_equals_slice(@tag_pool[..], ok_span, "omai"));
+    assert_true(!|reflection|::byte_span_equals_slice(@tag_pool[..], ok_span, "oman"));
+    assert_true(!|reflection|::byte_span_equals_slice(@tag_pool[..], oob_span, "in"));
 }

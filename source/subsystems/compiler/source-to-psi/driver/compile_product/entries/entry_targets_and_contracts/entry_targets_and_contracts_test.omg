@@ -4,7 +4,7 @@ use {wire}/record_views.omg as views;
 use entry_contracts.omg as contracts;
 use entry_shapes.omg as shapes;
 use source_targets.omg as targets;
-use entry_targets_and_contracts_entrypoints.omg as entry;
+use entry_targets_and_contracts.omg as entry;
 
 public trait CompilerDriverEntryTargetsAndContractsTests {
     machine run()
@@ -66,38 +66,8 @@ machine sample_hosted_target(
             relative_source: |views|::FieldSpan { offset: 10, length: 9 },
             // Rust entry_contract_digest("pkg::entry", "entry.omg", b"boundary trait Entry {}").
             source_digest: [
-                248,
-                140,
-                1,
-                169,
-                126,
-                233,
-                125,
-                235,
-                239,
-                217,
-                201,
-                219,
-                106,
-                192,
-                13,
-                157,
-                82,
-                209,
-                225,
-                200,
-                5,
-                153,
-                135,
-                180,
-                176,
-                28,
-                110,
-                26,
-                51,
-                248,
-                143,
-                250
+                248, 140, 1, 169, 126, 233, 125, 235, 239, 217, 201, 219, 106, 192, 13, 157, 82, 209, 225, 200, 5, 153, 135, 180, 176, 28, 110, 26, 51, 248,
+                143, 250
             ]
         },
         has_address_model: true,
@@ -186,75 +156,13 @@ public machine test_entry_contract_custody_and_schema_selection()
     require_true(rejected.status == |contracts|::SCHEMA_SELECT_FILE_NOT_UNIQUE);
     mutable alternate: |targets|::SourceEntryContractDescriptor = profile.entry_contract;
     alternate.source_digest = [
-        240,
-        188,
-        189,
-        95,
-        196,
-        255,
-        103,
-        165,
-        165,
-        25,
-        236,
-        60,
-        60,
-        72,
-        110,
-        98,
-        185,
-        37,
-        58,
-        149,
-        143,
-        57,
-        175,
-        23,
-        183,
-        130,
-        113,
-        185,
-        69,
-        63,
-        20,
-        226
+        240, 188, 189, 95, 196, 255, 103, 165, 165, 25, 236, 60, 60, 72, 110, 98, 185, 37, 58, 149, 143, 57, 175, 23, 183, 130, 113, 185, 69, 63, 20, 226
     ];
     require_true(|targets|::entry_contract_owns_file(alternate, changed, @input[..]));
     changed.source.offset = 74;
     changed.source.length = 0;
     alternate.source_digest = [
-        114,
-        61,
-        147,
-        131,
-        159,
-        182,
-        125,
-        174,
-        147,
-        147,
-        9,
-        157,
-        7,
-        190,
-        193,
-        61,
-        25,
-        32,
-        50,
-        150,
-        110,
-        167,
-        176,
-        22,
-        18,
-        150,
-        181,
-        124,
-        51,
-        52,
-        27,
-        198
+        114, 61, 147, 131, 159, 182, 125, 174, 147, 147, 9, 157, 7, 190, 193, 61, 25, 32, 50, 150, 110, 167, 176, 22, 18, 150, 181, 124, 51, 52, 27, 198
     ];
     require_true(|targets|::entry_contract_owns_file(alternate, changed, @input[..]));
     changed.source.length = 1;
@@ -548,16 +456,7 @@ public machine test_unbounded_alternate_slots_and_visible_parameter_projection_s
     // 10 visible parameters (beyond legacy MAX_VISIBLE_PARAMETERS = 8) in reversed ordinal order.
     let ordinals: [u64; 10] = [9u64, 8u64, 7u64, 6u64, 5u64, 4u64, 3u64, 2u64, 1u64, 0u64];
     let req_symbols: [u64; 10] = [
-        700u64,
-        701u64,
-        702u64,
-        703u64,
-        704u64,
-        705u64,
-        706u64,
-        707u64,
-        708u64,
-        709u64
+        700u64, 701u64, 702u64, 703u64, 704u64, 705u64, 706u64, 707u64, 708u64, 709u64
     ];
     mutable out_ordinals: [u64; 10];
     mutable out_symbols: [u64; 10];

@@ -1,3 +1,8 @@
+// Entry point for `source-to-psi/driver/compile_product/providers/provider_declarations`.
+// Directory map:
+// - `provider_form_and_record.omg`: provider form validation with lifetime arguments
+// - `provider_requests_and_retained.omg`: provider requests and retained provider descriptors
+
 use provider_form_and_record.omg as form_mod;
 use provider_requests_and_retained.omg as req_mod;
 

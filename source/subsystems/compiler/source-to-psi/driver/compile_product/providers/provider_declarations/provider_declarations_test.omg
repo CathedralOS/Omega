@@ -1,6 +1,6 @@
 use provider_form_and_record.omg as form_mod;
 use provider_requests_and_retained.omg as req_mod;
-use provider_declarations_entrypoints.omg as entry;
+use provider_declarations.omg as entry;
 
 public trait CompilerDriverProviderDeclarationsTests {
     machine run()
@@ -273,18 +273,7 @@ public machine test_validate_provider_form_with_lifetime_args_above_eight()
         }
     ];
     let good_args: [u64; 12] = [
-        0u64,
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64
+        0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64
     ];
     let ok_res: |form_mod|::ProviderFormOutcome = |entry|::validate_provider_form_with_lifetime_args(
         boundary_trait_slot,
@@ -298,18 +287,7 @@ public machine test_validate_provider_form_with_lifetime_args_above_eight()
 
     // 12th lifetime argument exceeds own_lifetime_count (12) -> fails closed.
     let bad_arg_index: [u64; 12] = [
-        0u64,
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        12u64
+        0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 12u64
     ];
     let bad_arg_res: |form_mod|::ProviderFormOutcome = |entry|::validate_provider_form_with_lifetime_args(
         boundary_trait_slot,

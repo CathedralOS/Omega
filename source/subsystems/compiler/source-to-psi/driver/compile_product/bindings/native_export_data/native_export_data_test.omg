@@ -1,6 +1,6 @@
 use layout_byte_encoder.omg as encoder_mod;
 use native_export_contracts.omg as contracts_mod;
-use native_export_data_entrypoints.omg as ep;
+use native_export_data.omg as ep;
 
 public trait CompilerDriverNativeExportDataTests {
     machine run()
@@ -118,22 +118,7 @@ public machine test_layout_byte_encoder_endianness_and_bitfields()
     mutable buffer: |encoder_mod|::ExportedByteBuffer = |encoder_mod|::ExportedByteBuffer {
         length: 16u64,
         bytes: [
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8,
-            238u8
+            238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8
         ]
     };
 
