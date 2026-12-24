@@ -16,6 +16,7 @@ use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as pre
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {application_test_groups}/product_pages.omg;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
@@ -92,7 +93,8 @@ public machine candidates<'a>(
     additional: @'a [|batch|::ParsedSource],
     bindings: @'a [|resolver|::ResolvedPage],
     typed_pages: @'a [|typing|::TypedPage],
-    prepared_pages: @'a [|preparation|::PreparedPage]
+    prepared_pages: @'a [|preparation|::PreparedPage],
+    parsed_scratch: @mutable [|syntax|::ParsedText]
 ) -> |test_entries|::DiscoveryOutcome
     reaches |process|::StandardError
     crashes? Trap {
@@ -117,6 +119,7 @@ public machine candidates<'a>(
                 @typed_pages[0],
                 sources(pages, product, additional, bindings, typed_pages, prepared_pages),
                 @indices[..],
+                parsed_scratch,
                 plan
             )
     }

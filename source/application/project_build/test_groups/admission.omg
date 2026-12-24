@@ -418,6 +418,7 @@ public machine admit_pools(
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission {
     let empty: [u64; 0] = [];
+    mutable empty_parsed: [|source_syntax|::ParsedText; 0] = [];
     admit_pages(
         session,
         build_pool,
@@ -432,7 +433,8 @@ public machine admit_pools(
         page,
         output,
         |product_pages|::Input::Single,
-        @empty[..]
+        @empty[..],
+        @mutable empty_parsed[..]
     )
 }
 
@@ -469,7 +471,8 @@ public machine admit_pages<'a>(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow],
     input: |product_pages|::Input<'a>,
-    indices: @[u64]
+    indices: @[u64],
+    parsed_scratch: @mutable [|source_syntax|::ParsedText]
 ) -> |policy|::DeclarationAdmission {
     mutable rows: [|policy|::AuthoredFormationRow; 512];
     mutable events: [|policy|::ExecutedDeclarationEvent; 512];
@@ -512,6 +515,7 @@ public machine admit_pages<'a>(
                 binding,
                 input,
                 indices,
+                parsed_scratch,
                 @mutable rows[..n],
                 @mutable events[..n],
                 0
@@ -544,14 +548,14 @@ machine additional<'a>(
     product: @|frontend|::Stage06Workspace,
     pages: |product_pages|::Pages<'a>,
     slot: u64,
-    fixture: bool8
+    fixture: bool8,
+    parsed_scratch: @mutable [|source_syntax|::ParsedText]
 ) -> Operands {
-    mutable parsed: |source_syntax|::ParsedText;
     mutable types: |typing|::TypedPage;
     mutable facts: |preparation|::PreparedPage;
     transition {
-        slot == 0 || slot > pages.bindings.length || slot >= pages.files.length -> Operands { .. },
-        !|product_pages|::read(pages, slot, @mutable parsed, @mutable types, @mutable facts) -> Operands { .. },
+        parsed_scratch.length == 0 || slot == 0 || slot > pages.bindings.length || slot >= pages.files.length -> Operands { .. },
+        !|product_pages|::read(pages, slot, @mutable parsed_scratch[0], @mutable types, @mutable facts) -> Operands { .. },
         _ ->
             operands(
                 session,
@@ -564,7 +568,7 @@ machine additional<'a>(
                 @pages.files[slot],
                 product,
                 @pages.bindings[slot - 1],
-                @parsed.roots,
+                @parsed_scratch[0].roots,
                 fixture
             )
     }
@@ -605,6 +609,7 @@ machine collect<'a>(
     binding: @|resolution|::ResolvedPage,
     input: |product_pages|::Input<'a>,
     indices: @[u64],
+    parsed_scratch: @mutable [|source_syntax|::ParsedText],
     rows: @mutable [|policy|::AuthoredFormationRow],
     events: @mutable [|policy|::ExecutedDeclarationEvent],
     index: u64
@@ -621,7 +626,7 @@ machine collect<'a>(
             let fixture: bool8 = row.request.provider.name != 0;
             let selected: Operands = match input {
                 |product_pages|::Input::Batch { pages } if index < indices.length && indices[index] != 0 ->
-                    additional(session, index, build_pool, build, roots, resolved, product, pages, indices[index], fixture),
+                    additional(session, index, build_pool, build, roots, resolved, product, pages, indices[index], fixture, parsed_scratch),
                 _ -> operands(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, @product.parsed.roots, fixture)
             };
             transition {
@@ -662,7 +667,24 @@ machine collect<'a>(
                         has_evaluated_configuration: index < session.host.roots.group_count,
                         ..
                     };
-                    collect(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, input, indices, rows, events, index + 1)
+                    collect(
+                        session,
+                        build_pool,
+                        build,
+                        roots,
+                        resolved,
+                        typed,
+                        product_pool,
+                        file,
+                        product,
+                        binding,
+                        input,
+                        indices,
+                        parsed_scratch,
+                        rows,
+                        events,
+                        index + 1
+                    )
                 }
             }
         }
