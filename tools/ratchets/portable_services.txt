@@ -1,5 +1,5 @@
 # Reviewed differences between system's target families, one per portable call
-# and fact. `mbx xtask check-portable-services` fails on a row it finds that is
+# and fact. `./target/release/xtask check-portable-services` fails on a row it finds that is
 # not here, and on a row here that it no longer finds; delete stale rows.
 #
 # Format: Service.member | fact | targets that have it | reason | note

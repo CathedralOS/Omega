@@ -1,6 +1,6 @@
 # Wildcard 0u8 in the Omega compiler, plus 0u8, true, success and empty defaults
 # in the Omega interpreter and Epsilon-written Omega compiler. Counts may only fall.
-# Written by `cargo xtask check-rules --update-wildcard-defaults`.
+# Written by `./target/release/xtask check-rules --update-wildcard-defaults`.
 5 bootstrap/omega/compiler/alpha/tape.epsilon
 48 bootstrap/omega/compiler/checking/bounds/branch_facts.epsilon
 21 bootstrap/omega/compiler/checking/calls/call_effects.epsilon

@@ -1,4 +1,4 @@
 # BTreeMap/HashMap/BTreeSet/HashSet (Fx, Index) keyed by a semantic_id! type or
 # an arena Handle, per non-test file. Counts may only fall: dense IDs index
 # flat tables (AGENTS.md conventions).
-# Written by `cargo xtask check-rules --update-dense-id-maps`.
+# Written by `./target/release/xtask check-rules --update-dense-id-maps`.
