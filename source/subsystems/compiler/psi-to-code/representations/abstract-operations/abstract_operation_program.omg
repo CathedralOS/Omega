@@ -379,8 +379,8 @@ public data AdmittedFunctionInput [copy] {
 // Bindings are simultaneous assignments on a particular successor.
 // The two arms of a conditional can have different destinations and arities.
 public data ScalarBinding [copy] {
-    argument: u64;
-    parameter: u64;
+    argument: u32;
+    parameter: u32;
     scalar_type: u8;
 }
 
@@ -390,8 +390,8 @@ public data ScalarBindings {
 }
 
 public data ScalarEdge [copy] {
-    start: u64;
-    count: u64;
+    start: u32;
+    count: u32;
 }
 
 public data ScalarSuccessors [copy] {
@@ -415,12 +415,12 @@ public data AdmittedBlockInput [copy] {
     terminator_return_kind: u8;
 }
 
-public const COMPARE_EQUAL: u64 = 0;
-public const COMPARE_LESS_THAN: u64 = 1;
-public const COMPARE_LESS_OR_EQUAL: u64 = 2;
+public const COMPARE_EQUAL: u8 = 0u8;
+public const COMPARE_LESS_THAN: u8 = 1u8;
+public const COMPARE_LESS_OR_EQUAL: u8 = 2u8;
 
 public data ScalarComparison [copy] {
-    predicate: u64;
+    predicate: u8;
     left_type: u8;
     right_type: u8;
 }
@@ -443,8 +443,8 @@ public machine valid_comparison(
 // Scalar operands in block order. A structural return consumes its
 // field registers after the calls in the same block.
 public data CallArgumentSpan [copy] {
-    start: u64;
-    count: u64;
+    start: u32;
+    count: u32;
 }
 
 public data CallArguments {
@@ -456,9 +456,11 @@ public machine contains_arguments(
     table: @CallArguments,
     span: CallArgumentSpan
 ) -> bool8
-    ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start) {
-    span.start <= table.values.length && span.count <= table.values.length - span.start && table.count <= table.values.length && span.start <= table.count
-        && span.count <= table.count - span.start && span.count <= MAX_ABSTRACT_CALL_ARGS
+    ensures !result || ((span.start as u64) <= table.values.length && (span.count as u64) <= table.values.length - (span.start as u64)) {
+    let start: u64 = span.start as u64;
+    let count: u64 = span.count as u64;
+    start <= table.values.length && count <= table.values.length - start && table.count <= table.values.length && start <= table.count && count <= table.count - start
+        && count <= MAX_ABSTRACT_CALL_ARGS
 }
 
 public machine copy_call_arguments(
@@ -479,7 +481,6 @@ public machine copy_call_arguments(
 
 public data AdmittedOpInput [copy] {
     literal: |literals|::Span;
-    comparison: ScalarComparison;
     // Original machine-local Psi site. Auxiliary instructions have no site.
     psi_machine: u64;
     psi_operation: u64;
@@ -516,6 +517,7 @@ public data AdmittedOpInput [copy] {
     storage_path_len: u8;
     alias_check_active: bool8;
     alias_other_path_len: u8;
+    comparison: ScalarComparison;
 }
 
 // A declaration awaiting resolution and a published entry cannot supply
@@ -639,7 +641,6 @@ public data AbstractBlockEntry [copy] {
 
 public data AbstractOperationEntry [copy] {
     literal: |literals|::Span;
-    comparison: ScalarComparison;
     // Original machine-local Psi site. Auxiliary instructions have no site.
     psi_machine: u64;
     psi_operation: u64;
@@ -665,6 +666,7 @@ public data AbstractOperationEntry [copy] {
     storage_access_bytes: u8;
     storage_direct_offset_required: bool8;
     storage_window_root_kind: u8;
+    comparison: ScalarComparison;
 }
 
 public data AbstractTerminatorEntry [copy] {

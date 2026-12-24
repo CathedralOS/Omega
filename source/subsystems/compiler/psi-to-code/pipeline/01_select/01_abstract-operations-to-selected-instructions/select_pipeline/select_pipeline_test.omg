@@ -1174,8 +1174,8 @@ public machine test_branch_transfers_preserve_parallel_bindings(
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) != |selected_ir|::SELECT_OK);
 
     machine pair(
-        src: u64,
-        dst: u64
+        src: u32,
+        dst: u32
     ) -> |abstract_ir|::ScalarBinding {
         |abstract_ir|::ScalarBinding {
             argument: src,

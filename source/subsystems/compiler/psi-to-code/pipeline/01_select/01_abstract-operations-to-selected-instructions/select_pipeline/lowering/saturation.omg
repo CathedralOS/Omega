@@ -116,7 +116,7 @@ machine choose_bound(
             let mask: u64 = bound + 2;
             let difference: u64 = bound + 3;
             let selected_bits: u64 = bound + 4;
-            constant(program, bound, value) && |compare|::registers(program, predicate, left, right, |ir|::COMPARE_LESS_THAN, signed) && binary(
+            constant(program, bound, value) && |compare|::registers(program, predicate, left, right, |ir|::COMPARE_LESS_THAN as u64, signed) && binary(
                 program,
                 |selected|::SEL_OP_SUB_RR,
                 mask,

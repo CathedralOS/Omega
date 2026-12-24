@@ -659,7 +659,8 @@ machine bind_function_locals(
                 transition {
                     base > p.operations.length || n > p.operations.length - base -> false,
                     !results(@p.operations[base..base + n], plan, state, 0) -> false,
-                    !edge(@p.bindings, edges.taken, plan, state, 0) || !edge(@p.bindings, edges.other, plan, state, 0) -> false,
+                    !edge(@p.bindings, edges.taken.start as u64, edges.taken.count as u64, plan, state, 0) || !edge(@p.bindings, edges.other.start as u64, edges.other.count as u64, plan, state, 0) ->
+                        false,
                     _ -> bind_blocks(p, i + 1, end, plan, state)
                 }
             }
@@ -683,19 +684,20 @@ machine bind_function_locals(
 
     machine edge(
         table: @|ir|::ScalarBindings,
-        span: |ir|::ScalarEdge,
+        edge_start: u64,
+        edge_count: u64,
         plan: @mutable FunctionBindingsPlan,
         state: @mutable WasmWorkspace,
         i: u64
     ) -> bool8
-        requires i <= span.count
-        terminates by span.count - i {
-        let at: u64 = span.start +| i;
+        requires i <= edge_count
+        terminates by edge_count - i {
+        let at: u64 = edge_start +| i;
         transition {
-            i == span.count -> true,
+            i == edge_count -> true,
             at >= table.count || at >= table.rows.length -> false,
-            !bind(table.rows[at].parameter, table.rows[at].scalar_type, false, plan, state) -> false,
-            _ -> edge(table, span, plan, state, i + 1)
+            !bind(table.rows[at].parameter as u64, table.rows[at].scalar_type, false, plan, state) -> false,
+            _ -> edge(table, edge_start, edge_count, plan, state, i + 1)
         }
     }
 }
@@ -722,7 +724,7 @@ machine compare_integers(
     left: LocalBinding,
     right: LocalBinding,
     destination: LocalBinding,
-    kind: u64
+    kind: u8
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL
     ensures result <= MAX_OPS_POOL + 3 {
@@ -974,18 +976,12 @@ machine lower_scalar_operation_to_wasm(
                 true -> MAX_OPS_POOL + 2u64,
                 false -> {
                     let callee_sig: |module_codec|::WasmFuncTypeSpan = workspace.func_types[callee_func_u64];
-                    transition operation.arguments.count != callee_sig.param_count || operation.arguments.start > operands.length || operation.arguments.count > operands.length - operation.arguments.start {
+                    let arg_start: u64 = operation.arguments.start as u64;
+                    let arg_count: u64 = operation.arguments.count as u64;
+                    transition arg_count != callee_sig.param_count || arg_start > operands.length || arg_count > operands.length - arg_start {
                         true -> MAX_OPS_POOL + 2u64,
                         false -> {
-                            let after_args: u64 = push_call_args_loop(
-                                operands,
-                                workspace,
-                                binding_count,
-                                operation.arguments.start,
-                                operation.arguments.count,
-                                0u64,
-                                ops_cursor
-                            );
+                            let after_args: u64 = push_call_args_loop(operands, workspace, binding_count, arg_start, arg_count, 0u64, ops_cursor);
                             transition after_args > MAX_OPS_POOL {
                                 true -> after_args,
                                 false -> {
@@ -1330,8 +1326,8 @@ machine transfer(
     requires cursor <= MAX_OPS_POOL + 1 && function.count <= |ir|::MAX_ABSTRACT_BLOCKS && function.locals <= MAX_LOCAL_VALUES
     ensures result.next_ops_cursor <= MAX_OPS_POOL {
     let base: u64 = function.first;
-    let start: u64 = edge.start;
-    let n: u64 = edge.count;
+    let start: u64 = edge.start as u64;
+    let n: u64 = edge.count as u64;
     transition {
         cursor > MAX_OPS_POOL || n > state.edge_copies.length -> OpCursorResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
         target <= base || target -base > function.count || start > program.bindings.rows.length || n > program.bindings.rows.length - start ->
@@ -1381,8 +1377,8 @@ machine transfer(
             i >= out.edge_copies.length -> false,
             _ -> {
                 let row: |ir|::ScalarBinding = rows[i];
-                let dst: LocalBinding = lookup_value_binding(out, count, row.parameter);
-                let src: LocalBinding = lookup_value_binding(out, count, row.argument);
+                let dst: LocalBinding = lookup_value_binding(out, count, row.parameter as u64);
+                let src: LocalBinding = lookup_value_binding(out, count, row.argument as u64);
                 transition dst.value_id != 0 && src.value_id != 0 && dst.scalar == row.scalar_type && src.scalar == row.scalar_type {
                     false -> false,
                     true -> {

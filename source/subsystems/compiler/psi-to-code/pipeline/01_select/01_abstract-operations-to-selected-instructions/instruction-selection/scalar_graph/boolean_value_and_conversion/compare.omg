@@ -11,7 +11,7 @@ public machine select_comparison(
     program: @mutable |selected|::SelectedInstructionProgram
 ) -> u32 {
     let pair: |ir|::ScalarComparison = op.comparison;
-    let pred: u64 = pair.predicate;
+    let pred: u64 = pair.predicate as u64;
     let left_signed: bool8 = |ir|::signed_integer(pair.left_type);
     let right_signed: bool8 = |ir|::signed_integer(pair.right_type);
     let result: u64 = op.result_value_id;

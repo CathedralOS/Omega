@@ -73,11 +73,14 @@ machine transfer(
     let before: u64 = program.instruction_count;
     let slot: u64 = program.block_count;
     let end: u64 = bindings.count;
+    let edge_start: u64 = edge.start as u64;
+    let edge_count: u64 = edge.count as u64;
     transition {
-        edge.count == 0 -> true,
-        end > bindings.rows.length || edge.start > end || edge.count > end - edge.start -> false,
+        edge_count == 0 -> true,
+        end > bindings.rows.length || edge_start > end || edge_count > end - edge_start || edge_start > bindings.rows.length || edge_count > bindings.rows.length - edge_start ->
+            false,
         slot == 0 || slot > program.blocks.length || (bridge != 0 && slot == program.blocks.length) -> false,
-        !parallel_copy(@bindings.rows[edge.start..edge.start + edge.count], temp, defined, program) -> false,
+        !parallel_copy(@bindings.rows[edge_start..edge_start + edge_count], temp, defined, program) -> false,
         program.instruction_count < before -> false,
         bridge == 0 -> {
             let start: u64 = program.blocks[slot - 1].instructions_start;
@@ -135,8 +138,8 @@ machine parallel_copy(
         transition i < rows.length {
             false -> true,
             true -> {
-                let src: u64 = rows[i].argument;
-                let dst: u64 = rows[i].parameter;
+                let src: u64 = rows[i].argument as u64;
+                let dst: u64 = rows[i].parameter as u64;
                 transition limit <= |selected|::MAX_SELECTED_VREGS && src > 0 && src < limit && dst > 0 && dst < limit && src < available.length
                         && available[src] {
                     false -> false,
@@ -161,8 +164,8 @@ machine parallel_copy(
         transition i < rows.length {
             false -> true,
             true -> {
-                let src: u64 = rows[i].argument;
-                let dst: u64 = rows[i].parameter;
+                let src: u64 = rows[i].argument as u64;
+                let dst: u64 = rows[i].parameter as u64;
                 transition {
                     src >= |selected|::MAX_SELECTED_VREGS || dst >= |selected|::MAX_SELECTED_VREGS -> false,
                     src == dst -> copies(rows, i + 1, next, scratch, out),
