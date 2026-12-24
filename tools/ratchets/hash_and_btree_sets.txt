@@ -2,5 +2,3 @@
 # source-rust/subsystems/. Counts may only fall: use dense-ID bitsets,
 # epoch arrays, flat sorted slices, or CSR graphs.
 # Written by `./target/release/xtask check-rules --update-hash-and-btree-sets`.
-2 source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence/boundary-applications/source_guards.rs
-2 source-rust/subsystems/interpreter/host/src/execution/execution.rs

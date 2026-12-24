@@ -224,7 +224,7 @@ impl FilesystemContext {
                 capture_bytes,
             } => {
                 let state = native_provider_runtime::PrivateLinuxFilesystem::with_initial_files(
-                    &initial_files,
+                    initial_files.iter().map(|(path, bytes)| (path, bytes)),
                 )
                 .map_err(TerminalRuntimeError::PrivateFilesystemSetup)?;
                 private = Some(Rc::new(PrivateFilesystem {
@@ -341,13 +341,27 @@ impl FilesystemContext {
         if let Some(private) = &self.private {
             let state = private.state.borrow();
             let mut remaining = private.capture_bytes;
+            observed.reserve(private.output_paths.len());
             for path in &private.output_paths {
                 let file = state
                     .file_bytes(path, remaining)
                     .map_err(TerminalRuntimeError::FileObservation)?;
                 remaining -= file.as_ref().map_or(0, Vec::len);
-                observed.insert(path.clone(), file);
+                observed.push((path.clone(), file));
             }
+            observed.sort_by(|left, right| left.0.cmp(&right.0));
+            let mut write = 0usize;
+            for read in 0..observed.len() {
+                if write > 0 && observed[write - 1].0 == observed[read].0 {
+                    observed[write - 1] = std::mem::take(&mut observed[read]);
+                } else {
+                    if write != read {
+                        observed.swap(write, read);
+                    }
+                    write += 1;
+                }
+            }
+            observed.truncate(write);
         }
         Ok(observed)
     }

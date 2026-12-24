@@ -50,13 +50,13 @@ pub mod embedding {
     };
 }
 pub use execution::{
-    CohortTestEntry, DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, MAX_RUNTIME_PROGRAM_TIMEOUT_MS,
-    ObservedFiles, RuntimeProgramGrant, RuntimeProgramLaunchTable, TerminalClockEnvironment,
-    TerminalClockSnapshot, TerminalDomainExitDelegation, TerminalFilesystemDelegation,
-    TerminalNativeServiceDelegation, TerminalOutputLimits, TerminalProgramLaunchDelegation,
-    TerminalRuntimeContainment, TerminalRuntimeError, TerminalRuntimeObservation,
-    TerminalRuntimeRequest, TerminalStandardInput, capture_host_cpu_features,
-    capture_host_x86_flags,
+    CohortTestEntry, DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, InitialFiles,
+    MAX_RUNTIME_PROGRAM_TIMEOUT_MS, ObservedFiles, RuntimeProgramGrant, RuntimeProgramLaunchTable,
+    TerminalClockEnvironment, TerminalClockSnapshot, TerminalDomainExitDelegation,
+    TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalOutputLimits,
+    TerminalProgramLaunchDelegation, TerminalRuntimeContainment, TerminalRuntimeError,
+    TerminalRuntimeObservation, TerminalRuntimeRequest, TerminalStandardInput,
+    capture_host_cpu_features, capture_host_x86_flags,
 };
 pub use native_provider_runtime::run_worker_if_requested as run_native_provider_worker_if_requested;
 pub use terminal_interpreter::TerminalMemoryOrderingEnvironment;
