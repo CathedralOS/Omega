@@ -81,19 +81,19 @@ impl ProgramInstallation {
     }
 
     fn lookup_grant(&self, logical_path: &str) -> Option<&ProgramGrant> {
-        self.table.get(logical_path).or_else(|| {
-            #[cfg(windows)]
-            {
+        #[cfg(windows)]
+        {
+            self.table.get(logical_path).or_else(|| {
                 let stripped = logical_path
                     .strip_suffix(".exe")
                     .or_else(|| logical_path.strip_suffix(".EXE"))?;
                 self.table.get(stripped)
-            }
-            #[cfg(not(windows))]
-            {
-                None
-            }
-        })
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            self.table.get(logical_path)
+        }
     }
 
     /// Attenuate this activation's launch table for one child registration:
