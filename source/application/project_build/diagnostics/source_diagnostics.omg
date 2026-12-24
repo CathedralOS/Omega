@@ -688,7 +688,7 @@ public machine report_operation(
             transition {
                 count == 0 -> false,
                 arithmetic -> {
-                    let ty: @[u8] = carrier(inst.type_id);
+                    let ty: @[u8] = carrier(inst.type_id as u32);
                     let head: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], count, " may overflow `");
                     transition head.ok && ty.length > 0 && inst.imm_u64 == 0 && (inst.op == |ir|::OP_ADD || inst.op == |ir|::OP_SUB || inst.op == |ir|::OP_MUL) {
                         false -> false,
