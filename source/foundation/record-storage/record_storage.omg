@@ -191,6 +191,28 @@ public machine rw_init_beside_slice(
     |writer|::rw_init_beside_slice(h, shared_keys, limits, external_type_tag, external_ptr_id)
 }
 
+public machine rw_reset_scratch_slice(
+    h: @mutable |writer|::RecordWriterHeader,
+    shared_keys: @mutable [|writer|::SharedKeyEntry]
+)
+    reaches none {
+    |writer|::rw_reset_scratch_slice(h, shared_keys);
+}
+
+public machine rw_header_is_renumbering(
+    h: @|writer|::RecordWriterHeader
+) -> bool8
+    reaches none {
+    |writer|::rw_header_is_renumbering(h)
+}
+
+public machine rw_clear_renumbering_header(
+    h: @mutable |writer|::RecordWriterHeader
+)
+    reaches none {
+    |writer|::rw_clear_renumbering_header(h);
+}
+
 public machine rw_write_u32_slice(
     w: @mutable |writer|::RecordWriter,
     buf: @mutable [u8],

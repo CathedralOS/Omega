@@ -9,9 +9,6 @@ use limits.omg as lim;
 use {omega}/language/core/wire/compact_binary.omg as compact;
 use {omega}/language/core/wire/wire.omg as framing;
 
-public const RW_MAX_SHARED: u64 = 64u64;
-public const RW_MAX_RENUMBER: u64 = 256u64;
-
 public data SharedKeyEntry [copy] {
     type_tag: u64;
     ptr_id: u64;
@@ -51,7 +48,6 @@ public data RecordWriter {
     remaining_elements: u64;
     remaining_depth: u64;
     shared_count: u64;
-    shared_keys: [SharedKeyEntry; 64];
     has_external: bool8;
     external_type_tag: u64;
     external_ptr_id: u64;
@@ -59,7 +55,6 @@ public data RecordWriter {
     renumber_type_tag: u64;
     renumber_owner: u64;
     renumber_len: u64;
-    renumber_numbers: [u32; 256];
 }
 
 public machine rw_header_of(
@@ -158,19 +153,6 @@ public machine rw_init_beside_slice(
     }
 }
 
-// Reserve shared identity 1 for an externally supplied object (`encode_beside`).
-public machine rw_init_beside(
-    w: @mutable RecordWriter,
-    limits: |lim|::RecordLimits,
-    external_type_tag: u64,
-    external_ptr_id: u64
-)
-    reaches none {
-    mutable h: RecordWriterHeader = rw_header_of(w);
-    _ = rw_init_beside_slice(@mutable h, @mutable w.shared_keys[..], limits, external_type_tag, external_ptr_id);
-    rw_header_write(w, h);
-}
-
 public machine rw_install_renumbering_slice(
     h: @mutable RecordWriterHeader,
     renumber_numbers: @mutable [u32],
@@ -209,19 +191,6 @@ public machine rw_install_renumbering_slice(
     }
 }
 
-public machine rw_install_renumbering(
-    w: @mutable RecordWriter,
-    type_tag: u64,
-    owner: u64,
-    numbers: @[u32]
-) -> |lim|::RecordStatus
-    reaches none {
-    mutable h: RecordWriterHeader = rw_header_of(w);
-    let st: |lim|::RecordStatus = rw_install_renumbering_slice(@mutable h, @mutable w.renumber_numbers[..], type_tag, owner, numbers);
-    rw_header_write(w, h);
-    st
-}
-
 public machine rw_renumbered_slice(
     h: @RecordWriterHeader,
     renumber_numbers: @[u32],
@@ -245,52 +214,47 @@ public machine rw_renumbered_slice(
     }
 }
 
-public machine rw_renumbered(
-    w: @RecordWriter,
-    type_tag: u64,
-    slot: u64
-) -> RenumberResult
+// Mirrors `RecordWriter::reset_scratch_record` over a header + caller-owned shared-key slice
+// while preserving any installed renumbering and external binding.
+public machine rw_reset_scratch_slice(
+    h: @mutable RecordWriterHeader,
+    shared_keys: @mutable [SharedKeyEntry]
+)
     reaches none {
-    let h: RecordWriterHeader = rw_header_of(w);
-    rw_renumbered_slice(@h, @w.renumber_numbers[..], type_tag, slot)
-}
-
-// Mirrors `RecordWriter::reset_scratch_record` while preserving any installed renumbering and external binding.
-public machine rw_reset_scratch(
-    w: @mutable RecordWriter
-) {
-    w.pos = 0;
-    w.remaining_elements = w.limits.elements;
-    w.remaining_depth = w.limits.depth;
-    match w.has_external {
+    h.pos = 0u64;
+    h.remaining_elements = h.limits.elements;
+    h.remaining_depth = h.limits.depth;
+    match h.has_external && shared_keys.length > 0u64 {
         true -> {
-            w.shared_keys[0u64] = SharedKeyEntry {
-                type_tag: w.external_type_tag,
-                ptr_id: w.external_ptr_id,
+            shared_keys[0u64] = SharedKeyEntry {
+                type_tag: h.external_type_tag,
+                ptr_id: h.external_ptr_id,
                 len: 0u64,
                 identity: 1u64
             };
-            w.shared_count = 1u64;
+            h.shared_count = 1u64;
         },
         false -> {
-            w.shared_count = 0u64;
+            h.shared_count = 0u64;
         }
     };
 }
 
-public machine rw_is_renumbering(
-    w: @RecordWriter
-) -> bool8 {
-    w.has_renumber
+public machine rw_header_is_renumbering(
+    h: @RecordWriterHeader
+) -> bool8
+    reaches none {
+    h.has_renumber
 }
 
-public machine rw_clear_renumbering(
-    w: @mutable RecordWriter
-) {
-    w.has_renumber = false;
-    w.renumber_type_tag = 0;
-    w.renumber_owner = 0;
-    w.renumber_len = 0;
+public machine rw_clear_renumbering_header(
+    h: @mutable RecordWriterHeader
+)
+    reaches none {
+    h.has_renumber = false;
+    h.renumber_type_tag = 0u64;
+    h.renumber_owner = 0u64;
+    h.renumber_len = 0u64;
 }
 
 public machine rw_enter_record(
@@ -726,20 +690,6 @@ public machine rw_shared_identity_slice(
                 }
         }
     }
-}
-
-// Assign or look up the 1-based shared identity for `(type_tag, ptr_id, len)`.
-public machine rw_shared_identity(
-    w: @mutable RecordWriter,
-    type_tag: u64,
-    ptr_id: u64,
-    len: u64
-) -> SharedIdentityResult
-    reaches none {
-    mutable h: RecordWriterHeader = rw_header_of(w);
-    let res: SharedIdentityResult = rw_shared_identity_slice(@mutable h, @mutable w.shared_keys[..], type_tag, ptr_id, len);
-    rw_header_write(w, h);
-    res
 }
 
 // =========================================================================
