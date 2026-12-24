@@ -4,17 +4,6 @@
 
 const U64_MAX: u64 = 18446744073709551615u64;
 
-public data RuntimePlace [copy] {
-    opaque_identity: u64;
-    len: u64;
-    segments: [u64; 8];
-}
-
-public data RelocateResult [copy] {
-    matched: bool8;
-    place: RuntimePlace;
-}
-
 public data RelocateSliceResult [copy] {
     matched: bool8;
     opaque_identity: u64;
@@ -27,30 +16,9 @@ public data PackedSliceResult [copy] {
     count: u64;
 }
 
-public data LeafCoords [copy] {
-    ok: bool8;
-    rank: u64;
-    coords: [u64; 4];
-}
-
 public data LeafCoordsSliceResult [copy] {
     ok: bool8;
     rank: u64;
-}
-
-public data PlaceList [copy] {
-    len: u64;
-    places: [RuntimePlace; 8];
-}
-
-public machine empty_place(
-    opaque_identity: u64
-) -> RuntimePlace {
-    RuntimePlace {
-        opaque_identity: opaque_identity,
-        len: 0u64,
-        segments: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    }
 }
 
 machine prefix_matches_slice_loop(
@@ -141,38 +109,6 @@ public machine relocate_place_into(
     }
 }
 
-// Mirrors `relocate_place`: relocates `home` from `source` prefix to `destination`.
-public machine relocate_place(
-    source: RuntimePlace,
-    destination: RuntimePlace,
-    home: RuntimePlace
-) -> RelocateResult
-    requires source.len <= 8u64
-    requires destination.len <= 8u64
-    requires home.len <= 8u64 {
-    mutable out_segs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let res: RelocateSliceResult = relocate_place_into(
-        source.opaque_identity,
-        @source.segments[0u64..source.len],
-        destination.opaque_identity,
-        @destination.segments[0u64..destination.len],
-        home.opaque_identity,
-        @home.segments[0u64..home.len],
-        @mutable out_segs[..]
-    );
-    transition (res.matched) {
-        false -> RelocateResult { matched: false, place: empty_place(0u64) },
-        true -> RelocateResult {
-                matched: true,
-                place: RuntimePlace {
-                    opaque_identity: res.opaque_identity,
-                    len: res.len,
-                    segments: out_segs
-                }
-            }
-    }
-}
-
 // Unbounded version of `ConstructorValue::resolve` packed scalar array slice step (no 65536 cap).
 public machine packed_scalars_slice_step_unbounded(
     start: u64,
@@ -205,25 +141,6 @@ public machine packed_scalars_slice_step_unbounded(
                 }
             }
         }
-    }
-}
-
-// Mirrors `ConstructorValue::resolve` packed scalar array slice step (legacy 65536 bound).
-public machine packed_scalars_slice_step(
-    start: u64,
-    total_count: u64,
-    axis_length: u64,
-    axis_index: u64
-) -> PackedSliceResult
-    requires start <= 65536u64
-    requires total_count <= 65536u64
-    requires axis_length <= 65536u64
-    ensures result.start <= 65536u64
-    ensures result.count <= 65536u64 {
-    let step: PackedSliceResult = packed_scalars_slice_step_unbounded(start, total_count, axis_length, axis_index);
-    transition (step.ok && step.start <= 65536u64 && step.count <= 65536u64) {
-        true -> step,
-        false -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 }
     }
 }
 
@@ -287,18 +204,6 @@ public machine leaf_coords_for_ordinal_into(
     }
 }
 
-// Mirrors `visit_scalar_leaves` mixed-radix coordinate decomposition into a fixed buffer.
-public machine leaf_coords_for_ordinal(
-    dims: [u64; 4],
-    rank: u64,
-    leaf_ordinal: u64
-) -> LeafCoords
-    requires rank <= 4u64 {
-    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let res: LeafCoordsSliceResult = leaf_coords_for_ordinal_into(@dims[0u64..rank], leaf_ordinal, @mutable out[..]);
-    LeafCoords { ok: res.ok, rank: rank, coords: out }
-}
-
 machine min_u64(
     a: u64,
     b: u64
@@ -322,34 +227,6 @@ public machine paths_overlap_slice(
         false -> {
             let min_len: u64 = min_u64(a_segments.length, b_segments.length);
             prefix_matches_slice_loop(a_segments, b_segments, min_len, 0u64)
-        }
-    }
-}
-
-machine any_place_overlaps_slice_loop(
-    bindings: @[RuntimePlace],
-    binding_count: u64,
-    target_identity: u64,
-    target_segments: @[u64],
-    idx: u64
-) -> bool8
-    requires binding_count <= bindings.length
-    requires idx <= binding_count
-    terminates by binding_count - idx {
-    transition (idx >= binding_count) {
-        true -> false,
-        false -> {
-            let cur: RuntimePlace = bindings[idx];
-            let cur_len: u64 = cur.len;
-            transition (cur_len > 8u64) {
-                true -> true,
-                false -> {
-                    transition (paths_overlap_slice(cur.opaque_identity, @cur.segments[0u64..cur_len], target_identity, target_segments)) {
-                        true -> true,
-                        false -> any_place_overlaps_slice_loop(bindings, binding_count, target_identity, target_segments, idx + 1u64)
-                    }
-                }
-            }
         }
     }
 }
@@ -416,33 +293,6 @@ public machine resident_field_has_bindings_check_csr(
         true -> true,
         false -> any_place_overlaps_csr_loop(binding_identities, binding_offsets, binding_lengths, binding_segments, target_identity, target_segments, 0u64)
     }
-}
-
-// Slice version of `resident_field_has_bindings` over caller-owned `RuntimePlace` slices.
-public machine resident_field_has_bindings_check_slice(
-    owner_writes_count: u64,
-    bindings: @[RuntimePlace],
-    binding_count: u64,
-    target_identity: u64,
-    target_segments: @[u64]
-) -> bool8
-    requires binding_count <= bindings.length {
-    transition (owner_writes_count > 0u64) {
-        true -> true,
-        false -> any_place_overlaps_slice_loop(bindings, binding_count, target_identity, target_segments, 0u64)
-    }
-}
-
-// Mirrors `resident_field_has_bindings`: short-circuits on pending owner writes
-// before testing binding overlap against `target`.
-public machine resident_field_has_bindings_check(
-    owner_writes_count: u64,
-    bindings: PlaceList,
-    target: RuntimePlace
-) -> bool8
-    requires bindings.len <= 8u64
-    requires target.len <= 8u64 {
-    resident_field_has_bindings_check_slice(owner_writes_count, @bindings.places[..], bindings.len, target.opaque_identity, @target.segments[0u64..target.len])
 }
 
 // Mirrors `ConstructorStorage::prepare_resident_writes` lazy zeroed byte-array

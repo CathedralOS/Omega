@@ -33,12 +33,18 @@ public machine test_direct_call_roles_and_provider_partition()
     let owned_arr: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: true, is_scalar_array: true };
     let shared_arr: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: false, is_scalar_array: true };
     let owned_rec: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: true, is_scalar_array: false };
-    let pad: |cd|::ProviderParamSpec = |cd|::ProviderParamSpec { is_owned: false, is_scalar_array: false };
+    let specs: [|cd|::ProviderParamSpec; 4] = [owned_rec, owned_arr, shared_arr, owned_arr];
+    mutable owned_positions: [u64; 4];
+    mutable opaque_positions: [u64; 4];
 
-    let part: |cd|::ProviderPartition = |cd|::partition_provider_parameters([owned_rec, owned_arr, shared_arr, owned_arr, pad, pad, pad, pad], 4u64);
+    let part: |cd|::ProviderPartitionSliceResult = |cd|::partition_provider_parameters_into(
+        @specs[..],
+        @mutable owned_positions[..],
+        @mutable opaque_positions[..]
+    );
 
-    assert_true(role_ok && part.owned_array_count == 2u64 && part.owned_array_positions[0u64] == 1u64 && part.owned_array_positions[1u64] == 3u64
-        && part.opaque_count == 2u64 && part.opaque_positions[0u64] == 0u64 && part.opaque_positions[1u64] == 2u64);
+    assert_true(role_ok && part.ok && part.owned_array_count == 2u64 && owned_positions[0u64] == 1u64 && owned_positions[1u64] == 3u64 && part.opaque_count == 2u64
+        && opaque_positions[0u64] == 0u64 && opaque_positions[1u64] == 2u64);
 }
 
 public machine test_boundary_wait_suspension_and_park_reuse()
