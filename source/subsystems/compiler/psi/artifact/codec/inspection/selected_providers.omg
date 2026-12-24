@@ -5,7 +5,7 @@ use {psi_declaration_encoding}/error.omg as errors;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {wire}/cursor.omg;
 use {psi_artifact_wire}/codecs/layout/native_record_places.omg as locals;
-use {psi_artifact_wire}/codecs/machines/scalar_crash_routes.omg as routes;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_crash_routes.omg as routes;
 // ClosedLogicalProviders::select for a complete local machine inventory.
 // Installation consumes the inspected catalog. The proof graph checks the
 // bound body again against its own declaration before linking any call.

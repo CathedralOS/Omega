@@ -1,0 +1,220 @@
+use codecs/layout/native_record_places.omg as homes;
+// Evaluate a canonical integer term after the proposition reader has
+// checked its row handles. A closed term has no field bindings. A record
+// or sum supplies only the fields in its active constructor.
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/structural/structural_operation_encode.omg as ops;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
+use {psi_declaration_encoding}/terms/integer_values.omg as integers;
+
+public data Subject [copy] {
+    root: u64;
+    selected: u64;
+}
+
+public data Field [copy] {
+    // Nonzero only for a direct SSA operand of this construction or
+    // mutation. Arithmetic produces a new value and drops its identity.
+    source: u64;
+    key: |homes|::FieldKey;
+    value: |ranges|::ScalarInterval;
+}
+
+public machine evaluate(
+    bytes: @[u8],
+    subject: Subject,
+    fields: @[Field]
+) -> Field {
+    mutable reader: |wire|::WireReader;
+    let count_res: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
+    mutable stack: [Field; 256];
+    transition count_res.status == |err|::CODEC_OK && count_res.value <= 4294967295u64 {
+        false -> Field { .. },
+        true -> rows(bytes, @mutable reader, subject, fields, @mutable stack[..], 0, count_res.value as u32)
+    }
+
+    machine rows(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        subject: Subject,
+        fields: @[Field],
+        stack: @mutable [Field],
+        live: u64,
+        remaining: u32
+    ) -> Field
+        terminates by remaining {
+        let invalid: Field = Field { .. };
+        transition {
+            remaining == 0 && reader.offset == bytes.length && live == 1 && stack.length != 0 -> stack[0],
+            remaining == 0 || live > stack.length -> invalid,
+            _ -> {
+                let tag: u8 = |wire|::read_u8(reader, bytes).value;
+                let kind: u8 = match tag {
+                    25 -> |ops|::OP_EXACT_INTEGER_ADD,
+                    26 -> |ops|::OP_EXACT_INTEGER_SUBTRACT,
+                    27 -> |ops|::OP_EXACT_INTEGER_MULTIPLY,
+                    28 -> |ops|::OP_EXACT_INTEGER_DIVIDE,
+                    29 -> |ops|::OP_EXACT_INTEGER_REMAINDER,
+                    _ -> 0
+                };
+                transition {
+                    kind != 0 && live >= 2 -> {
+                        let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+                        let left: |ranges|::ScalarInterval = stack[live - 2].value;
+                        let right: |ranges|::ScalarInterval = stack[live - 1].value;
+                        _ = |wire|::read_u32(reader, bytes);
+                        _ = |wire|::read_u32(reader, bytes);
+                        let value: |ranges|::ScalarInterval = exact(kind, ty, left, right);
+                        transition value.valid {
+                            false -> invalid,
+                            true -> {
+                                stack[live - 2] = Field { value: value, .. };
+                                rows(bytes, reader, subject, fields, stack, live - 1, remaining - 1)
+                            }
+                        }
+                    },
+                    live >= stack.length -> invalid,
+                    _ -> {
+                        let field: Field = leaf(bytes, reader, subject, fields, tag);
+                        let value: |ranges|::ScalarInterval = field.value;
+                        stack[live] = field;
+                        transition value.valid && value.lo <= value.hi {
+                            false -> invalid,
+                            true -> rows(bytes, reader, subject, fields, stack, live + 1, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The interval evaluator widens to the full carrier on overflow.
+// Never pass such a result on as a constant, even when a later
+// operation could collapse it back to a singleton.
+machine exact(
+    kind: u8,
+    ty: |scalar|::ScalarType,
+    left: |ranges|::ScalarInterval,
+    right: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    transition {
+        !|scalar|::same_type(ty, left.ty) || !|scalar|::same_type(ty, right.ty) -> invalid,
+        (kind == |ops|::OP_EXACT_INTEGER_DIVIDE || kind == |ops|::OP_EXACT_INTEGER_REMAINDER) && (left.lo < 0 || right.lo <= 0) -> invalid,
+        kind == |ops|::OP_EXACT_INTEGER_REMAINDER -> |ranges|::structural(kind, 0, left, right, ty),
+        left.lo != left.hi || right.lo != right.hi -> invalid,
+        _ -> {
+            let value: |ranges|::ScalarInterval = |ranges|::structural(kind, 0, left, right, ty);
+            match value.lo == value.hi {
+                true -> value,
+                false -> invalid
+            }
+        }
+    }
+}
+
+machine leaf(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    subject: Subject,
+    fields: @[Field],
+    tag: u8
+) -> Field {
+    let invalid: Field = Field { .. };
+    transition {
+        tag == 3 -> {
+            Field { value: literal(bytes, reader), .. }
+        },
+        tag == 35 -> {
+            let root: u64 = |wire|::read_id(reader, bytes).value;
+            mutable path: |homes|::FieldPath;
+            mutable key: |homes|::FieldKey;
+            let payload: bool8 = subject.selected != 0;
+            transition {
+                root == 0 || root != subject.root -> invalid,
+                |homes|::read_field_path(reader, bytes, false, @mutable path) != |err|::CODEC_OK -> invalid,
+                payload && (path.len != 2 || path.segments[0].tag != |paths|::SEG_CASE || path.segments[0].value != subject.selected) -> invalid,
+                !bind_key(@path, @mutable key, match payload { true -> 1, false -> 0 }) -> invalid,
+                _ -> lookup(fields, 0, @key, |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value))
+            }
+        },
+        _ -> invalid
+    }
+
+    machine bind_key(
+        path: @|homes|::FieldPath,
+        key: @mutable |homes|::FieldKey,
+        index: u64
+    ) -> bool8
+        requires index <= path.segments.length
+        terminates by path.segments.length - index {
+        transition {
+            index == path.len -> key.depth != 0,
+            index >= path.segments.length || key.depth >= key.ids.length -> false,
+            _ -> {
+                let segment: |paths|::CanonicalStructuralSegment = path.segments[index];
+                transition {
+                    segment.tag == |paths|::SEG_FIELD && segment.value != 0 -> {
+                        key.ids[key.depth] = segment.value;
+                        key.depth = key.depth + 1;
+                        bind_key(path, key, index + 1)
+                    },
+                    segment.tag == |paths|::SEG_FIXED_INDEX && index + 1 == path.len && key.depth != 0 && segment.value < 18446744073709551615u64 -> {
+                        key.element = segment.value + 1;
+                        true
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine lookup(
+        fields: @[Field],
+        index: u64,
+        key: @|homes|::FieldKey,
+        ty: |scalar|::ScalarType
+    ) -> Field
+        requires index <= fields.length
+        terminates by fields.length - index {
+        transition {
+            index == fields.length -> Field { .. },
+            fields[index].key.depth == key.depth && fields[index].key.element == key.element && same(@fields[index].key, key, key.depth) && |scalar|::same_type(fields[index].value.ty, ty) ->
+                fields[index],
+            _ -> lookup(fields, index + 1, key, ty)
+        }
+    }
+
+    machine same(
+        a: @|homes|::FieldKey,
+        b: @|homes|::FieldKey,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            remaining > a.ids.length || remaining > b.ids.length || a.ids[remaining - 1] != b.ids[remaining - 1] -> false,
+            _ -> same(a, b, remaining - 1)
+        }
+    }
+}
+
+// Both the closed-term evaluator and formal expressions consume a
+// literal after its row tag. Keep carrier and representation together.
+public machine literal(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader
+) -> |ranges|::ScalarInterval {
+    let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+    mutable literal: |integers|::IntegerValue;
+    transition |integers|::read_value(reader, bytes, @mutable literal) == |err|::CODEC_OK {
+        true -> |scalar|::literal_range(literal.low, ty),
+        false -> invalid
+    }
+}

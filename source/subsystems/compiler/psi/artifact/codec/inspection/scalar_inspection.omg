@@ -1,10 +1,10 @@
 use publication/canonical_publish.omg as canon;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
 use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
-use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
-use {psi_artifact_wire}/codecs/machines/record_obligations.omg as obligations;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/machines/records/record_obligations.omg as obligations;
 use {psi_artifact_wire}/codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
-use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as record_types;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -13,7 +13,7 @@ use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/ent
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
-use {psi_artifact_wire}/codecs/machines/scalar_crash_routes.omg as crash_routes;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;

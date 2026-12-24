@@ -1,0 +1,181 @@
+// A finite result guarantee is a set of integer literals, not every
+// integer between its endpoints. Keep the values in the block table
+// alongside the other normal-return facts. Linked calls share the span.
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use codecs/layout/native_record_places.omg as homes;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
+use {psi_declaration_encoding}/wire.omg;
+
+public data Span [copy] {
+    first: u64;
+    count: u64;
+}
+
+public data Table {
+    count: u64;
+    // Literal bits on a checked common integer carrier of at most 64 bits.
+    values: [u64; 1024];
+}
+
+machine contains(
+    table: @Table,
+    span: Span,
+    value: u64
+) -> bool8 {
+    find(table, span.first, value, span.count)
+
+    machine find(
+        table: @Table,
+        first: u64,
+        value: u64,
+        count: u64
+    ) -> bool8
+        terminates by count {
+        let index: u64 = first +| (count -| 1);
+        transition {
+            count == 0 || index >= table.values.length || index >= table.count -> false,
+            table.values[index] == value -> true,
+            _ -> find(table, first, value, count - 1)
+        }
+    }
+}
+
+// Only direct comparisons of the result binder with a typed literal
+// can contribute here. The outer proposition reader checked the root
+// and its postorder handles. Consume each leaf through the same codec.
+public machine intersect(
+    bytes: @[u8],
+    row: |proposition|::Statement,
+    locals: @|homes|::Locals,
+    result: |scalar|::ScalarValue,
+    table: @mutable Table,
+    bound: @mutable |scalar|::ResultBound
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.start };
+    let first: u64 = table.count;
+    mutable interval: |ranges|::ScalarInterval;
+    transition {
+        result.id == 0 || !|scalar|::fixed_integer(result.scalar_type) || !bound.range.valid -> false,
+        row.tag != |proposition|::DISJUNCTION || row.children == 0 || row.rows != row.children +| 1 -> false,
+        first > table.values.length || row.children > table.values.length - first -> false,
+        !collect(bytes, @mutable reader, locals, result, table, bound.choices, @mutable interval, row.children) -> false,
+        !interval.valid || table.count <= first || reader.offset >= row.end || reader.offset >= bytes.length || bytes[reader.offset] != |proposition|::DISJUNCTION ->
+            false,
+        _ -> {
+            bound.choices = Span { first: first, count: table.count - first };
+            bound.range = |ranges|::intersection(bound.range, interval);
+            bound.range.valid && bound.range.lo <= bound.range.hi
+        }
+    }
+}
+
+machine collect(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    locals: @|homes|::Locals,
+    result: |scalar|::ScalarValue,
+    table: @mutable Table,
+    previous: Span,
+    interval: @mutable |ranges|::ScalarInterval,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let start: u64 = reader.offset;
+    transition {
+        remaining == 0 -> true,
+        start >= bytes.length || bytes[start] != |proposition|::EQUAL -> false,
+        _ -> {
+            let value: |ranges|::ScalarInterval = alternative(bytes, reader, locals, result, start);
+            let slot: u64 = table.count;
+            transition {
+                !value.valid || slot >= table.values.length -> false,
+                previous.count != 0 && !contains (table, previous, |ranges|::word(value.lo)) ->
+                    collect(bytes, reader, locals, result, table, previous, interval, remaining - 1),
+                _ -> {
+                    table.values[slot] = |ranges|::word(value.lo);
+                    table.count = slot + 1;
+                    $interval = match interval.valid {
+                        true -> |ranges|::hull($interval, value),
+                        false -> value
+                    };
+                    collect(bytes, reader, locals, result, table, previous, interval, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine alternative(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    locals: @|homes|::Locals,
+    result: |scalar|::ScalarValue,
+    start: u64
+) -> |ranges|::ScalarInterval {
+    mutable stack: |terms|::TermTableStack;
+    mutable operands: |proposition|::Operands;
+    let status: u8 = |proposition|::decode_proposition_row(reader, bytes, @mutable stack, @mutable operands);
+    let row: |proposition|::Statement = |proposition|::Statement {
+        status: status,
+        start: start,
+        end: reader.offset,
+        tag: |proposition|::EQUAL,
+        operands: operands,
+        rows: 1,
+        ..
+    };
+    let comparison: |conditions|::Comparison = |conditions|::comparison(bytes, locals, 0, row);
+    let term: |conditions|::Term = match comparison.left {
+        |conditions|::Term::Value { id } ->
+            match id == result.id {
+                true -> comparison.right,
+                false -> |conditions|::Term::Invalid
+            },
+        _ -> |conditions|::Term::Invalid
+    };
+    let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    transition comparison.relation == |proposition|::EQUAL && |scalar|::same_type(comparison.ty, result.scalar_type) {
+        false -> invalid,
+        true ->
+            match term {
+                |conditions|::Term::Constant { bits } -> |scalar|::literal_range(bits, result.scalar_type),
+                _ -> invalid
+            }
+    }
+}
+
+// An actual singleton suffices even without an explicit set. Otherwise
+// every possible result promised by the callee must be admitted.
+public machine covers(
+    table: @Table,
+    required: Span,
+    actual: Span,
+    interval: |ranges|::ScalarInterval
+) -> bool8 {
+    transition {
+        required.count == 0 -> true,
+        !interval.valid || interval.lo > interval.hi -> false,
+        interval.lo == interval.hi -> contains (table, required, |ranges|::word(interval.lo)),
+        actual.count == 0 -> false,
+        _ -> subset(table, required, actual.first, actual.count)
+    }
+
+    machine subset(
+        table: @Table,
+        required: Span,
+        first: u64,
+        count: u64
+    ) -> bool8
+        terminates by count {
+        let index: u64 = first +| (count -| 1);
+        transition {
+            count == 0 -> true,
+            index >= table.values.length || index >= table.count -> false,
+            !contains (table, required, table.values[index]) -> false,
+            _ -> subset(table, required, first, count - 1)
+        }
+    }
+}

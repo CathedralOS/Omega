@@ -1,0 +1,368 @@
+// Recover the interval of one SSA operand at a use site. A block
+// argument may be forwarded through several transfers without an
+// intervening operation. Follow the exact argument position on each
+// edge, retaining only facts already established at this point.
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use codecs/machines/structural_cases.omg as cases;
+
+data BlockParameter [copy] {
+    block: u64;
+    position: u64;
+    ty: |scalar|::ScalarType;
+}
+
+// A transfer preserves the scalar value, including when an edge
+// changes its arithmetic policy. Resolve every contributing parameter
+// once and merge the ranges of the actual definitions at the leaves.
+data RangeInputs {
+    ids: [u64; |scalar|::MAX_BLOCK_PARAMS];
+    count: u64;
+    forward: bool8;
+    covered: bool8;
+    ty: |scalar|::ScalarType;
+    bounds: |ranges|::ScalarInterval;
+    check_result: bool8;
+}
+
+// A block parameter is an SSA value in its own right. Include the
+// argument at this position on every feasible incoming edge, even when both
+// conditional arms enter the same block. Only consume established facts:
+// a missing definition or unresolved loop input leaves the join unknown.
+public machine of_value(
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    id: u64
+) -> |ranges|::ScalarInterval {
+    matching(body, table, arguments, params, prior, id, false)
+}
+
+// Ranges merge at a join. An exact expression must hold at every
+// contributing definition, even if their combined range fits.
+public machine matching(
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    id: u64,
+    check_result: bool8
+) -> |ranges|::ScalarInterval {
+    let known: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, id);
+    transition {
+        known.valid && check_result && !|scalar|::matches_result(table, @body.result_bound, prior, id, known) -> |ranges|::ScalarInterval { .. },
+        known.valid || id == 0 || table.param_count == 0 -> known,
+        body.first_block > table.rows.length || body.block_count > table.rows.length - body.first_block -> known,
+        _ -> {
+            let blocks: @[|scalar|::ScalarBlock] = @table.rows[body.first_block..body.first_block + body.block_count];
+            mutable pending: RangeInputs;
+            // A repeated formal on an acyclic graph is a shared input.
+            // On a loop it could denote an unproved recurrence.
+            pending.check_result = check_result;
+            pending.forward = !body.cyclic;
+            pending.ids[0] = id;
+            pending.count = 1;
+            transition resolve(body, table, blocks, arguments, params, prior, @mutable pending, 0) {
+                true -> pending.bounds,
+                false -> known
+            }
+        }
+    }
+
+    machine resolve(
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        pending: @mutable RangeInputs,
+        index: u64
+    ) -> bool8
+        requires index <= |scalar|::MAX_BLOCK_PARAMS
+        terminates by |scalar|::MAX_BLOCK_PARAMS - index {
+        transition {
+            index == pending.count -> pending.bounds.valid,
+            index >= |scalar|::MAX_BLOCK_PARAMS -> false,
+            _ -> {
+                let formal: BlockParameter = find_parameter(table, blocks, pending.ids[index], blocks.length);
+                match index == 0 {
+                    true -> {
+                        pending.ty = formal.ty;
+                    },
+                    false -> {}
+                };
+                pending.covered = false;
+                transition {
+                    formal.block == 0 || formal.block == body.entry_block || !|scalar|::same_type(formal.ty, pending.ty) -> false,
+                    !incoming(body, table, blocks, arguments, params, prior, formal, blocks.length, pending) || !pending.covered -> false,
+                    _ -> resolve(body, table, blocks, arguments, params, prior, pending, index + 1)
+                }
+            }
+        }
+    }
+
+    machine enqueue(
+        pending: @mutable RangeInputs,
+        id: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let end: u64 = pending.count;
+        transition {
+            id == 0 || !pending.forward || remaining > pending.ids.length -> false,
+            remaining == 0 && end < pending.ids.length -> {
+                pending.ids[end] = id;
+                pending.count = end + 1;
+                true
+            },
+            remaining == 0 -> false,
+            pending.ids[remaining - 1] == id -> true,
+            _ -> enqueue(pending, id, remaining - 1)
+        }
+    }
+
+    machine find_parameter(
+        table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        id: u64,
+        count: u64
+    ) -> BlockParameter
+        terminates by count {
+        transition {
+            count == 0 || count > blocks.length -> BlockParameter { .. },
+            _ -> {
+                let row: |scalar|::ScalarBlock = blocks[count - 1];
+                let first: u64 = row.first_param;
+                let end: u64 = first +| row.param_count;
+                transition {
+                    row.param_count == 0 -> find_parameter(table, blocks, id, count - 1),
+                    first > end || end > table.param_count || end > table.params.length -> BlockParameter { .. },
+                    _ -> {
+                        let values: @[|scalar|::ScalarValue] = @table.params[first..end];
+                        let slot: u64 = |scalar|::parameter_position(values, values.length, id);
+                        transition slot < values.length {
+                            true -> BlockParameter { block: row.id, position: slot, ty: values[slot].scalar_type },
+                            false -> find_parameter(table, blocks, id, count - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine incoming(
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        formal: BlockParameter,
+        count: u64,
+        pending: @mutable RangeInputs
+    ) -> bool8
+        terminates by count {
+        transition {
+            count == 0 -> true,
+            count > blocks.length -> false,
+            _ -> {
+                let block: |scalar|::ScalarBlock = blocks[count - 1];
+                let ok: bool8 = match block.exit {
+                    |scalar|::ScalarExit::StructuralCase { dispatch } -> payloads(@table.cases, dispatch.first, dispatch.count, formal, pending),
+                    |scalar|::ScalarExit::Jump { successor } -> include(body, table, block.id, arguments, params, prior, formal, successor, pending),
+                    |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                        let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, condition);
+                        let yes: bool8 = decided(guard, 0) || include(body, table, block.id, arguments, params, prior, formal, when_true, pending);
+                        yes && (decided(guard, 1) || include(body, table, block.id, arguments, params, prior, formal, when_false, pending))
+                    },
+                    |scalar|::ScalarExit::Return { .. } -> true,
+                    |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                    |scalar|::ScalarExit::ReturnStructural { .. } -> true,
+                    |scalar|::ScalarExit::Crash { .. } -> true,
+                    |scalar|::ScalarExit::ExternalCompletion { .. } -> true
+                };
+                transition ok {
+                    false -> false,
+                    true -> incoming(body, table, blocks, arguments, params, prior, formal, count - 1, pending)
+                }
+            }
+        }
+    }
+
+    machine include(
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        source: u64,
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        formal: BlockParameter,
+        edge: |scalar|::ScalarSuccessor,
+        pending: @mutable RangeInputs
+    ) -> bool8 {
+        let index: u64 = edge.argument_start +| formal.position;
+        transition {
+            edge.target != formal.block || excluded(body, table, params, prior, source, body.block_count) -> true,
+            formal.position >= edge.argument_count || index >= arguments.length -> false,
+            _ -> {
+                let value: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, arguments[index]);
+                transition value.valid {
+                    true ->
+                        (!pending.check_result || |scalar|::matches_result(table, @body.result_bound, prior, arguments[index], value)) && merge_range(
+                            formal,
+                            value,
+                            pending
+                        ),
+                    false -> {
+                        let count: u64 = pending.count;
+                        pending.covered = true;
+                        enqueue(pending, arguments[index], count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine payloads(
+        table: @|cases|::Table,
+        first: u64,
+        count: u64,
+        formal: BlockParameter,
+        pending: @mutable RangeInputs
+    ) -> bool8
+        terminates by count {
+        transition {
+            count == 0 -> true,
+            first >= table.arms.length || count > table.arms.length - first || first >= table.count || count > table.count - first -> false,
+            _ -> {
+                let arm: |cases|::Arm = table.arms[first + count - 1];
+                let index: u64 = arm.first +| formal.position;
+                transition {
+                    arm.target != formal.block -> payloads(table, first, count - 1, formal, pending),
+                    formal.position >= arm.count || index >= table.used || index >= table.bounds.length -> false,
+                    pending.check_result || !merge_range(formal, table.bounds[index], pending) -> false,
+                    _ -> payloads(table, first, count - 1, formal, pending)
+                }
+            }
+        }
+    }
+
+    machine merge_range(
+        formal: BlockParameter,
+        value: |ranges|::ScalarInterval,
+        pending: @mutable RangeInputs
+    ) -> bool8 {
+        transition {
+            !value.valid || value.lo > value.hi || !|scalar|::same_type(formal.ty, value.ty) -> false,
+            _ -> {
+                pending.covered = true;
+                pending.bounds = match pending.bounds.valid {
+                    true -> |ranges|::hull(pending.bounds, value),
+                    false -> value
+                };
+                true
+            }
+        }
+    }
+}
+
+machine decided(
+    guard: |ranges|::ScalarInterval,
+    value: i128
+) -> bool8 {
+    guard.valid && |scalar|::is_boolean(guard.ty) && guard.lo == value && guard.hi == value
+}
+
+// A match arm can jump to the join through intermediate blocks.
+// Exclude its input only when the sole path into that arm contradicts
+// a proved Boolean. Stop at joins and never assume a loop invariant.
+machine excluded(
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    target: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 || target == body.entry_block || body.cyclic -> false,
+        _ -> {
+            let index: u64 = |scalar|::unique_predecessor(table, body, target);
+            transition {
+                index >= table.rows.length -> false,
+                _ -> {
+                    let source: |scalar|::ScalarBlock = table.rows[index];
+                    transition blocked(body, params, prior, source, target) {
+                        true -> true,
+                        false -> excluded(body, table, params, prior, source.id, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine blocked(
+    body: @|scalar|::ScalarBodyResult,
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    source: |scalar|::ScalarBlock,
+    target: u64
+) -> bool8 {
+    match source.exit {
+        |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+            let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, condition);
+            (when_true.target != target && decided(guard, 1)) || (when_false.target != target && decided(guard, 0))
+        },
+        _ -> false
+    }
+}
+
+// A field origin can cross a join only if one incoming block remains.
+// Use the same proved Boolean facts as scalar block arguments. Without
+// parameter types only results computed before the read can decide it.
+public machine reaching_predecessor(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    prior: @[|scalar|::ScalarOperation],
+    target: u64
+) -> u64 {
+    mutable none: [|scalar|::ScalarValue; 0];
+    let single: u64 = |scalar|::unique_predecessor(table, body, target);
+    transition single != |scalar|::MAX_BLOCKS || body.cyclic || target == body.entry_block {
+        true -> single,
+        false -> search(table, body, @none[..], prior, target, body.block_count, |scalar|::MAX_BLOCKS)
+    }
+
+    machine search(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        target: u64,
+        remaining: u64,
+        found: u64
+    ) -> u64
+        terminates by remaining {
+        let index: u64 = |scalar|::predecessor(table, body, target, remaining);
+        let next: u64 = index -| body.first_block;
+        transition {
+            index == |scalar|::MAX_BLOCKS -> found,
+            index >= table.rows.length || next >= remaining -> |scalar|::MAX_BLOCKS,
+            _ -> {
+                let row: |scalar|::ScalarBlock = table.rows[index];
+                transition {
+                    blocked(body, params, prior, row, target) || excluded(body, table, params, prior, row.id, body.block_count) ->
+                        search(table, body, params, prior, target, next, found),
+                    found != |scalar|::MAX_BLOCKS -> |scalar|::MAX_BLOCKS,
+                    _ -> search(table, body, params, prior, target, next, index)
+                }
+            }
+        }
+    }
+}

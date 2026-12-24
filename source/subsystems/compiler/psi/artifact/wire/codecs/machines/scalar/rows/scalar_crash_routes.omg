@@ -1,0 +1,147 @@
+// Decode scalar crash predicates in the same term vocabulary as
+// requirements. Direct calls restate each guard over their actuals.
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use codecs/layout/native_record_places.omg as local_records;
+use {wire}/cursor.omg;
+
+// The mask says which causes exist. Each present cause either has
+// a Truth route (no subject) or compares a typed scalar to a literal.
+public data RoutePredicate [copy] {
+    subject: |conditions|::Term;
+    bits: u64;
+    width: u16;
+    signed: bool8;
+    relation: u8;
+    upper: bool8;
+}
+
+public data RoutePredicates [copy] {
+    trap: RoutePredicate;
+    abort: RoutePredicate;
+}
+
+public machine unconditional(
+    routes: RoutePredicates
+) -> bool8 {
+    routes.trap.subject in |conditions|::Term::Invalid && routes.abort.subject in |conditions|::Term::Invalid
+}
+
+public machine carrier(
+    test: RoutePredicate
+) -> |scalar|::ScalarType {
+    match test.signed {
+        true -> |scalar|::signed_type(test.width),
+        false -> |scalar|::unsigned_type(test.width)
+    }
+}
+
+public machine same(
+    first: RoutePredicate,
+    second: RoutePredicate
+) -> bool8 {
+    ((first.subject in |conditions|::Term::Invalid && second.subject in |conditions|::Term::Invalid) || |conditions|::same(first.subject, second.subject))
+        && first.bits == second.bits && first.width == second.width && first.signed == second.signed && first.relation == second.relation && first.upper == second.upper
+}
+
+// The wire has one ordered bucket per cause. Admit a single Truth or
+// single typed comparison per bucket. Never collapse an unknown guard
+// into an unconditional grant.
+public machine read(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @|local_records|::Locals,
+    routes: @mutable RoutePredicates
+) -> u8 {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    routes.trap = RoutePredicate { .. };
+    routes.abort = RoutePredicate { .. };
+    transition {
+        !count.ok || count.value > 2 -> 255,
+        _ -> buckets(bytes, pos, locals, routes, count.value as u64, 0, 0)
+    }
+
+    machine buckets(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        locals: @|local_records|::Locals,
+        routes: @mutable RoutePredicates,
+        remaining: u64,
+        prev: u8,
+        mask: u8
+    ) -> u8
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> mask,
+            false -> {
+                let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                transition {
+                    !cause.ok || cause.value <= prev || cause.value > 2 || !single_guard(bytes, pos) -> 255,
+                    _ -> {
+                        let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                        let predicate: RoutePredicate = match tag.value == 1 {
+                            true -> decode(|conditions|::read(bytes, locals, locals.count, pos), locals),
+                            false -> RoutePredicate { .. }
+                        };
+                        transition {
+                            !tag.ok || tag.value > 1 || (tag.value == 1 && predicate.subject in |conditions|::Term::Invalid) -> 255,
+                            cause.value == 1 -> {
+                                routes.trap = predicate;
+                                buckets(bytes, pos, locals, routes, remaining - 1, cause.value, mask | |scalar|::CRASH_MASK_TRAP)
+                            },
+                            _ -> {
+                                routes.abort = predicate;
+                                buckets(bytes, pos, locals, routes, remaining - 1, cause.value, mask | |scalar|::CRASH_MASK_ABORT)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode(
+        clause: |conditions|::Comparison,
+        locals: @|local_records|::Locals
+    ) -> RoutePredicate {
+        let upper: bool8 = !(clause.left in |conditions|::Term::Constant);
+        let subject: |conditions|::Term = match upper {
+            true -> clause.left,
+            false -> clause.right
+        };
+        let valid: bool8 = match subject {
+            |conditions|::Term::Value { id } -> id != 0,
+            |conditions|::Term::Indexed { place, first, count,.. } ->
+                place != 0 && place <= locals.slots.length && first == 0 && locals.slots[place - 1].count == 0 && locals.slots[place - 1].extent == count,
+            _ -> false
+        };
+        let other: |conditions|::Term = match upper {
+            true -> clause.right,
+            false -> clause.left
+        };
+        transition {
+            clause.relation == 0 || !valid || !|scalar|::fixed_integer(clause.ty) || clause.ty.width > 64 -> RoutePredicate { .. },
+            _ ->
+                match other {
+                    |conditions|::Term::Constant { bits } ->
+                        RoutePredicate {
+                            subject: subject,
+                            bits: bits,
+                            relation: clause.relation,
+                            width: clause.ty.width,
+                            signed: clause.ty.signed,
+                            upper: upper
+                        },
+                    _ -> RoutePredicate { .. }
+                }
+        }
+    }
+}
+
+machine single_guard(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> bool8 {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    count.ok && count.value == 1
+}

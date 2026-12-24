@@ -1,0 +1,133 @@
+// Verify every normal return while the local places are available.
+// Callers get only the intersection of the declared field constraints
+// and the proved postconditions, never a particular initializer.
+use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use codecs/layout/native_record_places.omg as homes;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/records/integer_predicates.omg as predicates;
+use codecs/machines/records/field_sources.omg as sources;
+use codecs/machines/records/record_requirements.omg as rules;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use {wire}/cursor.omg;
+
+public data Span [copy] {
+    first: u64;
+    count: u64;
+}
+
+public data Table {
+    count: u64;
+    rows: [|ranges|::ScalarInterval; 1024];
+}
+
+public machine prove(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @|homes|::Locals,
+    table: @mutable |scalar|::ScalarBlocks,
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    body: @|scalar|::ScalarBodyResult,
+    block: u64,
+    source: u64
+) -> Span {
+    let first: u64 = table.returns.count;
+    let count: u64 = body.record_result.count;
+    let root: u64 = locals.wire_base +| locals.result_place;
+    mutable fields: [|predicates|::Field; 64];
+    let bad: Span = Span { .. };
+    transition {
+        pos.offset < 4 || pos.offset > bytes.length || locals.result_place == 0 -> bad,
+        source == 0 || source > locals.slots.length || count == 0 || count > fields.length -> bad,
+        !bind(locals, table, params, prior, arguments, body, @mutable fields[..count], block, source, 0) -> bad,
+        _ -> {
+            let start: u64 = pos.offset -| 4;
+            let consumed: u64 = |rules|::proves_return(@bytes[start..], root, @fields[..count]);
+            let end: u64 = start +| consumed;
+            let span: |inputs|::RequirementSpan = locals.slots[source - 1].requirements;
+            transition {
+                consumed == 0 || end < start || end > bytes.length || end -| start != consumed -> bad,
+                span.start > span.end || span.end > bytes.length -> bad,
+                span.end != 0 && !|rules|::proves(@bytes[span.start..span.end], 0, @fields[..count]) -> bad,
+                // All exits return the same declared storage. Publish its
+                // interface once, independently of how many exits prove it.
+                body.result_bound.fields.count != 0 -> {
+                    pos.offset = end;
+                    body.result_bound.fields
+                },
+                first > table.returns.rows.length || count > table.returns.rows.length - first -> bad,
+                !publish(@bytes[span.start..span.end], @bytes[start..end], root, @fields[..count], @mutable table.returns.rows[first..first + count], 0) -> bad,
+                _ -> {
+                    table.returns.count = first + count;
+                    pos.offset = end;
+                    Span { first: first, count: count }
+                }
+            }
+        }
+    }
+}
+
+machine bind(
+    locals: @|homes|::Locals,
+    table: @|scalar|::ScalarBlocks,
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    body: @|scalar|::ScalarBodyResult,
+    fields: @mutable [|predicates|::Field],
+    block: u64,
+    source: u64,
+    index: u64
+) -> bool8
+    requires index <= fields.length && source > 0 && source <= locals.slots.length
+    terminates by fields.length - index {
+    let home: |homes|::Place = locals.slots[source - 1];
+    let slot: u64 = home.first +| index;
+    transition {
+        index == fields.length -> true,
+        home.count != fields.length || home.case_count != 0 || slot >= body.layout.field_keys.length -> false,
+        body.layout.field_keys[slot].depth == 0 -> false,
+        _ -> {
+            let ty: |scalar|::ScalarType = |scalar|::local_field_type(@body.layout, source, index);
+            let term: |conditions|::Term = |sources|::source(table, body, arguments, prior, source, index, block);
+            let value: |ranges|::ScalarInterval = |scalar|::term_range(term, ty, table, body, arguments, params, prior);
+            fields[index] = |predicates|::Field { source: 0, key: body.layout.field_keys[slot], value: value };
+            transition value.valid && |scalar|::same_type(ty, value.ty) {
+                true -> bind(locals, table, params, prior, arguments, body, fields, block, source, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine publish(
+    requirements: @[u8],
+    clauses: @[u8],
+    root: u64,
+    fields: @[|predicates|::Field],
+    output: @mutable [|ranges|::ScalarInterval],
+    index: u64
+) -> bool8
+    requires index <= fields.length
+    terminates by fields.length - index {
+    transition {
+        index == fields.length -> true,
+        index >= output.length -> false,
+        _ -> {
+            let field: |predicates|::Field = fields[index];
+            let declared: |ranges|::ScalarInterval = match requirements.length == 0 {
+                true -> |ranges|::full_range(field.value.ty),
+                false -> |rules|::field_range(requirements, |predicates|::Subject { root: 1,.. }, false, field.key, field.value.ty)
+            };
+            let ensured: |ranges|::ScalarInterval = |rules|::field_range(clauses, |predicates|::Subject { root: root,.. }, true, field.key, field.value.ty);
+            let value: |ranges|::ScalarInterval = |ranges|::intersection(declared, ensured);
+            output[index] = value;
+            transition value.valid && value.lo <= value.hi {
+                true -> publish(requirements, clauses, root, fields, output, index + 1),
+                false -> false
+            }
+        }
+    }
+}
