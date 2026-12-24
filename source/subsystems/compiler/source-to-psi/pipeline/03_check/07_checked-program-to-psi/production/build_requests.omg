@@ -27,6 +27,13 @@ public data Request [copy] {
     case RegisterPath;
     case RegisterBundled;
     case RegisterGit;
+    case ArtifactOnly;
+    case InheritNetwork;
+    case ValidateBinding;
+    case ValidateDependency;
+    case FilesystemRequire;
+    case FilesystemComplete;
+    case FilesystemFail;
     // The occurrence pairs the activation with its commit. Service is
     // an artifact catalog id, never a typed symbol or a syntax handle.
     case PrepareService(occurrence: u32, service: u64);
@@ -292,7 +299,7 @@ public machine provider_action(
                 _ -> false
             };
             transition {
-                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_PROVIDER_SELECTION || row.name_count != 2 ->
+                !installed || row.route.kind != |symbols|::CALL_PRODUCT || (row.route.operation != |ops|::BUILD_OP_PROVIDER_SELECTION && row.route.operation != |ops|::BUILD_OP_PROVIDER_EXPORT) || row.name_count != 2 ->
                     |providers|::Action::Absent,
                 application != row.prepare && application != row.commit -> |providers|::Action::Absent,
                 !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE) -> |providers|::Action::Absent,
@@ -300,7 +307,7 @@ public machine provider_action(
                     let action: |providers|::Action = match {
                         row.protocol == |ops|::SEL_PROTO_SELECT && row.value_count == 0 && row.target == 0 && selection_member(resolved, typed, row.commit, row.protocol) ->
                             |providers|::Action::Select,
-                        row.protocol == |ops|::SEL_PROTO_SELECT_PROVIDER_OPTION && row.value_count == 1 && row.target == 0 ->
+                        row.route.operation != |ops|::BUILD_OP_PROVIDER_EXPORT && row.protocol == |ops|::SEL_PROTO_SELECT_PROVIDER_OPTION && row.value_count == 1 && row.target == 0 ->
                             option_member(resolved, typed, row, false),
                         row.protocol == |ops|::SEL_PROTO_SELECT_PROVIDER && row.value_count == 2 && row.target != 0 && row.target == resolved.selection_target ->
                             option_member(resolved, typed, row, true),
@@ -511,7 +518,7 @@ machine selection_member(
                 },
                 argument != |types|::TYPE_U64 -> false,
                 protocol == |ops|::SEL_PROTO_REGISTER_TEST_GROUP -> settings_loan(resolved, typed, result),
-                protocol == |ops|::SEL_PROTO_SELECT || protocol == |ops|::SEL_PROTO_BIND || protocol == |ops|::SEL_PROTO_ENABLE_UNSAFE ->
+                protocol == |ops|::SEL_PROTO_SELECT || protocol == |ops|::SEL_PROTO_BIND || protocol == |ops|::SEL_PROTO_ENABLE_UNSAFE || protocol == |ops|::SEL_PROTO_AWAIT_PROVIDER ->
                     result == |types|::TYPE_UNIT,
                 protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE -> has_build_role(resolved, typed, result, |types|::ROLE_BOUNDARY_SERVICE_REFERENCE),
                 _ -> false
@@ -530,17 +537,45 @@ public machine classify(
     member: u32,
     signature: u32
 ) -> Request {
-    let owner: u32 = resolved.request_protocol;
+    let request_owner: u32 = resolved.request_protocol;
+    let filesystem_owner: u32 = resolved.filesystem_protocol;
     let slot: u64 = (member as u64) -| 1;
     let first: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
     let count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
     let result: u32 = |types|::type_data_c(@typed.pool, signature);
     let limit: u64 = typed.pool.args_count as u64;
     transition {
-        owner == 0 || member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> Request::Unsupported,
-        resolved.symbol_parent[slot] != owner || |lowered|::boundary_owner_at(typed, slot) != owner || resolved.symbol_kind[slot] != |symbols|::KIND_STATE ->
+        member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> Request::Unsupported,
+        resolved.symbol_kind[slot] != |symbols|::KIND_STATE -> Request::Unsupported,
+        |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE -> Request::Unsupported,
+        filesystem_owner != 0 && resolved.symbol_parent[slot] == filesystem_owner && |lowered|::boundary_owner_at(typed, slot) == filesystem_owner -> {
+            transition {
+                count == 0 || first > limit || count > limit - first || first > typed.pool.args.length || count > typed.pool.args.length - first ->
+                    Request::Unsupported,
+                _ -> {
+                    let formals: @[u32] = @typed.pool.args[first..first + count];
+                    let plan: u32 = shared(@typed.pool, formals[0]);
+                    transition {
+                        !has_build_role(resolved, typed, plan, |types|::ROLE_BUILD_PLAN) || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan ->
+                            Request::Unsupported,
+                        formals.length == 2 && role in |lowered|::RequestMember::FilesystemRequire && |views|::shared_bytes(@typed.pool, formals[1]) && has_build_role(resolved, typed, result, |types|::ROLE_REQUIRED_OUTPUT) ->
+                            Request::FilesystemRequire,
+                        formals.length == 3 && role in |lowered|::RequestMember::FilesystemComplete && has_build_role(resolved, typed, formals[1], |types|::ROLE_REQUIRED_OUTPUT) && has_build_role(resolved, typed, formals[2], |types|::ROLE_BUILD_PATH) && has_build_role(resolved, typed, result, |types|::ROLE_OUTPUT_RECEIPT) ->
+                            Request::FilesystemComplete,
+                        formals.length == 3 && role in |lowered|::RequestMember::FilesystemFail && result == |types|::TYPE_UNIT && has_build_role(resolved, typed, formals[1], |types|::ROLE_REQUIRED_OUTPUT) && |views|::shared_bytes(@typed.pool, formals[2]) ->
+                            Request::FilesystemFail,
+                        _ -> Request::Unsupported
+                    }
+                }
+            }
+        },
+        request_owner == 0 || resolved.symbol_parent[slot] != request_owner || |lowered|::boundary_owner_at(typed, slot) != request_owner ->
             Request::Unsupported,
-        |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || count == 0 -> Request::Unsupported,
+        count == 0 ->
+            match role in |lowered|::RequestMember::InheritNetwork && has_build_role(resolved, typed, result, |types|::ROLE_DEPENDENCY_OPTIONS) {
+                true -> Request::InheritNetwork,
+                false -> Request::Unsupported
+            },
         first > limit || count > limit - first || first > typed.pool.args.length || count > typed.pool.args.length - first -> Request::Unsupported,
         _ -> {
             let formals: @[u32] = @typed.pool.args[first..first + count];
@@ -549,6 +584,11 @@ public machine classify(
                 result == |types|::TYPE_UNIT && settings_loan(resolved, typed, formals[0]) -> group_setting(typed, role, @formals[1..]),
                 !has_build_role(resolved, typed, plan, |types|::ROLE_BUILD_PLAN) || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan ->
                     Request::Unsupported,
+                formals.length == 1 && result == |types|::TYPE_UNIT && role in |lowered|::RequestMember::ArtifactOnly -> Request::ArtifactOnly,
+                formals.length == 2 && result == |types|::TYPE_UNIT && role in |lowered|::RequestMember::ValidateBinding && has_build_role(resolved, typed, formals[1], |types|::ROLE_PACKAGE_BINDING) ->
+                    Request::ValidateBinding,
+                formals.length == 2 && result == |types|::TYPE_UNIT && role in |lowered|::RequestMember::ValidateDependency && has_build_role(resolved, typed, formals[1], |types|::ROLE_DEPENDENCY_REGISTRATION) ->
+                    Request::ValidateDependency,
                 // Each extension returns the next options handle. The host
                 // checks the issued identities of the prior set and service.
                 formals.length == 3 ->

@@ -142,6 +142,146 @@ public machine test_extend_reach_requires_installed_declaration_roles()
     }
 }
 
+public machine test_aud5_build_request_and_filesystem_classifications()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    mutable types: |facts|::LoweredTypes;
+    types.symbol_count = 12;
+    types.publication.symbol_count = 12;
+    types.publication.build_plan = 2;
+    types.publication.request_protocol = 5;
+    types.publication.filesystem_protocol = 7;
+    // Member 6 belongs to BuildRequestOperations (5).
+    types.publication.symbol_parent[9] = 5;
+    types.publication.symbol_kind[9] = |declarations|::KIND_STATE;
+    _ = |facts|::set_boundary_owner(@mutable types, 9, 5);
+    // Member 8 belongs to BuildFilesystemOperations (7).
+    types.publication.symbol_parent[10] = 7;
+    types.publication.symbol_kind[10] = |declarations|::KIND_STATE;
+    _ = |facts|::set_boundary_owner(@mutable types, 10, 7);
+
+    // Record data symbols in slots 1..6 (type ids 19..24).
+    // slot 1 -> BuildPlan (ty 19), slot 2 -> DependencyOptions (ty 20),
+    // slot 3 -> PackageBinding (ty 21), slot 4 -> DependencyRegistration (ty 22),
+    // slot 5 -> RequiredOutput (ty 23), slot 6 -> BuildPath (ty 24),
+    // slot 8 -> OutputReceipt (ty 26).
+    record(@mutable types, 1, |facts|::ROLE_BUILD_PLAN);
+    record(@mutable types, 2, |facts|::ROLE_DEPENDENCY_OPTIONS);
+    record(@mutable types, 3, |facts|::ROLE_PACKAGE_BINDING);
+    record(@mutable types, 4, |facts|::ROLE_DEPENDENCY_REGISTRATION);
+    record(@mutable types, 5, |facts|::ROLE_REQUIRED_OUTPUT);
+    record(@mutable types, 6, |facts|::ROLE_BUILD_PATH);
+    record(@mutable types, 8, |facts|::ROLE_OUTPUT_RECEIPT);
+
+    // Shared @BuildPlan = ty 30, shared @[u8] = ty 31.
+    types.pool.kind[29] = |facts|::TY_KIND_REFERENCE;
+    types.pool.data_a[29] = 19;
+    types.pool.data_b[29] = |facts|::REF_ACCESS_SHARED;
+    types.pool.kind[30] = |facts|::TY_KIND_REFERENCE;
+    types.pool.data_a[30] = 32;
+    types.pool.data_b[30] = |facts|::REF_ACCESS_SHARED;
+    types.pool.kind[31] = |facts|::TY_KIND_SLICE;
+    types.pool.data_a[31] = |facts|::TYPE_U8;
+
+    // 1. ArtifactOnly(builder: @BuildPlan) -> unit
+    types.pool.args[0] = 30;
+    types.pool.kind[39] = |facts|::TY_KIND_MACHINE;
+    types.pool.data_a[39] = 0;
+    types.pool.data_b[39] = 1;
+    types.pool.data_c[39] = |facts|::TYPE_UNIT;
+    types.pool.args_count = 1;
+    types.pool.count = 40;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ArtifactOnly, 10, 40) in |requests|::Request::ArtifactOnly);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ValidateBinding, 10, 40) in |requests|::Request::Unsupported);
+
+    // 2. InheritNetwork() -> DependencyOptions
+    types.pool.kind[40] = |facts|::TY_KIND_MACHINE;
+    types.pool.data_a[40] = 0;
+    types.pool.data_b[40] = 0;
+    types.pool.data_c[40] = 20;
+    types.pool.count = 41;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::InheritNetwork, 10, 41) in |requests|::Request::InheritNetwork);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ArtifactOnly, 10, 41) in |requests|::Request::Unsupported);
+
+    // 3. ValidateBinding(builder: @BuildPlan, binding: PackageBinding) -> unit
+    types.pool.args[1] = 30;
+    types.pool.args[2] = 21;
+    types.pool.kind[41] = |facts|::TY_KIND_MACHINE;
+    types.pool.data_a[41] = 1;
+    types.pool.data_b[41] = 2;
+    types.pool.data_c[41] = |facts|::TYPE_UNIT;
+    types.pool.args_count = 3;
+    types.pool.count = 42;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ValidateBinding, 10, 42) in |requests|::Request::ValidateBinding);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ValidateDependency, 10, 42) in |requests|::Request::Unsupported);
+
+    // 4. ValidateDependency(builder: @BuildPlan, registered: DependencyRegistration) -> unit
+    types.pool.args[3] = 30;
+    types.pool.args[4] = 22;
+    types.pool.kind[42] = |facts|::TY_KIND_MACHINE;
+    types.pool.data_a[42] = 3;
+    types.pool.data_b[42] = 2;
+    types.pool.data_c[42] = |facts|::TYPE_UNIT;
+    types.pool.args_count = 5;
+    types.pool.count = 43;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ValidateDependency, 10, 43) in |requests|::Request::ValidateDependency);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ValidateBinding, 10, 43) in |requests|::Request::Unsupported);
+
+    // 5. FilesystemRequire(builder: @BuildPlan, name: @[u8]) -> RequiredOutput
+    types.pool.args[5] = 30;
+    types.pool.args[6] = 31;
+    types.pool.kind[43] = |facts|::TY_KIND_MACHINE;
+    types.pool.data_a[43] = 5;
+    types.pool.data_b[43] = 2;
+    types.pool.data_c[43] = 23;
+    types.pool.args_count = 7;
+    types.pool.count = 44;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemRequire, 11, 44) in |requests|::Request::FilesystemRequire);
+    // Wrong protocol owner must fail closed.
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemRequire, 10, 44) in |requests|::Request::Unsupported);
+
+    // 6. FilesystemComplete(builder: @BuildPlan, obligation: RequiredOutput, file: BuildPath) -> OutputReceipt
+    types.pool.args[7] = 30;
+    types.pool.args[8] = 23;
+    types.pool.args[9] = 24;
+    types.pool.kind[44] = |facts|::TY_KIND_MACHINE;
+    types.pool.data_a[44] = 7;
+    types.pool.data_b[44] = 3;
+    types.pool.data_c[44] = 26;
+    types.pool.args_count = 10;
+    types.pool.count = 45;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemComplete, 11, 45) in |requests|::Request::FilesystemComplete);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemFail, 11, 45) in |requests|::Request::Unsupported);
+
+    // 7. FilesystemFail(builder: @BuildPlan, obligation: RequiredOutput, diagnostic: @[u8]) -> unit
+    types.pool.args[10] = 30;
+    types.pool.args[11] = 23;
+    types.pool.args[12] = 31;
+    types.pool.kind[45] = |facts|::TY_KIND_MACHINE;
+    types.pool.data_a[45] = 10;
+    types.pool.data_b[45] = 3;
+    types.pool.data_c[45] = |facts|::TYPE_UNIT;
+    types.pool.args_count = 13;
+    types.pool.count = 46;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemFail, 11, 46) in |requests|::Request::FilesystemFail);
+    _ = |declarations|::set_build_role(@mutable types.publication, 5u64, 0u8);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemFail, 11, 46) in |requests|::Request::Unsupported);
+
+    machine record(
+        types: @mutable |facts|::LoweredTypes,
+        slot: u64,
+        role: u8
+    )
+        requires slot <= 8 {
+        types.publication.symbol_kind[slot] = |declarations|::KIND_DATA;
+        types.publication.symbol_parent[slot] = |declarations|::ROOT_SYMBOL;
+        _ = |declarations|::set_build_prelude_data(@mutable types.publication, slot, true);
+        _ = |declarations|::set_build_role(@mutable types.publication, slot, role);
+        types.pool.kind[slot + 17] = |facts|::TY_KIND_DATA;
+        types.pool.data_a[slot + 17] = (slot + 1) as u32;
+    }
+}
+
 public machine test_multi_arg_generic_and_address_storage_twins()
     satisfies CheckedProgramToPsiTests::run
     crashes? Trap {

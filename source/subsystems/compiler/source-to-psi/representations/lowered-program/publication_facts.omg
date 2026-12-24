@@ -346,6 +346,7 @@ public data Publication {
     symbol_count: u32;
     build_plan: u32;
     request_protocol: u32;
+    filesystem_protocol: u32;
     selection_protocol: u32;
     selection_receiver: u32;
     selection_target: u32;
