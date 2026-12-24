@@ -54,14 +54,30 @@ public data TestInstallation {
     installation: |prov|::AdmittedProviderSelections;
 }
 
+data TestDomainModuleView [copy] {
+    identities: |prov|::IdentityTable;
+    domain_count: u64;
+    domains: [|mem|::StructuralDomainEntry; 16];
+}
+
+data TestMembershipScratch {
+    mapped: [u32; 8];
+    visited: [u8; 16];
+    stack_idx: [u64; 16];
+    stack_child: [u64; 16];
+    pending: [|mem|::IndexPair; 64];
+    paired: [|mem|::DomainPair; 16];
+}
+
 public data ProviderTestBufs {
     recv_mod: TestModule;
     prov_mod: TestModule;
     admitted_a: TestInstallation;
     admitted_b: TestInstallation;
     component: |comp|::AdmittedComponentProvider;
-    recv_dom: |mem|::DomainModuleView;
-    prov_dom: |mem|::DomainModuleView;
+    recv_dom: TestDomainModuleView;
+    prov_dom: TestDomainModuleView;
+    mem_scratch: TestMembershipScratch;
     mem_out: [|comp|::MembershipMapEntry; 16];
 }
 
@@ -760,7 +776,7 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
 }
 
 machine setup_domain_fixture(
-    view: @mutable |mem|::DomainModuleView,
+    view: @mutable TestDomainModuleView,
     domain_id: u32,
     carrier_id: u32,
     pad_identity: bool8,
@@ -856,6 +872,41 @@ machine setup_domain_fixture(
     };
 }
 
+machine test_admit_memberships(
+    src: @TestDomainModuleView,
+    src_type: u32,
+    src_req: @[u32],
+    dst: @TestDomainModuleView,
+    dst_type: u32,
+    dst_req: @[u32],
+    input_index: u32,
+    out: @mutable [|comp|::MembershipMapEntry],
+    sc: @mutable TestMembershipScratch
+) -> |mem|::AdmitMembershipsResult {
+    |mem|::admit_memberships_slice(
+        @src.identities,
+        @src.domains[..],
+        src.domain_count,
+        src_type,
+        src_req,
+        @dst.identities,
+        @dst.domains[..],
+        dst.domain_count,
+        dst_type,
+        dst_req,
+        input_index,
+        out,
+        0u64,
+        @mutable sc.mapped[..],
+        @mutable sc.visited[..],
+        @mutable sc.stack_idx[..],
+        @mutable sc.stack_child[..],
+        @mutable sc.pending[..],
+        @mutable sc.paired[..],
+        128u64
+    )
+}
+
 public machine test_component_memberships_admission_and_denial_distinction(
     bufs: @mutable ProviderTestBufs
 )
@@ -869,7 +920,7 @@ public machine test_component_memberships_admission_and_denial_distinction(
 
     let recv_req: [u32; 1] = [1u32];
     let prov_req: [u32; 1] = [7u32];
-    let ok_unrestricted: |mem|::AdmitMembershipsResult = |mem|::admit_memberships(
+    let ok_unrestricted: |mem|::AdmitMembershipsResult = test_admit_memberships(
         @bufs.recv_dom,
         1u32,
         @recv_req[..],
@@ -878,7 +929,7 @@ public machine test_component_memberships_admission_and_denial_distinction(
         @prov_req[..],
         0u32,
         @mutable bufs.mem_out[..],
-        0u64
+        @mutable bufs.mem_scratch
     );
     require_true(ok_unrestricted.status == |mem|::MEM_OK && ok_unrestricted.binding_count == 1u64 && bufs.mem_out[0u64].source_domain == 1u32
         && bufs.mem_out[0u64].target_domain == 7u32);
@@ -886,7 +937,7 @@ public machine test_component_memberships_admission_and_denial_distinction(
     // Empty denial vs empty denial also succeeds.
     setup_domain_fixture(@mutable bufs.recv_dom, 1u32, 1u32, false, true, false);
     setup_domain_fixture(@mutable bufs.prov_dom, 7u32, 9u32, true, true, false);
-    let ok_denied: |mem|::AdmitMembershipsResult = |mem|::admit_memberships(
+    let ok_denied: |mem|::AdmitMembershipsResult = test_admit_memberships(
         @bufs.recv_dom,
         1u32,
         @recv_req[..],
@@ -895,13 +946,13 @@ public machine test_component_memberships_admission_and_denial_distinction(
         @prov_req[..],
         0u32,
         @mutable bufs.mem_out[..],
-        0u64
+        @mutable bufs.mem_scratch
     );
     require_true(ok_denied.status == |mem|::MEM_OK && ok_denied.binding_count == 1u64);
 
     // Negative twin: empty denial cannot substitute for unrestricted issuance.
     setup_domain_fixture(@mutable bufs.prov_dom, 7u32, 9u32, true, false, false);
-    let mismatch_denial: |mem|::AdmitMembershipsResult = |mem|::admit_memberships(
+    let mismatch_denial: |mem|::AdmitMembershipsResult = test_admit_memberships(
         @bufs.recv_dom,
         1u32,
         @recv_req[..],
@@ -910,112 +961,188 @@ public machine test_component_memberships_admission_and_denial_distinction(
         @prov_req[..],
         0u32,
         @mutable bufs.mem_out[..],
-        0u64
+        @mutable bufs.mem_scratch
     );
     require_true(mismatch_denial.status == |mem|::MEM_ERR_THEORIES_DIFFER);
 
     // 2. Transitive required-parent bijection + canonical establishment routes across different IDs.
     setup_domain_fixture(@mutable bufs.recv_dom, 2u32, 3u32, false, true, true);
     setup_domain_fixture(@mutable bufs.prov_dom, 8u32, 11u32, true, true, true);
-    mutable r_quals: [u32; 8];
-    r_quals[0u64] = 2u32;
-    mutable p_quals: [u32; 8];
-    p_quals[0u64] = 8u32;
-    let r_params: [|mem|::StructuralParamSpec; 1] = [|mem|::StructuralParamSpec { structural_type: 3u32, qualification_count: 1u64, qualifications: r_quals }];
-    let p_params: [|mem|::StructuralParamSpec; 1] = [|mem|::StructuralParamSpec { structural_type: 11u32, qualification_count: 1u64, qualifications: p_quals }];
-    let ok_in: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships(
-        @bufs.recv_dom,
+    let r_quals: [u32; 1] = [2u32];
+    let p_quals: [u32; 1] = [8u32];
+    let r_params: [|mem|::StructuralParamSlice; 1] = [|mem|::StructuralParamSlice { structural_type: 3u32, qualification_start: 0u64, qualification_len: 1u64 }];
+    let p_params: [|mem|::StructuralParamSlice; 1] = [|mem|::StructuralParamSlice { structural_type: 11u32, qualification_start: 0u64, qualification_len: 1u64 }];
+    let ok_in: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships_slice(
+        @bufs.recv_dom.identities,
+        @bufs.recv_dom.domains[..],
+        bufs.recv_dom.domain_count,
         @r_params[..],
-        @bufs.prov_dom,
+        @r_quals[..],
+        @bufs.prov_dom.identities,
+        @bufs.prov_dom.domains[..],
+        bufs.prov_dom.domain_count,
         @p_params[..],
-        @mutable bufs.mem_out[..]
+        @p_quals[..],
+        @mutable bufs.mem_out[..],
+        @mutable bufs.mem_scratch.mapped[..],
+        @mutable bufs.mem_scratch.visited[..],
+        @mutable bufs.mem_scratch.stack_idx[..],
+        @mutable bufs.mem_scratch.stack_child[..],
+        @mutable bufs.mem_scratch.pending[..],
+        @mutable bufs.mem_scratch.paired[..],
+        128u64
     );
     require_true(ok_in.status == |mem|::MEM_OK && ok_in.binding_count == 2u64);
 
     // Negative twin: invocation-local establishment route on parent rejects the parent theory.
     bufs.prov_dom.domains[1u64].routes[0u64].route_is_invocation_local = true;
-    let bad_route: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships(
-        @bufs.recv_dom,
+    let bad_route: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships_slice(
+        @bufs.recv_dom.identities,
+        @bufs.recv_dom.domains[..],
+        bufs.recv_dom.domain_count,
         @r_params[..],
-        @bufs.prov_dom,
+        @r_quals[..],
+        @bufs.prov_dom.identities,
+        @bufs.prov_dom.domains[..],
+        bufs.prov_dom.domain_count,
         @p_params[..],
-        @mutable bufs.mem_out[..]
+        @p_quals[..],
+        @mutable bufs.mem_out[..],
+        @mutable bufs.mem_scratch.mapped[..],
+        @mutable bufs.mem_scratch.visited[..],
+        @mutable bufs.mem_scratch.stack_idx[..],
+        @mutable bufs.mem_scratch.stack_child[..],
+        @mutable bufs.mem_scratch.pending[..],
+        @mutable bufs.mem_scratch.paired[..],
+        128u64
     );
     require_true(bad_route.status == |mem|::MEM_ERR_THEORIES_DIFFER);
     bufs.prov_dom.domains[1u64].routes[0u64].route_is_invocation_local = false;
 
     // 3. Result memberships: projected rejection, scalar mismatch, and structural provider->receiver mapping.
-    let proj_res: |mem|::BoundaryResultSpec = |mem|::BoundaryResultSpec {
+    let proj_res: |mem|::BoundaryResultSlice = |mem|::BoundaryResultSlice {
         kind: |mem|::RESULT_STRUCTURAL,
         scalar_contract_hash: 0u64,
         structural_type: 3u32,
         has_projected_qualifications: true,
-        qualification_count: 1u64,
-        qualifications: r_quals
+        qualification_start: 0u64,
+        qualification_len: 1u64
     };
-    let clean_prov_res: |mem|::BoundaryResultSpec = |mem|::BoundaryResultSpec {
+    let clean_prov_res: |mem|::BoundaryResultSlice = |mem|::BoundaryResultSlice {
         kind: |mem|::RESULT_STRUCTURAL,
         scalar_contract_hash: 0u64,
         structural_type: 11u32,
         has_projected_qualifications: false,
-        qualification_count: 1u64,
-        qualifications: p_quals
+        qualification_start: 0u64,
+        qualification_len: 1u64
     };
-    let clean_recv_res: |mem|::BoundaryResultSpec = |mem|::BoundaryResultSpec {
+    let clean_recv_res: |mem|::BoundaryResultSlice = |mem|::BoundaryResultSlice {
         kind: |mem|::RESULT_STRUCTURAL,
         scalar_contract_hash: 0u64,
         structural_type: 3u32,
         has_projected_qualifications: false,
-        qualification_count: 1u64,
-        qualifications: r_quals
+        qualification_start: 0u64,
+        qualification_len: 1u64
     };
-    let r_proj: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships(
-        @bufs.recv_dom,
+    let r_proj: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships_slice(
+        @bufs.recv_dom.identities,
+        @bufs.recv_dom.domains[..],
+        bufs.recv_dom.domain_count,
         proj_res,
-        @bufs.prov_dom,
+        @r_quals[..],
+        @bufs.prov_dom.identities,
+        @bufs.prov_dom.domains[..],
+        bufs.prov_dom.domain_count,
         clean_prov_res,
-        @mutable bufs.mem_out[..]
+        @p_quals[..],
+        @mutable bufs.mem_out[..],
+        @mutable bufs.mem_scratch.mapped[..],
+        @mutable bufs.mem_scratch.visited[..],
+        @mutable bufs.mem_scratch.stack_idx[..],
+        @mutable bufs.mem_scratch.stack_child[..],
+        @mutable bufs.mem_scratch.pending[..],
+        @mutable bufs.mem_scratch.paired[..],
+        128u64
     );
     require_true(r_proj.status == |mem|::MEM_ERR_PROJECTED_RESULT_TRANSFER);
 
-    let r_struct_ok: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships(
-        @bufs.recv_dom,
+    let r_struct_ok: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships_slice(
+        @bufs.recv_dom.identities,
+        @bufs.recv_dom.domains[..],
+        bufs.recv_dom.domain_count,
         clean_recv_res,
-        @bufs.prov_dom,
+        @r_quals[..],
+        @bufs.prov_dom.identities,
+        @bufs.prov_dom.domains[..],
+        bufs.prov_dom.domain_count,
         clean_prov_res,
-        @mutable bufs.mem_out[..]
+        @p_quals[..],
+        @mutable bufs.mem_out[..],
+        @mutable bufs.mem_scratch.mapped[..],
+        @mutable bufs.mem_scratch.visited[..],
+        @mutable bufs.mem_scratch.stack_idx[..],
+        @mutable bufs.mem_scratch.stack_child[..],
+        @mutable bufs.mem_scratch.pending[..],
+        @mutable bufs.mem_scratch.paired[..],
+        128u64
     );
     require_true(r_struct_ok.status == |mem|::MEM_OK && r_struct_ok.binding_count == 2u64 && bufs.mem_out[0u64].source_domain == 8u32 && bufs.mem_out[0u64].target_domain == 2u32);
 
-    // 4. Oversized qualification_count and domain_count fail closed with MEM_ERR_CAPACITY_EXCEEDED.
-    let bad_r_params: [|mem|::StructuralParamSpec; 1] = [|mem|::StructuralParamSpec { structural_type: 3u32, qualification_count: |mem|::MAX_QUALIFICATIONS + 1u64, qualifications: r_quals }];
-    let r_over_in: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships(
-        @bufs.recv_dom,
+    // 4. Out-of-bounds qualification spans and domain_count fail closed with MEM_ERR_CAPACITY_EXCEEDED.
+    let bad_r_params: [|mem|::StructuralParamSlice; 1] = [|mem|::StructuralParamSlice { structural_type: 3u32, qualification_start: 0u64, qualification_len: 2u64 }];
+    let r_over_in: |mem|::AdmitMembershipsResult = |mem|::admit_input_memberships_slice(
+        @bufs.recv_dom.identities,
+        @bufs.recv_dom.domains[..],
+        bufs.recv_dom.domain_count,
         @bad_r_params[..],
-        @bufs.prov_dom,
+        @r_quals[..],
+        @bufs.prov_dom.identities,
+        @bufs.prov_dom.domains[..],
+        bufs.prov_dom.domain_count,
         @p_params[..],
-        @mutable bufs.mem_out[..]
+        @p_quals[..],
+        @mutable bufs.mem_out[..],
+        @mutable bufs.mem_scratch.mapped[..],
+        @mutable bufs.mem_scratch.visited[..],
+        @mutable bufs.mem_scratch.stack_idx[..],
+        @mutable bufs.mem_scratch.stack_child[..],
+        @mutable bufs.mem_scratch.pending[..],
+        @mutable bufs.mem_scratch.paired[..],
+        128u64
     );
     require_true(r_over_in.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED);
-    let bad_recv_res: |mem|::BoundaryResultSpec = |mem|::BoundaryResultSpec {
+    let bad_recv_res: |mem|::BoundaryResultSlice = |mem|::BoundaryResultSlice {
         kind: |mem|::RESULT_STRUCTURAL,
         scalar_contract_hash: 0u64,
         structural_type: 3u32,
         has_projected_qualifications: false,
-        qualification_count: |mem|::MAX_QUALIFICATIONS + 1u64,
-        qualifications: r_quals
+        qualification_start: 0u64,
+        qualification_len: 2u64
     };
-    let r_over_res: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships(
-        @bufs.recv_dom,
+    let r_over_res: |mem|::AdmitMembershipsResult = |mem|::admit_result_memberships_slice(
+        @bufs.recv_dom.identities,
+        @bufs.recv_dom.domains[..],
+        bufs.recv_dom.domain_count,
         bad_recv_res,
-        @bufs.prov_dom,
+        @r_quals[..],
+        @bufs.prov_dom.identities,
+        @bufs.prov_dom.domains[..],
+        bufs.prov_dom.domain_count,
         clean_prov_res,
-        @mutable bufs.mem_out[..]
+        @p_quals[..],
+        @mutable bufs.mem_out[..],
+        @mutable bufs.mem_scratch.mapped[..],
+        @mutable bufs.mem_scratch.visited[..],
+        @mutable bufs.mem_scratch.stack_idx[..],
+        @mutable bufs.mem_scratch.stack_child[..],
+        @mutable bufs.mem_scratch.pending[..],
+        @mutable bufs.mem_scratch.paired[..],
+        128u64
     );
     require_true(r_over_res.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED);
     let saved_dom_count: u64 = bufs.recv_dom.domain_count;
-    bufs.recv_dom.domain_count = |mem|::MAX_DOMAINS + 1u64;
-    let r_over_dom: |mem|::AdmitMembershipsResult = |mem|::admit_memberships(
+    bufs.recv_dom.domain_count = 17u64;
+    let r_over_dom: |mem|::AdmitMembershipsResult = test_admit_memberships(
         @bufs.recv_dom,
         3u32,
         @recv_req[..],
@@ -1024,15 +1151,24 @@ public machine test_component_memberships_admission_and_denial_distinction(
         @prov_req[..],
         0u32,
         @mutable bufs.mem_out[..],
-        0u64
+        @mutable bufs.mem_scratch
     );
     require_true(r_over_dom.status == |mem|::MEM_ERR_CAPACITY_EXCEEDED);
     bufs.recv_dom.domain_count = saved_dom_count;
 
     // 5. Cyclic required-membership closure is rejected.
+    require_true(bufs.recv_dom.domain_count == 2u64);
     bufs.recv_dom.domains[1u64].required_count = 1u64;
     bufs.recv_dom.domains[1u64].required_semantic_domains[0u64] = 2u32;
-    require_true(!|mem|::has_valid_required_closure(@bufs.recv_dom, 0u64));
+    require_true(!|mem|::has_valid_required_closure_slice(
+        @bufs.recv_dom.domains[..],
+        2u64,
+        0u64,
+        @mutable bufs.mem_scratch.visited[..],
+        @mutable bufs.mem_scratch.stack_idx[..],
+        @mutable bufs.mem_scratch.stack_child[..],
+        128u64
+    ));
 }
 
 public machine test_dense_predecessor_table_and_path_reconstruction(
