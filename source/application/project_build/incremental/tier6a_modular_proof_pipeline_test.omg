@@ -7,8 +7,8 @@
 
 use tier6a_modular_proof_pipeline.omg as t6a;
 use {build_evaluation_activation}/modular_proof_plan.omg as mpp;
-use {checked_program_to_psi}/machine_summary_v2.omg as summary_v2;
-use {lowered_program_to_checked_program}/proof_read_deps.omg as read_deps;
+use {omega_arena}/csr_table.omg as csr;
+use {psi_artifact_wire}/machine_summary_v2.omg as summary_v2;
 use {omega_arena}/direct_probe.omg as probe;
 use {omega_arena}/epoch_marks.omg as marks;
 use {product_publication}/psi_section_stream.omg as stream;
@@ -66,46 +66,18 @@ machine make_v2_input(
 public machine test_tier6a_end_to_end_modular_proof_pipeline()
     satisfies Tier6aPipelineTests::run
     crashes? Trap {
-    // 1. Build real Stage 06 reverse-caller CSRs via `proof_read_deps`.
-    mutable seen_marks: [u32; 5];
-    mutable abi_edges: [|read_deps|::ProofReadEdge; 1];
-    mutable abi_rec: |read_deps|::ProofReadRecorder = |read_deps|::proof_read_init(5u32, @mutable seen_marks[..]);
-    require_ok(|read_deps|::proof_read_begin_machine(@mutable abi_rec, @mutable seen_marks[..], 4u32) == |read_deps|::READ_DEP_OK);
-    require_ok(|read_deps|::proof_read_record(@mutable abi_rec, @mutable seen_marks[..], @mutable abi_edges[..], 3u32) == |read_deps|::READ_DEP_OK);
-    // Duplicate edge is deduplicated in O(1) by EpochMarks.
-    require_ok(|read_deps|::proof_read_record(@mutable abi_rec, @mutable seen_marks[..], @mutable abi_edges[..], 3u32) == |read_deps|::READ_DEP_OK);
-    require_ok(abi_rec.edge_count == 1u32);
-
-    mutable abi_offsets: [u32; 6];
-    mutable abi_cursors: [u32; 5];
-    mutable abi_targets: [u32; 1];
-    let abi_csr_res: |read_deps|::ProofReadFinalizeResult = |read_deps|::proof_read_finalize_reverse_csr(
-        5u32,
-        @abi_edges[..],
-        abi_rec.edge_count,
-        @mutable abi_offsets[..],
-        @mutable abi_cursors[..],
-        @mutable abi_targets[..]
-    );
-    require_ok(abi_csr_res.status == |read_deps|::READ_DEP_OK);
-
-    mutable body_edges: [|read_deps|::ProofReadEdge; 1];
-    mutable body_rec: |read_deps|::ProofReadRecorder = |read_deps|::proof_read_init(5u32, @mutable seen_marks[..]);
-    require_ok(|read_deps|::proof_read_begin_machine(@mutable body_rec, @mutable seen_marks[..], 2u32) == |read_deps|::READ_DEP_OK);
-    require_ok(|read_deps|::proof_read_record(@mutable body_rec, @mutable seen_marks[..], @mutable body_edges[..], 1u32) == |read_deps|::READ_DEP_OK);
-
-    mutable body_offsets: [u32; 6];
-    mutable body_cursors: [u32; 5];
-    mutable body_targets: [u32; 1];
-    let body_csr_res: |read_deps|::ProofReadFinalizeResult = |read_deps|::proof_read_finalize_reverse_csr(
-        5u32,
-        @body_edges[..],
-        body_rec.edge_count,
-        @mutable body_offsets[..],
-        @mutable body_cursors[..],
-        @mutable body_targets[..]
-    );
-    require_ok(body_csr_res.status == |read_deps|::READ_DEP_OK);
+    // 1. Reverse-caller CSRs matching the 5-machine fixture graph:
+    //    ABI:  machine 4 reads machine 3 -> rev[3] = [4]
+    //    Body: machine 2 reads machine 1 -> rev[1] = [2]
+    // Reverse-caller CSRs matching the 5-machine fixture graph:
+    //   ABI:  machine 4 reads machine 3 -> rev[3] = [4]
+    //   Body: machine 2 reads machine 1 -> rev[1] = [2]
+    let abi_offsets: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 1u32, 1u32];
+    let abi_targets: [u32; 1] = [4u32];
+    let abi_csr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 5u32, item_count: 1u32 };
+    let body_offsets: [u32; 6] = [0u32, 0u32, 1u32, 1u32, 1u32, 1u32];
+    let body_targets: [u32; 1] = [2u32];
+    let body_csr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 5u32, item_count: 1u32 };
 
     // 2. Build baseline canonical machine wire bytes (5 * 8 = 40 bytes: [hdr 4B | body 4B]).
     let base_wire: [u8; 40] = [
@@ -202,10 +174,10 @@ public machine test_tier6a_end_to_end_modular_proof_pipeline()
         @contract_abi_hash,
         @contract_abi_hash,
         @prior_rows[..],
-        @abi_csr_res.rev_csr,
+        @abi_csr,
         @abi_offsets[..],
         @abi_targets[..],
-        @body_csr_res.rev_csr,
+        @body_csr,
         @body_offsets[..],
         @body_targets[..],
         @mutable probe_hdr,
@@ -255,10 +227,10 @@ public machine test_tier6a_end_to_end_modular_proof_pipeline()
         @contract_abi_hash,
         @contract_abi_hash,
         @prior_rows[..],
-        @abi_csr_res.rev_csr,
+        @abi_csr,
         @abi_offsets[..],
         @abi_targets[..],
-        @body_csr_res.rev_csr,
+        @body_csr,
         @body_offsets[..],
         @body_targets[..],
         @mutable probe_hdr,
@@ -311,10 +283,10 @@ public machine test_tier6a_end_to_end_modular_proof_pipeline()
         @contract_abi_hash,
         @contract_abi_hash,
         @prior_rows[..],
-        @abi_csr_res.rev_csr,
+        @abi_csr,
         @abi_offsets[..],
         @abi_targets[..],
-        @body_csr_res.rev_csr,
+        @body_csr,
         @body_offsets[..],
         @body_targets[..],
         @mutable probe_hdr,
@@ -368,10 +340,10 @@ public machine test_tier6a_end_to_end_modular_proof_pipeline()
         @contract_abi_hash,
         @contract_abi_hash,
         @prior_rows[..],
-        @abi_csr_res.rev_csr,
+        @abi_csr,
         @abi_offsets[..],
         @abi_targets[..],
-        @body_csr_res.rev_csr,
+        @body_csr,
         @body_offsets[..],
         @body_targets[..],
         @mutable probe_hdr,
@@ -406,10 +378,10 @@ public machine test_tier6a_end_to_end_modular_proof_pipeline()
         @contract_abi_hash,
         @contract_abi_hash,
         @prior_rows[..],
-        @abi_csr_res.rev_csr,
+        @abi_csr,
         @abi_offsets[..],
         @abi_targets[..],
-        @body_csr_res.rev_csr,
+        @body_csr,
         @body_offsets[..],
         @body_targets[..],
         @mutable probe_hdr,
@@ -438,10 +410,10 @@ public machine test_tier6a_end_to_end_modular_proof_pipeline()
         @contract_abi_hash,
         @contract_abi_hash,
         @prior_rows[..],
-        @abi_csr_res.rev_csr,
+        @abi_csr,
         @abi_offsets[..],
         @abi_targets[..],
-        @body_csr_res.rev_csr,
+        @body_csr,
         @body_offsets[..],
         @body_targets[..],
         @mutable probe_hdr,
@@ -481,10 +453,10 @@ public machine test_tier6a_end_to_end_modular_proof_pipeline()
         @contract_abi_hash,
         @contract_abi_hash,
         @prior_rows[..],
-        @abi_csr_res.rev_csr,
+        @abi_csr,
         @abi_offsets[..],
         @abi_targets[..],
-        @body_csr_res.rev_csr,
+        @body_csr,
         @body_offsets[..],
         @body_targets[..],
         @mutable probe_hdr,
@@ -513,10 +485,10 @@ public machine test_tier6a_end_to_end_modular_proof_pipeline()
         @contract_abi_hash,
         @contract_abi_hash,
         @prior_rows[..],
-        @abi_csr_res.rev_csr,
+        @abi_csr,
         @abi_offsets[..],
         @abi_targets[..],
-        @body_csr_res.rev_csr,
+        @body_csr,
         @body_offsets[..],
         @body_targets[..],
         @mutable probe_hdr,

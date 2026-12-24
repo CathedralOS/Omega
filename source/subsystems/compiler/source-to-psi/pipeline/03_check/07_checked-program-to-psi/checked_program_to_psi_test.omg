@@ -14,7 +14,7 @@ use production/build_requests.omg as requests;
 use production/product_queries.omg as queries;
 use publish_canonical_psiart.omg as publisher;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use machine_summary_v2.omg as summary_v2;
+use {psi_artifact_wire}/machine_summary_v2.omg as summary_v2;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
