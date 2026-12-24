@@ -233,47 +233,13 @@ impl WorkspaceTreeArena {
             return Ok((canonical.clone(), *dir_id));
         }
 
-        // Fast path: if `requested_root` already sits verbatim beneath a known anchor
-        // root and every component resolves through already-opened non-symlink `DirNode`s,
-        // skip `canonicalize()` entirely.
-        if let Some((anchor, components)) = split_normalized_absolute_path(requested_root)
-            && let Ok(slot) = self
-                .anchors
-                .binary_search_by(|(existing, _)| existing.as_path().cmp(anchor.as_path()))
-        {
-            let mut current = self.anchors[slot].1;
-            let mut all_present = true;
-            for component in &components {
-                let dir = &self.dirs[current as usize];
-                if !dir.listed {
-                    all_present = false;
-                    break;
-                }
-                let start = dir.child_dirs_start as usize;
-                let end = start + dir.child_dirs_len as usize;
-                match self.dir_children[start..end].binary_search_by(|&child_id| {
-                    self.dirs[child_id as usize].name.as_os_str().cmp(component)
-                }) {
-                    Ok(offset) => {
-                        let child_id = self.dir_children[start + offset];
-                        if self.dirs[child_id as usize].metadata.is_some() {
-                            current = child_id;
-                        } else {
-                            all_present = false;
-                            break;
-                        }
-                    }
-                    Err(_) => {
-                        all_present = false;
-                        break;
-                    }
-                }
-            }
-            if all_present {
-                let canonical = self.dirs[current as usize].canonical_path.clone();
-                self.record_canonical_request(requested_root, &canonical, current);
-                return Ok((canonical, current));
-            }
+        // A root that sits verbatim beneath a known anchor needs no `canonicalize()`
+        // when the arena can prove each component is a real directory spelled as the
+        // host spells it.
+        if let Some(dir_id) = self.resolve_verbatim_root(requested_root) {
+            let canonical = self.dirs[dir_id as usize].canonical_path.clone();
+            self.record_canonical_request(requested_root, &canonical, dir_id);
+            return Ok((canonical, dir_id));
         }
 
         let canonical = requested_root.canonicalize().at(requested_root)?;
@@ -281,6 +247,42 @@ impl WorkspaceTreeArena {
         self.record_canonical_request(requested_root, &canonical, dir_id);
         self.record_canonical_request(&canonical, &canonical, dir_id);
         Ok((canonical, dir_id))
+    }
+
+    /// Walk `requested_root` through directories the arena opened without
+    /// following links. A name first seen here comes from its parent's listing,
+    /// which gives the host's exact spelling and files every link as a non-directory.
+    /// Sibling packages share that listing. `None` leaves the path to `canonicalize()`.
+    fn resolve_verbatim_root(&mut self, requested_root: &Path) -> Option<u32> {
+        let (anchor, components) = split_normalized_absolute_path(requested_root)?;
+        let slot = self
+            .anchors
+            .binary_search_by(|(existing, _)| existing.as_path().cmp(anchor.as_path()))
+            .ok()?;
+        let mut current = self.anchors[slot].1;
+        for component in components {
+            let child_id = match self.known_child_dir(current, component) {
+                Some(child_id) => child_id,
+                None if self.dirs[current as usize].listed => return None,
+                None => {
+                    self.ensure_listed(current).ok()?;
+                    self.known_child_dir(current, component)?
+                }
+            };
+            self.ensure_dir_opened(child_id).ok()?;
+            current = child_id;
+        }
+        Some(current)
+    }
+
+    fn known_child_dir(&self, parent_id: u32, name: &OsStr) -> Option<u32> {
+        let parent = &self.dirs[parent_id as usize];
+        let start = parent.child_dirs_start as usize;
+        let children = &self.dir_children[start..start + parent.child_dirs_len as usize];
+        children
+            .binary_search_by(|&child_id| self.dirs[child_id as usize].name.as_os_str().cmp(name))
+            .ok()
+            .map(|offset| children[offset])
     }
 
     fn open_canonical_dir_node(&mut self, canonical: &Path) -> Result<u32, SourceResolveError> {
@@ -1042,5 +1044,68 @@ impl WorkspaceTreeArena {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Workspace(PathBuf);
+
+    impl Workspace {
+        fn with_packages(label: &str, packages: [&str; 3]) -> Self {
+            let root = crate::source_acquisition::test_support::temp_root(label);
+            for package in packages {
+                std::fs::create_dir_all(root.join(package)).unwrap();
+            }
+            Self(root.canonicalize().unwrap())
+        }
+    }
+
+    impl Drop for Workspace {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn sibling_roots_resolve_from_their_parent_listing_like_canonicalize() {
+        let fixture = Workspace::with_packages("arena-roots", ["first", "second", "Third"]);
+        let workspace = &fixture.0;
+        let mut arena = WorkspaceTreeArena::default();
+        // An empty arena has no anchor to walk from.
+        assert_eq!(arena.resolve_verbatim_root(&workspace.join("first")), None);
+        arena.resolve_root(&workspace.join("first")).unwrap();
+
+        let second = workspace.join("second");
+        let dir_id = arena.resolve_verbatim_root(&second).unwrap();
+        assert_eq!(arena.dirs[dir_id as usize].canonical_path, second);
+        assert_eq!(arena.resolve_root(&second).unwrap(), (second, dir_id));
+
+        // A spelling the host does not use is left to `canonicalize()`.
+        let respelled = workspace.join("THIRD");
+        assert_eq!(arena.resolve_verbatim_root(&respelled), None);
+        match respelled.canonicalize() {
+            Ok(canonical) => assert_eq!(arena.resolve_root(&respelled).unwrap().0, canonical),
+            Err(_) => assert!(arena.resolve_root(&respelled).is_err()),
+        }
+        assert!(arena.resolve_root(&workspace.join("absent")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_root_resolves_to_its_target() {
+        let fixture = Workspace::with_packages("arena-link", ["first", "second", "target"]);
+        let workspace = &fixture.0;
+        let linked = workspace.join("linked");
+        std::os::unix::fs::symlink(workspace.join("target"), &linked).unwrap();
+        let mut arena = WorkspaceTreeArena::default();
+        arena.resolve_root(&workspace.join("first")).unwrap();
+        assert_eq!(arena.resolve_verbatim_root(&linked), None);
+        assert_eq!(
+            arena.resolve_root(&linked).unwrap().0,
+            workspace.join("target")
+        );
     }
 }

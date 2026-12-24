@@ -138,29 +138,25 @@ impl PlanningSource {
             &mut self.timings,
             &mut *self.preparation.catalogue()?,
         )?;
-        let parsed = assembled.parsed().clone();
+        let parsed = assembled.parsed();
         let primary = parsed
             .roots
             .first()
             .copied()
             .ok_or_else(|| refusal("Product query assembled without a root source".into()))?;
-        let request = parsed.into_side_table_request(primary)?;
         let description = if matches!(
             query.operation,
             TerminalBuildQueryOperation::Parameter
                 | TerminalBuildQueryOperation::Field
                 | TerminalBuildQueryOperation::Case
         ) {
+            let request = parsed.clone().into_side_table_request(primary)?;
             describe_member(request, &authors, query, &dependency_aliases)?
         } else {
-            let files =
-                request.resolution.sources.as_deref().ok_or_else(|| {
-                    refusal("Product query assembled without a source map".into())
-                })?;
             describe_from_syntax(
-                &request.resolution.syntax,
-                files,
-                &request.resolution.top_level_bindings,
+                parsed.root_items(primary)?,
+                &parsed.files,
+                &parsed.imports,
                 &authors,
                 occurrence,
                 query,
@@ -306,8 +302,8 @@ fn member_origin(
     Ok(selecting)
 }
 
-fn describe_from_syntax(
-    syntax: &SyntaxTrees,
+fn describe_from_syntax<'syntax>(
+    root_items: impl Iterator<Item = (Option<SourceId>, &'syntax SyntaxTrees, &'syntax Item)>,
     files: &SourceMap,
     bindings: &[SourceScopedTopLevelBinding],
     authors: &SourceMap,
@@ -335,8 +331,8 @@ fn describe_from_syntax(
     )?;
     let supplier = files.product_owner_at(occurrence);
     use TerminalBuildQueryOperation::{Entry, Provider, Schema};
-    let mut matches = syntax.root_item_handles().iter().filter_map(|&handle| {
-        let (identifier, public, kind) = match (query.operation, syntax.root_item(handle)) {
+    let mut matches = root_items.filter_map(|(admitted, syntax, item)| {
+        let (identifier, public, kind) = match (query.operation, item) {
             (Entry, Item::Machine(machine)) => {
                 (&machine.name, machine.is_public, SymbolKind::Machine)
             }
@@ -349,7 +345,8 @@ fn describe_from_syntax(
             ),
             _ => return None,
         };
-        let span = identifier.source_span();
+        let written = identifier.source_span();
+        let span = SourceSpan::new(admitted.unwrap_or(written.source_id), written.span);
         if identifier.as_str(syntax) != path.declaration
             || target_source.is_some_and(|source| source != span.source_id)
         {

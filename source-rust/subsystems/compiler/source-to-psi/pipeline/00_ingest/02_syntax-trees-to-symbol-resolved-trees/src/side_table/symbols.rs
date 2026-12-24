@@ -1363,8 +1363,17 @@ impl SideTableSymbolIndex {
             if let Some(parent_id) = parent
                 && name_id != 0
             {
-                if let Some(parent_record) = self.record_mut_by_slot(parent_id.zero_based_index()) {
-                    parent_record.child_name_bloom |= name_bloom_mask(name_id);
+                // Writing an installed parent copies the whole shared prefix, so
+                // write only a name its filter does not already admit. The
+                // prelude's own modules leave a script's module name admitted.
+                let parent_slot = parent_id.zero_based_index();
+                let bloom_mask = name_bloom_mask(name_id);
+                if self
+                    .record_by_slot(parent_slot)
+                    .is_some_and(|parent| parent.child_name_bloom & bloom_mask != bloom_mask)
+                    && let Some(parent_record) = self.record_mut_by_slot(parent_slot)
+                {
+                    parent_record.child_name_bloom |= bloom_mask;
                 }
                 if self.parent_name_buckets.is_empty()
                     || (self.parent_name_key_count + 1) * 10 >= self.parent_name_buckets.len() * 7
@@ -3795,6 +3804,39 @@ mod tests {
             original.raw()
         );
         assert_eq!(installed.names.lookup("local"), None);
+    }
+
+    #[test]
+    fn a_script_module_shares_the_installed_declarations_until_a_name_is_new() {
+        let mut installed = SideTableSymbolIndex::new();
+        let prelude = installed.ensure_source_module(SourceId(1));
+        installed.freeze_declarations();
+        let mut script = installed.clone();
+        let shares = |script: &SideTableSymbolIndex| {
+            Arc::ptr_eq(
+                script.installed.as_ref().unwrap(),
+                installed.installed.as_ref().unwrap(),
+            )
+        };
+        let module = script.ensure_source_module(SourceId(2));
+        assert_ne!(module, prelude);
+        assert_eq!(script.ensure_source_module(SourceId(2)), module);
+        assert!(shares(&script));
+
+        // A name the installed parent has never held still widens its filter,
+        // in this script's private copy only.
+        let name = script.names.intern("fresh");
+        let fresh = script.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(prelude),
+            name,
+            SourceId(1),
+            true,
+            None,
+        );
+        assert_eq!(script.lookup_parent_name_last(prelude, name), fresh.raw());
+        assert!(!shares(&script));
+        assert_eq!(installed.lookup_parent_name_last(prelude, name), 0);
     }
 
     #[test]

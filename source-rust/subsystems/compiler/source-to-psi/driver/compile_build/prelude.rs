@@ -5,21 +5,6 @@ use super::BuildStageSource;
 use language_core::bundled_files::BundledFile;
 use source_admission::SourceFile;
 use source_text::SourceId;
-use syntax_trees::SyntaxTrees;
-
-pub(super) fn needs_float_operations(syntax: &SyntaxTrees) -> bool {
-    syntax
-        .type_references
-        .iter_type_references()
-        .any(|(_, node)| {
-            node.as_named()
-                .is_some_and(|name| matches!(name.as_str(syntax), "f32" | "f64"))
-        })
-        || syntax
-            .expressions
-            .iter_expressions()
-            .any(|(_, node)| matches!(node, syntax_trees::expression::ExpressionNode::Float(_)))
-}
 
 impl BuildStageSource {
     fn private_catalog(&self) -> Option<Vec<SourceId>> {
@@ -112,14 +97,13 @@ impl BuildStageSource {
                 return;
             }
         }
-        if needs_float_operations(&self.parsed.syntax.trees)
-            || self.parsed.syntax.deferred.iter().any(|unit| {
-                !private.contains(&unit.id)
-                    && match unit.unit.parsed_unit() {
-                        Ok(parsed) => needs_float_operations(&parsed.syntax),
-                        Err(_) => true,
-                    }
-            })
+        if crate::driver::parse_source_batch::syntax_uses_floats(&self.parsed.syntax.trees)
+            || self
+                .parsed
+                .syntax
+                .deferred
+                .iter()
+                .any(|unit| !private.contains(&unit.id) && unit.unit.uses_floats())
         {
             return;
         }

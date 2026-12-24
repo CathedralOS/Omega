@@ -122,7 +122,7 @@ impl DeclarationUsageAdvisories {
                 | Item::Package(_)
                 | Item::Use(_) => return None,
             };
-            Some((kind, name.as_str(syntax), name.source_span(), public))
+            Some((kind, name, name.source_span(), public))
         };
         let item_count = syntax.roots.items.len();
         let mut reachable = vec![false; item_count];
@@ -130,8 +130,14 @@ impl DeclarationUsageAdvisories {
 
         for (item_idx, &handle) in syntax.roots.items.iter().enumerate() {
             let is_root = advisory_declaration(handle).is_none_or(|(_, name, span, is_public)| {
+                // Most items are installed declarations. Settle them without
+                // reading their names out of the source text.
+                if is_public || !in_selected_user_scope(span.source_id) {
+                    return true;
+                }
                 let is_entry = match (syntax.root_item(handle), roots) {
                     (Item::Machine(machine), AdvisoryRoots::Build(entry)) => {
+                        let name = name.as_str(syntax);
                         span.source_id == entry
                             && machine.attached_data.is_none()
                             && (name == "build"
@@ -149,14 +155,14 @@ impl DeclarationUsageAdvisories {
                             .slot_index(handle)
                             .and_then(|slot| resolved.item_syms.get_raw_slot(slot as usize))
                             .unwrap_or(0);
-                        name == entry.unwrap_or("main")
+                        name.as_str(syntax) == entry.unwrap_or("main")
                             || bindings
                                 .iter()
                                 .any(|binding| binding.implementation_symbol.raw() == item_sym)
                     }
                     _ => false,
                 };
-                is_public || is_entry || matches!(syntax.root_item(handle), Item::Machine(machine) if !machine.satisfies.is_empty()) || !in_selected_user_scope(span.source_id)
+                is_entry || matches!(syntax.root_item(handle), Item::Machine(machine) if !machine.satisfies.is_empty())
             });
             if is_root {
                 reachable[item_idx] = true;
@@ -342,7 +348,7 @@ impl DeclarationUsageAdvisories {
             let seen = reachable[item_idx];
             observed.push((
                 AdvisoryKey::new(&file.path, span.span.start, &file.source),
-                (kind_label, name.to_owned(), seen),
+                (kind_label, name.as_str(syntax).to_owned(), seen),
             ));
         }
         merge_owned_advisories(&mut self.0, observed, |existing, incoming| {
