@@ -383,6 +383,29 @@ machine tighten_immutable_dominator_branches(
         }
     }
 
+    machine operand_carrier_type(
+        facts: @|lowered_types|::LoweredTypes,
+        local: |lpir|::LoweredLocal,
+        is_collection: bool8
+    ) -> u32 {
+        match is_collection {
+            false ->
+                match !local.is_mutable {
+                    true -> |branch_bounds|::unwrap_integer_carrier(facts, local.type_id),
+                    false -> |lowered_types|::TYPE_NONE
+                },
+            true -> {
+                let inner_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, local.type_id));
+                let is_col_type: bool8 = inner_kind == |lowered_types|::TY_KIND_SLICE || inner_kind == |lowered_types|::TY_KIND_ARRAY;
+                let ref_param: bool8 = local.is_param && |lowered_types|::type_kind(@facts.pool, local.type_id) == |lowered_types|::TY_KIND_REFERENCE;
+                match is_col_type && (!local.is_mutable || ref_param) {
+                    true -> |lowered_types|::TYPE_U64,
+                    false -> |lowered_types|::TYPE_NONE
+                }
+            }
+        }
+    }
+
     machine apply_branch(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -392,22 +415,21 @@ machine tighten_immutable_dominator_branches(
     ) -> bool8 {
         let left_slot: u64 = edge.left.local as u64;
         let right_slot: u64 = edge.right.local as u64;
-        let shape_ok: bool8 = edge.left_collection == 0u32 && edge.right_collection == 0u32 && left_slot > 0u64 && right_slot > 0u64 && left_slot != right_slot
-            && left_slot <= program.locals.length && right_slot <= program.locals.length && left_slot <= states.ranges.length && right_slot <= states.ranges.length
-            && edge.left.delta == 0i128 && edge.right.delta == 0i128 && edge.left.float_kind == 0u8 && edge.right.float_kind == 0u8;
+        let shape_ok: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot != right_slot && left_slot <= program.locals.length && right_slot <= program.locals.length
+            && left_slot <= states.ranges.length && right_slot <= states.ranges.length && edge.left.delta == 0i128 && edge.right.delta == 0i128
+            && edge.left.float_kind == 0u8 && edge.right.float_kind == 0u8;
         transition shape_ok {
             false -> false,
             true -> {
                 let left_idx: u64 = left_slot - 1u64;
                 let right_idx: u64 = right_slot - 1u64;
-                let left_ty: u32 = |branch_bounds|::unwrap_integer_carrier(facts, program.locals[left_idx].type_id);
-                let right_ty: u32 = |branch_bounds|::unwrap_integer_carrier(facts, program.locals[right_idx].type_id);
+                let left_ty: u32 = operand_carrier_type(facts, program.locals[left_idx], edge.left_collection != 0u32);
+                let right_ty: u32 = operand_carrier_type(facts, program.locals[right_idx], edge.right_collection != 0u32);
                 let width: u32 = |scalar_facts|::int_type_bit_width(facts, left_ty);
                 let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, left_ty);
                 let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
-                let ready: bool8 = !program.locals[left_idx].is_mutable && !program.locals[right_idx].is_mutable && states.initialized[left_idx]
-                    && states.initialized[right_idx] && left_ty != |lowered_types|::TYPE_NONE && left_ty == right_ty && carrier.known && states.ranges[left_idx].known
-                    && states.ranges[right_idx].known;
+                let ready: bool8 = states.initialized[left_idx] && states.initialized[right_idx] && left_ty != |lowered_types|::TYPE_NONE && left_ty == right_ty
+                    && carrier.known && (states.ranges[left_idx].known || states.ranges[right_idx].known);
                 transition ready {
                     false -> false,
                     true -> {
@@ -435,8 +457,14 @@ machine tighten_immutable_dominator_branches(
         states: @mutable |check_workspace|::LocalStateTable
     ) -> bool8
         requires lo_idx < states.ranges.length && hi_idx < states.ranges.length {
-        let lo_cur: |cverdict|::Interval = states.ranges[lo_idx];
-        let hi_cur: |cverdict|::Interval = states.ranges[hi_idx];
+        let lo_cur: |cverdict|::Interval = match states.ranges[lo_idx].known {
+            true -> states.ranges[lo_idx],
+            false -> carrier
+        };
+        let hi_cur: |cverdict|::Interval = match states.ranges[hi_idx].known {
+            true -> states.ranges[hi_idx],
+            false -> carrier
+        };
         let lo_max_bound: i128 = match {
             is_lt && hi_cur.maximum > carrier.minimum -> hi_cur.maximum -% 1i128,
             is_lt -> carrier.minimum -% 1i128,
