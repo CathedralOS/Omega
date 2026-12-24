@@ -16,7 +16,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 // A node can be expanded and finished. Statement checks share the
 // expression worklist with the expressions they schedule.
 const EXPR_WORKLIST_CAP: u64 = 512u64;
-const EXPR_WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 3u64 + |flow|::STATEMENT_CAPACITY * 2u64 + |exprs|::MATCH_ARM_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY * 2;
+const EXPR_WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 3u64 + |flow|::STATEMENT_CAPACITY * 3u64 + |exprs|::MATCH_ARM_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY * 2;
 const LOCAL_TYPE_CAPACITY: u64 = 512u64;
 
 const WORK_STMT: u8 = 1u8;
@@ -37,6 +37,8 @@ const WORK_ARRAY_ELEMENTS: u8 = 14;
 // discriminant alone. Its children are ordinary value expressions.
 const WORK_PATTERN_EXPAND: u8 = 15;
 const WORK_PATTERN_FINISH: u8 = 16;
+const WORK_STMT_SPAN: u8 = 17;
+const WORK_BLOCK_STMT_SPAN: u8 = 18;
 
 public data ExprWorkItem [copy] {
     kind: u8;
@@ -124,9 +126,11 @@ machine push_expected_work(
     }
 }
 
-machine push_stmt_handles_reverse(
-    handles: @[|rel|::PageHandle],
+// Keep one cursor per statement span so arbitrarily long bodies use O(1) stack depth.
+machine push_stmt_span(
+    handles_len: u64,
     span: |rel|::PageHandleSpan,
+    span_kind: u8,
     expected_return_ty: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -136,40 +140,10 @@ machine push_stmt_handles_reverse(
         false -> {
             let base: u64 = (span.start.arena_index - 1u32) as u64;
             let count: u64 = span.count as u64;
-            transition base <= handles.length && count <= handles.length - base {
-                true -> loop_rev(handles, base, count, true, expected_return_ty, stack, typed),
+            transition base <= handles_len && count <= handles_len - base {
+                true -> push_expr_work(stack, span_kind, span.start, expected_return_ty, span.count, typed),
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
-        }
-    }
-
-    machine loop_rev(
-        handles: @[|rel|::PageHandle],
-        base: u64,
-        remaining: u64,
-        tail: bool8,
-        expected_return_ty: u32,
-        stack: @mutable ExprWorkStack,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        requires base <= handles.length && remaining <= handles.length - base
-        terminates by remaining {
-        transition remaining > 0u64 && |tside|::is_ok(typed) {
-            true -> {
-                let idx: u64 = base + (remaining - 1u64);
-                // Only the last expression statement can supply the result.
-                // A transition can exit from any position.
-                let kind: u8 = match tail {
-                    true -> WORK_TAIL_STMT,
-                    false -> WORK_STMT
-                };
-                match idx < handles.length {
-                    true -> push_expr_work(stack, kind, handles[idx], expected_return_ty, 0u32, typed),
-                    false -> {}
-                };
-                loop_rev(handles, base, remaining - 1u64, false, expected_return_ty, stack, typed)
-            },
-            false -> {}
         }
     }
 }

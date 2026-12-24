@@ -736,7 +736,7 @@ public machine type_machine_body_reusing(
         };
         let statements: |rel|::PageHandleSpan = declaration.statements;
         stack.len = 0u64;
-        |work|::push_stmt_handles_reverse(@tables.statements.handles[..], statements, expected_ret, stack, typed);
+        |work|::push_stmt_span(tables.statements.handles.length, statements, |work|::WORK_STMT_SPAN, expected_ret, stack, typed);
         |work|::init_local_type_context(local_ctx);
         local_ctx.in_const_declaration = false;
         local_ctx.machine_result = expected_ret;

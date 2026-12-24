@@ -8163,3 +8163,64 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
         }
     }
 }
+
+public trait StatementSpanCursorTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_oob()
+    satisfies StatementSpanCursorTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    |fixtures|::prepare(@mutable tables.spellings, "wide");
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.count = 1u64;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0u64) };
+    tables.statements.count = 1u32;
+    fill_handles(@mutable tables.statements.handles[..], 0u64, 600u64);
+    tables.statements.handle_count = 600u32;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "wide");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 4u64);
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+
+    // Positive twin: 600 statements (> EXPR_WORKLIST_CAP = 512) typecheck in O(1) stack depth.
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_BOOL);
+    |type_declarations|::set_sym_type(@mutable typed, fn_sym, fn_ty);
+    let wide_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 600u64), .. };
+    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, wide_decl, fn_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[0] == |tside|::TYPE_BOOL);
+
+    // Negative twin: out-of-bounds statement span refuses TYPE_REFUSAL_INVALID_HANDLE fail-closed.
+    mutable bad_typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable bad_typed);
+    let bad_fn_ty: u32 = |tside|::intern_type(@mutable bad_typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_BOOL);
+    |type_declarations|::set_sym_type(@mutable bad_typed, fn_sym, bad_fn_ty);
+    let bad_decl: |machines|::Machine = |machines|::Machine { statements: make_span(5000u64, 600u64), .. };
+    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, bad_decl, fn_sym, @mutable bad_typed);
+    require_ok(!|tside|::is_ok(@bad_typed) && bad_typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+
+    machine fill_handles(
+        handles: @mutable [|rel|::PageHandle],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= handles.length
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                handles[index] = make_handle(0u64);
+                fill_handles(handles, index + 1u64, limit)
+            }
+        }
+    }
+}
