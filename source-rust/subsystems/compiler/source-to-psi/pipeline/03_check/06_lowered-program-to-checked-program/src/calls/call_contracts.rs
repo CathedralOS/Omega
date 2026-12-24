@@ -1132,19 +1132,22 @@ pub(crate) fn invocation_with_inputs<'a>(
             }
             // The descriptor checker verifies writable reference fields and
             // applies their published lifetime anchors at each call.
+            for qualification in &boundary.normal_qualifications {
+                if !module
+                    .types
+                    .structural_domains
+                    .iter()
+                    .any(|decl| decl.id == qualification.domain)
+                {
+                    return Err(refuse(
+                        "boundary normal qualification names no declared structural domain",
+                    ));
+                }
+            }
             if !terminal_semantics::structural_qualifications::formal_domains_cover_requirements(
                 &boundary.structural_parameters,
                 &boundary.requires,
-            ) || !boundary.normal_qualifications.is_empty()
-                || boundary.content_guarantees.iter().any(|guarantee| {
-                    !matches!(
-                        guarantee,
-                        terminal_psi::BoundaryContentGuarantee::Conservation(_)
-                    )
-                })
-                || !boundary.result_reference_regions.is_empty()
-                || !boundary.program_local_root_introductions.is_empty()
-            {
+            ) {
                 return Err(crate::refusal(
                     RefusalReason::Unsupported,
                     caller.id,

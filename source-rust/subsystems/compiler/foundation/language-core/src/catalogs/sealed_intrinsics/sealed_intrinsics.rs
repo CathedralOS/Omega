@@ -691,6 +691,12 @@ const ROWS: &[SealedIntrinsicRow] = &[
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::AtomicFence),
     ),
     row(
+        "concurrency/atomic.omg",
+        "interruption_fence",
+        BundledFile::CoreAtomic,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::AtomicFence),
+    ),
+    row(
         "hardware/cache_memory.omg",
         "store_stream_u8x16",
         BundledFile::CoreCacheMemory,

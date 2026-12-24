@@ -2446,7 +2446,7 @@ machine leaf() -> u32 reaches none { 1u32 }
 machine run_higher(h: Leaf) -> u32 reaches none { 1u32 }
 machine apply(cb: Higher) -> u32 reaches none invokes cb {
     let h: Leaf = leaf;
-    cb(h)
+    invoke cb(h)
 }
 "#;
         let attach_nested_parameter_entry =
@@ -2498,7 +2498,7 @@ machine apply(cb: Higher) -> u32 reaches none invokes cb {
         // Positive twin: invoking a known checked higher-order descriptor
         // through a runtime callable variable is judged cleanly.
         let mut known_descriptor = lower_entry(&format!(
-            "{base}\nmachine entry() -> u32 reaches none {{\n    let cb: Higher = run_higher;\n    let f: Apply = apply;\n    f(cb)\n}}\n"
+            "{base}\nmachine entry() -> u32 reaches none {{\n    let cb: Higher = run_higher;\n    let f: Apply = apply;\n    invoke f(cb)\n}}\n"
         ));
         attach_nested_parameter_entry(&mut known_descriptor);
         let accepted = crate::judge(Ok(known_descriptor))
@@ -2512,7 +2512,7 @@ machine apply(cb: Higher) -> u32 reaches none invokes cb {
         // higher-order callable without a checked body cannot establish what
         // argument it passes to `cb`'s inner `invokes h` parameter.
         let mut unknown_formal = lower_entry(&format!(
-            "{base}\nmachine entry(f: Apply) -> u32 reaches none invokes f {{\n    let cb: Higher = run_higher;\n    f(cb)\n}}\n"
+            "{base}\nmachine entry(f: Apply) -> u32 reaches none invokes f {{\n    let cb: Higher = run_higher;\n    invoke f(cb)\n}}\n"
         ));
         attach_nested_parameter_entry(&mut unknown_formal);
         let fallback =

@@ -1998,6 +1998,53 @@ impl<'a> Storage<'a> {
                             .map(Some)
                             .map_err(|detail| self.foreign(concerns, detail));
                     }
+                    // Mutable element views returned from provider helpers (such as
+                    // `DynamicBuffer<T>::as_mut_slice` -> `resident::borrow_slice_mut`)
+                    // carry `NativeAddress` / `AccessFormation` origins without a
+                    // `Segment::Referent` crossing; retain them as non-exact native
+                    // storage regions so aggregate element writes (`view[i] = value`)
+                    // have a sound backing without requiring a local slice anchor.
+                    let mut captured_regions = Vec::new();
+                    let mut remaining_ordinary = Vec::new();
+                    for origin in ordinary_addresses {
+                        match origin {
+                            DescriptorCallOrigin::NativeAddress { .. }
+                            | DescriptorCallOrigin::AccessFormation { .. } => {
+                                captured_regions.push(CapturedRegion {
+                                    place: place.clone(),
+                                    place_is_exact: false,
+                                    native_storage: true,
+                                    origin: Some(origin),
+                                    window_projection: None,
+                                    index_can_change_on_reentry: true,
+                                });
+                            }
+                            other @ DescriptorCallOrigin::Invocation { .. }
+                            | other @ DescriptorCallOrigin::Empty
+                            | other @ DescriptorCallOrigin::Argument { .. }
+                            | other @ DescriptorCallOrigin::Literal { .. } => {
+                                remaining_ordinary.push(other)
+                            }
+                        }
+                    }
+                    if !captured_regions.is_empty() {
+                        let mut combined = vec![
+                            Backing::captured(place, captured_regions, None)
+                                .map_err(|detail| self.foreign(concerns, detail))?,
+                        ];
+                        if !remaining_ordinary.is_empty() {
+                            combined.push(self.captured_backing(
+                                place,
+                                suffix,
+                                remaining_ordinary,
+                                None,
+                                concerns,
+                            )?);
+                        }
+                        return Backing::union(place, combined)
+                            .map(Some)
+                            .map_err(|detail| self.foreign(concerns, detail));
+                    }
                 }
                 return self
                     .native_referent_backing(references, place, at, concerns)?
