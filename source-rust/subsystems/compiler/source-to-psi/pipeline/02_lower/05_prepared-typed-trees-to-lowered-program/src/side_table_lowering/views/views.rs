@@ -67,7 +67,10 @@ fn record(
     identity: String,
     fields: Vec<RecordField>,
 ) -> StructuralTypeId {
-    let field_names = fields.iter().map(|field| field.identity.clone()).collect();
+    let field_names = fields
+        .iter()
+        .map(|field| std::sync::Arc::from(field.identity.as_str()))
+        .collect();
     context.record_metadata.push(LoweredRecordMetadata {
         owner: None,
         field_names,
@@ -1285,7 +1288,7 @@ fn publish_access_lifecycles(
                         };
                         let field_name = schema_meta
                             .and_then(|meta| meta.field_names.get(fp.declaration_position as usize))
-                            .cloned()
+                            .map(|name| name.as_ref().to_owned())
                             .unwrap_or_else(|| format!("field_{}", fp.declaration_position));
                         offsets.push(offset);
                         entries.push(layout_plans::LayoutFieldEntryReport {

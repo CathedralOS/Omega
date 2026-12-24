@@ -2106,7 +2106,7 @@ pub fn attach_native_services(
                         registrar: operation.id,
                         static_machine_ordinal: callback.static_machine_ordinal,
                         requirement,
-                        calling_owner_application: callback.inbound_owner_name.clone(),
+                        calling_owner_application: callback.inbound_owner_name.as_ref().to_owned(),
                         boundary: Some(callback.inbound_boundary),
                         published_contract: inbound_callable.source.contract,
                         entry_admitted: true,

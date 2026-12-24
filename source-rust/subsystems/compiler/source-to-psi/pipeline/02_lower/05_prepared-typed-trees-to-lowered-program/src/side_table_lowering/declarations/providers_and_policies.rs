@@ -527,7 +527,10 @@ pub(super) fn plan_specialized_provider_conformance_members(
                             const_overrides: symbolic_method_consts.clone(),
                             boundary_id: None,
                             calling_policy_owner_trait: None,
-                            symbolic_const_params,
+                            symbolic_const_params: symbolic_const_params
+                                .into_iter()
+                                .map(|(name, ty)| (std::sync::Arc::from(name), ty))
+                                .collect(),
                         },
                     );
                     let prev_overrides = std::mem::replace(

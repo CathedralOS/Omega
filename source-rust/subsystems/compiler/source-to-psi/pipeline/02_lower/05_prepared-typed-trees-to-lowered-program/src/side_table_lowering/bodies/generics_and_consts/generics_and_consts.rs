@@ -1289,7 +1289,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .context
                 .theorem_param_bindings
                 .iter()
-                .find(|(machine_id, _, name, _)| *machine_id == self.machine_id && name == leaf)
+                .find(|(machine_id, _, name, _)| {
+                    *machine_id == self.machine_id && name.as_ref() == leaf
+                })
         {
             return Ok(terminal_psi::TheoremSource::Formal(*proof_position));
         }
@@ -1334,7 +1336,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .theorem_param_bindings
                 .iter()
                 .find(|(machine_id, _, param_name, _)| {
-                    *machine_id == self.machine_id && param_name == callee_name
+                    *machine_id == self.machine_id && param_name.as_ref() == callee_name
                 })
         else {
             return Ok(None);
@@ -1478,7 +1480,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .context
                         .record_metadata_for(record_id)
                         .and_then(|meta| {
-                            meta.field_names.iter().position(|name| name == field_name)
+                            meta.field_names
+                                .iter()
+                                .position(|name| name.as_ref() == field_name.as_str())
                         })
                         .ok_or_else(|| {
                             refuse(
@@ -1875,7 +1879,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let ordinal = metadata
                         .field_names
                         .iter()
-                        .position(|known| known == field)?;
+                        .position(|known| known.as_ref() == field.as_str())?;
                     if lowered.iter().any(|(prior, _)| *prior == ordinal) {
                         return None;
                     }

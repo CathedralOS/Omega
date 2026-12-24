@@ -708,7 +708,7 @@ impl<'a> SideTableContext<'a> {
                 self.tuple_records.push(record_id);
                 self.record_metadata.push(LoweredRecordMetadata {
                     owner: None,
-                    field_names,
+                    field_names: field_names.into_iter().map(std::sync::Arc::from).collect(),
                     case_names: Vec::new(),
                     case_field_names: CaseFieldNames::new(),
                 });
@@ -769,7 +769,7 @@ impl<'a> SideTableContext<'a> {
                     for (value, argument) in rows {
                         let contract = self.lower_callable_row(machine_id, type_id, &[argument])?;
                         contracts.push((value, contract));
-                        field_names.push(value.to_string());
+                        field_names.push(std::sync::Arc::from(value.to_string()));
                         fields.push(RecordField {
                             id: self.allocate_field_id(),
                             identity: format!("row_{value}"),

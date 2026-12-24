@@ -403,12 +403,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         qualified_target_name
                             .as_deref()
                             .and_then(|qualified| {
-                                meta.field_names.iter().position(|name| name == qualified)
+                                meta.field_names
+                                    .iter()
+                                    .position(|name| name.as_ref() == qualified)
                             })
                             .or_else(|| {
                                 meta.field_names
                                     .iter()
-                                    .position(|name| name == &target_name)
+                                    .position(|name| name.as_ref() == target_name.as_str())
                             })
                     })
             else {
@@ -1215,9 +1217,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if let Some(Some((formals, clauses))) =
                 self.context.boundary_requires.get(boundary.get() as usize)
             {
-                self.names
-                    .callee_requires
-                    .push((call_span, formals.clone(), clauses.clone()));
+                self.names.callee_requires.push((
+                    call_span,
+                    formals
+                        .iter()
+                        .map(|name| name.as_ref().to_owned())
+                        .collect(),
+                    clauses.clone(),
+                ));
             }
             let name = if call.callee.is_valid() {
                 self.context

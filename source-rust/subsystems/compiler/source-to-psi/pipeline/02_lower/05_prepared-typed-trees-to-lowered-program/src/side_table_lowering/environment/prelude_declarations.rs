@@ -150,10 +150,14 @@ pub(super) struct SideTableInternSnapshot {
     pub(super) generic_access_domains: Vec<(
         u32,
         Vec<super::context::CanonicalGenericArg>,
-        String,
-        Vec<String>,
+        std::sync::Arc<str>,
+        Vec<std::sync::Arc<str>>,
     )>,
-    pub(super) trait_records: Vec<(semantic_vocabulary::StructuralTypeId, SymbolId, String)>,
+    pub(super) trait_records: Vec<(
+        semantic_vocabulary::StructuralTypeId,
+        SymbolId,
+        std::sync::Arc<str>,
+    )>,
     pub(super) service_keys: Vec<super::context::ServiceKey>,
     pub(super) service_aliases: Vec<(SymbolId, semantic_vocabulary::ServiceId)>,
     pub(super) layout_observations: Vec<super::context::ScalarAppEntry>,
@@ -162,7 +166,8 @@ pub(super) struct SideTableInternSnapshot {
         semantic_vocabulary::StructuralTypeId,
     )>,
     pub(super) boundaries: crate::declare::boundaries::BoundaryNamespace,
-    pub(super) disambiguated_boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, String)>,
+    pub(super) disambiguated_boundaries:
+        Vec<(semantic_vocabulary::BoundaryMachineId, std::sync::Arc<str>)>,
     pub(super) build_requests: Vec<(
         semantic_vocabulary::BoundaryMachineId,
         SymbolId,
@@ -176,8 +181,9 @@ pub(super) struct SideTableInternSnapshot {
         language_core::build_operations::BuildOperation,
         semantic_vocabulary::BoundaryMachineId,
     )>,
-    pub(super) boundary_requires: Vec<Option<(Vec<String>, Vec<crate::ClauseText>)>>,
-    pub(super) boundary_display_names: Vec<(semantic_vocabulary::BoundaryMachineId, String)>,
+    pub(super) boundary_requires: Vec<Option<(Vec<std::sync::Arc<str>>, Vec<crate::ClauseText>)>>,
+    pub(super) boundary_display_names:
+        Vec<(semantic_vocabulary::BoundaryMachineId, std::sync::Arc<str>)>,
     pub(super) lowered_requirements: Vec<super::LoweredRequirement>,
     pub(super) selected_generic_members: Vec<SymbolId>,
     pub(super) symbol_to_boundary: FlatFnvMap<u32, semantic_vocabulary::BoundaryMachineId>,

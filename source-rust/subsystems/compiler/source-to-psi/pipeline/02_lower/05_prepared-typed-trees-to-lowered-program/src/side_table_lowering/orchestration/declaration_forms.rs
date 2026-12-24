@@ -1125,11 +1125,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
                     );
                 }
             }
-            elaboration.callback_bound_violations = context.callback_bound_violations.clone();
-            elaboration.boundary_display_names = context.boundary_display_names.clone();
-            elaboration
-                .boundary_display_names
-                .sort_unstable_by_key(|(id, _)| *id);
+            context.populate_elaboration_boundary_diagnostics(&mut elaboration);
 
             let symbol_idx = input
                 .resolved
@@ -1551,11 +1547,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
             let mut names = terminal_check_tables::CheckingRows::default();
             names.push(machine_names);
             elaboration.names = names;
-            elaboration.callback_bound_violations = context.callback_bound_violations.clone();
-            elaboration.boundary_display_names = context.boundary_display_names.clone();
-            elaboration
-                .boundary_display_names
-                .sort_unstable_by_key(|(id, _)| *id);
+            context.populate_elaboration_boundary_diagnostics(&mut elaboration);
 
             let symbol_idx = input
                 .resolved
@@ -2945,11 +2937,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
                 });
             }
             elaboration.names = names;
-            elaboration.callback_bound_violations = context.callback_bound_violations.clone();
-            elaboration.boundary_display_names = context.boundary_display_names.clone();
-            elaboration
-                .boundary_display_names
-                .sort_unstable_by_key(|(id, _)| *id);
+            context.populate_elaboration_boundary_diagnostics(&mut elaboration);
 
             forms.push(terminal_check_tables::compilation::GenericForms {
                 template: symbols::SymbolHandle::from_arena_index(owner_symbol),
@@ -3831,11 +3819,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
                         );
                     }
                 }
-                elaboration.callback_bound_violations = context.callback_bound_violations.clone();
-                elaboration.boundary_display_names = context.boundary_display_names.clone();
-                elaboration
-                    .boundary_display_names
-                    .sort_unstable_by_key(|(id, _)| *id);
+                context.populate_elaboration_boundary_diagnostics(&mut elaboration);
 
                 let symbol_idx = input
                     .resolved

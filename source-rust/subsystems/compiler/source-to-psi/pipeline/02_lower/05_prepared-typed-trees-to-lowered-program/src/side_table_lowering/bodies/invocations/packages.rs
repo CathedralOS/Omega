@@ -104,8 +104,9 @@ impl BodyLowerer<'_, '_> {
                         for id_str in &mut new_ids {
                             for (formal_id, actual_id) in &replacements {
                                 if id_str.contains(formal_id.as_str()) {
-                                    *id_str =
-                                        id_str.replace(formal_id.as_str(), actual_id.as_str());
+                                    *id_str = std::sync::Arc::from(
+                                        id_str.replace(formal_id.as_str(), actual_id.as_str()),
+                                    );
                                     id_changed = true;
                                 }
                             }

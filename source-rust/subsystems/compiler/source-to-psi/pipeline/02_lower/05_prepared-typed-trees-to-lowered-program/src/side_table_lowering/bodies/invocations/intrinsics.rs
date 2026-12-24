@@ -2421,12 +2421,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let ValueType::Record(record, ..) = value.result? else {
             return None;
         };
-        let leaf = self
+        let leaf: &str = self
             .context
             .record_metadata_for(record)?
             .case_names
             .get(self.static_case(value)?)?
-            .as_str();
+            .as_ref();
         match leaf {
             "Receive" => Some(terminal_psi::FenceOrdering::Receive),
             "Publish" => Some(terminal_psi::FenceOrdering::Publish),

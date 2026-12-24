@@ -919,7 +919,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     && let Some(case_index) = metadata
                         .case_names
                         .iter()
-                        .position(|name| name == last_name)
+                        .position(|name| name.as_ref() == last_name)
                 {
                     return Ok(Expression {
                         call_context: None,
@@ -2026,7 +2026,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         let field_index = payload_names
                             .iter()
-                            .position(|name| name == field_name)
+                            .position(|name| name.as_ref() == field_name)
                             .or_else(|| erased.is_empty().then_some(ordinal))
                             .ok_or_else(|| {
                                 refuse(
@@ -2157,13 +2157,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 metadata
                                     .field_names
                                     .iter()
-                                    .position(|name| name == qualified)
+                                    .position(|name| name.as_ref() == qualified)
                             })
                             .or_else(|| {
                                 metadata
                                     .field_names
                                     .iter()
-                                    .position(|name| name == field_name)
+                                    .position(|name| name.as_ref() == field_name)
                             })
                             .or_else(|| erased.is_empty().then_some(ordinal))
                             .ok_or_else(|| {
@@ -2367,7 +2367,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .enumerate()
                             .find_map(|(field_index, name)| {
                                 (!fields.iter().any(|(present, _)| *present == field_index))
-                                    .then_some(name.as_str())
+                                    .then_some(name.as_ref())
                             })
                             .unwrap_or("a field");
                         return Err(crate::reject(
@@ -2528,14 +2528,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         && metadata
                             .case_field_names
                             .get(active_case)
-                            .is_some_and(|fields| fields.iter().any(|name| name == &member_name))
+                            .is_some_and(|fields| {
+                                fields
+                                    .iter()
+                                    .any(|name| name.as_ref() == member_name.as_str())
+                            })
                     {
                         active_case
                     } else {
                         metadata
                             .case_field_names
                             .iter()
-                            .position(|fields| fields.iter().any(|name| name == &member_name))
+                            .position(|fields| {
+                                fields
+                                    .iter()
+                                    .any(|name| name.as_ref() == member_name.as_str())
+                            })
                             .ok_or_else(|| {
                                 refuse(
                                     self.machine_id,
@@ -2552,7 +2560,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         metadata
                             .case_field_names
                             .get(case_index)
-                            .and_then(|fields| fields.iter().position(|name| name == &member_name))
+                            .and_then(|fields| {
+                                fields
+                                    .iter()
+                                    .position(|name| name.as_ref() == member_name.as_str())
+                            })
                             .ok_or_else(|| {
                                 refuse(
                                     self.machine_id,
@@ -2616,13 +2628,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             metadata
                                 .field_names
                                 .iter()
-                                .position(|name| name == qualified)
+                                .position(|name| name.as_ref() == qualified)
                         })
                         .or_else(|| {
                             metadata
                                 .field_names
                                 .iter()
-                                .position(|name| name == &member_name)
+                                .position(|name| name.as_ref() == member_name.as_str())
                         }) {
                         Some(index) => index,
                         None => {

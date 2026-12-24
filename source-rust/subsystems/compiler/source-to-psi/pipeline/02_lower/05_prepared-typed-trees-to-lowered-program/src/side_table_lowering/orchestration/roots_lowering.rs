@@ -969,11 +969,7 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         }
         elaboration.module.identities = identities.build();
     }
-    elaboration.callback_bound_violations = context.callback_bound_violations.clone();
-    elaboration.boundary_display_names = context.boundary_display_names.clone();
-    elaboration
-        .boundary_display_names
-        .sort_unstable_by_key(|(id, _)| *id);
+    context.populate_elaboration_boundary_diagnostics(&mut elaboration);
     if !context.layout_observations.is_empty() {
         let u64_scalar = semantic_vocabulary::ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
@@ -3326,8 +3322,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                 native_ordinal: native_callback.native_ordinal,
                 inbound_boundary,
                 inbound_trait_symbol,
-                inbound_owner_name,
-                inbound_method_name,
+                inbound_owner_name: std::sync::Arc::from(inbound_owner_name),
+                inbound_method_name: std::sync::Arc::from(inbound_method_name),
                 body_machine,
                 body_span,
             });
@@ -3814,7 +3810,7 @@ pub(in crate::side_table_lowering) fn queue_native_callback_conformances(
             terminal_check_tables::contracts::StaticConformanceQuestion {
                 declaration: declaration_handle,
                 requirement: requirement_handle,
-                application: callback.inbound_owner_name.clone(),
+                application: callback.inbound_owner_name.as_ref().to_owned(),
                 implementation: terminal_check_tables::contracts::StaticImplementation::Machine(
                     callback.body_machine,
                 ),
