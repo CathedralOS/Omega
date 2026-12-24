@@ -265,6 +265,9 @@ machine check_phase3_acquisition_and_closure(
     let ts51: |pm_sub_51|::TextSpan = |pm_sub_51|::empty_span();
     let empty_nodes53: [|pm_sub_53|::AcceptedNode; 0] = [];
     let empty_edges53: [|pm_sub_53|::ResolvedEdge; 0] = [];
+    mutable indegrees53: [u32; 0];
+    mutable targets53: [u32; 0];
+    mutable queue53: [u32; 0];
     s36.len == 0u64 && |pm_sub_37|::is_canonical_unix_absolute_path(@abs_path[..]) && |pm_sub_38|::bytes32_eq(
         |pm_sub_38|::empty_bytes32(),
         |pm_sub_38|::empty_bytes32()
@@ -272,11 +275,14 @@ machine check_phase3_acquisition_and_closure(
         && |pm_sub_42|::verify_batch_request_attempt_budget(0u64) == |pm_sub_42|::STATUS_OK && |pm_sub_43|::validate_workspace_member_declaration_kind(spec.workspace_decl_kind)
         && pin44.ok && lim45.maximum_packages > 0u64 && |pm_sub_46|::admit_successor(false) && span47.shown_bytes == 8u64 && |pm_sub_48|::verify_dependency_handoff_custody(handoff48)
         && |pm_sub_49|::admit_locked_build_activation_in_slice(@pkgs49[..], 0u64, 0u64, 0u64, 0u64) != |pm_sub_49|::ADM_OK && (dig50[0u64] != 0u8
-        || dig50[1u64] != 0u8) && ts51.len == 0u64 && |pm_sub_52|::is_full_git_commit_hex(@zeros64[0u64..40u64]) && !|pm_sub_53|::closure_has_cycle(
+        || dig50[1u64] != 0u8) && ts51.len == 0u64 && |pm_sub_52|::is_full_git_commit_hex(@zeros64[0u64..40u64]) && !|pm_sub_53|::closure_has_cycle_csr(
         @empty_nodes53[..],
         0u64,
         @empty_edges53[..],
-        0u64
+        0u64,
+        @mutable indegrees53[..],
+        @mutable targets53[..],
+        @mutable queue53[..]
     )
 }
 
