@@ -11,8 +11,8 @@ pub struct CheckedBuildReceiver {
     invocation: InvocationCodeScope, // Must match the target module's invocation scope at lend time.
     machine: MachineId,              // Published entry machine holding the receiver parameter.
     receiver: StructuralParameterDeclaration,
-    storage_identity: String, // Canonical storage identity of `BuildPlan` in this module.
-    declaration_identity: String, // Canonical semantic declaration identity of the entry machine.
+    storage_identity: std::sync::Arc<str>, // Canonical storage identity of `BuildPlan` in this module.
+    declaration_identity: std::sync::Arc<str>, // Canonical semantic declaration identity of the entry machine.
 }
 
 impl CheckedBuildReceiver {
@@ -37,7 +37,7 @@ impl CheckedBuildReceiver {
             .as_ref()
             .ok_or("published Build entry lost its declaration")?;
         if module.identities.text(declaration.semantic_declaration)
-            != Some(self.declaration_identity.as_str())
+            != Some(self.declaration_identity.as_ref())
         {
             return Err(
                 "published Build entry differs from its admitted source declaration".into(),
@@ -59,7 +59,7 @@ impl CheckedBuildReceiver {
             self.receiver.structural_type,
         )
         .ok_or("published Build receiver has no storage declaration")?;
-        if module.identities.text(storage.identity) != Some(self.storage_identity.as_str()) {
+        if module.identities.text(storage.identity) != Some(self.storage_identity.as_ref()) {
             return Err(
                 "published Build receiver differs from its admitted storage identity".into(),
             );

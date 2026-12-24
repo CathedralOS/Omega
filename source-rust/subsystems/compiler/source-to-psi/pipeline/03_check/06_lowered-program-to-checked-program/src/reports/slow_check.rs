@@ -59,7 +59,7 @@ pub(crate) fn effective_threshold_ms() -> Option<u64> {
 
 #[derive(Clone, Debug)]
 struct MachineMeta {
-    name: String,
+    name: Arc<str>,
     blocks: usize,
     ops: usize,
     obligations: usize,
@@ -163,8 +163,8 @@ impl ClosureMonitor {
             let name = elaboration
                 .names
                 .get(machine.id)
-                .map(|names| names.machine.clone())
-                .unwrap_or_default();
+                .map(|names| Arc::<str>::from(names.machine.as_str()))
+                .unwrap_or_else(|| Arc::from(""));
             let blocks = machine.blocks.len();
             let ops = machine
                 .blocks
@@ -649,7 +649,7 @@ mod tests {
     fn closure_monitor_tracks_phases_and_machines_cleanly() {
         let monitor = ClosureMonitor::start_with_machines(
             vec![MachineMeta {
-                name: "demo".to_owned(),
+                name: Arc::from("demo"),
                 blocks: 4,
                 ops: 12,
                 obligations: 3,

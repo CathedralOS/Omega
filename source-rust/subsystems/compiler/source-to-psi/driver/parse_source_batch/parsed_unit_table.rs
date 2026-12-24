@@ -8,7 +8,7 @@ use source_files::{LoadedSource, LoadedSources, SourceOrigin};
 use source_text::SourceId;
 use std::hash::BuildHasher;
 use std::num::NonZeroU32;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 
 // Bound the retained syntax kept alive by large builds.
@@ -17,7 +17,7 @@ const INITIAL_UNIT_BUCKETS: usize = 32;
 
 struct RetainedUnitEntry {
     key: RetainedUnitKey,
-    path: PathBuf,
+    path: Arc<Path>,
     unit: Arc<RetainedSourceParse>,
 }
 
@@ -51,13 +51,13 @@ fn paths_equal(left: &std::path::Path, right: &std::path::Path) -> bool {
 
 #[derive(Default)]
 struct InFlightParses {
-    active: std::sync::Mutex<Vec<(RetainedUnitKey, PathBuf)>>, // Currently-parsing keys; workers always parse & release own claims before waiting.
+    active: std::sync::Mutex<Vec<(RetainedUnitKey, Arc<Path>)>>, // Currently-parsing keys; workers always parse & release own claims before waiting.
     ready: std::sync::Condvar,
 }
 
 impl InFlightParses {
     fn contains(
-        active: &[(RetainedUnitKey, PathBuf)],
+        active: &[(RetainedUnitKey, Arc<Path>)],
         key: RetainedUnitKey,
         path: &std::path::Path,
     ) -> bool {
@@ -66,7 +66,7 @@ impl InFlightParses {
         })
     }
 
-    fn release(&self, claimed: &[(RetainedUnitKey, PathBuf)]) {
+    fn release(&self, claimed: &[(RetainedUnitKey, Arc<Path>)]) {
         if claimed.is_empty() {
             return;
         }
@@ -87,7 +87,7 @@ impl InFlightParses {
 
 struct InFlightClaimGuard<'a> {
     in_flight: &'a InFlightParses,
-    claimed: Vec<(RetainedUnitKey, PathBuf)>,
+    claimed: Vec<(RetainedUnitKey, Arc<Path>)>,
 }
 
 impl Drop for InFlightClaimGuard<'_> {
@@ -199,7 +199,7 @@ impl ParsedUnitTable {
         } else {
             let handle = entry_handle(self.entries.len());
             self.entries.push(RetainedUnitEntry {
-                path: file.path.clone(),
+                path: Arc::from(file.path.as_path()),
                 key,
                 unit: Arc::clone(&unit),
             });
@@ -273,7 +273,7 @@ impl ParsedUnitTable {
 
         loop {
             let mut claimed_indices = Vec::new();
-            let mut claimed_keys: Vec<(RetainedUnitKey, PathBuf)> = Vec::new();
+            let mut claimed_keys: Vec<(RetainedUnitKey, Arc<Path>)> = Vec::new();
             let mut waited_indices = Vec::new();
             {
                 let mut active = in_flight
@@ -286,7 +286,7 @@ impl ParsedUnitTable {
                     if InFlightParses::contains(&active, key, path) {
                         waited_indices.push(index);
                     } else {
-                        let entry = (key, path.clone());
+                        let entry = (key, Arc::<Path>::from(path.as_path()));
                         active.push(entry.clone());
                         claimed_keys.push(entry);
                         claimed_indices.push(index);
@@ -383,6 +383,7 @@ impl ParsedUnitTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn file(index: usize) -> LoadedSource {
         LoadedSource {

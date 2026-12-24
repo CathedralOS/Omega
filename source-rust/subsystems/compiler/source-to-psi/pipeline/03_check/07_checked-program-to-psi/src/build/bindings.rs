@@ -214,13 +214,13 @@ pub(crate) mod build_provider {
     pub struct BuildProviderDeclaration {
         pub package: semantic_vocabulary::PackageKeyIdentity,
         pub path: String,
-        pub(crate) identity: String,
+        pub(crate) identity: std::sync::Arc<str>,
     }
 
     impl BuildProviderDeclaration {
         pub fn matches(&self, provider: &ProducedBuildProvider) -> bool {
             self.package == provider.package
-                && self.path == provider.path
+                && self.path.as_str() == provider.path.as_ref()
                 && self.identity == provider.declaration
         }
     }
@@ -228,11 +228,11 @@ pub(crate) mod build_provider {
     #[derive(Clone)]
     pub struct ProducedBuildProvider {
         code: Option<std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>>,
-        path: String,
+        path: std::sync::Arc<str>,
         package: semantic_vocabulary::PackageKeyIdentity,
-        declaration: String,
-        requirement: String,
-        application: String,
+        declaration: std::sync::Arc<str>,
+        requirement: std::sync::Arc<str>,
+        application: std::sync::Arc<str>,
     }
 
     impl ProducedBuildProvider {
@@ -246,11 +246,11 @@ pub(crate) mod build_provider {
         ) -> Self {
             Self {
                 code,
-                path,
+                path: path.into(),
                 package,
-                declaration,
-                requirement,
-                application,
+                declaration: declaration.into(),
+                requirement: requirement.into(),
+                application: application.into(),
             }
         }
 
