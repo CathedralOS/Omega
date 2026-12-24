@@ -55,8 +55,6 @@ public data AlphaNativeWorkspace {
     abstract_batch: |abstract_ir|::AbstractBatchProgram;
     selected_program: |selected_ir|::SelectedInstructionProgram;
     bound_program: |bound_ir|::BoundFramedMachineProgram;
-    alpha_symbols: [|alpha|::AlphaPackageSymbol; ALPHA_FUNCTION_TABLE_CAPACITY];
-    alpha_patches: [|alpha|::AlphaCallPatch; ALPHA_CALL_PATCH_CAPACITY];
     progress: |link|::Progress;
     selection: |stage01_select|::SelectionWorkspace;
     allocation: |stage03_allocate|::VregAllocationState;
@@ -237,6 +235,8 @@ machine batch_end(
 
 machine emit_alpha_batch(
     workspace: @mutable AlphaNativeWorkspace,
+    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     image_output: @mutable [u8],
     first: u64,
     total: u64
@@ -247,8 +247,8 @@ machine emit_alpha_batch(
         total,
         workspace.progress,
         image_output,
-        @mutable workspace.alpha_symbols[..],
-        @mutable workspace.alpha_patches[..]
+        alpha_symbols,
+        alpha_patches
     );
     transition outcome {
         |link|::Outcome::Pending { progress,.. } -> {
@@ -283,6 +283,8 @@ machine emit_alpha_batch(
 
 machine compile_alpha_batches(
     workspace: @mutable AlphaNativeWorkspace,
+    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     selections: |selections|::OptimizationSelections,
     image_output: @mutable [u8],
     first: u64,
@@ -321,12 +323,12 @@ machine compile_alpha_batches(
                     transition alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted {
                         true -> failed_alpha(STAGE_ALLOCATE, alloc_status, workspace.bound_program.refusal_site),
                         false -> {
-                            let emitted: AlphaNativeResult = emit_alpha_batch(workspace, image_output, first, total);
+                            let emitted: AlphaNativeResult = emit_alpha_batch(workspace, alpha_symbols, alpha_patches, image_output, first, total);
                             transition {
                                 emitted.status_code == EMIT_BATCH_PENDING && limit < total -> {
                                     let next: u64 = batch_end(@workspace.input_program, limit, total);
                                     transition next > limit && remaining > 0u64 {
-                                        true -> compile_alpha_batches(workspace, selections, image_output, limit, next, total, remaining - 1u64),
+                                        true -> compile_alpha_batches(workspace, alpha_symbols, alpha_patches, selections, image_output, limit, next, total, remaining - 1u64),
                                         false -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, limit)
                                     }
                                 },
@@ -477,7 +479,49 @@ public machine compile_psiart_v4_to_alpha(
                     let total: u64 = workspace.input_program.function_count;
                     let limit: u64 = batch_end(@workspace.input_program, 0u64, total);
                     let selections: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
-                    compile_alpha_batches(workspace, selections, image_output, 0u64, limit, total, total)
+                    match |dyn|::allocate::<|alpha|::AlphaPackageSymbol>(ALPHA_FUNCTION_TABLE_CAPACITY) {
+                        |dyn|::CreateOutcome::Failed -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64),
+                        |dyn|::CreateOutcome::Ok { buffer as sym_raw } ->
+                            match |dyn|::resize_zeroed::<|alpha|::AlphaPackageSymbol>(move sym_raw, ALPHA_FUNCTION_TABLE_CAPACITY) {
+                                |dyn|::GrowOutcome::Failed { buffer as sym_kept } -> {
+                                    |dyn|::release::<|alpha|::AlphaPackageSymbol>(move sym_kept);
+                                    failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64)
+                                },
+                                |dyn|::GrowOutcome::Ok { buffer as sym_ok } ->
+                                    match |dyn|::allocate::<|alpha|::AlphaCallPatch>(ALPHA_CALL_PATCH_CAPACITY) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|alpha|::AlphaPackageSymbol>(move sym_ok);
+                                            failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64)
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as patch_raw } ->
+                                            match |dyn|::resize_zeroed::<|alpha|::AlphaCallPatch>(move patch_raw, ALPHA_CALL_PATCH_CAPACITY) {
+                                                |dyn|::GrowOutcome::Failed { buffer as patch_kept } -> {
+                                                    |dyn|::release::<|alpha|::AlphaCallPatch>(move patch_kept);
+                                                    |dyn|::release::<|alpha|::AlphaPackageSymbol>(move sym_ok);
+                                                    failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64)
+                                                },
+                                                |dyn|::GrowOutcome::Ok { buffer as patch_ok } -> {
+                                                    mutable sym_buf: |dyn|::DynamicBuffer<|alpha|::AlphaPackageSymbol> = move sym_ok;
+                                                    mutable patch_buf: |dyn|::DynamicBuffer<|alpha|::AlphaCallPatch> = move patch_ok;
+                                                    let alpha_res: AlphaNativeResult = compile_alpha_batches(
+                                                        workspace,
+                                                        |dyn|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable sym_buf),
+                                                        |dyn|::as_mut_slice::<|alpha|::AlphaCallPatch>(@mutable patch_buf),
+                                                        selections,
+                                                        image_output,
+                                                        0u64,
+                                                        limit,
+                                                        total,
+                                                        total
+                                                    );
+                                                    |dyn|::release::<|alpha|::AlphaCallPatch>(move patch_buf);
+                                                    |dyn|::release::<|alpha|::AlphaPackageSymbol>(move sym_buf);
+                                                    alpha_res
+                                                }
+                                            }
+                                    }
+                            }
+                    }
                 }
             }
         }

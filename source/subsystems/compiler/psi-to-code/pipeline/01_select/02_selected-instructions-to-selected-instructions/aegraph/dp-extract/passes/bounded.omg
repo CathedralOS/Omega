@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Exact variable-elimination extractor for shared, priced e-graphs (treewidth <= 2
 // plus single-pivot conditioned retry).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/dp_extract/bounded.rs` 1:1.
@@ -70,8 +72,6 @@ public data BoundedWorkspace {
     incoming: [Mask128; 128];
     assignment: [u64; 129];
     steps: [EliminationStep; 128];
-    entries_cost: [u64; 32768];
-    entries_pos: [u64; 32768];
     survivors: [u64; 128];
     selected_has: [bool8; 128];
     selected_node: [u32; 128];
@@ -766,6 +766,8 @@ machine eliminate_graph(
     active_init: Mask128,
     forbidden: Mask128,
     ws: @mutable BoundedWorkspace,
+    entries_cost: @mutable [u64],
+    entries_pos: @mutable [u64],
     budget: @mutable BoundedBudget,
     plan_width: @mutable u8,
     plan_bytes: @mutable u64
@@ -775,7 +777,7 @@ machine eliminate_graph(
     clear_u64s(@mutable ws.assignment[..], 129u64, 0u64);
     mutable step_count: u64 = 0u64;
     mutable entry_count: u64 = 0u64;
-    let status: u8 = elim_loop(active_init, forbidden, ws, budget, plan_width, plan_bytes, @mutable step_count, @mutable entry_count, 128u64);
+    let status: u8 = elim_loop(active_init, forbidden, ws, entries_cost, entries_pos, budget, plan_width, plan_bytes, @mutable step_count, @mutable entry_count, 128u64);
     match status == BOUNDED_OK {
         true -> {
             match step_count <= 128u64 {
@@ -785,7 +787,7 @@ machine eliminate_graph(
                         step_count,
                         @ws.domains[..],
                         @ws.choices[..],
-                        @ws.entries_pos[..],
+                        @entries_pos[..],
                         @mutable ws.assignment[..],
                         @mutable ws.selected_has[..],
                         @mutable ws.selected_node[..]
@@ -802,6 +804,8 @@ machine eliminate_graph(
         active: Mask128,
         forbidden: Mask128,
         ws: @mutable BoundedWorkspace,
+        entries_cost: @mutable [u64],
+        entries_pos: @mutable [u64],
         budget: @mutable BoundedBudget,
         plan_width: @mutable u8,
         plan_bytes: @mutable u64,
@@ -873,7 +877,7 @@ machine eliminate_graph(
                                                 match charge_status != BOUNDED_OK {
                                                     true -> charge_status,
                                                     false ->
-                                                        match cur_offset > 32768u64 || rows > 32768u64 - cur_offset {
+                                                        match cur_offset > 32768u64 || rows > 32768u64 - cur_offset || cur_offset > entries_cost.length || cur_offset > entries_pos.length || rows > entries_cost.length - cur_offset || rows > entries_pos.length - cur_offset {
                                                             true -> BOUNDED_ERR_ROW_LIMIT,
                                                             false -> {
                                                                 let fill_status: u8 = fill_elim_rows(
@@ -891,8 +895,8 @@ machine eliminate_graph(
                                                                     @ws.choices[..],
                                                                     @ws.steps[..],
                                                                     cur_step,
-                                                                    @mutable ws.entries_cost[..],
-                                                                    @mutable ws.entries_pos[..],
+                                                                    entries_cost,
+                                                                    entries_pos,
                                                                     cur_offset,
                                                                     @mutable ws.assignment[..],
                                                                     plan_bytes,
@@ -914,6 +918,8 @@ machine eliminate_graph(
                                                                             next_active,
                                                                             forbidden,
                                                                             ws,
+                                                                            entries_cost,
+                                                                            entries_pos,
                                                                             budget,
                                                                             plan_width,
                                                                             plan_bytes,
@@ -1009,6 +1015,71 @@ public machine bounded_extract(
     prices: @[u32],
     ws: @mutable BoundedWorkspace
 ) -> BoundedOutcome
+    reaches |vm|::OsPageMemory
+    requires class_count <= classes.length
+    requires class_count <= tree_costs.length
+    requires class_count <= reachable.length
+    requires nodes.length <= can_emit.length
+    requires nodes.length <= prices.length {
+    let table_cap: u64 = match |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_EXTENDED_SEARCH_BUDGET) {
+        true -> 32768u64,
+        false -> BOUNDED_MAX_ROWS
+    };
+    match |dyn|::allocate::<u64>(table_cap) {
+        |dyn|::CreateOutcome::Failed -> BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 },
+        |dyn|::CreateOutcome::Ok { buffer as c_raw } ->
+            match |dyn|::resize_zeroed::<u64>(move c_raw, table_cap) {
+                |dyn|::GrowOutcome::Failed { buffer as c_kept } -> {
+                    |dyn|::release::<u64>(move c_kept);
+                    BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 }
+                },
+                |dyn|::GrowOutcome::Ok { buffer as c_ok } ->
+                    match |dyn|::allocate::<u64>(table_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move c_ok);
+                            BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 }
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as p_raw } ->
+                            match |dyn|::resize_zeroed::<u64>(move p_raw, table_cap) {
+                                |dyn|::GrowOutcome::Failed { buffer as p_kept } -> {
+                                    |dyn|::release::<u64>(move p_kept);
+                                    |dyn|::release::<u64>(move c_ok);
+                                    BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 }
+                                },
+                                |dyn|::GrowOutcome::Ok { buffer as p_ok } -> {
+                                    mutable c_buf: |dyn|::DynamicBuffer<u64> = move c_ok;
+                                    mutable p_buf: |dyn|::DynamicBuffer<u64> = move p_ok;
+                                    let outcome: BoundedOutcome = bounded_extract_with_entries(
+                                        selected, class_count, roots, order, classes, nodes, tree_costs, reachable, can_emit, prices,
+                                        |dyn|::as_mut_slice::<u64>(@mutable c_buf),
+                                        |dyn|::as_mut_slice::<u64>(@mutable p_buf),
+                                        ws
+                                    );
+                                    |dyn|::release::<u64>(move p_buf);
+                                    |dyn|::release::<u64>(move c_buf);
+                                    outcome
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine bounded_extract_with_entries(
+    selected: |selections|::OptimizationSelections,
+    class_count: u64,
+    roots: @[u32],
+    order: @[u32],
+    classes: @[|dp|::EClassSpan],
+    nodes: @[|dp|::ENodeRecord],
+    tree_costs: @[|dp|::ClassCost],
+    reachable: @[bool8],
+    can_emit: @[bool8],
+    prices: @[u32],
+    entries_cost: @mutable [u64],
+    entries_pos: @mutable [u64],
+    ws: @mutable BoundedWorkspace
+) -> BoundedOutcome
     requires class_count <= classes.length
     requires class_count <= tree_costs.length
     requires class_count <= reachable.length
@@ -1071,6 +1142,8 @@ public machine bounded_extract(
                                         active,
                                         mask128_zero(),
                                         ws,
+                                        entries_cost,
+                                        entries_pos,
                                         @mutable budget,
                                         @mutable direct_width,
                                         @mutable direct_bytes
@@ -1119,6 +1192,8 @@ public machine bounded_extract(
                                                                         reduced_active,
                                                                         mask128_zero(),
                                                                         ws,
+                                                                        entries_cost,
+                                                                        entries_pos,
                                                                         @mutable budget,
                                                                         @mutable present_width,
                                                                         @mutable present_bytes
@@ -1144,6 +1219,8 @@ public machine bounded_extract(
                                                                                 reduced_active,
                                                                                 pivot_bit,
                                                                                 ws,
+                                                                                entries_cost,
+                                                                                entries_pos,
                                                                                 @mutable budget,
                                                                                 @mutable absent_width,
                                                                                 @mutable absent_bytes
@@ -2476,7 +2553,8 @@ public machine solve_roots_for_bytes(
     has_const_val: @[bool8],
     model: |cm|::TargetCostModel,
     ws: @mutable BytesSolveWorkspace
-) -> BytesSolveResult {
+) -> BytesSolveResult
+    reaches |vm|::OsPageMemory {
     let exact_enabled: bool8 = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION) == true;
     let fail: BytesSolveResult = BytesSolveResult {
         ok: false,

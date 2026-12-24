@@ -143,12 +143,14 @@ public machine test_published_executable_matches_canonical_result(
             let start: u64 = emission.text_file_offset;
             require_true(emission.admitted && size > 0);
             require_true(start < emission.image_byte_length && emission.image_byte_length < bufs.image_output.length);
-            transition size <= bufs.workspace.pipeline_workspace.emit_workspace.text_bytes.length && start < bufs.image_output.length {
+            transition size <= bufs.image_output.length && start <= bufs.image_output.length - size && size <= 4096u64 {
                 false -> {
                     crash Trap;
                 },
                 true -> {
-                    let text: @[u8] = @bufs.workspace.pipeline_workspace.emit_workspace.text_bytes[..size];
+                    mutable saved_text: [u8; 4096];
+                    copy_prefix(@bufs.image_output[start..start + size], @mutable saved_text[..size], 0u64);
+                    let text: @[u8] = @saved_text[..size];
                     require_true(|canonical_native|::verify_native_executable(emission, text, @bufs.image_output[..]));
                     let first: u8 = bufs.image_output[start];
                     bufs.image_output[start] = first ^ 1u8;
@@ -327,4 +329,20 @@ public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
     require_true(|ptn|::stage00_binding_target_supports_linux_syscall(1u8));
     require_true(!|ptn|::stage00_binding_target_supports_linux_syscall(5u8));
     require_true(!|ptn|::stage00_binding_target_supports_linux_syscall(255u8));
+}
+
+machine copy_prefix(
+    src: @[u8],
+    dst: @mutable [u8],
+    index: u64
+)
+    requires index <= src.length && src.length <= dst.length
+    terminates by src.length - index {
+    transition index < src.length {
+        true -> {
+            dst[index] = src[index];
+            copy_prefix(src, dst, index + 1u64)
+        },
+        false -> {}
+    }
 }

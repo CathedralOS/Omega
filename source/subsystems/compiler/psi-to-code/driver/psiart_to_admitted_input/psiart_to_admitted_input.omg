@@ -1,3 +1,6 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {omega_arena}/direct_probe.omg;
 use {backend_target}/alpha_abi.omg as alpha;
 use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
@@ -1374,6 +1377,7 @@ data BridgeMachineScratch {
 
 machine translate_machines(
     scratch: @mutable BridgeMachineScratch,
+    register_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     has_recursive: @mutable bool8,
     summary: @mutable |scalar_inspection|::ScalarProgram,
     external_imports: @|publication|::ExternalImportTable,
@@ -1461,6 +1465,7 @@ machine translate_machines(
                 false -> {
                     let next_register: u64 = |dense_values|::compact_with_registers(
                         @mutable scratch.registers,
+                        register_slots,
                         @mutable summary.blocks,
                         first_block,
                         block_count,
@@ -1571,6 +1576,7 @@ machine translate_machines(
                                             $has_recursive = $has_recursive || machine_summary.recursive_group != 0u64;
                                             translate_machines(
                                                 scratch,
+                                                register_slots,
                                                 has_recursive,
                                                 summary,
                                                 external_imports,
@@ -1596,42 +1602,147 @@ machine translate_machines(
     }
 }
 
-// Cold path keeping the 512 KiB tail-transfer `Plan` and full fold buffer
-// completely off the stack frame for non-recursive and small programs.
-machine fold_recursive_groups_large(
+machine alloc_zeroed_local<T [copy]>(
+    count: u64
+) -> |dyn|::CreateOutcome<T>
+    reaches |vm|::OsPageMemory {
+    let cap: u64 = match count == 0u64 {
+        true -> 1u64,
+        false -> count
+    };
+    match |dyn|::allocate::<T>(cap) {
+        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as raw } ->
+            match |dyn|::resize_zeroed::<T>(move raw, cap) {
+                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
+                    |dyn|::release::<T>(move kept);
+                    |dyn|::CreateOutcome::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
+            }
+    }
+}
+
+machine fold_recursive_groups_with_rows(
     program: @|scalar_inspection|::ScalarProgram,
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    plan_rows: @mutable [|tail_transfers|::Member],
+    out_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    out_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    out_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    out_arguments: @mutable [u32],
+    out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    out_evidence_indices: @mutable [u16],
+    out_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence]
 ) -> bool8 {
-    mutable plan: |tail_transfers|::Plan;
-    plan.active = true;
-    transition !populate_tail_plan_rows(program, input_program, @mutable plan.rows[..], 0u64, input_program.function_count) {
+    transition !populate_tail_plan_rows(program, input_program, plan_rows, 0u64, input_program.function_count) {
         true -> false,
-        false -> |tail_transfers|::fold(input_program, @mutable plan)
+        false ->
+            |tail_transfers|::fold_into(
+                input_program,
+                plan_rows,
+                out_functions,
+                out_blocks,
+                out_operations,
+                out_arguments,
+                out_bindings,
+                out_evidence_indices,
+                out_evidence_rows
+            ) == |tail_transfers|::FOLD_OK
     }
 }
 
 machine fold_recursive_groups(
     program: @|scalar_inspection|::ScalarProgram,
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram
-) -> bool8 {
-    transition input_program.function_count <= |tail_transfers|::SMALL_TAIL_FUNCTIONS && input_program.block_count <= |tail_transfers|::SMALL_TAIL_BLOCKS
-            && input_program.operation_count <= |tail_transfers|::SMALL_TAIL_OPERATIONS && input_program.arguments.count <= |tail_transfers|::SMALL_TAIL_ARGS
-            && input_program.bindings.count <= |tail_transfers|::SMALL_TAIL_BINDINGS && input_program.evidence_count <= |tail_transfers|::SMALL_TAIL_EVIDENCE {
-        true -> {
-            mutable small_rows: [|tail_transfers|::Member; |tail_transfers|::SMALL_TAIL_FUNCTIONS];
-            transition !populate_tail_plan_rows(program, input_program, @mutable small_rows[..], 0u64, input_program.function_count) {
-                true -> false,
-                false -> {
-                    let status: u8 = |tail_transfers|::fold_small(input_program, @mutable small_rows[..]);
-                    transition {
-                        status == |tail_transfers|::FOLD_OK -> true,
-                        status == |tail_transfers|::FOLD_INVALID -> false,
-                        _ -> fold_recursive_groups_large(program, input_program)
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let fn_cap: u64 = input_program.function_count;
+    let blk_cap: u64 = input_program.block_count;
+    let op_cap: u64 = input_program.operation_count;
+    let arg_cap: u64 = input_program.arguments.count;
+    let bind_cap: u64 = input_program.bindings.count;
+    let ev_cap: u64 = input_program.evidence_count;
+    match alloc_zeroed_local::<|tail_transfers|::Member>(fn_cap) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer as r_buf } ->
+            match alloc_zeroed_local::<|abstract_ir|::AdmittedFunctionInput>(fn_cap) {
+                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move r_buf); false },
+                |dyn|::CreateOutcome::Ok { buffer as f_buf } ->
+                    match alloc_zeroed_local::<|abstract_ir|::AdmittedBlockInput>(blk_cap) {
+                        |dyn|::CreateOutcome::Failed -> { |dyn|::release(move f_buf); |dyn|::release(move r_buf); false },
+                        |dyn|::CreateOutcome::Ok { buffer as b_buf } ->
+                            match alloc_zeroed_local::<|abstract_ir|::AdmittedOpInput>(op_cap) {
+                                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move b_buf); |dyn|::release(move f_buf); |dyn|::release(move r_buf); false },
+                                |dyn|::CreateOutcome::Ok { buffer as o_buf } ->
+                                    fold_recursive_groups_tail(
+                                        program, input_program, arg_cap, bind_cap, op_cap, ev_cap,
+                                        move r_buf, move f_buf, move b_buf, move o_buf
+                                    )
+                            }
                     }
-                }
             }
-        },
-        false -> fold_recursive_groups_large(program, input_program)
+    }
+}
+
+machine fold_recursive_groups_tail(
+    program: @|scalar_inspection|::ScalarProgram,
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    arg_cap: u64,
+    bind_cap: u64,
+    op_cap: u64,
+    ev_cap: u64,
+    r_buf_in: |dyn|::DynamicBuffer<|tail_transfers|::Member>,
+    f_buf_in: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>,
+    b_buf_in: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>,
+    o_buf_in: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedOpInput>
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match alloc_zeroed_local::<u32>(arg_cap) {
+        |dyn|::CreateOutcome::Failed -> { |dyn|::release(move o_buf_in); |dyn|::release(move b_buf_in); |dyn|::release(move f_buf_in); |dyn|::release(move r_buf_in); false },
+        |dyn|::CreateOutcome::Ok { buffer as a_buf } ->
+            match alloc_zeroed_local::<|abstract_ir|::ScalarBinding>(bind_cap) {
+                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move a_buf); |dyn|::release(move o_buf_in); |dyn|::release(move b_buf_in); |dyn|::release(move f_buf_in); |dyn|::release(move r_buf_in); false },
+                |dyn|::CreateOutcome::Ok { buffer as bi_buf } ->
+                    match alloc_zeroed_local::<u16>(op_cap) {
+                        |dyn|::CreateOutcome::Failed -> { |dyn|::release(move bi_buf); |dyn|::release(move a_buf); |dyn|::release(move o_buf_in); |dyn|::release(move b_buf_in); |dyn|::release(move f_buf_in); |dyn|::release(move r_buf_in); false },
+                        |dyn|::CreateOutcome::Ok { buffer as ei_buf } ->
+                            match alloc_zeroed_local::<|abstract_ir|::IntegerEvidence>(ev_cap) {
+                                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move ei_buf); |dyn|::release(move bi_buf); |dyn|::release(move a_buf); |dyn|::release(move o_buf_in); |dyn|::release(move b_buf_in); |dyn|::release(move f_buf_in); |dyn|::release(move r_buf_in); false },
+                                |dyn|::CreateOutcome::Ok { buffer as er_buf } -> {
+                                    mutable r_buf: |dyn|::DynamicBuffer<|tail_transfers|::Member> = move r_buf_in;
+                                    mutable f_buf: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput> = move f_buf_in;
+                                    mutable b_buf: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput> = move b_buf_in;
+                                    mutable o_buf: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedOpInput> = move o_buf_in;
+                                    mutable a_buf_m: |dyn|::DynamicBuffer<u32> = move a_buf;
+                                    mutable bi_buf_m: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding> = move bi_buf;
+                                    mutable ei_buf_m: |dyn|::DynamicBuffer<u16> = move ei_buf;
+                                    mutable er_buf_m: |dyn|::DynamicBuffer<|abstract_ir|::IntegerEvidence> = move er_buf;
+                                    let ok: bool8 = fold_recursive_groups_with_rows(
+                                        program,
+                                        input_program,
+                                        |dyn|::as_mut_slice::<|tail_transfers|::Member>(@mutable r_buf),
+                                        |dyn|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable f_buf),
+                                        |dyn|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable b_buf),
+                                        |dyn|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable o_buf),
+                                        |dyn|::as_mut_slice::<u32>(@mutable a_buf_m),
+                                        |dyn|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable bi_buf_m),
+                                        |dyn|::as_mut_slice::<u16>(@mutable ei_buf_m),
+                                        |dyn|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable er_buf_m)
+                                    );
+                                    |dyn|::release(move er_buf_m);
+                                    |dyn|::release(move ei_buf_m);
+                                    |dyn|::release(move bi_buf_m);
+                                    |dyn|::release(move a_buf_m);
+                                    |dyn|::release(move o_buf);
+                                    |dyn|::release(move b_buf);
+                                    |dyn|::release(move f_buf);
+                                    |dyn|::release(move r_buf);
+                                    ok
+                                }
+                            }
+                    }
+            }
     }
 }
 
@@ -1857,21 +1968,30 @@ public machine lower_input(
                             };
                             mutable scratch: BridgeMachineScratch;
                             mutable has_recursive: bool8 = false;
-                            let translated: BlockTranslationStatus = translate_machines(
-                                @mutable scratch,
-                                @mutable has_recursive,
-                                program,
-                                @external_imports,
-                                parameters,
-                                operations,
-                                arguments,
-                                id,
-                                0u64,
-                                machine_count,
-                                0u64,
-                                0u64,
-                                input_program
-                            );
+                            let translated: BlockTranslationStatus = match alloc_zeroed_local::<|direct_probe|::DirectProbeSlotU64U32>(|dense_values|::REGISTER_PROBE_SLOTS) {
+                                |dyn|::CreateOutcome::Failed -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, error_site: machine_count, .. },
+                                |dyn|::CreateOutcome::Ok { buffer as reg_slots_ok } -> {
+                                    mutable reg_slots: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move reg_slots_ok;
+                                    let tr: BlockTranslationStatus = translate_machines(
+                                        @mutable scratch,
+                                        |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable reg_slots),
+                                        @mutable has_recursive,
+                                        program,
+                                        @external_imports,
+                                        parameters,
+                                        operations,
+                                        arguments,
+                                        id,
+                                        0u64,
+                                        machine_count,
+                                        0u64,
+                                        0u64,
+                                        input_program
+                                    );
+                                    |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move reg_slots);
+                                    tr
+                                }
+                            };
                             transition !translated.ok {
                                 true -> translated,
                                 false -> {
@@ -1928,7 +2048,8 @@ public machine inspect_and_lower_to_admitted(
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> BlockTranslationStatus {
+) -> BlockTranslationStatus
+    reaches |vm|::OsPageMemory {
     mutable empty_imports: |publication|::ExternalImportTable;
     let status: BlockTranslationStatus = inspect_saved_program(
         artifact_bytes,

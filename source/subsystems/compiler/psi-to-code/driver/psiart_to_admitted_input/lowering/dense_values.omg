@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Translate a single checked function's ValueIds into the native register
 // namespace. A zero wire ID is never a definition. The ABI numbers arguments
 // first, starting at one. Block IDs, places, cases and operation IDs are
@@ -25,7 +27,6 @@ public data Registers {
     inputs: [FieldRange; 64];
     written: u64;
     header: |direct_probe|::DirectProbeHeader;
-    slots: [|direct_probe|::DirectProbeSlotU64U32; REGISTER_PROBE_SLOTS];
     count: u64;
 }
 
@@ -46,26 +47,28 @@ machine clear_inputs(
 
 machine reset_registers(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     initial_count: u64
 ) {
     clear_inputs(@mutable map.inputs[..], 0u64);
     map.written = 0u64;
     map.count = initial_count;
-    match map.header.slot_count != REGISTER_PROBE_SLOTS {
+    match map.header.slot_count != slots.length {
         true -> {
-            map.header = |direct_probe|::DirectProbeHeader { slot_count: REGISTER_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+            map.header = |direct_probe|::DirectProbeHeader { slot_count: slots.length, len: 0u64, epoch: 1u32 };
         },
         false -> {
-            |direct_probe|::direct_probe_u64_u32_clear(@mutable map.header, @mutable map.slots[..]);
+            |direct_probe|::direct_probe_u64_u32_clear(@mutable map.header, slots);
         }
     }
 }
 
 machine lookup(
     map: @Registers,
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     id: u64
 ) -> u64 {
-    let found: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@map.header, @map.slots[..], id);
+    let found: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@map.header, slots, id);
     match found.found {
         true -> found.value as u64,
         false -> 0u64
@@ -74,6 +77,7 @@ machine lookup(
 
 machine bind(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     id: u64,
     previous: u64
 ) -> u64 {
@@ -81,7 +85,7 @@ machine bind(
     transition id == 0u64 || previous > count || (previous == 0u64 && count >= |ir|::MAX_ABSTRACT_VREGS - 1u64) {
         true -> 0u64,
         false -> {
-            let existing: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@map.header, @map.slots[..], id);
+            let existing: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@map.header, @slots[..], id);
             transition existing.found {
                 true -> 0u64,
                 false -> {
@@ -94,7 +98,7 @@ machine bind(
                         false -> {
                             let inserted: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(
                                 @mutable map.header,
-                                @mutable map.slots[..],
+                                slots,
                                 id,
                                 reg as u32
                             );
@@ -161,6 +165,7 @@ public machine arity(
 // ownership. Local places may share its layout but never this range.
 machine record_parameters(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     rows: @|inputs|::Table,
     slot: u64,
     remaining: u64,
@@ -182,7 +187,7 @@ machine record_parameters(
                         },
                         false -> {}
                     };
-                    record_parameters(map, rows, slot + 1, remaining - 1, end)
+                    record_parameters(map, slots, rows, slot + 1, remaining - 1, end)
                 }
             }
         }
@@ -191,6 +196,7 @@ machine record_parameters(
 
 machine input_register(
     map: @Registers,
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     op: |body|::ScalarOperation
 ) -> u64 {
     transition {
@@ -211,6 +217,7 @@ machine input_register(
 // A move consumes a place without changing any incoming scalar value.
 machine mark_writes(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     records: @|inputs|::Table,
     ops: @[|body|::ScalarOperation],
     i: u64
@@ -222,7 +229,7 @@ machine mark_writes(
         true -> {
             match ops[i].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE {
                 true -> {
-                    let reg: u64 = input_register(map, ops[i]);
+                    let reg: u64 = input_register(map, @slots[..], ops[i]);
                     match reg > 0 && reg <= 64 {
                         true -> {
                             map.written = map.written | (1u64 << (reg - 1));
@@ -233,14 +240,15 @@ machine mark_writes(
                 false -> {}
             };
             let span: |inputs|::Span = ops[i].record_arguments;
-            invalidate_inputs(map, records, span.first as u64, span.count as u64);
-            mark_writes(map, records, ops, i + 1)
+            invalidate_inputs(map, slots, records, span.first as u64, span.count as u64);
+            mark_writes(map, slots, records, ops, i + 1)
         }
     }
 }
 
 machine invalidate_inputs(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     records: @|inputs|::Table,
     slot: u64,
     remaining: u64
@@ -256,17 +264,18 @@ machine invalidate_inputs(
                 },
                 false -> {}
             };
-            invalidate_inputs(map, records, slot + 1, remaining - 1)
+            invalidate_inputs(map, slots, records, slot + 1, remaining - 1)
         }
     }
 }
 
 machine unchanged_register(
     map: @Registers,
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     op: |body|::ScalarOperation
 ) -> u64 {
     // Narrow carriers still need the field load's sign/zero extension.
-    let reg: u64 = input_register(map, op);
+    let reg: u64 = input_register(map, slots, op);
     transition op.result.scalar_type.width == 64 && reg > 0 && reg <= 64 && (map.written & (1u64 << (reg - 1))) == 0 {
         true -> reg,
         false -> 0
@@ -275,6 +284,7 @@ machine unchanged_register(
 
 machine parameters(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     values: @mutable [|body|::ScalarValue],
     i: u64
 ) -> bool8
@@ -283,10 +293,10 @@ machine parameters(
     transition i < values.length {
         false -> true,
         true -> {
-            let reg: u64 = bind(map, values[i].id, 0);
+            let reg: u64 = bind(map, slots, values[i].id, 0);
             values[i].id = reg;
             transition reg != 0 {
-                true -> parameters(map, values, i + 1),
+                true -> parameters(map, slots, values, i + 1),
                 false -> false
             }
         }
@@ -295,6 +305,7 @@ machine parameters(
 
 machine block_parameters(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     blocks: @mutable |body|::ScalarBlocks,
     i: u64,
     remaining: u64
@@ -309,8 +320,8 @@ machine block_parameters(
             let count: u64 = row.param_count;
             transition {
                 start > blocks.params.length || count > blocks.params.length - start -> false,
-                !parameters(map, @mutable blocks.params[start..start + count], 0) -> false,
-                _ -> block_parameters(map, blocks, i + 1, remaining - 1)
+                !parameters(map, slots, @mutable blocks.params[start..start + count], 0) -> false,
+                _ -> block_parameters(map, slots, blocks, i + 1, remaining - 1)
             }
         }
     }
@@ -343,6 +354,7 @@ machine prior_integer(
 // function slice, so erase vacated rows before translating operands.
 machine block_results(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     record_results: @|body|::RecordResultPool,
     ops: @mutable [|body|::ScalarOperation],
     index: u64,
@@ -356,14 +368,14 @@ machine block_results(
         // Descriptor values have no remaining register representation.
         ops[index].kind == |body|::SELECT_MACHINE -> {
             ops[index] = |body|::ScalarOperation { .. };
-            block_results(map, record_results, ops, index + 1, kept)
+            block_results(map, slots, record_results, ops, index + 1, kept)
         },
         _ -> {
             mutable op: |body|::ScalarOperation = ops[index];
             let previous: u64 = match {
                 op.obligation != 0 || op.result.id == 0 -> 0,
                 op.kind == |body|::INTEGER_CONSTANT -> prior_integer(@ops[..kept], op, 0),
-                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> unchanged_register(map, op),
+                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> unchanged_register(map, @slots[..], op),
                 _ -> 0
             };
             let wire: u64 = op.result.id;
@@ -379,13 +391,13 @@ machine block_results(
                     last + 1
                 },
                 record || wire == 0 -> 0,
-                _ -> bind(map, wire, previous)
+                _ -> bind(map, slots, wire, previous)
             };
             transition {
                 (wire != 0 || record) && reg == 0 -> 18446744073709551615u64,
                 previous != 0 -> {
                     ops[index] = |body|::ScalarOperation { .. };
-                    block_results(map, record_results, ops, index + 1, kept)
+                    block_results(map, slots, record_results, ops, index + 1, kept)
                 },
                 _ -> {
                     op.result.id = reg;
@@ -396,7 +408,7 @@ machine block_results(
                         false -> {}
                     };
                     ops[kept] = op;
-                    block_results(map, record_results, ops, index + 1, kept + 1)
+                    block_results(map, slots, record_results, ops, index + 1, kept + 1)
                 }
             }
         }
@@ -405,6 +417,7 @@ machine block_results(
 
 machine results(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     record_results: @|body|::RecordResultPool,
     blocks: @mutable [|body|::ScalarBlock],
     ops: @mutable [|body|::ScalarOperation],
@@ -422,11 +435,11 @@ machine results(
             transition {
                 blocks[index].first_op != first || count > ops.length - first -> false,
                 _ -> {
-                    let kept: u64 = block_results(map, record_results, @mutable ops[first..first + count], 0, 0);
+                    let kept: u64 = block_results(map, slots, record_results, @mutable ops[first..first + count], 0, 0);
                     blocks[index].op_count = kept;
                     transition kept <= count {
                         false -> false,
-                        true -> results(map, record_results, blocks, ops, index + 1, first + count)
+                        true -> results(map, slots, record_results, blocks, ops, index + 1, first + count)
                     }
                 }
             }
@@ -436,16 +449,18 @@ machine results(
 
 machine optional_operand(
     map: @Registers,
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     value: u64
 ) -> u64 {
     match value == 0 {
         true -> 0,
-        false -> lookup(map, value)
+        false -> lookup(map, slots, value)
     }
 }
 
 machine operands(
     map: @Registers,
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     runtime_indices: @mutable |body|::RuntimeIndexPool,
     ops: @mutable [|body|::ScalarOperation],
     args: @mutable [u64],
@@ -455,7 +470,7 @@ machine operands(
     requires i <= ops.length
     terminates by ops.length - i {
     transition i < ops.length {
-        false -> arguments(map, args, 0),
+        false -> arguments(map, slots, args, 0),
         true -> {
             let op: |body|::ScalarOperation = ops[i];
             let local: bool8 = |body|::local_record_operation(op.kind) == true;
@@ -463,11 +478,11 @@ machine operands(
             let use_right: bool8 = (!local || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
                 || op.kind == |structural|::OP_ELEMENT_VIEW_WRITE) && op.right != 0;
             let left: u64 = match use_left {
-                true -> lookup(map, op.left),
+                true -> lookup(map, slots, op.left),
                 false -> op.left
             };
             let right: u64 = match use_right {
-                true -> lookup(map, op.right),
+                true -> lookup(map, slots, op.right),
                 false -> op.right
             };
             mutable rt_idx: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, op.runtime_index_slot);
@@ -475,10 +490,10 @@ machine operands(
             let old_outer_val: u64 = rt_idx.outer_value;
             let old_end: u64 = rt_idx.end;
             let old_meas: u64 = rt_idx.measurement;
-            let index: u64 = optional_operand(map, old_val);
-            let outer_index: u64 = optional_operand(map, old_outer_val);
-            let end: u64 = optional_operand(map, old_end);
-            let measurement: u64 = optional_operand(map, old_meas);
+            let index: u64 = optional_operand(map, slots, old_val);
+            let outer_index: u64 = optional_operand(map, slots, old_outer_val);
+            let end: u64 = optional_operand(map, slots, old_end);
+            let measurement: u64 = optional_operand(map, slots, old_meas);
             rt_idx.measurement = measurement;
             rt_idx.value = index;
             rt_idx.outer_value = outer_index;
@@ -492,7 +507,7 @@ machine operands(
             transition {
                 !rt_ok || (old_end != 0 && end == 0) || (old_meas != 0 && measurement == 0) || (old_val != 0 && index == 0) || (old_outer_val != 0 && outer_index == 0) || (use_left && left == 0) || (use_right && right == 0) ->
                     false,
-                op.callable_argument == 0 -> operands(map, runtime_indices, ops, args, base, i + 1),
+                op.callable_argument == 0 -> operands(map, slots, runtime_indices, ops, args, base, i + 1),
                 !|body|::direct_call(op.kind) || op.argument_start < base || start >= limit || limit > args.length || kept >= limit || op.callable_argument > limit - start ->
                     false,
                 _ -> {
@@ -501,9 +516,9 @@ machine operands(
                     shift(@mutable args[start..limit], op.callable_argument);
                     ops[i].argument_count = op.argument_count -| 1;
                     ops[i].callable_argument = 0;
-                    transition arguments(map, @mutable args[..kept], 0) {
+                    transition arguments(map, slots, @mutable args[..kept], 0) {
                         false -> false,
-                        true -> operands(map, runtime_indices, ops, @mutable args[limit..], base +| limit, i + 1)
+                        true -> operands(map, slots, runtime_indices, ops, @mutable args[limit..], base +| limit, i + 1)
                     }
                 }
             }
@@ -533,16 +548,17 @@ machine operands(
 // a resolved callable disappear from both sides of the native call.
 machine runtime_parameters(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     params: @mutable [|body|::ScalarValue],
     position: u64
 ) -> bool8 {
     transition {
-        position == 0 -> parameters(map, params, 0),
+        position == 0 -> parameters(map, slots, params, 0),
         position > params.length || params[position - 1].scalar_type.contract_id == 0 -> false,
         _ -> {
             let count: u64 = params.length - 1;
             shift(params, position);
-            parameters(map, @mutable params[..count], 0)
+            parameters(map, slots, @mutable params[..count], 0)
         }
     }
 
@@ -566,6 +582,7 @@ machine runtime_parameters(
 // Walk that span once, including both arms of a conditional and loop edges.
 machine arguments(
     map: @Registers,
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     values: @mutable [u64],
     i: u64
 ) -> bool8
@@ -574,10 +591,10 @@ machine arguments(
     transition i < values.length {
         false -> true,
         true -> {
-            let reg: u64 = lookup(map, values[i]);
+            let reg: u64 = lookup(map, slots, values[i]);
             values[i] = reg;
             transition reg != 0 {
-                true -> arguments(map, values, i + 1),
+                true -> arguments(map, slots, values, i + 1),
                 false -> false
             }
         }
@@ -586,6 +603,7 @@ machine arguments(
 
 machine exits(
     map: @Registers,
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     blocks: @mutable |body|::ScalarBlocks,
     i: u64,
     remaining: u64
@@ -598,17 +616,17 @@ machine exits(
             let exit: |body|::ScalarExit = blocks.rows[i].exit;
             let ok: bool8 = match exit {
                 |body|::ScalarExit::Return { edge, value } -> {
-                    let reg: u64 = lookup(map, value);
+                    let reg: u64 = lookup(map, slots, value);
                     blocks.rows[i].exit = |body|::ScalarExit::Return { edge: edge, value: reg };
                     reg != 0
                 },
                 |body|::ScalarExit::Conditional { condition, when_true, when_false } -> {
-                    let reg: u64 = lookup(map, condition);
+                    let reg: u64 = lookup(map, slots, condition);
                     blocks.rows[i].exit = |body|::ScalarExit::Conditional { condition: reg, when_true: when_true, when_false: when_false };
                     reg != 0
                 },
                 |body|::ScalarExit::ExternalCompletion { edge, boundary, value } -> {
-                    let reg: u64 = lookup(map, value);
+                    let reg: u64 = lookup(map, slots, value);
                     blocks.rows[i].exit = |body|::ScalarExit::ExternalCompletion { edge: edge, boundary: boundary, value: reg };
                     reg != 0
                 },
@@ -619,7 +637,7 @@ machine exits(
                 |body|::ScalarExit::Crash { .. } -> true
             };
             transition ok {
-                true -> exits(map, blocks, i + 1, remaining - 1),
+                true -> exits(map, slots, blocks, i + 1, remaining - 1),
                 false -> false
             }
         }
@@ -632,6 +650,7 @@ machine exits(
 // Zero indicates a malformed or overflowing register map.
 public machine compact_with_registers(
     map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     blocks: @mutable |body|::ScalarBlocks,
     first: u64,
     count: u64,
@@ -643,17 +662,17 @@ public machine compact_with_registers(
     args: @mutable [u64]
 ) -> u64 {
     // Incoming record fields have registers but no wire ValueIds.
-    reset_registers(map, arity(@blocks.records, records));
+    reset_registers(map, slots, arity(@blocks.records, records));
     transition {
         map.count > |ir|::MAX_ABSTRACT_CALL_ARGS -> 0,
-        !record_parameters(map, @blocks.records, records.first as u64, records.count as u64, 0) -> 0,
-        first > blocks.rows.length || count > blocks.rows.length - first || !runtime_parameters(map, params, callable_parameter) -> 0,
+        !record_parameters(map, slots, @blocks.records, records.first as u64, records.count as u64, 0) -> 0,
+        first > blocks.rows.length || count > blocks.rows.length - first || !runtime_parameters(map, slots, params, callable_parameter) -> 0,
         _ -> {
-            mark_writes(map, @blocks.records, @ops[..], 0);
+            mark_writes(map, slots, @blocks.records, @ops[..], 0);
             transition {
-                !block_parameters(map, blocks, first, count) -> 0,
-                !results(map, @blocks.record_results, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,
-                !operands(map, @mutable blocks.runtime_indices, ops, args, first_argument, 0) || !exits(map, blocks, first, count) -> 0,
+                !block_parameters(map, slots, blocks, first, count) -> 0,
+                !results(map, slots, @blocks.record_results, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,
+                !operands(map, @slots[..], @mutable blocks.runtime_indices, ops, args, first_argument, 0) || !exits(map, @slots[..], blocks, first, count) -> 0,
                 map.count >= |ir|::MAX_ABSTRACT_VREGS -> 0,
                 _ -> map.count + 1
             }
@@ -671,7 +690,35 @@ public machine compact(
     params: @mutable [|body|::ScalarValue],
     ops: @mutable [|body|::ScalarOperation],
     args: @mutable [u64]
-) -> u64 {
-    mutable map: Registers;
-    compact_with_registers(@mutable map, blocks, first, count, records, callable_parameter, first_argument, params, ops, args)
+) -> u64
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<|direct_probe|::DirectProbeSlotU64U32>(REGISTER_PROBE_SLOTS) {
+        |dyn|::CreateOutcome::Failed -> 0u64,
+        |dyn|::CreateOutcome::Ok { buffer as s_raw } ->
+            match |dyn|::resize_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(move s_raw, REGISTER_PROBE_SLOTS) {
+                |dyn|::GrowOutcome::Failed { buffer as s_kept } -> {
+                    |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move s_kept);
+                    0u64
+                },
+                |dyn|::GrowOutcome::Ok { buffer as s_ok } -> {
+                    mutable s_buf: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move s_ok;
+                    mutable map: Registers;
+                    let res: u64 = compact_with_registers(
+                        @mutable map,
+                        |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable s_buf),
+                        blocks,
+                        first,
+                        count,
+                        records,
+                        callable_parameter,
+                        first_argument,
+                        params,
+                        ops,
+                        args
+                    );
+                    |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move s_buf);
+                    res
+                }
+            }
+    }
 }

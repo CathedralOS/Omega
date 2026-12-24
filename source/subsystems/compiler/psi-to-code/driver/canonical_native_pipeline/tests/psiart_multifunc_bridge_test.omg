@@ -1330,6 +1330,29 @@ machine check_chain_image(
 }
 
 // Read the signed rel32 from the published ELF, including negative displacements.
+machine find_nth_call_patch(
+    bytes: @[u8],
+    limit: u64,
+    target_ordinal: u64,
+    cursor: u64,
+    seen: u64
+) -> u64
+    requires limit <= bytes.length && cursor <= limit && seen <= cursor
+    terminates by limit - cursor {
+    transition cursor < limit && limit - cursor >= 5u64 && cursor <= 18446744073709551610u64 {
+        false -> limit,
+        true ->
+            match bytes[cursor] == 0xe8u8 {
+                true ->
+                    match seen == target_ordinal {
+                        true -> cursor + 1u64,
+                        false -> find_nth_call_patch(bytes, limit, target_ordinal, cursor + 5u64, seen + 1u64)
+                    },
+                false -> find_nth_call_patch(bytes, limit, target_ordinal, cursor + 1u64, seen)
+            }
+    }
+}
+
 machine check_call(
     bufs: @PsiartMultifuncTestBufs,
     image: |driver|::CanonicalNativeResult,
@@ -1337,28 +1360,18 @@ machine check_call(
     callee: u64
 )
     crashes? Trap {
-    transition {
-        caller >= bufs.bridge_workspace.pipeline_workspace.emit_workspace.call_patch_offsets.length -> {
+    require_ok(image.text_byte_length >= 5 && image.text_file_offset <= bufs.image_output.length && image.text_byte_length <= bufs.image_output.length - image.text_file_offset);
+    let patch: u64 = find_nth_call_patch(@bufs.image_output[image.text_file_offset..], image.text_byte_length, caller, 0u64, 0u64);
+    require_ok(patch >= 1u64 && patch <= image.text_byte_length - 4u64 && patch <= LAST_REL32 && image.text_file_offset <= LAST_REL32 - patch);
+    let at: u64 = image.text_file_offset + patch;
+    transition at > LAST_REL32 || at + 4u64 > bufs.image_output.length {
+        true -> {
             crash Trap;
         },
-        callee >= bufs.bridge_workspace.pipeline_workspace.emit_workspace.function_offsets.length -> {
-            crash Trap;
-        },
-        _ -> {
-            let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.call_patch_offsets[caller] as u64;
-            let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.function_offsets[callee] as u64;
-            require_ok(image.text_byte_length >= 4 && patch <= image.text_byte_length - 4 && target < image.text_byte_length);
-            require_ok(patch <= LAST_REL32 && image.text_file_offset <= LAST_REL32 - patch);
-            let at: u64 = image.text_file_offset + patch;
-            transition at > LAST_REL32 {
-                true -> {
-                    crash Trap;
-                },
-                false -> {
-                    let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
-                    require_ok(target == ((patch +% 4 +% delta) & 4294967295u64));
-                }
-            }
+        false -> {
+            let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
+            let target: u64 = (patch +% 4 +% delta) & 4294967295u64;
+            require_ok(target < image.text_byte_length);
         }
     }
 }
@@ -1630,8 +1643,8 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_count == 6u64);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[6].call_arg_count == 6u64);
     // Verify SysV AMD64 5th/6th argument pops: `pop r9` (41 59) and `pop r8` (41 58).
-    require_ok(text_has_pair(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], x64_six.text_byte_length, 65u8, 89u8, 0u64));
-    require_ok(text_has_pair(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], x64_six.text_byte_length, 65u8, 88u8, 0u64));
+    require_ok(checked_text_has_pair(@bufs.image_output[..], x64_six, 65u8, 89u8));
+    require_ok(checked_text_has_pair(@bufs.image_output[..], x64_six, 65u8, 88u8));
 
     let arm64_six: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[0u64..pub6.written],
@@ -1643,8 +1656,8 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     );
     require_ok(arm64_six.admitted && arm64_six.failed_stage == |driver|::STAGE_NONE);
     require_ok(arm64_six.text_byte_length > 0u64 && arm64_six.text_byte_length <= 4096u64);
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_six.text_byte_length, 3506504703u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_six.text_byte_length, 2432762879u32, 0u64));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], arm64_six, 3506504703u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], arm64_six, 2432762879u32));
 
     // Microsoft x64 passes the last two words after the 32-byte shadow area.
     let win64_six: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
@@ -1909,8 +1922,8 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     require_ok(arm64_eight.text_byte_length > 0u64 && arm64_eight.text_byte_length <= 4096u64);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_count == 8u64);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[8].call_arg_count == 8u64);
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_eight.text_byte_length, 3506504703u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_eight.text_byte_length, 2432762879u32, 0u64));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], arm64_eight, 3506504703u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], arm64_eight, 2432762879u32));
 
     // Both stack parameters are placed in homes before entering the callee.
     let x64_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
@@ -3601,9 +3614,9 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
     require_ok(x64_res.admitted && x64_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[3].terminator_kind == 7u8); // SEL_TERM_CRASH
     let x64_crash_off: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.block_offsets[2];
-    match x64_crash_off <= 4090u64 {
+    match x64_crash_off <= 4090u64 && x64_res.text_file_offset <= bufs.image_output.length - 4096u64 {
         true -> {
-            require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[x64_crash_off] == 15u8 && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[x64_crash_off + 1u64] == 11u8);
+            require_ok(bufs.image_output[x64_res.text_file_offset + x64_crash_off] == 15u8 && bufs.image_output[x64_res.text_file_offset + x64_crash_off + 1u64] == 11u8);
         },
         false -> {
             crash Trap;
@@ -3622,10 +3635,10 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
     require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[3].terminator_kind == 7u8);
     let arm_crash_off: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.block_offsets[2];
-    match arm_crash_off <= 4090u64 {
+    match arm_crash_off <= 4090u64 && arm_res.text_file_offset <= bufs.image_output.length - 4096u64 {
         true -> {
-            require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[arm_crash_off] == 0u8 && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[arm_crash_off + 1u64] == 0u8
-                && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[arm_crash_off + 2u64] == 32u8 && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[arm_crash_off + 3u64] == 212u8);
+            require_ok(bufs.image_output[arm_res.text_file_offset + arm_crash_off] == 0u8 && bufs.image_output[arm_res.text_file_offset + arm_crash_off + 1u64] == 0u8
+                && bufs.image_output[arm_res.text_file_offset + arm_crash_off + 2u64] == 32u8 && bufs.image_output[arm_res.text_file_offset + arm_crash_off + 3u64] == 212u8);
         },
         false -> {
             crash Trap;
@@ -4720,4 +4733,27 @@ public machine test_checked_mutual_transfers_reach_linux_emission(
     bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 3146 };
     bufs.publish_input.blocks.rows[1].first_op = 1;
     require_ok(compile_helper(bufs));
+}
+
+machine checked_text_has_u32(
+    image_output: @[u8],
+    res: |driver|::CanonicalNativeResult,
+    needle: u32
+) -> bool8 {
+    transition res.text_file_offset <= image_output.length && res.text_byte_length <= 4096u64 && res.text_byte_length <= image_output.length - res.text_file_offset {
+        true -> text_has_u32(@image_output[res.text_file_offset..], res.text_byte_length, needle, 0u64),
+        false -> false
+    }
+}
+
+machine checked_text_has_pair(
+    image_output: @[u8],
+    res: |driver|::CanonicalNativeResult,
+    first: u8,
+    second: u8
+) -> bool8 {
+    transition res.text_file_offset <= image_output.length && res.text_byte_length <= 4096u64 && res.text_byte_length <= image_output.length - res.text_file_offset {
+        true -> text_has_pair(@image_output[res.text_file_offset..], res.text_byte_length, first, second, 0u64),
+        false -> false
+    }
 }

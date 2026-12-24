@@ -51,248 +51,124 @@ public data Stage04VerifiedPublication [copy] {
     receipt: |na_frp|::ExecutablePublicationReceipt;
 }
 
-machine empty_verified_image_result(
-    error: u8
-) -> |img_verify|::VerifiedImageResult {
-    |img_verify|::VerifiedImageResult {
-        error: error,
-        format: |img_verify|::VERIFIED_FORMAT_NONE,
-        architecture: 0u8,
-        region_count: 0u64,
-        entry_point: 0u64,
-        image_byte_count: 0u64
+data Stage04DynamicBuffers [linear] {
+    fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>;
+    sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>;
+    calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>;
+    nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>;
+    st: |dyn|::DynamicBuffer<|demand|::DfsFrame>;
+    path: |dyn|::DynamicBuffer<u64>;
+    contrib: |dyn|::DynamicBuffer<u64>;
+    text_bytes: |dyn|::DynamicBuffer<u8>;
+    function_offsets: |dyn|::DynamicBuffer<u32>;
+    call_patch_offsets: |dyn|::DynamicBuffer<u32>;
+}
+
+machine release_stage04_buffers(
+    bufs: Stage04DynamicBuffers
+)
+    reaches |vm|::OsPageMemory {
+    |dyn|::release::<|physical|::PhysicalStackFunction>(move bufs.fns);
+    |dyn|::release::<|thk|::SlotCallSite>(move bufs.sc);
+    |dyn|::release::<|physical|::PhysicalStackCall>(move bufs.calls);
+    |dyn|::release::<|demand|::VisitNode>(move bufs.nodes);
+    |dyn|::release::<|demand|::DfsFrame>(move bufs.st);
+    |dyn|::release::<u64>(move bufs.path);
+    |dyn|::release::<u64>(move bufs.contrib);
+    |dyn|::release::<u8>(move bufs.text_bytes);
+    |dyn|::release::<u32>(move bufs.function_offsets);
+    |dyn|::release::<u32>(move bufs.call_patch_offsets);
+}
+
+machine stage04_alloc_zeroed<T [copy]>(
+    cap: u64
+) -> |dyn|::CreateOutcome<T>
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<T>(cap) {
+        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as raw } ->
+            match |dyn|::resize_zeroed::<T>(move raw, cap) {
+                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
+                    |dyn|::release::<T>(move kept);
+                    |dyn|::CreateOutcome::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
+            }
     }
 }
 
-machine emit_batch_dynamic(
-    bound: @|bound_ir|::BoundFramedMachineProgram,
-    selected_profile: u8,
-    workspace: @mutable |emit_pipe|::EmitPipelineWorkspace,
-    image_output: @mutable [u8]
-) -> |emit_pipe|::EmittedNativeImage
+data Stage04AllocOutcome {
+    case Ok(buffers: Stage04DynamicBuffers);
+    case Failed;
+}
+
+machine alloc_stage04_buffers() -> Stage04AllocOutcome
     reaches |vm|::OsPageMemory {
     let fn_cap: u64 = |emit_pipe|::DEFAULT_FUNCTION_TABLE_CAPACITY;
     let cp_cap: u64 = |emit_pipe|::DEFAULT_CALL_PATCH_CAPACITY;
-    match |dyn|::allocate::<|physical|::PhysicalStackFunction>(fn_cap) {
-        |dyn|::CreateOutcome::Failed ->
-            |emit_pipe|::EmittedNativeImage {
-                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                target_profile: selected_profile,
-                ..
-            },
-        |dyn|::CreateOutcome::Ok { buffer as r_fns } ->
-            match |dyn|::resize_zeroed::<|physical|::PhysicalStackFunction>(move r_fns, fn_cap) {
-                |dyn|::GrowOutcome::Failed { buffer as k } -> {
-                    |dyn|::release::<|physical|::PhysicalStackFunction>(move k);
-                    |emit_pipe|::EmittedNativeImage {
-                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                        target_profile: selected_profile,
-                        ..
-                    }
-                },
-                |dyn|::GrowOutcome::Ok { buffer as b_fns } ->
-                    match |dyn|::allocate::<|thk|::SlotCallSite>(cp_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                            |emit_pipe|::EmittedNativeImage {
-                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                target_profile: selected_profile,
-                                ..
-                            }
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as r_sc } ->
-                            match |dyn|::resize_zeroed::<|thk|::SlotCallSite>(move r_sc, cp_cap) {
-                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
-                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                    |dyn|::release::<|thk|::SlotCallSite>(move k);
-                                    |emit_pipe|::EmittedNativeImage {
-                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                        target_profile: selected_profile,
-                                        ..
+    let txt_cap: u64 = |emit_pipe|::DEFAULT_TEXT_BYTES_CAPACITY;
+    match stage04_alloc_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
+        |dyn|::CreateOutcome::Failed -> Stage04AllocOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as fns } ->
+            match stage04_alloc_zeroed::<|thk|::SlotCallSite>(cp_cap) {
+                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move fns); Stage04AllocOutcome::Failed },
+                |dyn|::CreateOutcome::Ok { buffer as sc } ->
+                    match stage04_alloc_zeroed::<|physical|::PhysicalStackCall>(cp_cap) {
+                        |dyn|::CreateOutcome::Failed -> { |dyn|::release(move sc); |dyn|::release(move fns); Stage04AllocOutcome::Failed },
+                        |dyn|::CreateOutcome::Ok { buffer as calls } ->
+                            match stage04_alloc_zeroed::<|demand|::VisitNode>(fn_cap) {
+                                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move calls); |dyn|::release(move sc); |dyn|::release(move fns); Stage04AllocOutcome::Failed },
+                                |dyn|::CreateOutcome::Ok { buffer as nodes } ->
+                                    match stage04_alloc_zeroed::<|demand|::DfsFrame>(fn_cap) {
+                                        |dyn|::CreateOutcome::Failed -> { |dyn|::release(move nodes); |dyn|::release(move calls); |dyn|::release(move sc); |dyn|::release(move fns); Stage04AllocOutcome::Failed },
+                                        |dyn|::CreateOutcome::Ok { buffer as st } ->
+                                            alloc_stage04_buffers_tail(fn_cap, cp_cap, txt_cap, move fns, move sc, move calls, move nodes, move st)
                                     }
-                                },
-                                |dyn|::GrowOutcome::Ok { buffer as b_sc } ->
-                                    match |dyn|::allocate::<|physical|::PhysicalStackCall>(cp_cap) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                            |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
-                                            |emit_pipe|::EmittedNativeImage {
-                                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                target_profile: selected_profile,
-                                                ..
-                                            }
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as r_calls } ->
-                                            match |dyn|::resize_zeroed::<|physical|::PhysicalStackCall>(move r_calls, cp_cap) {
-                                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
-                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                                    |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
-                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move k);
-                                                    |emit_pipe|::EmittedNativeImage {
-                                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                        target_profile: selected_profile,
-                                                        ..
-                                                    }
-                                                },
-                                                |dyn|::GrowOutcome::Ok { buffer as b_calls } ->
-                                                    match |dyn|::allocate::<|demand|::VisitNode>(fn_cap) {
-                                                        |dyn|::CreateOutcome::Failed -> {
-                                                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                                            |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
-                                                            |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
-                                                            |emit_pipe|::EmittedNativeImage {
-                                                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                                target_profile: selected_profile,
-                                                                ..
-                                                            }
-                                                        },
-                                                        |dyn|::CreateOutcome::Ok { buffer as r_nodes } ->
-                                                            match |dyn|::resize_zeroed::<|demand|::VisitNode>(move r_nodes, fn_cap) {
-                                                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
-                                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                                                    |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
-                                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
-                                                                    |dyn|::release::<|demand|::VisitNode>(move k);
-                                                                    |emit_pipe|::EmittedNativeImage {
-                                                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                                        target_profile: selected_profile,
-                                                                        ..
-                                                                    }
-                                                                },
-                                                                |dyn|::GrowOutcome::Ok { buffer as b_nodes } ->
-                                                                    match |dyn|::allocate::<|demand|::DfsFrame>(fn_cap) {
-                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                                                            |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
-                                                                            |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
-                                                                            |dyn|::release::<|demand|::VisitNode>(move b_nodes);
-                                                                            |emit_pipe|::EmittedNativeImage {
-                                                                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                                                target_profile: selected_profile,
-                                                                                ..
-                                                                            }
-                                                                        },
-                                                                        |dyn|::CreateOutcome::Ok { buffer as r_st } ->
-                                                                            match |dyn|::resize_zeroed::<|demand|::DfsFrame>(move r_st, fn_cap) {
-                                                                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
-                                                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                                                                    |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
-                                                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
-                                                                                    |dyn|::release::<|demand|::VisitNode>(move b_nodes);
-                                                                                    |dyn|::release::<|demand|::DfsFrame>(move k);
-                                                                                    |emit_pipe|::EmittedNativeImage {
-                                                                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                                                        target_profile: selected_profile,
-                                                                                        ..
-                                                                                    }
-                                                                                },
-                                                                                |dyn|::GrowOutcome::Ok { buffer as b_st } ->
-                                                                                    match |dyn|::allocate::<u64>(fn_cap) {
-                                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                                                                            |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
-                                                                                            |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
-                                                                                            |dyn|::release::<|demand|::VisitNode>(move b_nodes);
-                                                                                            |dyn|::release::<|demand|::DfsFrame>(move b_st);
-                                                                                            |emit_pipe|::EmittedNativeImage {
-                                                                                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                                                                target_profile: selected_profile,
-                                                                                                ..
-                                                                                            }
-                                                                                        },
-                                                                                        |dyn|::CreateOutcome::Ok { buffer as r_path } ->
-                                                                                            match |dyn|::resize_zeroed::<u64>(move r_path, fn_cap) {
-                                                                                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
-                                                                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                                                                                    |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
-                                                                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
-                                                                                                    |dyn|::release::<|demand|::VisitNode>(move b_nodes);
-                                                                                                    |dyn|::release::<|demand|::DfsFrame>(move b_st);
-                                                                                                    |dyn|::release::<u64>(move k);
-                                                                                                    |emit_pipe|::EmittedNativeImage {
-                                                                                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                                                                        target_profile: selected_profile,
-                                                                                                        ..
-                                                                                                    }
-                                                                                                },
-                                                                                                |dyn|::GrowOutcome::Ok { buffer as b_path } ->
-                                                                                                    match |dyn|::allocate::<u64>(fn_cap) {
-                                                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                                                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                                                                                            |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
-                                                                                                            |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
-                                                                                                            |dyn|::release::<|demand|::VisitNode>(move b_nodes);
-                                                                                                            |dyn|::release::<|demand|::DfsFrame>(move b_st);
-                                                                                                            |dyn|::release::<u64>(move b_path);
-                                                                                                            |emit_pipe|::EmittedNativeImage {
-                                                                                                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                                                                                target_profile: selected_profile,
-                                                                                                                ..
-                                                                                                            }
-                                                                                                        },
-                                                                                                        |dyn|::CreateOutcome::Ok { buffer as r_contrib } ->
-                                                                                                            match |dyn|::resize_zeroed::<u64>(
-                                                                                                                    move r_contrib,
-                                                                                                                    fn_cap
-                                                                                                                ) {
-                                                                                                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
-                                                                                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
-                                                                                                                    |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
-                                                                                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
-                                                                                                                    |dyn|::release::<|demand|::VisitNode>(move b_nodes);
-                                                                                                                    |dyn|::release::<|demand|::DfsFrame>(move b_st);
-                                                                                                                    |dyn|::release::<u64>(move b_path);
-                                                                                                                    |dyn|::release::<u64>(move k);
-                                                                                                                    |emit_pipe|::EmittedNativeImage {
-                                                                                                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                                                                                                                        target_profile: selected_profile,
-                                                                                                                        ..
-                                                                                                                    }
-                                                                                                                },
-                                                                                                                |dyn|::GrowOutcome::Ok { buffer as b_contrib } -> {
-                                                                                                                    mutable m_fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction> = move b_fns;
-                                                                                                                    mutable m_sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite> = move b_sc;
-                                                                                                                    mutable m_calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall> = move b_calls;
-                                                                                                                    mutable m_nodes: |dyn|::DynamicBuffer<|demand|::VisitNode> = move b_nodes;
-                                                                                                                    mutable m_st: |dyn|::DynamicBuffer<|demand|::DfsFrame> = move b_st;
-                                                                                                                    mutable m_path: |dyn|::DynamicBuffer<u64> = move b_path;
-                                                                                                                    mutable m_contrib: |dyn|::DynamicBuffer<u64> = move b_contrib;
-                                                                                                                    let emitted: |emit_pipe|::EmittedNativeImage = |emit_pipe|::emit_batch(
-                                                                                                                        @mutable workspace.text_bytes[..],
-                                                                                                                        bound,
-                                                                                                                        selected_profile,
-                                                                                                                        |selections|::opt_selections_empty(),
-                                                                                                                        @mutable workspace.state,
-                                                                                                                        |dyn|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable m_fns),
-                                                                                                                        @mutable workspace.function_offsets[..],
-                                                                                                                        |dyn|::as_mut_slice::<|thk|::SlotCallSite>(@mutable m_sc),
-                                                                                                                        @mutable workspace.call_patch_offsets[..],
-                                                                                                                        |dyn|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable m_calls),
-                                                                                                                        |dyn|::as_mut_slice::<|demand|::VisitNode>(@mutable m_nodes),
-                                                                                                                        |dyn|::as_mut_slice::<|demand|::DfsFrame>(@mutable m_st),
-                                                                                                                        |dyn|::as_mut_slice::<u64>(@mutable m_path),
-                                                                                                                        |dyn|::as_mut_slice::<u64>(@mutable m_contrib),
-                                                                                                                        image_output,
-                                                                                                                        0u64,
-                                                                                                                        bound.function_count
-                                                                                                                    );
-                                                                                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move m_fns);
-                                                                                                                    |dyn|::release::<|thk|::SlotCallSite>(move m_sc);
-                                                                                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move m_calls);
-                                                                                                                    |dyn|::release::<|demand|::VisitNode>(move m_nodes);
-                                                                                                                    |dyn|::release::<|demand|::DfsFrame>(move m_st);
-                                                                                                                    |dyn|::release::<u64>(move m_path);
-                                                                                                                    |dyn|::release::<u64>(move m_contrib);
-                                                                                                                    emitted
-                                                                                                                }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_stage04_buffers_tail(
+    fn_cap: u64,
+    cp_cap: u64,
+    txt_cap: u64,
+    fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>,
+    sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>,
+    calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>,
+    nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>,
+    st: |dyn|::DynamicBuffer<|demand|::DfsFrame>
+) -> Stage04AllocOutcome
+    reaches |vm|::OsPageMemory {
+    match stage04_alloc_zeroed::<u64>(fn_cap) {
+        |dyn|::CreateOutcome::Failed -> { |dyn|::release(move st); |dyn|::release(move nodes); |dyn|::release(move calls); |dyn|::release(move sc); |dyn|::release(move fns); Stage04AllocOutcome::Failed },
+        |dyn|::CreateOutcome::Ok { buffer as path } ->
+            match stage04_alloc_zeroed::<u64>(fn_cap) {
+                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move path); |dyn|::release(move st); |dyn|::release(move nodes); |dyn|::release(move calls); |dyn|::release(move sc); |dyn|::release(move fns); Stage04AllocOutcome::Failed },
+                |dyn|::CreateOutcome::Ok { buffer as contrib } ->
+                    match stage04_alloc_zeroed::<u8>(txt_cap) {
+                        |dyn|::CreateOutcome::Failed -> { |dyn|::release(move contrib); |dyn|::release(move path); |dyn|::release(move st); |dyn|::release(move nodes); |dyn|::release(move calls); |dyn|::release(move sc); |dyn|::release(move fns); Stage04AllocOutcome::Failed },
+                        |dyn|::CreateOutcome::Ok { buffer as text_bytes } ->
+                            match stage04_alloc_zeroed::<u32>(fn_cap) {
+                                |dyn|::CreateOutcome::Failed -> { |dyn|::release(move text_bytes); |dyn|::release(move contrib); |dyn|::release(move path); |dyn|::release(move st); |dyn|::release(move nodes); |dyn|::release(move calls); |dyn|::release(move sc); |dyn|::release(move fns); Stage04AllocOutcome::Failed },
+                                |dyn|::CreateOutcome::Ok { buffer as function_offsets } ->
+                                    match stage04_alloc_zeroed::<u32>(cp_cap) {
+                                        |dyn|::CreateOutcome::Failed -> { |dyn|::release(move function_offsets); |dyn|::release(move text_bytes); |dyn|::release(move contrib); |dyn|::release(move path); |dyn|::release(move st); |dyn|::release(move nodes); |dyn|::release(move calls); |dyn|::release(move sc); |dyn|::release(move fns); Stage04AllocOutcome::Failed },
+                                        |dyn|::CreateOutcome::Ok { buffer as call_patch_offsets } ->
+                                            Stage04AllocOutcome::Ok {
+                                                buffers: Stage04DynamicBuffers {
+                                                    fns: move fns,
+                                                    sc: move sc,
+                                                    calls: move calls,
+                                                    nodes: move nodes,
+                                                    st: move st,
+                                                    path: move path,
+                                                    contrib: move contrib,
+                                                    text_bytes: move text_bytes,
+                                                    function_offsets: move function_offsets,
+                                                    call_patch_offsets: move call_patch_offsets
+                                                }
                                             }
                                     }
                             }
@@ -308,49 +184,80 @@ public machine stage04_emit_and_verify_native_image(
     image_output: @mutable [u8]
 ) -> Stage04VerifiedImage
     reaches |vm|::OsPageMemory {
-    let emitted: |emit_pipe|::EmittedNativeImage = emit_batch_dynamic(bound, selected_profile, workspace, image_output);
-    match !emitted.admitted || emitted.status != |emit_pipe|::EMIT_OK || emitted.image_byte_length > image_output.length {
-        true ->
+    match alloc_stage04_buffers() {
+        Stage04AllocOutcome::Failed ->
             Stage04VerifiedImage {
                 status: STAGE04_VERIFY_ERR_EMIT_FAILED,
-                sub_status: emitted.status as u64,
-                emitted: emitted,
-                verified: empty_verified_image_result(|img_verify|::VERIFY_ERR_TRUNCATED_HEADER)
+                sub_status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL as u64,
+                ..
             },
-        false -> {
-            let verified: |img_verify|::VerifiedImageResult = |img_verify|::verify_native_executable(
+        Stage04AllocOutcome::Ok { buffers as raw_bufs } -> {
+            mutable bufs: Stage04DynamicBuffers = move raw_bufs;
+            let emitted: |emit_pipe|::EmittedNativeImage = |emit_pipe|::emit_batch(
+                |dyn|::as_mut_slice::<u8>(@mutable bufs.text_bytes),
+                bound,
+                selected_profile,
+                |selections|::opt_selections_empty(),
+                @mutable workspace.state,
+                |dyn|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable bufs.fns),
+                |dyn|::as_mut_slice::<u32>(@mutable bufs.function_offsets),
+                |dyn|::as_mut_slice::<|thk|::SlotCallSite>(@mutable bufs.sc),
+                |dyn|::as_mut_slice::<u32>(@mutable bufs.call_patch_offsets),
+                |dyn|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable bufs.calls),
+                |dyn|::as_mut_slice::<|demand|::VisitNode>(@mutable bufs.nodes),
+                |dyn|::as_mut_slice::<|demand|::DfsFrame>(@mutable bufs.st),
+                |dyn|::as_mut_slice::<u64>(@mutable bufs.path),
+                |dyn|::as_mut_slice::<u64>(@mutable bufs.contrib),
+                image_output,
+                0u64,
+                bound.function_count
+            );
+            let result: Stage04VerifiedImage = match !emitted.admitted || emitted.status != |emit_pipe|::EMIT_OK || emitted.image_byte_length > image_output.length {
+                true ->
+                    Stage04VerifiedImage {
+                        status: STAGE04_VERIFY_ERR_EMIT_FAILED,
+                        sub_status: emitted.status as u64,
+                        emitted: emitted,
+                        ..
+                    },
+                false -> {
+                    let verified: |img_verify|::VerifiedImageResult = |img_verify|::verify_native_executable(
                 @image_output[0u64..emitted.image_byte_length],
                 selected_profile,
                 emitted.object_format,
                 emitted.architecture,
                 emitted.entry_address
             );
-            let status: u64 = match {
-                verified.format != |img_verify|::VERIFIED_FORMAT_NONE && verified.architecture != emitted.architecture -> STAGE04_VERIFY_ERR_ARCH_MISMATCH,
-                verified.error != |img_verify|::VERIFY_OK -> STAGE04_VERIFY_ERR_BINARY_REJECTED,
-                verified.image_byte_count != emitted.image_byte_length -> STAGE04_VERIFY_ERR_SIZE_MISMATCH,
-                _ ->
-                    match !|img_verify|::verify_published_text(
-                            @image_output[..emitted.image_byte_length],
-                            emitted.text_file_offset,
-                            emitted.text_byte_length,
-                            @workspace.text_bytes[..]
-                        ) {
-                        true -> STAGE04_VERIFY_ERR_TEXT_MISMATCH,
-                        false -> STAGE04_VERIFY_OK
+                    let status: u64 = match {
+                        verified.format != |img_verify|::VERIFIED_FORMAT_NONE && verified.architecture != emitted.architecture -> STAGE04_VERIFY_ERR_ARCH_MISMATCH,
+                        verified.error != |img_verify|::VERIFY_OK -> STAGE04_VERIFY_ERR_BINARY_REJECTED,
+                        verified.image_byte_count != emitted.image_byte_length -> STAGE04_VERIFY_ERR_SIZE_MISMATCH,
+                        _ ->
+                            match !|img_verify|::verify_published_text(
+                                    @image_output[..emitted.image_byte_length],
+                                    emitted.text_file_offset,
+                                    emitted.text_byte_length,
+                                    |dyn|::as_slice::<u8>(@bufs.text_bytes)
+                                ) {
+                                true -> STAGE04_VERIFY_ERR_TEXT_MISMATCH,
+                                false -> STAGE04_VERIFY_OK
+                            }
+                    };
+                    let detail: u64 = match {
+                        status == STAGE04_VERIFY_ERR_ARCH_MISMATCH -> verified.architecture as u64,
+                        status == STAGE04_VERIFY_ERR_SIZE_MISMATCH -> verified.image_byte_count,
+                        _ -> verified.error as u64
+                    };
+                    Stage04VerifiedImage {
+                        status: status,
+                        sub_status: detail,
+                        emitted: emitted,
+                        verified: verified
                     }
+                }
             };
-            let detail: u64 = match {
-                status == STAGE04_VERIFY_ERR_ARCH_MISMATCH -> verified.architecture as u64,
-                status == STAGE04_VERIFY_ERR_SIZE_MISMATCH -> verified.image_byte_count,
-                _ -> verified.error as u64
-            };
-            Stage04VerifiedImage {
-                status: status,
-                sub_status: detail,
-                emitted: emitted,
-                verified: verified
-            }
+            release_stage04_buffers(move bufs);
+            result
         }
     }
 }

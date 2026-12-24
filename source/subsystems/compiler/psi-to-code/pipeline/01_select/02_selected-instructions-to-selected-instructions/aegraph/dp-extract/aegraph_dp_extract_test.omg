@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use bytes/byte_cost.omg as bc;
@@ -44,6 +45,7 @@ public trait AegraphDpExtractTests {
     machine run(
         bufs: @mutable TestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -143,6 +145,7 @@ public machine test_isa_cost_tables_const_materialize_and_sethi_ullman(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
     let zen4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_X86_64);
@@ -183,6 +186,7 @@ public machine test_dp_solve_madd_fusion_and_external_opt(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // E-classes:
     // c0: External (node 0)
@@ -303,6 +307,7 @@ public machine test_sethi_ullman_schedule_orders_heavy_child_first(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Asymmetric tree:
     // c0: External (1 reg) -- light left sibling
@@ -389,6 +394,7 @@ public machine test_three_roots_share_a_single_product(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable nodes: [|dp|::ENodeRecord; 12] = [
         |dp|::ENodeRecord {
@@ -651,6 +657,7 @@ public machine test_bounded_budget_and_shared_literal_extraction(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Exact Budget accounting mirroring `bounded.rs::tests::charges_whole_tables_and_incoming_lookups_across_attempts`.
     mutable budget: |bd|::BoundedBudget = |bd|::BoundedBudget { rows: 11u64, work: 56u64 };
@@ -832,6 +839,7 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Verify OP_MUL_IMM and OP_EXTRACT_BITS cost, register class, and tie rank.
     let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
@@ -1077,6 +1085,7 @@ public machine test_byte_oracle_solve_verify_and_errors(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. `sharing_can_reverse_the_best_single_root_decision`
     // c0: [4B (), 1B (c2)], c1: [4B (), 1B (c2)], c2: [4B (c3, c3)], c3: [0B ()]
@@ -1311,6 +1320,7 @@ public machine test_noltis_and_bipartite_cover_certificate(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Koes & Goldstein Fig. 3 (`noltis.rs::paper_figure_three_removes_the_shared_literal_overlap`):
     //    c0 = [5B ()], c1 = [1B (c0), 5B () swallowing c0], c2 = [1B (c0), 5B () swallowing c0], c3 = [1B (c1, c2)].
@@ -1470,6 +1480,7 @@ public machine test_byte_placement_minimum_and_replay_verifier(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Mirrors Rust `byte_placement::computed_outputs_still_need_their_producers_when_deferred`.
     // c0: Const(1) 5B, c1: Add(c0, c2) 4B, c2: input~0 0B (cutoff 0). Roots: [0, 1].
@@ -1690,6 +1701,7 @@ public machine test_cover_forest_koenig_matching_and_certificate(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Forest certificate: c3 (root) has two choices:
     //    - choice 0: 2B using 3 optional children [c0, c1, c1, c2] (repeated c1 counted once!) -> 2 + 3 + 4 + 2 = 11B
@@ -1836,6 +1848,7 @@ public machine test_byte_cost_baseline_key_and_operand_binding(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Views: 0=rax(bit0), 1=rcx(bit1), 2=rdx(bit2), 3=rbx(bit3), 4=eax(bit0, aliases rax), 5=r8(bit4)
     let unit_masks: [u64; 6] = [1u64, 2u64, 4u64, 8u64, 1u64, 16u64];
@@ -2073,6 +2086,7 @@ public machine test_dag_oracle_and_cost_calibrator(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
 
@@ -2479,6 +2493,7 @@ public machine test_exact_preference_beats_equal_cost_wrapping_alternative(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let zen4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_X86_64);
     let topo: [u32; 2] = [0u32, 1u32];
@@ -2564,6 +2579,7 @@ public machine test_dp_3ary_sethi_ullman_exact_fail_closed_and_oracle_guards(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
 
@@ -2703,6 +2719,7 @@ public machine test_trial_copy_chain_matcher_and_eight_site_pairs(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Copy-chain proposal matcher (`chain.rs::chain_requires_both_edges_and_a_shared_source`):
     // Input: Copy(1 -> 2), Copy(1 -> 3); Output: Copy(1 -> 2), Copy(2 -> 3) => match!
@@ -2801,6 +2818,7 @@ public machine test_dp_extract_fail_closed_pricing_stale_costs_and_schedule(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
     let empty_u64: [u64; 1] = [0u64];
@@ -3055,6 +3073,7 @@ public machine test_dag_oracle_rejects_invalid_arity_and_non_topological_childre
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let model: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
     let classes: [|dp|::EClassSpan; 2] = [
@@ -3156,6 +3175,7 @@ public machine test_packed_extraction_byte_minima(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // x86 roots are multiply-by-four or shift, a literal and a packed zero.
     // Both choices need the same product, also requested as an output.
@@ -3270,6 +3290,7 @@ public machine test_wired_all_dp_extract_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. bounded: Mask128 zero, bit, and membership checks.
     let zero_mask: |bd|::Mask128 = |dpe|::dpe_mask128_zero();
@@ -3496,6 +3517,7 @@ public machine test_noltis_intrusive_u32_forty_eight_classes_and_fail_closed(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. 12 independent Figure-3 gadgets => 48 classes (> NOLTIS_MAX_CLASSES=32).
     mutable classes: [|bo|::OracleClassSpan; 48];
@@ -3660,6 +3682,7 @@ public machine test_byte_oracle_u32_unbounded_300_classes_and_fail_closed(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 300 classes (> ORACLE_MAX_CLASSES=256): 297-class chain + 2 consumers + root join.
     mutable classes: [|bo|::OracleClassSpan; 300];
@@ -4012,6 +4035,7 @@ public machine test_cover_csr_u32_50_vertices_matching_and_fail_closed(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 5 copies of K(2,3)+K(3,2) core gadget => 50 vertices (> 32), 65 edges (> 64).
     mutable edges: [|nc|::CoverEdgeU32; 66];
@@ -4136,6 +4160,7 @@ public machine test_schedule_oracle_arm64_diamond_fusion_and_fail_closed(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. ARM64 diamond fusion (`arm64_diamond_compares_the_actual_priced_extractor_with_fusion` 1:1):
     // c0..c3 external inputs; c4 = Mul(c0, c1);
@@ -4420,6 +4445,7 @@ public machine test_width_elimination_certificate_and_fail_closed(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable domain_states: [|we|::WidthState; 1024];
     mutable table_costs: [u64; 4096];
@@ -4994,6 +5020,7 @@ public machine test_copy_validation_kernel_and_fail_closed(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let empty_u8: [u8; 1] = [0u8];
     let empty_u64: [u64; 1] = [0u64];
@@ -5286,6 +5313,7 @@ public machine test_dp_extract_swar_bitops_and_wired_u32_csr_entrypoints(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Exhaustive bit-position & edge checks for O(1) SWAR popcount and 6-step binary-search ctz.
     require_true(|dpe|::dpe_width_popcount_u64(0u64) == 0u64);
@@ -5466,6 +5494,7 @@ public machine test_simd_graph_score_and_placed_score(
     bufs: @mutable TestBufs
 )
     satisfies AegraphDpExtractTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
     let wasm: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_WASM);

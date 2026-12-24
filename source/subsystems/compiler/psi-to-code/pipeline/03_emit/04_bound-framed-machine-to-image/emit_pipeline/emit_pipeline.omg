@@ -96,10 +96,9 @@ machine failed_emit(
 // End-to-end Stage 04 emission pass: `BoundFramedMachineProgram` -> native executable image.
 // The canonical in-memory driver reserves scratch in proportion to its IR
 // table. Callers supply their text storage for the entire batch sequence.
+public const DEFAULT_TEXT_BYTES_CAPACITY: u64 = |bound_ir|::MAX_BOUND_INSTRUCTIONS * 128u64;
+
 public data EmitPipelineWorkspace {
-    text_bytes: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS * 128u64];
-    function_offsets: [u32; DEFAULT_FUNCTION_TABLE_CAPACITY];
-    call_patch_offsets: [u32; DEFAULT_CALL_PATCH_CAPACITY];
     state: EmitScratch;
 }
 

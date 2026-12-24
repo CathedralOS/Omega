@@ -6,23 +6,11 @@ public const FOLD_OK: u8 = 0u8;
 public const FOLD_OVERFLOW: u8 = 1u8;
 public const FOLD_INVALID: u8 = 2u8;
 
-public const SMALL_TAIL_FUNCTIONS: u64 = 128u64;
-public const SMALL_TAIL_BLOCKS: u64 = 512u64;
-public const SMALL_TAIL_OPERATIONS: u64 = 2048u64;
-public const SMALL_TAIL_ARGS: u64 = 4096u64;
-public const SMALL_TAIL_BINDINGS: u64 = 4096u64;
-public const SMALL_TAIL_EVIDENCE: u64 = 256u64;
-
 public data Member [copy] {
     group: u32;
     registers: u32;
     base: u32;
     incoming: bool8;
-}
-
-public data Plan {
-    active: bool8;
-    rows: [Member; |ir|::MAX_ABSTRACT_FUNCTIONS];
 }
 
 data FoldCounts [copy] {
@@ -32,16 +20,6 @@ data FoldCounts [copy] {
     arguments: u64;
     bindings: u64;
     evidence: u64;
-}
-
-data SmallTailOutput {
-    functions: [|ir|::AdmittedFunctionInput; SMALL_TAIL_FUNCTIONS];
-    blocks: [|ir|::AdmittedBlockInput; SMALL_TAIL_BLOCKS];
-    operations: [|ir|::AdmittedOpInput; SMALL_TAIL_OPERATIONS];
-    arguments: [u32; SMALL_TAIL_ARGS];
-    bindings: [|ir|::ScalarBinding; SMALL_TAIL_BINDINGS];
-    evidence_indices: [u16; SMALL_TAIL_OPERATIONS];
-    evidence_rows: [|ir|::IntegerEvidence; SMALL_TAIL_EVIDENCE];
 }
 
 machine lookup(
@@ -852,7 +830,7 @@ machine copy_evidence_prefix(
     }
 }
 
-machine fold_into(
+public machine fold_into(
     input: @mutable |ir|::AdmittedNativeInputProgram,
     rows: @mutable [Member],
     out_functions: @mutable [|ir|::AdmittedFunctionInput],
@@ -913,38 +891,3 @@ machine fold_into(
     }
 }
 
-public machine fold_small(
-    input: @mutable |ir|::AdmittedNativeInputProgram,
-    rows: @mutable [Member]
-) -> u8 {
-    mutable output: SmallTailOutput;
-    fold_into(
-        input,
-        rows,
-        @mutable output.functions[..],
-        @mutable output.blocks[..],
-        @mutable output.operations[..],
-        @mutable output.arguments[..],
-        @mutable output.bindings[..],
-        @mutable output.evidence_indices[..],
-        @mutable output.evidence_rows[..]
-    )
-}
-
-public machine fold(
-    input: @mutable |ir|::AdmittedNativeInputProgram,
-    plan: @mutable Plan
-) -> bool8 {
-    mutable output: |ir|::AdmittedNativeInputProgram;
-    fold_into(
-        input,
-        @mutable plan.rows[..],
-        @mutable output.functions[..],
-        @mutable output.blocks[..],
-        @mutable output.operations[..],
-        @mutable output.arguments.values[..],
-        @mutable output.bindings.rows[..],
-        @mutable output.evidence_indices[..],
-        @mutable output.evidence_rows[..]
-    ) == FOLD_OK
-}

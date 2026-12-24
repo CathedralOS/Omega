@@ -302,9 +302,9 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     require_ok(arm_linux.admitted && arm_linux.failed_stage == |driver|::STAGE_NONE);
     require_ok(arm_linux.text_byte_length > 0u64 && arm_linux.text_byte_length <= 4096u64);
     // Verify `cmp x15, #16`, `b.lo +2`, and `brk #0` in emitted AArch64 .text.
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm_linux.text_byte_length, 4043325951u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm_linux.text_byte_length, 1409286211u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm_linux.text_byte_length, 3558866944u32, 0u64));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], arm_linux, 4043325951u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], arm_linux, 1409286211u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], arm_linux, 3558866944u32));
 
     let arm_macos: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         bytes,
@@ -354,10 +354,10 @@ public machine test_trapping_left_shift_aarch64_narrow_and_wide_five_stage_nativ
     require_ok(narrow_res.admitted && narrow_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(narrow_res.text_byte_length > 0u64 && narrow_res.text_byte_length <= 4096u64);
     // `cmp x15, #16`, `b.lo +2`, `b.eq +2`, `brk #0`.
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], narrow_res.text_byte_length, 4043325951u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], narrow_res.text_byte_length, 1409286211u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], narrow_res.text_byte_length, 1409286208u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], narrow_res.text_byte_length, 3558866944u32, 0u64));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], narrow_res, 4043325951u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], narrow_res, 1409286211u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], narrow_res, 1409286208u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], narrow_res, 3558866944u32));
 
     // Wide unsigned left shift (u64 << i8): count bound check (`cmp x15, #64`) + round-trip check (`cmp x16, x14`).
     let wide_len: u64 = publish_trapping(
@@ -381,11 +381,11 @@ public machine test_trapping_left_shift_aarch64_narrow_and_wide_five_stage_nativ
     require_ok(wide_res.admitted && wide_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(wide_res.text_byte_length > 0u64 && wide_res.text_byte_length <= 4096u64);
     // `cmp x15, #64` (`0xf101_01ff`), `cmp x16, x14` (`0xeb0e_021f`), `b.lo +2`, `b.eq +2`, `brk #0`.
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], wide_res.text_byte_length, 4043375103u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], wide_res.text_byte_length, 3943563807u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], wide_res.text_byte_length, 1409286211u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], wide_res.text_byte_length, 1409286208u32, 0u64));
-    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], wide_res.text_byte_length, 3558866944u32, 0u64));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], wide_res, 4043375103u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], wide_res, 3943563807u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], wide_res, 1409286211u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], wide_res, 1409286208u32));
+    require_ok(checked_text_has_u32(@bufs.image_output[..], wide_res, 3558866944u32));
 }
 
 public machine test_unrouted_trapping_shift_is_not_admitted(
@@ -519,7 +519,7 @@ public machine test_binary_traps_reach_checked_native_forms(
         );
         require_ok(arm.admitted && arm.image_byte_length > 0 && arm.failed_stage == |driver|::STAGE_NONE);
         require_ok(arm.text_byte_length > 0 && arm.text_byte_length <= 4096);
-        require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm.text_byte_length, 3558866944u32, 0));
+        require_ok(checked_text_has_u32(@bufs.image_output[..], arm, 3558866944u32));
     }
 }
 
@@ -579,6 +579,17 @@ public machine test_trapping_conversion_preserves_the_input_carrier(
             @mutable bufs.inspection
         );
         require_ok(arm.admitted && arm.image_byte_length > 0 && arm.text_byte_length <= 4096);
-        require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm.text_byte_length, 3558866944u32, 0));
+        require_ok(checked_text_has_u32(@bufs.image_output[..], arm, 3558866944u32));
+    }
+}
+
+machine checked_text_has_u32(
+    image_output: @[u8],
+    res: |driver|::CanonicalNativeResult,
+    needle: u32
+) -> bool8 {
+    transition res.text_file_offset <= image_output.length && res.text_byte_length <= 4096u64 && res.text_byte_length <= image_output.length - res.text_file_offset {
+        true -> text_has_u32(@image_output[res.text_file_offset..], res.text_byte_length, needle, 0u64),
+        false -> false
     }
 }
