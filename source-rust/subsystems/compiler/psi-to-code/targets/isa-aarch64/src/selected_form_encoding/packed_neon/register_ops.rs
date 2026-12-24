@@ -1689,13 +1689,14 @@ pub(super) fn encode(
             let l = resolve_vec(physical, lhs_id)?;
             let r = resolve_vec(physical, rhs_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            // Pick `tmp` in `v16..v23` indexed by `l & 7` so back-to-back
-            // carryless multiply steps on distinct lanes avoid WAR stalls.
-            let tmp = 16 + (l & 7);
+            // Pick a scratch register in `v16..v23` seeded by `l & 7` so
+            // back-to-back steps on distinct lanes avoid WAR stalls, while
+            // skipping any register aliased by `l`, `r`, or `d`.
+            let scratch = pick_clmul_scratch_register(l, &[l, r, d]);
             let words = [
-                neon_rrr(0x0ee0_e000, tmp, l, r), // pmull.1q  v_tmp, vl, vr
-                neon_rrr(0x4ee0_e000, d, l, r),   // pmull2.1q vd,    vl, vr
-                neon_rrr(0x6e20_1c00, d, d, tmp), // eor.16b   vd,    vd, v_tmp
+                neon_rrr(0x0ee0_e000, scratch, l, r), // pmull.1q  v_scratch, vl, vr
+                neon_rrr(0x4ee0_e000, d, l, r),       // pmull2.1q vd,        vl, vr
+                neon_rrr(0x6e20_1c00, d, d, scratch), // eor.16b   vd,        vd, v_scratch
             ];
             Ok(make_encoded(
                 &words,
@@ -1716,18 +1717,24 @@ pub(super) fn encode(
             let r = resolve_vec(physical, rhs_id)?;
             let x = resolve_vec(physical, xor_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            // Pick `tmp` in `v16..v23` indexed by `l & 7` so back-to-back
-            // carryless multiply steps on distinct lanes avoid WAR stalls.
-            let tmp = 16 + (l & 7);
+            // Pick scratch register(s) in `v16..v23` distinct from all live
+            // operands. When `d == x`, `pmull2` must not clobber `x` before
+            // `eor3` reads it, so stage the high product in a second scratch.
+            let low_product = pick_clmul_scratch_register(l, &[l, r, x, d]);
+            let high_product = if d == x {
+                pick_clmul_scratch_register(low_product.wrapping_add(1), &[l, r, x, low_product])
+            } else {
+                d
+            };
             let eor3 = 0xce00_0000
-                | (u32::from(tmp & 31) << 16)
+                | (u32::from(low_product & 31) << 16)
                 | (u32::from(x & 31) << 10)
-                | (u32::from(d & 31) << 5)
+                | (u32::from(high_product & 31) << 5)
                 | u32::from(d & 31);
             let words = [
-                neon_rrr(0x0ee0_e000, tmp, l, r), // pmull.1q  v_tmp, vl, vr
-                neon_rrr(0x4ee0_e000, d, l, r),   // pmull2.1q vd,    vl, vr
-                eor3,                             // eor3.16b  vd,    vd, v_tmp, vx
+                neon_rrr(0x0ee0_e000, low_product, l, r), // pmull.1q  v_low,  vl, vr
+                neon_rrr(0x4ee0_e000, high_product, l, r), // pmull2.1q v_high, vl, vr
+                eor3,                                     // eor3.16b  vd,     v_high, v_low, vx
             ];
             Ok(make_encoded(
                 &words,
@@ -2430,4 +2437,15 @@ pub(super) fn encode(
         }
         _ => Err(Error::EncodedFormMismatch),
     }
+}
+
+fn pick_clmul_scratch_register(preferred_seed: u8, forbidden: &[u8]) -> u8 {
+    let base_offset = preferred_seed & 7;
+    for step in 0..8_u8 {
+        let candidate = 16 + ((base_offset + step) & 7);
+        if !forbidden.contains(&candidate) {
+            return candidate;
+        }
+    }
+    unreachable!("eight scratch registers v16..v23 always outnumber at most four operands")
 }
