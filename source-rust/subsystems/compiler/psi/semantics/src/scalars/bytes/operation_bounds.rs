@@ -108,6 +108,12 @@ pub fn operation_safety_goal(
             length,
             obligation,
             ..
+        }
+        | OperationKind::ElementViewWrite {
+            index,
+            length,
+            obligation,
+            ..
         } => {
             let tag = OperationSemanticTag::for_operation(&operation.kind);
             Some((
@@ -164,4 +170,80 @@ pub fn operation_safety_goal(
         return Ok(None);
     };
     Ok(Some((obligation, goal)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{OperationId, PlaceId, ValueId};
+    use terminal_psi::{OperationResult, StructuralAccess, StructuralArgument};
+
+    struct StaticValueTypes(Vec<(ValueId, ScalarType)>);
+
+    impl ValueTypes for StaticValueTypes {
+        fn value_type(&self, id: ValueId) -> Option<ScalarType> {
+            self.0
+                .iter()
+                .find_map(|&(stored, scalar_type)| (stored == id).then_some(scalar_type))
+        }
+    }
+
+    #[test]
+    fn element_view_write_safety_goal_requires_u64_index_below_length() {
+        let u64_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"));
+        let u32_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).expect("u32 is valid"));
+        let index_id = ValueId::new(1).expect("nonzero value id");
+        let value_id = ValueId::new(2).expect("nonzero value id");
+        let length_id = ValueId::new(3).expect("nonzero value id");
+        let obligation = ObligationId::new(7).expect("nonzero obligation id");
+        let operation = Operation {
+            id: OperationId::new(1).expect("nonzero operation id"),
+            kind: OperationKind::ElementViewWrite {
+                destination: StructuralArgument::whole(
+                    PlaceId::new(1).expect("nonzero place id"),
+                    StructuralAccess::MutableBorrow,
+                ),
+                path: Vec::new(),
+                index: index_id,
+                value: value_id,
+                length: length_id,
+                obligation,
+            },
+            result: OperationResult::Unit,
+            required_contract: None,
+            static_reach_binding: None,
+            suspension_crossing: None,
+        };
+
+        // Positive: u64 index and length yield exact `index < length` goal with owning obligation.
+        let valid_types = StaticValueTypes(vec![
+            (index_id, u64_type),
+            (value_id, u32_type),
+            (length_id, u64_type),
+        ]);
+        let (owned_obligation, goal) = operation_safety_goal(&operation, &valid_types)
+            .expect("valid ElementViewWrite must succeed")
+            .expect("ElementViewWrite must own a safety obligation");
+        assert_eq!(owned_obligation, obligation);
+        assert_eq!(
+            goal,
+            Proposition::LessThan(
+                ScalarTerm::value(index_id, u64_type),
+                ScalarTerm::value(length_id, u64_type),
+            )
+        );
+
+        // Negative: non-u64 index fails closed with OperandShapeMismatch.
+        let bad_types = StaticValueTypes(vec![
+            (index_id, u32_type),
+            (value_id, u32_type),
+            (length_id, u64_type),
+        ]);
+        assert!(matches!(
+            operation_safety_goal(&operation, &bad_types),
+            Err(OperationSemanticError::OperandShapeMismatch(_))
+        ));
+    }
 }
