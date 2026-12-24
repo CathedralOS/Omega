@@ -498,11 +498,12 @@ impl<'a> Reader<'a> {
     fn package(&mut self) -> Result<Option<[u8; 32]>, &'static str> {
         match self.tag(1)? {
             0 => Ok(None),
-            _ => Ok(Some(
+            1 => Ok(Some(
                 self.take(32)?
                     .try_into()
                     .map_err(|_| "provider package width")?,
             )),
+            _ => Err("provider plan input has an unknown tag"),
         }
     }
     fn carry(&mut self) -> Result<(), &'static str> {

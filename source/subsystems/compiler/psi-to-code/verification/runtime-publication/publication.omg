@@ -69,9 +69,9 @@ public machine digest32_eq(
             true ->
                 match a[byte_index] == b[byte_index] {
                     true -> loop_eq(a, b, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -93,9 +93,9 @@ machine digest32_lt(
             true ->
                 match a[byte_index] == b[byte_index] {
                     true -> loop_lt(a, b, byte_index + 1u64),
-                    _ -> a[byte_index] < b[byte_index]
+                    false -> a[byte_index] < b[byte_index]
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -136,10 +136,10 @@ machine component_key_lt(
 ) -> bool8 {
     match left_boundary != right_boundary {
         true -> left_boundary < right_boundary,
-        _ ->
+        false ->
             match left_candidate != right_candidate {
                 true -> left_candidate < right_candidate,
-                _ -> digest32_lt(left_commitment, right_commitment)
+                false -> digest32_lt(left_commitment, right_commitment)
             }
     }
 }
@@ -160,7 +160,7 @@ public machine components_sorted_by_lookup_key(
 ) -> bool8 {
     transition components.length <= 1u64 {
         true -> true,
-        _ -> check(components, 1u64)
+        false -> check(components, 1u64)
     }
 
     machine check(
@@ -182,10 +182,10 @@ public machine components_sorted_by_lookup_key(
                         prev.application_commitment
                     ) {
                     true -> false,
-                    _ -> check(comps, component_index + 1u64)
+                    false -> check(comps, component_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -225,14 +225,14 @@ machine find_component_match_linear(
                     true ->
                         match matches > 0u64 {
                             true -> SelectIndicesResult { status: ROSTER_ERR_AMBIGUOUS, count: 0u64 },
-                            _ -> scan(receiver_psi, call, comps, component_index + 1u64, 1u64, component_index)
+                            false -> scan(receiver_psi, call, comps, component_index + 1u64, 1u64, component_index)
                         },
-                    _ -> scan(receiver_psi, call, comps, component_index + 1u64, matches, found_index)
+                    false -> scan(receiver_psi, call, comps, component_index + 1u64, matches, found_index)
                 },
-            _ ->
+            false ->
                 match matches == 1u64 {
                     true -> SelectIndicesResult { status: ROSTER_OK, count: found_index },
-                    _ -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 }
+                    false -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 }
                 }
         }
     }
@@ -281,12 +281,12 @@ machine find_component_match_sorted(
                                     false -> low_index
                                 }
                             },
-                            _ -> lower_bound(comps, call, low_index, half_span)
+                            false -> lower_bound(comps, call, low_index, half_span)
                         }
                     }
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 
@@ -307,23 +307,23 @@ machine find_component_match_sorted(
                     false ->
                         match matches == 1u64 {
                             true -> SelectIndicesResult { status: ROSTER_OK, count: found_index },
-                            _ -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 }
+                            false -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 }
                         },
                     true ->
                         match component_matches_call(receiver_psi, call, comp) {
                             true ->
                                 match matches > 0u64 {
                                     true -> SelectIndicesResult { status: ROSTER_ERR_AMBIGUOUS, count: 0u64 },
-                                    _ -> scan_bucket(receiver_psi, call, comps, component_index + 1u64, 1u64, component_index)
+                                    false -> scan_bucket(receiver_psi, call, comps, component_index + 1u64, 1u64, component_index)
                                 },
-                            _ -> scan_bucket(receiver_psi, call, comps, component_index + 1u64, matches, found_index)
+                            false -> scan_bucket(receiver_psi, call, comps, component_index + 1u64, matches, found_index)
                         }
                 }
             },
-            _ ->
+            false ->
                 match matches == 1u64 {
                     true -> SelectIndicesResult { status: ROSTER_OK, count: found_index },
-                    _ -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 }
+                    false -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 }
                 }
         }
     }
@@ -338,10 +338,10 @@ machine select_component_indices_core(
 ) -> SelectIndicesResult {
     match calls.length == 0u64 {
         true -> SelectIndicesResult { status: ROSTER_OK, count: 0u64 },
-        _ ->
+        false ->
             match calls.length > out_indices.length {
                 true -> SelectIndicesResult { status: ROSTER_ERR_SCRATCH_SMALL, count: 0u64 },
-                _ -> {
+                false -> {
                     let check_res: SelectIndicesResult = validate_calls(receiver_psi, calls, components, components_are_sorted, 0u64);
                     match check_res.status == ROSTER_OK {
                         false -> check_res,
@@ -367,26 +367,26 @@ machine select_component_indices_core(
             true -> {
                 let match_result: SelectIndicesResult = match comps_sorted {
                     true -> find_component_match_sorted(receiver_psi, calls[call_index], comps),
-                    _ -> find_component_match_linear(receiver_psi, calls[call_index], comps)
+                    false -> find_component_match_linear(receiver_psi, calls[call_index], comps)
                 };
                 match match_result.status != ROSTER_OK {
                     true -> SelectIndicesResult { status: match_result.status, count: 0u64 },
-                    _ ->
+                    false ->
                         match match_result.count < comps.length {
                             false -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 },
                             true ->
                                 match !validate_same_stack(comps[match_result.count], calls[call_index]) {
                                     true -> SelectIndicesResult { status: ROSTER_ERR_SAME_STACK, count: 0u64 },
-                                    _ ->
+                                    false ->
                                         match earlier_call_matched(receiver_psi, calls, comps, comps_sorted, call_index, match_result.count, 0u64) {
                                             true -> SelectIndicesResult { status: ROSTER_ERR_DUPLICATE_CALL, count: 0u64 },
-                                            _ -> validate_calls(receiver_psi, calls, comps, comps_sorted, call_index + 1u64)
+                                            false -> validate_calls(receiver_psi, calls, comps, comps_sorted, call_index + 1u64)
                                         }
                                 }
                         }
                 }
             },
-            _ -> SelectIndicesResult { status: ROSTER_OK, count: calls.length }
+            false -> SelectIndicesResult { status: ROSTER_OK, count: calls.length }
         }
     }
 
@@ -405,12 +405,12 @@ machine select_component_indices_core(
             true -> {
                 let match_result: SelectIndicesResult = match comps_sorted {
                     true -> find_component_match_sorted(receiver_psi, calls[call_index], comps),
-                    _ -> find_component_match_linear(receiver_psi, calls[call_index], comps)
+                    false -> find_component_match_linear(receiver_psi, calls[call_index], comps)
                 };
                 out[call_index] = match_result.count;
                 write_calls(receiver_psi, calls, comps, comps_sorted, out, call_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -430,11 +430,11 @@ machine select_component_indices_core(
             true -> {
                 let prev: SelectIndicesResult = match comps_sorted {
                     true -> find_component_match_sorted(receiver_psi, calls[idx], comps),
-                    _ -> find_component_match_linear(receiver_psi, calls[idx], comps)
+                    false -> find_component_match_linear(receiver_psi, calls[idx], comps)
                 };
                 match prev.status == ROSTER_OK && prev.count == target_comp {
                     true -> true,
-                    _ -> earlier_call_matched(receiver_psi, calls, comps, comps_sorted, limit, target_comp, idx + 1u64)
+                    false -> earlier_call_matched(receiver_psi, calls, comps, comps_sorted, limit, target_comp, idx + 1u64)
                 }
             }
         }
@@ -468,10 +468,10 @@ public machine select_component_indices_indexed(
     requires seen_generation != 0u32 {
     match calls.length == 0u64 {
         true -> SelectIndicesResult { status: ROSTER_OK, count: 0u64 },
-        _ ->
+        false ->
             match calls.length > out_indices.length {
                 true -> SelectIndicesResult { status: ROSTER_ERR_SCRATCH_SMALL, count: 0u64 },
-                _ -> {
+                false -> {
                     let use_sorted: bool8 = components_are_sorted && components_sorted_by_lookup_key(components);
                     let check_res: SelectIndicesResult = validate_calls(receiver_psi, calls, components, use_sorted, seen_marks, seen_generation, 0u64);
                     match check_res.status == ROSTER_OK {
@@ -504,20 +504,20 @@ public machine select_component_indices_indexed(
             true -> {
                 let match_result: SelectIndicesResult = match comps_sorted {
                     true -> find_component_match_sorted(receiver_psi, calls[call_index], comps),
-                    _ -> find_component_match_linear(receiver_psi, calls[call_index], comps)
+                    false -> find_component_match_linear(receiver_psi, calls[call_index], comps)
                 };
                 match match_result.status != ROSTER_OK {
                     true -> SelectIndicesResult { status: match_result.status, count: 0u64 },
-                    _ ->
+                    false ->
                         match match_result.count < comps.length {
                             false -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 },
                             true ->
                                 match !validate_same_stack(comps[match_result.count], calls[call_index]) {
                                     true -> SelectIndicesResult { status: ROSTER_ERR_SAME_STACK, count: 0u64 },
-                                    _ ->
+                                    false ->
                                         match marks[match_result.count] == mark_generation {
                                             true -> SelectIndicesResult { status: ROSTER_ERR_DUPLICATE_CALL, count: 0u64 },
-                                            _ -> {
+                                            false -> {
                                                 marks[match_result.count] = mark_generation;
                                                 validate_calls(receiver_psi, calls, comps, comps_sorted, marks, mark_generation, call_index + 1u64)
                                             }
@@ -526,7 +526,7 @@ public machine select_component_indices_indexed(
                         }
                 }
             },
-            _ -> SelectIndicesResult { status: ROSTER_OK, count: calls.length }
+            false -> SelectIndicesResult { status: ROSTER_OK, count: calls.length }
         }
     }
 
@@ -544,11 +544,11 @@ public machine select_component_indices_indexed(
                     true -> {
                         marks[idx] = 0u32;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 clear_generation_marks(marks, comp_count, mark_generation, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -567,12 +567,12 @@ public machine select_component_indices_indexed(
             true -> {
                 let match_result: SelectIndicesResult = match comps_sorted {
                     true -> find_component_match_sorted(receiver_psi, calls[call_index], comps),
-                    _ -> find_component_match_linear(receiver_psi, calls[call_index], comps)
+                    false -> find_component_match_linear(receiver_psi, calls[call_index], comps)
                 };
                 out[call_index] = match_result.count;
                 write_calls(receiver_psi, calls, comps, comps_sorted, out, call_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -595,13 +595,13 @@ public machine validate_component_roster(
     let root_sel: SelectIndicesResult = select_component_indices_core(root_psi, root_calls, components, comps_sorted, children_scratch);
     match root_sel.status != ROSTER_OK {
         true -> root_sel.status,
-        _ ->
+        false ->
             match components.length == 0u64 {
                 true -> ROSTER_OK,
-                _ ->
+                false ->
                     match root_sel.count > stack_idx.length || root_sel.count > children_scratch.length {
                         true -> ROSTER_ERR_SCRATCH_SMALL,
-                        _ -> {
+                        false -> {
                             clear_states(states, components.length, 0u64);
                             let pushed: u64 = push_children(children_scratch, root_sel.count, stack_idx, stack_ret, 0u64, 0u64);
                             match pushed <= stack_idx.length && components.length <= 1048576u64 && stack_idx.length <= 1048576u64 {
@@ -620,10 +620,10 @@ public machine validate_component_roster(
                                     );
                                     match dfs_err != ROSTER_OK {
                                         true -> dfs_err,
-                                        _ ->
+                                        false ->
                                             match all_checked(states, components.length, 0u64) {
                                                 true -> ROSTER_OK,
-                                                _ -> ROSTER_ERR_UNCONSUMED
+                                                false -> ROSTER_ERR_UNCONSUMED
                                             }
                                     }
                                 }
@@ -646,7 +646,7 @@ public machine validate_component_roster(
                 visit_states[state_index] = STATE_UNVISITED;
                 clear_states(visit_states, len, state_index + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -671,9 +671,9 @@ public machine validate_component_roster(
                         stack_returns[stack_depth] = false;
                         push_children(children, count, stack_indices, stack_returns, stack_depth + 1u64, child_index + 1u64)
                     },
-                    _ -> stack_depth
+                    false -> stack_depth
                 },
-            _ -> stack_depth
+            false -> stack_depth
         }
     }
 
@@ -701,13 +701,13 @@ public machine validate_component_roster(
                 let returning: bool8 = stack_returns[top];
                 match component_index >= comps.length || component_index >= visit_states.length {
                     true -> ROSTER_ERR_NOT_COVERED,
-                    _ ->
+                    false ->
                         match returning {
                             true -> {
                                 visit_states[component_index] = STATE_CHECKED;
                                 dfs(comps, comps_sorted, all_calls, visit_states, stack_indices, stack_returns, scratch, top, remaining_unvisited)
                             },
-                            _ ->
+                            false ->
                                 match visit_states[component_index] {
                                     2u8 -> dfs(comps, comps_sorted, all_calls, visit_states, stack_indices, stack_returns, scratch, top, remaining_unvisited),
                                     1u8 -> ROSTER_ERR_CYCLIC,
@@ -727,10 +727,10 @@ public machine validate_component_roster(
                                                 );
                                                 match sel.status != ROSTER_OK {
                                                     true -> sel.status,
-                                                    _ ->
+                                                    false ->
                                                         match sel.count > scratch.length || top >= stack_indices.length || sel.count >(stack_indices.length - top) - 1u64 {
                                                             true -> ROSTER_ERR_SCRATCH_SMALL,
-                                                            _ -> {
+                                                            false -> {
                                                                 stack_indices[top] = component_index;
                                                                 stack_returns[top] = true;
                                                                 let next_depth: u64 = push_children(
@@ -754,7 +754,7 @@ public machine validate_component_roster(
                                                                             next_depth,
                                                                             remaining_unvisited - 1u64
                                                                         ),
-                                                                    _ -> ROSTER_ERR_SCRATCH_SMALL
+                                                                    false -> ROSTER_ERR_SCRATCH_SMALL
                                                                 }
                                                             }
                                                         }
@@ -766,7 +766,7 @@ public machine validate_component_roster(
                         }
                 }
             },
-            _ -> ROSTER_OK
+            false -> ROSTER_OK
         }
     }
 
@@ -782,9 +782,9 @@ public machine validate_component_roster(
             true ->
                 match visit_states[state_index] == STATE_CHECKED {
                     true -> all_checked(visit_states, len, state_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -807,10 +807,10 @@ machine select_component_indices_with_marks_fast(
     requires seen_generation != 0u32 {
     match calls.length == 0u64 {
         true -> SelectIndicesResult { status: ROSTER_OK, count: 0u64 },
-        _ ->
+        false ->
             match calls.length > out_indices.length {
                 true -> SelectIndicesResult { status: ROSTER_ERR_SCRATCH_SMALL, count: 0u64 },
-                _ -> resolve_calls(receiver_psi, calls, components, comps_sorted, seen_marks, seen_generation, out_indices, 0u64)
+                false -> resolve_calls(receiver_psi, calls, components, comps_sorted, seen_marks, seen_generation, out_indices, 0u64)
             }
     }
 
@@ -832,20 +832,20 @@ machine select_component_indices_with_marks_fast(
             true -> {
                 let match_result: SelectIndicesResult = match comps_sorted {
                     true -> find_component_match_sorted(receiver_psi, calls[call_index], comps),
-                    _ -> find_component_match_linear(receiver_psi, calls[call_index], comps)
+                    false -> find_component_match_linear(receiver_psi, calls[call_index], comps)
                 };
                 match match_result.status != ROSTER_OK {
                     true -> SelectIndicesResult { status: match_result.status, count: 0u64 },
-                    _ ->
+                    false ->
                         match match_result.count < comps.length {
                             false -> SelectIndicesResult { status: ROSTER_ERR_NOT_COVERED, count: 0u64 },
                             true ->
                                 match !validate_same_stack(comps[match_result.count], calls[call_index]) {
                                     true -> SelectIndicesResult { status: ROSTER_ERR_SAME_STACK, count: 0u64 },
-                                    _ ->
+                                    false ->
                                         match marks[match_result.count] == mark_generation {
                                             true -> SelectIndicesResult { status: ROSTER_ERR_DUPLICATE_CALL, count: 0u64 },
-                                            _ -> {
+                                            false -> {
                                                 marks[match_result.count] = mark_generation;
                                                 out[call_index] = match_result.count;
                                                 resolve_calls(receiver_psi, calls, comps, comps_sorted, marks, mark_generation, out, call_index + 1u64)
@@ -855,7 +855,7 @@ machine select_component_indices_with_marks_fast(
                         }
                 }
             },
-            _ -> SelectIndicesResult { status: ROSTER_OK, count: calls.length }
+            false -> SelectIndicesResult { status: ROSTER_OK, count: calls.length }
         }
     }
 }
@@ -893,13 +893,13 @@ public machine validate_component_roster_indexed(
             );
             match root_sel.status != ROSTER_OK {
                 true -> root_sel.status,
-                _ ->
+                false ->
                     match components.length == 0u64 {
                         true -> ROSTER_OK,
-                        _ ->
+                        false ->
                             match root_sel.count > stack_idx.length || root_sel.count > children_scratch.length {
                                 true -> ROSTER_ERR_SCRATCH_SMALL,
-                                _ -> {
+                                false -> {
                                     clear_states(states, components.length, 0u64);
                                     let pushed: u64 = push_children(children_scratch, root_sel.count, stack_idx, stack_ret, 0u64, 0u64);
                                     match pushed <= stack_idx.length && stack_idx.length <= 1048576u64 {
@@ -919,10 +919,10 @@ public machine validate_component_roster_indexed(
                                             );
                                             match dfs_err != ROSTER_OK {
                                                 true -> dfs_err,
-                                                _ ->
+                                                false ->
                                                     match all_checked(states, components.length, 0u64) {
                                                         true -> ROSTER_OK,
-                                                        _ -> ROSTER_ERR_UNCONSUMED
+                                                        false -> ROSTER_ERR_UNCONSUMED
                                                     }
                                             }
                                         }
@@ -946,7 +946,7 @@ public machine validate_component_roster_indexed(
                 marks[mark_index] = 0u32;
                 clear_marks(marks, len, mark_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -962,7 +962,7 @@ public machine validate_component_roster_indexed(
                 visit_states[state_index] = STATE_UNVISITED;
                 clear_states(visit_states, len, state_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -987,9 +987,9 @@ public machine validate_component_roster_indexed(
                         stack_returns[stack_depth] = false;
                         push_children(children, count, stack_indices, stack_returns, stack_depth + 1u64, child_index + 1u64)
                     },
-                    _ -> stack_depth
+                    false -> stack_depth
                 },
-            _ -> stack_depth
+            false -> stack_depth
         }
     }
 
@@ -1020,7 +1020,7 @@ public machine validate_component_roster_indexed(
                 let returning: bool8 = stack_returns[top];
                 match component_index >= comps.length {
                     true -> ROSTER_ERR_NOT_COVERED,
-                    _ ->
+                    false ->
                         match returning {
                             true -> {
                                 visit_states[component_index] = STATE_CHECKED;
@@ -1037,7 +1037,7 @@ public machine validate_component_roster_indexed(
                                     remaining_unvisited
                                 )
                             },
-                            _ ->
+                            false ->
                                 match visit_states[component_index] {
                                     2u8 ->
                                         dfs_indexed(
@@ -1072,10 +1072,10 @@ public machine validate_component_roster_indexed(
                                                 );
                                                 match sel.status != ROSTER_OK {
                                                     true -> sel.status,
-                                                    _ ->
+                                                    false ->
                                                         match sel.count > scratch.length || top >= stack_indices.length || sel.count >(stack_indices.length - top) - 1u64 {
                                                             true -> ROSTER_ERR_SCRATCH_SMALL,
-                                                            _ -> {
+                                                            false -> {
                                                                 stack_indices[top] = component_index;
                                                                 stack_returns[top] = true;
                                                                 let next_depth: u64 = push_children(
@@ -1100,7 +1100,7 @@ public machine validate_component_roster_indexed(
                                                                             next_depth,
                                                                             remaining_unvisited - 1u64
                                                                         ),
-                                                                    _ -> ROSTER_ERR_SCRATCH_SMALL
+                                                                    false -> ROSTER_ERR_SCRATCH_SMALL
                                                                 }
                                                             }
                                                         }
@@ -1112,7 +1112,7 @@ public machine validate_component_roster_indexed(
                         }
                 }
             },
-            _ -> ROSTER_OK
+            false -> ROSTER_OK
         }
     }
 
@@ -1127,9 +1127,9 @@ public machine validate_component_roster_indexed(
             true ->
                 match visit_states[state_index] == STATE_CHECKED {
                     true -> all_checked(visit_states, len, state_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }

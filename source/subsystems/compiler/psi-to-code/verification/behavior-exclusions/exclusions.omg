@@ -42,10 +42,10 @@ public machine crash_cause_bit(
 ) -> u8 {
     match cause == |auth|::CRASH_TRAP {
         true -> CRASH_BIT_TRAP,
-        _ ->
+        false ->
             match cause == |auth|::CRASH_ABORT {
                 true -> CRASH_BIT_ABORT,
-                _ -> 0u8
+                false -> 0u8
             }
     }
 }
@@ -117,7 +117,7 @@ public machine sorted_u64_contains(
                         let v: u64 = items[mid];
                         transition v == needle {
                             true -> true,
-                            _ -> {
+                            false -> {
                                 transition v < needle {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
@@ -127,14 +127,14 @@ public machine sorted_u64_contains(
                                             false -> false
                                         }
                                     },
-                                    _ -> bsearch(items, low_index, half_span, needle)
+                                    false -> bsearch(items, low_index, half_span, needle)
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -190,7 +190,7 @@ public machine u64_slice_strictly_sorted(
     requires count <= arr.length {
     match count <= 1u64 {
         true -> true,
-        _ -> scan(arr, 1u64, count)
+        false -> scan(arr, 1u64, count)
     }
 
     machine scan(
@@ -204,9 +204,9 @@ public machine u64_slice_strictly_sorted(
             true ->
                 match xs[i - 1u64] < xs[i] {
                     true -> scan(xs, i + 1u64, n),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -237,12 +237,12 @@ machine lower_bound_u64(
                         let mid: u64 = lo + half;
                         match xs[mid] < target {
                             true -> search(xs, target, mid + 1u64, span_m1 - half),
-                            _ -> search(xs, target, lo, half)
+                            false -> search(xs, target, lo, half)
                         }
                     }
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 }
@@ -262,9 +262,9 @@ public machine insert_sorted_unique_u64_into(
                             arr[0u64] = value;
                             InsertSortedResult { ok: true, count: 1u64 }
                         },
-                        _ -> InsertSortedResult { ok: false, count: 0u64 }
+                        false -> InsertSortedResult { ok: false, count: 0u64 }
                     },
-                _ -> {
+                false -> {
                     let last: u64 = arr[count - 1u64];
                     match value > last {
                         true ->
@@ -273,19 +273,19 @@ public machine insert_sorted_unique_u64_into(
                                     arr[count] = value;
                                     InsertSortedResult { ok: true, count: count + 1u64 }
                                 },
-                                _ -> InsertSortedResult { ok: false, count: count }
+                                false -> InsertSortedResult { ok: false, count: count }
                             },
-                        _ ->
+                        false ->
                             match value == last {
                                 true -> InsertSortedResult { ok: true, count: count },
-                                _ -> {
+                                false -> {
                                     let pos: u64 = lower_bound_u64(@arr[..], count, value);
                                     match pos < count && arr[pos] == value {
                                         true -> InsertSortedResult { ok: true, count: count },
-                                        _ ->
+                                        false ->
                                             match pos > count || count >= arr.length {
                                                 true -> InsertSortedResult { ok: false, count: count },
-                                                _ -> {
+                                                false -> {
                                                     shift_right(arr, pos, count);
                                                     arr[pos] = value;
                                                     InsertSortedResult { ok: true, count: count + 1u64 }
@@ -313,7 +313,7 @@ public machine insert_sorted_unique_u64_into(
                 xs[k] = xs[prev];
                 shift_right(xs, pos, prev)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -389,22 +389,22 @@ machine count_sorted_union_u64_bounded(
                         let bv: u64 = b[j];
                         match av < bv {
                             true -> walk(a, a_n, b, b_n, i + 1u64, j, acc + 1u64, limit),
-                            _ ->
+                            false ->
                                 match av > bv {
                                     true -> walk(a, a_n, b, b_n, i, j + 1u64, acc + 1u64, limit),
-                                    _ -> walk(a, a_n, b, b_n, i + 1u64, j + 1u64, acc + 1u64, limit)
+                                    false -> walk(a, a_n, b, b_n, i + 1u64, j + 1u64, acc + 1u64, limit)
                                 }
                         }
                     }
                 },
-            _ -> {
+            false -> {
                 let rem: u64 = match i < a_n {
                     true -> a_n - i,
-                    _ -> b_n - j
+                    false -> b_n - j
                 };
                 match rem <= limit - acc {
                     true -> UnionCountResult { ok: true, total: acc + rem },
-                    _ -> UnionCountResult { ok: false, total: acc }
+                    false -> UnionCountResult { ok: false, total: acc }
                 }
             }
         }
@@ -425,7 +425,7 @@ machine copy_u64_offset(
             dst[dst_start + i] = src[i];
             copy_u64_offset(dst, dst_start, src, i + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -442,17 +442,17 @@ machine merge_sorted_union_backward_u64(
     requires dst_n <= dst.length && rhs_n <= rhs.length && total <= dst.length && total >= dst_n {
     match rhs_n == 0u64 {
         true -> {},
-        _ ->
+        false ->
             match dst_n == 0u64 {
                 true ->
                     match rhs_n <= dst.length {
                         true -> copy_u64_offset(dst, 0u64, rhs, 0u64, rhs_n),
-                        _ -> {}
+                        false -> {}
                     },
-                _ ->
+                false ->
                     match dst[dst_n - 1u64] < rhs[0u64] && rhs_n <= dst.length - dst_n {
                         true -> copy_u64_offset(dst, dst_n, rhs, 0u64, rhs_n),
-                        _ -> merge_back(dst, dst_n, rhs, rhs_n, total)
+                        false -> merge_back(dst, dst_n, rhs, rhs_n, total)
                     }
             }
     }
@@ -477,29 +477,29 @@ machine merge_sorted_union_backward_u64(
                                 arr[w - 1u64] = av;
                                 merge_back(arr, i - 1u64, src, j, w - 1u64)
                             },
-                            _ ->
+                            false ->
                                 match av == bv {
                                     true -> {
                                         arr[w - 1u64] = av;
                                         merge_back(arr, i - 1u64, src, j - 1u64, w - 1u64)
                                     },
-                                    _ ->
+                                    false ->
                                         match w > i {
                                             true -> {
                                                 arr[w - 1u64] = bv;
                                                 merge_back(arr, i, src, j - 1u64, w - 1u64)
                                             },
-                                            _ -> {}
+                                            false -> {}
                                         }
                                 }
                         }
                     },
-                    _ -> {
+                    false -> {
                         arr[w - 1u64] = src[j - 1u64];
                         merge_back(arr, 0u64, src, j - 1u64, w - 1u64)
                     }
                 },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -554,7 +554,7 @@ public machine service_for_exclusion(
 ) -> ServiceLookupResult {
     transition identity_token == 0u64 {
         true -> ServiceLookupResult { status: SVC_LOOKUP_MISSING, service_id: 0u64 },
-        _ -> scan(services, identity_token, 0u64, false, 0u64)
+        false -> scan(services, identity_token, 0u64, false, 0u64)
     }
 
     machine scan(
@@ -573,16 +573,16 @@ public machine service_for_exclusion(
                     true -> {
                         transition found {
                             true -> ServiceLookupResult { status: SVC_LOOKUP_AMBIGUOUS, service_id: 0u64 },
-                            _ -> scan(services, token, i + 1u64, true, row.id)
+                            false -> scan(services, token, i + 1u64, true, row.id)
                         }
                     },
-                    _ -> scan(services, token, i + 1u64, found, found_id)
+                    false -> scan(services, token, i + 1u64, found, found_id)
                 }
             },
-            _ ->
+            false ->
                 match found && found_id != 0u64 {
                     true -> ServiceLookupResult { status: SVC_LOOKUP_OK, service_id: found_id },
-                    _ -> ServiceLookupResult { status: SVC_LOOKUP_MISSING, service_id: 0u64 }
+                    false -> ServiceLookupResult { status: SVC_LOOKUP_MISSING, service_id: 0u64 }
                 }
         }
     }

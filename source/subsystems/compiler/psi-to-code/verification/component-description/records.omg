@@ -308,7 +308,7 @@ public machine intern_bytes_slice_checked(
                 span: ByteSpan { start: start as u32, len: length as u32 }
             }
         },
-        _ -> InternBytesResult { ok: false, span: ByteSpan { start: 0u32, len: 0u32 } }
+        false -> InternBytesResult { ok: false, span: ByteSpan { start: 0u32, len: 0u32 } }
     }
 
     machine copy_slice_loop(
@@ -325,7 +325,7 @@ public machine intern_bytes_slice_checked(
                 text_pool[start + byte_index] = source[byte_index];
                 copy_slice_loop(text_pool, start, source, length, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -344,7 +344,7 @@ public machine span_cmp_checked_slice(
                 ok: true,
                 ordering: cmp_slice_loop(pool, left_start, left_length, right_start, right_length, 0u64)
             },
-        _ -> SpanCmpResult { ok: false, ordering: 0i8 }
+        false -> SpanCmpResult { ok: false, ordering: 0i8 }
     }
 
     machine cmp_slice_loop(
@@ -368,20 +368,20 @@ public machine span_cmp_checked_slice(
                 let right_byte: u8 = pool[right_start + byte_index];
                 match left_byte < right_byte {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match left_byte > right_byte {
                             true -> 1i8,
-                            _ -> cmp_slice_loop(pool, left_start, left_length, right_start, right_length, byte_index + 1u64)
+                            false -> cmp_slice_loop(pool, left_start, left_length, right_start, right_length, byte_index + 1u64)
                         }
                 }
             },
-            _ ->
+            false ->
                 match left_length < right_length {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match left_length > right_length {
                             true -> 1i8,
-                            _ -> 0i8
+                            false -> 0i8
                         }
                 }
         }
@@ -414,13 +414,13 @@ public machine digest32_cmp(
             true ->
                 match a[i] < b[i] {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match a[i] > b[i] {
                             true -> 1i8,
-                            _ -> cmp_loop(a, b, i + 1u64)
+                            false -> cmp_loop(a, b, i + 1u64)
                         }
                 },
-            _ -> 0i8
+            false -> 0i8
         }
     }
 }

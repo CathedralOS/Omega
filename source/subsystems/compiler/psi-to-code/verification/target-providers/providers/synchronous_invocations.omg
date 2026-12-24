@@ -60,13 +60,13 @@ public machine digest_lt(
 ) -> bool8 {
     match a.w0 != b.w0 {
         true -> a.w0 < b.w0,
-        _ ->
+        false ->
             match a.w1 != b.w1 {
                 true -> a.w1 < b.w1,
-                _ ->
+                false ->
                     match a.w2 != b.w2 {
                         true -> a.w2 < b.w2,
-                        _ -> a.w3 < b.w3
+                        false -> a.w3 < b.w3
                     }
             }
     }
@@ -228,16 +228,16 @@ public machine entry_lt(
 ) -> bool8 {
     match a.application_id != b.application_id {
         true -> a.application_id < b.application_id,
-        _ ->
+        false ->
             match a.has_declaration != b.has_declaration {
                 true -> !a.has_declaration,
-                _ ->
+                false ->
                     match a.has_declaration && a.declaration_id != b.declaration_id {
                         true -> a.declaration_id < b.declaration_id,
-                        _ ->
+                        false ->
                             match a.has_package != b.has_package {
                                 true -> !a.has_package,
-                                _ -> a.has_package && digest_lt(a.package_key, b.package_key)
+                                false -> a.has_package && digest_lt(a.package_key, b.package_key)
                             }
                     }
             }
@@ -249,7 +249,7 @@ public machine entry_display_id(
 ) -> u64 {
     match entry.has_declaration {
         true -> entry.declaration_id,
-        _ -> entry.application_id
+        false -> entry.application_id
     }
 }
 
@@ -270,7 +270,7 @@ public machine entry_as_boundary_target(
                 requirement_id: 0u64,
                 label_id: 0u64
             },
-        _ ->
+        false ->
             SynchronousBoundaryTarget {
                 kind: TARGET_APPLICATION,
                 declaration_id: entry.application_id,
@@ -291,10 +291,10 @@ public machine target_description_id(
 ) -> u64 {
     match target.kind == TARGET_SELECTED {
         true -> target.label_id,
-        _ ->
+        false ->
             match target.has_application {
                 true -> target.application_id,
-                _ -> target.declaration_id
+                false -> target.declaration_id
             }
     }
 }
@@ -314,10 +314,10 @@ machine entry_covered_by_loop(
             let matched: bool8 = inv.kind == INVOCATION_SERVICE && (inv.service_id == entry.application_id || (entry.has_declaration && inv.service_id == entry.declaration_id));
             transition matched {
                 true -> true,
-                _ -> entry_covered_by_loop(entry, allowed, start, len, i + 1u64)
+                false -> entry_covered_by_loop(entry, allowed, start, len, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -329,7 +329,7 @@ public machine entry_covered_by(
 ) -> bool8 {
     transition start > allowed.length || len > allowed.length - start {
         true -> false,
-        _ -> entry_covered_by_loop(entry, allowed, start, len, 0u64)
+        false -> entry_covered_by_loop(entry, allowed, start, len, 0u64)
     }
 }
 
@@ -359,10 +359,10 @@ machine matches_application_with_app_loop(
             let unparam: bool8 = rec.arg_count == 0u64 && rec.lifetime_arg_count == 0u64 && rec.trait_name_id == target.declaration_id && pkg_ok;
             transition direct || unparam {
                 true -> true,
-                _ -> matches_application_with_app_loop(target, receivers, start, len, i + 1u64)
+                false -> matches_application_with_app_loop(target, receivers, start, len, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -386,10 +386,10 @@ machine matches_application_no_app_loop(
             );
             transition matched {
                 true -> true,
-                _ -> matches_application_no_app_loop(target, receivers, start, len, i + 1u64)
+                false -> matches_application_no_app_loop(target, receivers, start, len, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -400,13 +400,13 @@ public machine target_matches_application(
 ) -> bool8 {
     transition target.kind != TARGET_APPLICATION {
         true -> false,
-        _ -> {
+        false -> {
             transition plan.receivers_start > receivers.length || plan.receivers_len > receivers.length - plan.receivers_start {
                 true -> false,
-                _ -> {
+                false -> {
                     transition target.has_application {
                         true -> matches_application_with_app_loop(target, receivers, plan.receivers_start, plan.receivers_len, 0u64),
-                        _ -> {
+                        false -> {
                             let direct: bool8 = plan.schema_trait_name_id == target.declaration_id && opt_pkg_matches(
                                 target.has_package,
                                 target.package_key,
@@ -415,7 +415,7 @@ public machine target_matches_application(
                             );
                             transition direct {
                                 true -> true,
-                                _ -> matches_application_no_app_loop(target, receivers, plan.receivers_start, plan.receivers_len, 0u64)
+                                false -> matches_application_no_app_loop(target, receivers, plan.receivers_start, plan.receivers_len, 0u64)
                             }
                         }
                     }
@@ -444,16 +444,16 @@ machine target_row_loop(
                 true -> {
                     transition match_count == 0u64 {
                         true -> target_row_loop(req_id, rows, start, len, i + 1u64, 1u64, i),
-                        _ -> len
+                        false -> len
                     }
                 },
-                _ -> target_row_loop(req_id, rows, start, len, i + 1u64, match_count, first_idx)
+                false -> target_row_loop(req_id, rows, start, len, i + 1u64, match_count, first_idx)
             }
         },
-        _ ->
+        false ->
             match match_count == 1u64 {
                 true -> first_idx,
-                _ -> len
+                false -> len
             }
     }
 }
@@ -466,10 +466,10 @@ public machine target_row_in_plan(
 ) -> u64 {
     transition target.kind != TARGET_SELECTED || !target.has_requirement {
         true -> plan.rows_len,
-        _ -> {
+        false -> {
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> plan.rows_len,
-                _ -> target_row_loop(target.requirement_id, rows, plan.rows_start, plan.rows_len, 0u64, 0u64, 0u64)
+                false -> target_row_loop(target.requirement_id, rows, plan.rows_start, plan.rows_len, 0u64, 0u64, 0u64)
             }
         }
     }
@@ -481,10 +481,10 @@ machine invocation_eq(
 ) -> bool8 {
     a.kind == b.kind && match a.kind == INVOCATION_SERVICE {
         true -> a.service_id == b.service_id,
-        _ ->
+        false ->
             match a.kind == INVOCATION_PARAMETER {
                 true -> a.parameter_index == b.parameter_index,
-                _ -> a.parameter_index == b.parameter_index && a.path_len == b.path_len && a.path_hash == b.path_hash
+                false -> a.parameter_index == b.parameter_index && a.path_len == b.path_len && a.path_hash == b.path_hash
             }
     }
 }
@@ -502,10 +502,10 @@ machine invocation_has_dup_before(
         true -> {
             transition invocation_eq(entries[start + j], entries[start + i]) {
                 true -> true,
-                _ -> invocation_has_dup_before(entries, start, len, i, j + 1u64)
+                false -> invocation_has_dup_before(entries, start, len, i, j + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -523,24 +523,24 @@ machine validate_entries_loop(
             let e: ServiceSynchronousInvocation = entries[start + i];
             let valid: bool8 = match e.kind == INVOCATION_SERVICE {
                 true -> e.service_id != 0u64,
-                _ ->
+                false ->
                     match e.kind == INVOCATION_PARAMETER {
                         true -> e.parameter_index < parameter_count,
-                        _ -> e.kind == INVOCATION_PROJECTED_PARAMETER && e.parameter_index < parameter_count && e.path_len > 0u64
+                        false -> e.kind == INVOCATION_PROJECTED_PARAMETER && e.parameter_index < parameter_count && e.path_len > 0u64
                     }
             };
             transition !valid {
                 true -> false,
-                _ -> {
+                false -> {
                     let has_dup: bool8 = invocation_has_dup_before(entries, start, len, i, 0u64);
                     transition has_dup {
                         true -> false,
-                        _ -> validate_entries_loop(entries, start, len, parameter_count, i + 1u64)
+                        false -> validate_entries_loop(entries, start, len, parameter_count, i + 1u64)
                     }
                 }
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -552,7 +552,7 @@ public machine validate_invocation_entries(
 ) -> bool8 {
     transition start > entries.length || len > entries.length - start {
         true -> false,
-        _ -> validate_entries_loop(entries, start, len, parameter_count, 0u64)
+        false -> validate_entries_loop(entries, start, len, parameter_count, 0u64)
     }
 }
 
@@ -567,10 +567,10 @@ machine exact_plans_check_dup_plan(
         true -> {
             transition digest_eq(plans[j].plan_digest, plans[i].plan_digest) {
                 true -> true,
-                _ -> exact_plans_check_dup_plan(plans, i, j + 1u64)
+                false -> exact_plans_check_dup_plan(plans, i, j + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -585,10 +585,10 @@ machine exact_plans_check_dup_schema(
         true -> {
             transition digest_eq(plans[j].schema_slot_digest, plans[i].schema_slot_digest) {
                 true -> true,
-                _ -> exact_plans_check_dup_schema(plans, i, j + 1u64)
+                false -> exact_plans_check_dup_schema(plans, i, j + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -603,16 +603,16 @@ machine exact_plans_validate_names_loop(
             let p: ProviderPlanSpec = plans[i];
             transition p.name_id == 0u64 {
                 true -> sync_err(SYNC_ERR_EMPTY_PLAN_NAME, i, 0u64, 0u64),
-                _ -> {
+                false -> {
                     let dup_p: bool8 = exact_plans_check_dup_plan(plans, i, 0u64);
                     transition dup_p {
                         true -> sync_err(SYNC_ERR_DUPLICATE_PLAN, i, 0u64, p.name_id),
-                        _ -> exact_plans_validate_names_loop(plans, i + 1u64)
+                        false -> exact_plans_validate_names_loop(plans, i + 1u64)
                     }
                 }
             }
         },
-        _ -> sync_ok()
+        false -> sync_ok()
     }
 }
 
@@ -627,16 +627,16 @@ machine exact_plans_validate_schemas_loop(
             let p: ProviderPlanSpec = plans[i];
             transition p.schema_trait_name_id == 0u64 {
                 true -> sync_err(SYNC_ERR_EMPTY_SCHEMA_IDENTITY, i, 0u64, p.name_id),
-                _ -> {
+                false -> {
                     let dup_s: bool8 = exact_plans_check_dup_schema(plans, i, 0u64);
                     transition dup_s {
                         true -> sync_err(SYNC_ERR_DUPLICATE_SCHEMA, i, 0u64, p.schema_trait_name_id),
-                        _ -> exact_plans_validate_schemas_loop(plans, i + 1u64)
+                        false -> exact_plans_validate_schemas_loop(plans, i + 1u64)
                     }
                 }
             }
         },
-        _ -> sync_ok()
+        false -> sync_ok()
     }
 }
 
@@ -646,7 +646,7 @@ public machine validate_exact_selected_synchronous_plans(
     let first: SyncValidationResult = exact_plans_validate_names_loop(plans, 0u64);
     transition first.status != SYNC_OK {
         true -> first,
-        _ -> exact_plans_validate_schemas_loop(plans, 0u64)
+        false -> exact_plans_validate_schemas_loop(plans, 0u64)
     }
 }
 
@@ -663,10 +663,10 @@ machine plan_rows_dup_req_before(
         true -> {
             transition rows[start + j].requirement_identity == rows[start + i].requirement_identity {
                 true -> true,
-                _ -> plan_rows_dup_req_before(rows, start, len, i, j + 1u64)
+                false -> plan_rows_dup_req_before(rows, start, len, i, j + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -683,16 +683,16 @@ machine check_plan_row_apps_loop(
             let req: u64 = rows[start + i].requirement_identity;
             transition req == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     let dup_r: bool8 = plan_rows_dup_req_before(rows, start, len, i, 0u64);
                     transition dup_r {
                         true -> false,
-                        _ -> check_plan_row_apps_loop(rows, start, len, i + 1u64)
+                        false -> check_plan_row_apps_loop(rows, start, len, i + 1u64)
                     }
                 }
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -715,16 +715,16 @@ machine find_bound_method_loop(
                 true -> {
                     transition count == 0u64 {
                         true -> find_bound_method_loop(row, methods, start, len, i + 1u64, 1u64, start + i),
-                        _ -> methods.length
+                        false -> methods.length
                     }
                 },
-                _ -> find_bound_method_loop(row, methods, start, len, i + 1u64, count, first_idx)
+                false -> find_bound_method_loop(row, methods, start, len, i + 1u64, count, first_idx)
             }
         },
-        _ ->
+        false ->
             match count == 1u64 {
                 true -> first_idx,
-                _ -> methods.length
+                false -> methods.length
             }
     }
 }
@@ -743,22 +743,22 @@ machine resolve_target_match_loop(
         true -> {
             let matched: bool8 = match target.kind == TARGET_SELECTED {
                 true -> digest_eq(plans[i].plan_digest, target.plan_digest),
-                _ -> target_matches_application(target, plans[i], receivers)
+                false -> target_matches_application(target, plans[i], receivers)
             };
             transition matched {
                 true -> {
                     transition match_count == 0u64 {
                         true -> resolve_target_match_loop(target, plans, receivers, i + 1u64, 1u64, i),
-                        _ -> 18446744073709551615u64
+                        false -> 18446744073709551615u64
                     }
                 },
-                _ -> resolve_target_match_loop(target, plans, receivers, i + 1u64, match_count, first_idx)
+                false -> resolve_target_match_loop(target, plans, receivers, i + 1u64, match_count, first_idx)
             }
         },
-        _ ->
+        false ->
             match match_count == 0u64 {
                 true -> 18446744073709551614u64,
-                _ -> first_idx
+                false -> first_idx
             }
     }
 }
@@ -780,12 +780,12 @@ machine append_authored_entries_loop(
             let inv: ServiceSynchronousInvocation = invocations[start + i];
             transition inv.kind != INVOCATION_SERVICE {
                 true -> SYNC_ERR_UNCHECKED_PARAMETER_TARGET,
-                _ -> {
+                false -> {
                     let tc: u64 = $out_target_count;
                     let dc: u64 = $out_direct_count;
                     transition tc >= out_targets.length || dc >= out_direct.length {
                         true -> SYNC_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             out_targets[tc] = SynchronousBoundaryTarget {
                                 kind: TARGET_APPLICATION,
                                 declaration_id: inv.service_id,
@@ -813,7 +813,7 @@ machine append_authored_entries_loop(
                 }
             }
         },
-        _ -> SYNC_OK
+        false -> SYNC_OK
     }
 }
 
@@ -834,10 +834,10 @@ machine row_edge_exists_loop(
             let same: bool8 = e.target_plan == target_plan && e.has_target_row == has_target_row && (!has_target_row || e.target_row == target_row);
             transition same {
                 true -> true,
-                _ -> row_edge_exists_loop(edges, start, end, target_plan, has_target_row, target_row, i + 1u64)
+                false -> row_edge_exists_loop(edges, start, end, target_plan, has_target_row, target_row, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -854,10 +854,10 @@ machine plan_edge_exists_loop(
         true -> {
             transition plan_edges[i] == target_plan {
                 true -> true,
-                _ -> plan_edge_exists_loop(plan_edges, start, end, target_plan, i + 1u64)
+                false -> plan_edge_exists_loop(plan_edges, start, end, target_plan, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -870,14 +870,14 @@ machine maybe_push_plan_edge(
     let pe_end: u64 = $plan_edge_count;
     transition plan_edges_start > pe_end || pe_end > plan_edges.length {
         true -> SYNC_ERR_CAPACITY,
-        _ -> {
+        false -> {
             let exists: bool8 = plan_edge_exists_loop(plan_edges, plan_edges_start, pe_end, target_plan_idx, plan_edges_start);
             transition exists {
                 true -> SYNC_OK,
-                _ -> {
+                false -> {
                     transition pe_end >= plan_edges.length {
                         true -> SYNC_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             plan_edges[pe_end] = target_plan_idx;
                             $plan_edge_count = pe_end + 1u64;
                             SYNC_OK
@@ -900,14 +900,14 @@ machine maybe_push_row_edge(
     let re_end: u64 = $row_edge_count;
     transition row_edges_start > re_end || re_end > row_edges.length {
         true -> SYNC_ERR_CAPACITY,
-        _ -> {
+        false -> {
             let exists: bool8 = row_edge_exists_loop(row_edges, row_edges_start, re_end, target_plan_idx, has_trow, trow, row_edges_start);
             transition exists {
                 true -> SYNC_OK,
-                _ -> {
+                false -> {
                     transition re_end >= row_edges.length {
                         true -> SYNC_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             row_edges[re_end] = RowEdge {
                                 target_plan: target_plan_idx,
                                 has_target_row: has_trow,
@@ -946,11 +946,11 @@ machine add_targets_edges_loop(
             let target: SynchronousBoundaryTarget = targets[t_start + i];
             transition target.kind > TARGET_SELECTED {
                 true -> SYNC_ERR_INVALID_INVOCATION_ENTRY,
-                _ -> {
+                false -> {
                     let res: u64 = resolve_target_match_loop(target, plans, receivers, 0u64, 0u64, 0u64);
                     transition res == 18446744073709551615u64 {
                         true -> SYNC_ERR_AMBIGUOUS_TARGET,
-                        _ -> {
+                        false -> {
                             transition res >= plans.length {
                                 true ->
                                     add_targets_edges_loop(
@@ -969,19 +969,19 @@ machine add_targets_edges_loop(
                                         row_edges,
                                         row_edge_count
                                     ),
-                                _ -> {
+                                false -> {
                                     let target_plan_idx: u64 = res;
                                     let target_plan: ProviderPlanSpec = plans[target_plan_idx];
                                     let pe_status: u8 = maybe_push_plan_edge(plan_edges_start, plan_edges, plan_edge_count, target_plan_idx);
                                     transition pe_status != SYNC_OK {
                                         true -> pe_status,
-                                        _ -> {
+                                        false -> {
                                             let trow: u64 = target_row_in_plan(target, target_plan, rows);
                                             let has_trow: bool8 = trow < target_plan.rows_len;
                                             let re_status: u8 = maybe_push_row_edge(row_edges_start, row_edges, row_edge_count, target_plan_idx, has_trow, trow);
                                             transition re_status != SYNC_OK {
                                                 true -> re_status,
-                                                _ ->
+                                                false ->
                                                     add_targets_edges_loop(
                                                         source_plan_index,
                                                         plans,
@@ -1008,7 +1008,7 @@ machine add_targets_edges_loop(
                 }
             }
         },
-        _ -> SYNC_OK
+        false -> SYNC_OK
     }
 }
 
@@ -1046,34 +1046,34 @@ machine build_plan_rows_loop(
             let row: PlanRowSpec = rows[global_row];
             transition row.binding_kind > BINDING_OTHER {
                 true -> sync_err(SYNC_ERR_ROW_APPLICATION_INVALID, source_index, ri, row.requirement_identity),
-                _ ->
+                false ->
                     match plan.methods_start > methods.length || plan.methods_len > methods.length - plan.methods_start {
                         true -> sync_err(SYNC_ERR_METHOD_BINDING_COUNT, source_index, ri, row.method_name_id),
-                        _ -> {
+                        false -> {
                             let m_idx: u64 = find_bound_method_loop(row, methods, plan.methods_start, plan.methods_len, 0u64, 0u64, 0u64);
                             transition m_idx >= methods.length {
                                 true -> sync_err(SYNC_ERR_METHOD_BINDING_COUNT, source_index, ri, row.method_name_id),
-                                _ -> {
+                                false -> {
                                     let m: ServiceMethodSpec = methods[m_idx];
                                     let inv_ok: bool8 = validate_invocation_entries(invocations, m.invocations_start, m.invocations_len, m.parameter_count);
                                     transition !inv_ok {
                                         true -> sync_err(SYNC_ERR_INVALID_INVOCATION_ENTRY, source_index, ri, m.requirement_identity),
-                                        _ -> {
+                                        false -> {
                                             let re_start: u64 = $row_edge_count;
                                             transition row.binding_kind == BINDING_CHECKED_ADAPTER {
                                                 true -> {
                                                     transition global_row >= checked_row_facts.length {
                                                         true -> sync_err(SYNC_ERR_CAPACITY, source_index, ri, row.requirement_identity),
-                                                        _ -> {
+                                                        false -> {
                                                             let facts: RowFactsSlice = checked_row_facts[global_row];
                                                             let ft_s: u64 = facts.targets_start;
                                                             let ft_l: u64 = facts.targets_len;
                                                             transition ft_s > checked_targets.length {
                                                                 true -> sync_err(SYNC_ERR_CAPACITY, source_index, ri, row.requirement_identity),
-                                                                _ -> {
+                                                                false -> {
                                                                     transition ft_l > checked_targets.length - ft_s {
                                                                         true -> sync_err(SYNC_ERR_CAPACITY, source_index, ri, row.requirement_identity),
-                                                                        _ -> {
+                                                                        false -> {
                                                                             let edge_st: u8 = add_targets_edges_loop(
                                                                                 source_index,
                                                                                 plans,
@@ -1092,12 +1092,12 @@ machine build_plan_rows_loop(
                                                                             );
                                                                             transition edge_st != SYNC_OK {
                                                                                 true -> sync_err(edge_st, source_index, ri, m.name_id),
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     let rnc: u64 = $row_node_count;
                                                                                     let re_end: u64 = $row_edge_count;
                                                                                     transition rnc >= row_nodes.length || re_end < re_start {
                                                                                         true -> sync_err(SYNC_ERR_CAPACITY, source_index, ri, m.name_id),
-                                                                                        _ -> {
+                                                                                        false -> {
                                                                                             // Use direct_start with bit 63 = 0 for checked_entries.
                                                                                             row_nodes[rnc] = RowCompositionNode {
                                                                                                 plan_index: source_index,
@@ -1146,12 +1146,12 @@ machine build_plan_rows_loop(
                                                         }
                                                     }
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     let at_start: u64 = $authored_target_count;
                                                     let ae_start: u64 = $authored_entry_count;
                                                     transition m.invocations_start > invocations.length || m.invocations_len > invocations.length - m.invocations_start {
                                                         true -> sync_err(SYNC_ERR_INVALID_INVOCATION_ENTRY, source_index, ri, m.requirement_identity),
-                                                        _ -> {
+                                                        false -> {
                                                             let a_st: u8 = append_authored_entries_loop(
                                                                 invocations,
                                                                 m.invocations_start,
@@ -1164,12 +1164,12 @@ machine build_plan_rows_loop(
                                                             );
                                                             transition a_st != SYNC_OK {
                                                                 true -> sync_err(a_st, source_index, ri, m.requirement_identity),
-                                                                _ -> {
+                                                                false -> {
                                                                     let at_end: u64 = $authored_target_count;
                                                                     let ae_end: u64 = $authored_entry_count;
                                                                     transition at_end < at_start || at_end > authored_targets.length || ae_end < ae_start {
                                                                         true -> sync_err(SYNC_ERR_CAPACITY, source_index, ri, m.requirement_identity),
-                                                                        _ -> {
+                                                                        false -> {
                                                                             let edge_st: u8 = add_targets_edges_loop(
                                                                                 source_index,
                                                                                 plans,
@@ -1188,12 +1188,12 @@ machine build_plan_rows_loop(
                                                                             );
                                                                             transition edge_st != SYNC_OK {
                                                                                 true -> sync_err(edge_st, source_index, ri, m.name_id),
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     let rnc: u64 = $row_node_count;
                                                                                     let re_end: u64 = $row_edge_count;
                                                                                     transition rnc >= row_nodes.length || re_end < re_start {
                                                                                         true -> sync_err(SYNC_ERR_CAPACITY, source_index, ri, m.name_id),
-                                                                                        _ -> {
+                                                                                        false -> {
                                                                                             // Tag authored direct_start with bit 63 = 1.
                                                                                             row_nodes[rnc] = RowCompositionNode {
                                                                                                 plan_index: source_index,
@@ -1251,7 +1251,7 @@ machine build_plan_rows_loop(
                     }
             }
         },
-        _ -> sync_ok()
+        false -> sync_ok()
     }
 }
 
@@ -1287,15 +1287,15 @@ machine build_all_plans_loop(
             let plan: ProviderPlanSpec = plans[p_idx];
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> sync_err(SYNC_ERR_ROW_APPLICATION_INVALID, p_idx, 0u64, plan.name_id),
-                _ -> {
+                false -> {
                     let apps_ok: bool8 = check_plan_row_apps_loop(rows, plan.rows_start, plan.rows_len, 0u64);
                     transition !apps_ok {
                         true -> sync_err(SYNC_ERR_ROW_APPLICATION_INVALID, p_idx, 0u64, plan.name_id),
-                        _ -> {
+                        false -> {
                             transition p_idx >= plan_edge_starts.length || p_idx >= plan_edge_lens.length || p_idx >= plan_row_node_starts.length
                                     || p_idx >= plan_row_node_lens.length {
                                 true -> sync_err(SYNC_ERR_CAPACITY, p_idx, 0u64, plan.name_id),
-                                _ -> {
+                                false -> {
                                     let pe_start: u64 = $plan_edge_count;
                                     let rn_start: u64 = $row_node_count;
                                     let st: SyncValidationResult = build_plan_rows_loop(
@@ -1325,12 +1325,12 @@ machine build_all_plans_loop(
                                     );
                                     transition st.status != SYNC_OK {
                                         true -> st,
-                                        _ -> {
+                                        false -> {
                                             let pe_end: u64 = $plan_edge_count;
                                             let rn_end: u64 = $row_node_count;
                                             transition pe_end < pe_start || rn_end < rn_start {
                                                 true -> sync_err(SYNC_ERR_CAPACITY, p_idx, 0u64, plan.name_id),
-                                                _ -> {
+                                                false -> {
                                                     plan_edge_starts[p_idx] = pe_start;
                                                     plan_edge_lens[p_idx] = pe_end - pe_start;
                                                     plan_row_node_starts[p_idx] = rn_start;
@@ -1371,7 +1371,7 @@ machine build_all_plans_loop(
                 }
             }
         },
-        _ -> sync_ok()
+        false -> sync_ok()
     }
 }
 
@@ -1418,11 +1418,11 @@ machine count_unvisited_u8(
         true -> {
             let inc: u64 = match arr[i] == 0u8 {
                 true -> 1u64,
-                _ -> 0u64
+                false -> 0u64
             };
             count_unvisited_u8(arr, n, i + 1u64, acc + inc)
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -1443,14 +1443,14 @@ machine sum_plan_edges(
             let el: u64 = plan_edge_lens[i];
             let eff: u64 = match es <= edges_len && el <= edges_len - es {
                 true -> el,
-                _ -> 0u64
+                false -> 0u64
             };
             transition eff <= CYCLE_DFS_BOUND - acc {
                 true -> sum_plan_edges(plan_edge_starts, plan_edge_lens, edges_len, plan_count, i + 1u64, acc + eff),
-                _ -> CYCLE_DFS_BOUND
+                false -> CYCLE_DFS_BOUND
             }
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -1477,24 +1477,24 @@ machine cycle_dfs_iter(
     terminates by 2u64 * rem_unvisited + rem_edges + depth {
     transition depth == 0u64 {
         true -> CycleCheckResult { status: SYNC_OK, node: plan_count },
-        _ -> {
+        false -> {
             transition depth > dfs_nodes.length || depth > dfs_edge_pos.length {
                 true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: 0u64 },
-                _ -> {
+                false -> {
                     let top_idx: u64 = depth - 1u64;
                     let node: u64 = dfs_nodes[top_idx];
                     let ei: u64 = dfs_edge_pos[top_idx];
                     transition node >= plan_count || node >= color.length || node >= plan_edge_starts.length || node >= plan_edge_lens.length {
                         true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node },
-                        _ -> {
+                        false -> {
                             let e_start: u64 = plan_edge_starts[node];
                             let e_len: u64 = plan_edge_lens[node];
                             transition e_start > plan_edges.length {
                                 true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node },
-                                _ -> {
+                                false -> {
                                     transition e_len > plan_edges.length - e_start {
                                         true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node },
-                                        _ -> {
+                                        false -> {
                                             transition ei >= e_len {
                                                 true -> {
                                                     color[node] = 2u8;
@@ -1511,15 +1511,15 @@ machine cycle_dfs_iter(
                                                         rem_edges
                                                     )
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     dfs_edge_pos[top_idx] = next_edge_offset(e_len, ei);
                                                     let target: u64 = read_edge_checked(plan_edges, e_start, e_len, ei);
                                                     transition target >= plan_count || target >= color.length {
                                                         true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node },
-                                                        _ -> {
+                                                        false -> {
                                                             transition color[target] == 1u8 {
                                                                 true -> CycleCheckResult { status: SYNC_ERR_CYCLE, node: target },
-                                                                _ -> {
+                                                                false -> {
                                                                     transition color[target] == 0u8 {
                                                                         true -> {
                                                                             transition depth < dfs_nodes.length && depth < dfs_edge_pos.length
@@ -1541,10 +1541,10 @@ machine cycle_dfs_iter(
                                                                                         rem_edges - 1u64
                                                                                     )
                                                                                 },
-                                                                                _ -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: target }
+                                                                                false -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: target }
                                                                             }
                                                                         },
-                                                                        _ -> {
+                                                                        false -> {
                                                                             transition rem_edges > 0u64 {
                                                                                 true ->
                                                                                     cycle_dfs_iter(
@@ -1559,7 +1559,7 @@ machine cycle_dfs_iter(
                                                                                         rem_unvisited,
                                                                                         rem_edges - 1u64
                                                                                     ),
-                                                                                _ -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node }
+                                                                                false -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: node }
                                                                             }
                                                                         }
                                                                     }
@@ -1593,7 +1593,7 @@ machine init_u8_zero(
             arr[i] = 0u8;
             init_u8_zero(arr, n, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1614,7 +1614,7 @@ machine check_cycles_loop(
             transition start >= color.length || plan_count > color.length || plan_count > CYCLE_DFS_BOUND || plan_count > plan_edge_starts.length
                     || plan_count > plan_edge_lens.length || dfs_nodes.length == 0u64 || dfs_edge_pos.length == 0u64 {
                 true -> CycleCheckResult { status: SYNC_ERR_CAPACITY, node: start },
-                _ -> {
+                false -> {
                     transition color[start] == 0u8 {
                         true -> {
                             color[start] = 1u8;
@@ -1636,15 +1636,16 @@ machine check_cycles_loop(
                             );
                             transition hit.status != SYNC_OK {
                                 true -> hit,
-                                _ -> check_cycles_loop(plan_count, plan_edge_starts, plan_edge_lens, plan_edges, color, dfs_nodes, dfs_edge_pos, start + 1u64)
+                                false ->
+                                    check_cycles_loop(plan_count, plan_edge_starts, plan_edge_lens, plan_edges, color, dfs_nodes, dfs_edge_pos, start + 1u64)
                             }
                         },
-                        _ -> check_cycles_loop(plan_count, plan_edge_starts, plan_edge_lens, plan_edges, color, dfs_nodes, dfs_edge_pos, start + 1u64)
+                        false -> check_cycles_loop(plan_count, plan_edge_starts, plan_edge_lens, plan_edges, color, dfs_nodes, dfs_edge_pos, start + 1u64)
                     }
                 }
             }
         },
-        _ -> CycleCheckResult { status: SYNC_OK, node: plan_count }
+        false -> CycleCheckResult { status: SYNC_OK, node: plan_count }
     }
 }
 
@@ -1666,10 +1667,10 @@ machine check_direct_entries_loop(
             let covered: bool8 = entry_covered_by(e, allowed, allowed_start, allowed_len);
             transition !covered {
                 true -> entry_display_id(e),
-                _ -> check_direct_entries_loop(entries, start, len, i + 1u64, allowed, allowed_start, allowed_len)
+                false -> check_direct_entries_loop(entries, start, len, i + 1u64, allowed, allowed_start, allowed_len)
             }
         },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -1697,10 +1698,10 @@ machine push_plan_all_rows_loop(
                     $stack_top = top + 1u64;
                     push_plan_all_rows_loop(rn_start, rn_len, row_node_count, i + 1u64, stack, stack_top)
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1726,10 +1727,10 @@ machine push_node_edges_loop(
                     let rn_len: u64 = plan_row_node_lens[edge.target_plan];
                     transition rn_start > row_node_count {
                         true -> false,
-                        _ -> {
+                        false -> {
                             transition rn_len > row_node_count - rn_start {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     transition edge.has_target_row {
                                         true -> {
                                             let trow: u64 = edge.target_row;
@@ -1752,17 +1753,17 @@ machine push_node_edges_loop(
                                                                 stack_top
                                                             )
                                                         },
-                                                        _ -> false
+                                                        false -> false
                                                     }
                                                 },
-                                                _ -> false
+                                                false -> false
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             let pushed_all: bool8 = push_plan_all_rows_loop(rn_start, rn_len, row_node_count, 0u64, stack, stack_top);
                                             transition !pushed_all {
                                                 true -> false,
-                                                _ ->
+                                                false ->
                                                     push_node_edges_loop(
                                                         row_edges,
                                                         e_start,
@@ -1782,10 +1783,10 @@ machine push_node_edges_loop(
                         }
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1804,23 +1805,23 @@ machine check_node_direct_entries(
         true -> {
             transition raw_start > authored_entries.length || node.direct_len > authored_entries.length - raw_start {
                 true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id },
-                _ -> {
+                false -> {
                     let uncovered: u64 = check_direct_entries_loop(authored_entries, raw_start, node.direct_len, 0u64, invocations, allowed_start, allowed_len);
                     transition uncovered != 0u64 {
                         true -> CeilingDfsResult { status: SYNC_ERR_CEILING_EXCEEDED, uncovered_id: uncovered },
-                        _ -> CeilingDfsResult { status: SYNC_OK, uncovered_id: 0u64 }
+                        false -> CeilingDfsResult { status: SYNC_OK, uncovered_id: 0u64 }
                     }
                 }
             }
         },
-        _ -> {
+        false -> {
             transition raw_start > checked_entries.length || node.direct_len > checked_entries.length - raw_start {
                 true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id },
-                _ -> {
+                false -> {
                     let uncovered: u64 = check_direct_entries_loop(checked_entries, raw_start, node.direct_len, 0u64, invocations, allowed_start, allowed_len);
                     transition uncovered != 0u64 {
                         true -> CeilingDfsResult { status: SYNC_ERR_CEILING_EXCEEDED, uncovered_id: uncovered },
-                        _ -> CeilingDfsResult { status: SYNC_OK, uncovered_id: 0u64 }
+                        false -> CeilingDfsResult { status: SYNC_OK, uncovered_id: 0u64 }
                     }
                 }
             }
@@ -1854,13 +1855,13 @@ machine check_reachable_ceiling_dfs(
     terminates by stack_stride * rem_unvisited + cur_top {
     transition cur_top == 0u64 {
         true -> CeilingDfsResult { status: SYNC_OK, uncovered_id: 0u64 },
-        _ -> {
+        false -> {
             let next_top: u64 = cur_top - 1u64;
             let node_idx: u64 = stack[next_top];
             $stack_top = next_top;
             transition node_idx >= row_node_count || node_idx >= visited.length {
                 true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node_idx },
-                _ -> {
+                false -> {
                     transition visited[node_idx] != 0u8 {
                         true ->
                             check_reachable_ceiling_dfs(
@@ -1881,7 +1882,7 @@ machine check_reachable_ceiling_dfs(
                                 rem_unvisited,
                                 next_top
                             ),
-                        _ -> {
+                        false -> {
                             visited[node_idx] = 1u8;
                             let node: RowCompositionNode = row_nodes[node_idx];
                             let direct_res: CeilingDfsResult = check_node_direct_entries(
@@ -1894,12 +1895,12 @@ machine check_reachable_ceiling_dfs(
                             );
                             transition direct_res.status != SYNC_OK {
                                 true -> direct_res,
-                                _ -> {
+                                false -> {
                                     let ne_s: u64 = node.edges_start;
                                     let ne_l: u64 = node.edges_len;
                                     transition ne_s > row_edges.length || ne_l > row_edges.length - ne_s {
                                         true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id },
-                                        _ -> {
+                                        false -> {
                                             let push_ok: bool8 = push_node_edges_loop(
                                                 row_edges,
                                                 ne_s,
@@ -1914,7 +1915,7 @@ machine check_reachable_ceiling_dfs(
                                             let pushed_top: u64 = $stack_top;
                                             transition !push_ok {
                                                 true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id },
-                                                _ -> {
+                                                false -> {
                                                     transition rem_unvisited > 0u64 && pushed_top <= stack.length && (stack_stride * (rem_unvisited - 1u64) + pushed_top) < (stack_stride * rem_unvisited + cur_top) {
                                                         true ->
                                                             check_reachable_ceiling_dfs(
@@ -1935,7 +1936,7 @@ machine check_reachable_ceiling_dfs(
                                                                 rem_unvisited - 1u64,
                                                                 pushed_top
                                                             ),
-                                                        _ -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id }
+                                                        false -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id }
                                                     }
                                                 }
                                             }
@@ -1982,7 +1983,7 @@ machine check_all_ceilings_loop(
                     );
                     transition direct_res.status != SYNC_OK {
                         true -> sync_err(direct_res.status, root.plan_index, ri, direct_res.uncovered_id),
-                        _ ->
+                        false ->
                             check_all_ceilings_loop(
                                 row_nodes,
                                 row_node_count,
@@ -1998,10 +1999,10 @@ machine check_all_ceilings_loop(
                             )
                     }
                 },
-                _ -> {
+                false -> {
                     transition row_node_count > visited.length || row_node_count > CEILING_DFS_MAX_NODES || stack.length == 0u64 || stack.length > CEILING_DFS_MAX_STACK {
                         true -> sync_err(SYNC_ERR_CAPACITY, root.plan_index, ri, root.requirement_id),
-                        _ -> {
+                        false -> {
                             init_u8_zero(visited, row_node_count, 0u64);
                             stack[0u64] = ri;
                             mutable stack_top: u64 = 1u64;
@@ -2025,7 +2026,7 @@ machine check_all_ceilings_loop(
                             );
                             transition ceiling_res.status != SYNC_OK {
                                 true -> sync_err(ceiling_res.status, root.plan_index, ri, ceiling_res.uncovered_id),
-                                _ ->
+                                false ->
                                     check_all_ceilings_loop(
                                         row_nodes,
                                         row_node_count,
@@ -2045,7 +2046,7 @@ machine check_all_ceilings_loop(
                 }
             }
         },
-        _ -> sync_ok()
+        false -> sync_ok()
     }
 }
 
@@ -2094,7 +2095,7 @@ public machine validate_selected_synchronous_composition_slices(
     let plan_check: SyncValidationResult = validate_exact_selected_synchronous_plans(plans);
     transition plan_check.status != SYNC_OK {
         true -> plan_check,
-        _ -> {
+        false -> {
             mutable plan_edge_count: u64 = 0u64;
             mutable row_edge_count: u64 = 0u64;
             mutable authored_target_count: u64 = 0u64;
@@ -2127,10 +2128,10 @@ public machine validate_selected_synchronous_composition_slices(
             );
             transition build_res.status != SYNC_OK {
                 true -> build_res,
-                _ -> {
+                false -> {
                     transition plans.length > color_scratch.length || plans.length > dfs_nodes_scratch.length || plans.length > dfs_edge_pos_scratch.length {
                         true -> sync_err(SYNC_ERR_CAPACITY, 0u64, 0u64, plans.length),
-                        _ -> {
+                        false -> {
                             init_u8_zero(color_scratch, plans.length, 0u64);
                             let cycle_res: CycleCheckResult = check_cycles_loop(
                                 plans.length,
@@ -2146,13 +2147,13 @@ public machine validate_selected_synchronous_composition_slices(
                                 true -> {
                                     transition cycle_res.status == SYNC_ERR_CYCLE && cycle_res.node < plans.length {
                                         true -> sync_err(SYNC_ERR_CYCLE, cycle_res.node, 0u64, plans[cycle_res.node].schema_trait_name_id),
-                                        _ -> sync_err(SYNC_ERR_CAPACITY, cycle_res.node, 0u64, plans.length)
+                                        false -> sync_err(SYNC_ERR_CAPACITY, cycle_res.node, 0u64, plans.length)
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     transition row_node_count > row_nodes_scratch.length {
                                         true -> sync_err(SYNC_ERR_CAPACITY, 0u64, 0u64, row_node_count),
-                                        _ ->
+                                        false ->
                                             check_all_ceilings_loop(
                                                 @row_nodes_scratch[..],
                                                 row_node_count,
