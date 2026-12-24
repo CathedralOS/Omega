@@ -1,6 +1,6 @@
 # Source pipeline representations
 
-Source stages pass seven forms down the pipeline: tokens, syntax trees, resolved trees, typed trees, prepared typed trees, the lowered program and the checked program. The checked program keeps the exact lowered program and its proof records; stage 07 publishes the [Psi artifact](../../psi/).
+Source stages pass frozen `SyntaxTrees` with additive zero-copy side tables (`ResolvedSideTable`, `TypedSideTable`, `PreparedSideTable`) into the lowered program and checked program. The checked program keeps the exact lowered program and its proof records; stage 07 publishes the [Psi artifact](../../psi/).
 
 ## Program forms along the pipeline
 
@@ -9,12 +9,12 @@ This table shows which stage produces each form and which stage consumes it.
 | Program form | Producer | Next consumer |
 | --- | --- | --- |
 | [Tokens](tokens/token_stream.rs) | [Lexer](../pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs) | [Parser](../pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs) |
-| [Syntax trees](syntax-trees/syntax_trees.rs) | [Parser](../pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs) | [Name resolution](../pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve.rs) |
-| [Resolved source](symbol-resolved-trees/symbol_resolved_trees.rs) and its [symbol table](symbol-resolved-trees/symbol-table/symbol_table.rs) | Name resolution | [Typing](../pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) |
-| [Typed source](typed-trees/typed_trees.rs) | Typing | [Stage 04 preparation](../pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/src/preparation.rs) |
-| [Prepared typed trees](prepared-source/lib.rs) | [Stage 04](../pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/src/preparation.rs) runs specialization and domain preparation while preserving typing's record-pattern identities | [Stage 05 lowering](../pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) |
-| [Lowered program](lowered-program/lowered_program.rs), bound to its source in a [lowered source publication](lowered-source-publication/lowered_source_publication.rs) | [Stage 05 lowering](../pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) | [Stage 06 checking](../pipeline/03_check/06_lowered-program-to-checked-program/src/publication/publication.rs) reads the root closure, demanded forms and proof records without reading source |
-| [Checked program](checked-program/checked_program.rs) | The [lowered-form checker](../pipeline/03_check/06_lowered-program-to-checked-program/src/publication/publication.rs) pairs its verdict with the lowering's source | The [accepted-source factory](../pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs) hands that verdict to [stage 07 publication](../pipeline/03_check/07_checked-program-to-psi/src/source/publication.rs) |
+| [Syntax trees](syntax-trees/syntax_trees.rs) | [Parser](../pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs) | [Name resolution](../pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/lib.rs) |
+| [Resolved side-table](symbol-resolved-trees/side_table.rs) and its [symbol table](symbol-resolved-trees/symbol-table/symbol_table.rs) | Name resolution | [Typing](../pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table.rs) |
+| [Typed side-table](typed-trees/side_table.rs) | Typing | [Stage 04 preparation](../pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/src/side_table_preparation.rs) |
+| [Prepared side-table](prepared-source/side_table.rs) | [Stage 04](../pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/src/side_table_preparation.rs) runs specialization, constant folding, and domain/layout preparation | [Stage 05 lowering](../pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/side_table_lowering.rs) |
+| [Lowered program](lowered-program/lowered_program.rs), bound to its source in a [lowered source publication](lowered-source-publication/lowered_source_publication.rs) | [Stage 05 lowering](../pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/side_table_lowering.rs) | [Stage 06 checking](../pipeline/03_check/06_lowered-program-to-checked-program/src/publication/publication.rs) reads the root closure, demanded forms and proof records without reading source |
+| [Checked program](checked-program/checked_program.rs) | The [lowered-form checker](../pipeline/03_check/06_lowered-program-to-checked-program/src/publication/publication.rs) pairs its verdict with the lowering's source | The [accepted-source factory](../pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs) publishes the checked program |
 | [Published target providers](published-target-providers/publication.rs) | [Stage 07](../pipeline/03_check/07_checked-program-to-psi/src/provider_supply/demand.rs) binds checked provider demand and completed Build bindings to a Psi manifest and deployment | [Native provider demand](../../psi-to-code/representations/admitted-native-inputs/provider-demand/src/lib.rs) reads them for that manifest and target |
 
 When a dependency's Build selects a provider or native binding, the package stores those [declarations and arguments](retained-product-selections/selections.rs). Build keeps [provider choices](../../build/inputs/package/provider_selections.rs) and [native bindings](../../build/inputs/package/native_bindings.rs) in the dependency's package handoff, and the source compiler checks them against the consumer.
@@ -25,12 +25,11 @@ The shared Psi representation has companion crates for [canonical encoding](../.
 
 ## Who can build a product
 
-Stages 04, 05 and 06 each hand the next stage a value proving a step ran: preparation finished, lowering produced this program from this source, or the checker accepted it. To stop another stage from forging that value and skipping the check, each type has private fields and a single constructor requiring a capability token:
+Stages 05 and 06 each hand the next stage a value proving a step ran: lowering produced this program from this source, or the checker accepted it. To stop another stage from forging that value and skipping the check, each type has private fields and a single constructor requiring a capability token:
 
 | Product | Constructor | Capability | Only linked by |
 | --- | --- | --- | --- |
-| [Prepared typed trees](prepared-source/lib.rs) | `PreparedTypedTrees::new` | [`PreparationIssuer`](prepared-source/issuer/issuer.rs) | stage 04 |
-| [Lowered source publication](lowered-source-publication/lowered_source_publication.rs) | `LoweredSourcePublication::from_lowering` | [`LoweringIssuer`](lowered-source-publication/issuer/issuer.rs) | stage 05 |
+| [Lowered source publication](lowered-source-publication/lowered_source_publication.rs) | `LoweredSourceFreePublication::from_lowering` | [`LoweringIssuer`](lowered-source-publication/issuer/issuer.rs) | stage 05 |
 | [Checked program and its judgment](checked-program/checked_program.rs) | `CheckedProgram::from_judgment`, `CheckedPublication::from_judgment` | [`CheckerIssuer`](checked-program/issuer/issuer.rs) | stage 06 |
 
 Each capability lives alone in its own crate. Because Rust restricts access to crates listed in `Cargo.toml`, any stage that omits the issuer crate cannot call the constructor. `./target/release/xtask check-boundary` rejects the issuer in any other manifest, even as a test dependency. The native pipeline uses the same pattern for [bound framed machine](../../psi-to-code/representations/bound-framed-machine/issuer/issuer.rs).
@@ -47,12 +46,11 @@ Each capability lives alone in its own crate. Because Rust restricts access to c
 | [Resources across suspension](../../../../../wiki/spec/resources/suspension.md) | Live places, loan origins and backing across suspending calls. (The compiler still encodes the retired carry policy.) |
 | [Effects](../../../../../wiki/spec/language/effects.md) | Service identity, synchronous calls, suspension, blocking, crash routes and positive progress, kept separate even when computed in one graph walk. |
 
-The [resolved domain](symbol-resolved-trees/nodes/declarations/domain.rs)
-and [typed domain](typed-trees/definitions/declarations/domain.rs) store
-predicate, role, route, alias, classification and semantic-identity records.
-The [typed machine](typed-trees/callables/calls_and_control_flow.rs) stores
-normalized supply, termination plan, service row and separate operational
-clauses. Shared definitions live in
+The [resolved side-table](symbol-resolved-trees/side_table.rs),
+[typed side-table](typed-trees/side_table.rs), and
+[prepared side-table](prepared-source/side_table.rs) index declarations,
+types, domain roles, and specialization plans directly against frozen syntax
+handles without cloning ASTs. Shared definitions live in
 [semantic vocabulary](../../foundation/semantic-records/src/lib.rs). Storing
 these records does not imply that every downstream proof, normalization or use
 is implemented yet.
