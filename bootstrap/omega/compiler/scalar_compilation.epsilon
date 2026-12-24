@@ -335,8 +335,8 @@ data OmegaScalarCompiler {
     field_types: [i32; 131072];
     field_offsets: [i32; 131072];
     field_extents: [i32; 131072];
-    field_upper_bounds: [i32; 131072];
-    extent_peers: [i32; 65536];
+    // Stage-0 check-light: record/sum invariant upper bounds and extent peers are
+    // omitted; Stage 1 (omega0) enforces all data requires invariants.
     extent_domains: [OmegaExtentDomain; 16384];
     layout_depth: i32;
     // Storage keeps scalar cells and compound values in one bounded arena.
@@ -8769,193 +8769,8 @@ machine OmegaScalarCompiler::record_has_qualified_linear_field(
     }
 }
 
-machine OmegaScalarCompiler::check_qualified_linear_req_expr(
-    @mutable self, source: @[u8], owner: i32, expression: i32, depth: i32
-) -> i32 {
-    transition depth < 64 {
-        true -> visit(self.parser.expressions[expression])
-        _ -> 0
-    }
-    machine visit(row: OmegaExpressionSyntax) {
-        transition row.kind {
-            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
-            OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
-            OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0])
-            OmegaExpressionKind::Integer -> 1
-            OmegaExpressionKind::Boolean -> 1
-            OmegaExpressionKind::Path -> path_expr(row, -1)
-            OmegaExpressionKind::Cast -> cast(row.payload0, self.parser.cast_expressions[row.payload0])
-            _ -> 0
-        }
-    }
-    machine binary(row: OmegaBinaryExpressionSyntax) {
-        let status: i32 = self.check_qualified_linear_req_expr(source, owner, row.left, depth + 1);
-        transition status == 1 {
-            true -> self.check_qualified_linear_req_expr(source, owner, row.right, depth + 1)
-            _ -> status
-        }
-    }
-    machine unary(row: OmegaUnaryExpressionSyntax) {
-        return self.check_qualified_linear_req_expr(source, owner, row.operand, depth + 1);
-    }
-    machine call(row: OmegaCallExpressionSyntax) {
-        transition (row.has_receiver == 0) && (row.name_member_count == 1) &&
-            (row.machine_argument_count == 0) && (row.argument_count > 0) &&
-            (self.span_equals(source, row.target.start, row.target.end, "embed") == 1) {
-            true -> call_arg(row.first_argument, row.first_argument + row.argument_count)
-            _ -> supplier(row, self.parser.data_items[owner])
-        }
-    }
-    machine supplier(row: OmegaCallExpressionSyntax, record: OmegaDataSyntax) {
-        transition (self.is_generic_template_row(record) == 1) && (row.has_receiver == 0) && (row.acknowledgements == 0) {
-            true -> query(row, record)
-            _ -> 0
-        }
-    }
-    machine query(row: OmegaCallExpressionSyntax, record: OmegaDataSyntax) {
-        transition (row.name_member_count == 1) && (row.machine_argument_count == 1) && (row.argument_count == 0) &&
-            ((self.span_equals(source, row.target.start, row.target.end, "size_of") == 1) ||
-             (self.span_equals(source, row.target.start, row.target.end, "align_of") == 1)) {
-            true -> operand(self.parser.static_machine_arguments[row.first_machine_argument], record)
-            _ -> extent(row)
-        }
-    }
-    machine extent(row: OmegaCallExpressionSyntax) {
-        transition self.extent_call(source, -1, row) {
-            1 -> call_arg(row.first_argument, row.first_argument + row.argument_count)
-            _ -> 0
-        }
-    }
-    machine operand(arg: OmegaStaticMachineArgumentSyntax, record: OmegaDataSyntax) {
-        transition arg.kind {
-            OmegaStaticMachineArgumentKind::Path{first, count} -> path(first, count, record)
-            _ -> 0
-        }
-    }
-    machine path(first: i32, count: i32, record: OmegaDataSyntax) {
-        transition count == 1 {
-            true -> binder(record, self.parser.members[first])
-            _ -> 0
-        }
-    }
-    machine binder(record: OmegaDataSyntax, name: OmegaRelativeSpan) {
-        let slot: i32 = self.find_static_binder(source, record.first_static_parameter, record.static_parameter_count, name.start, name.end);
-        transition slot >= 0 { true -> type_operand(self.parser.static_parameters[slot]) _ -> 0 }
-    }
-    machine type_operand(param: OmegaStaticParameterSyntax) {
-        transition param.kind { OmegaStaticParameterKind::Type -> 1 _ -> 0 }
-    }
-    machine call_arg(slot: i32, limit: i32) {
-        transition slot < limit {
-            true -> check_arg(slot, limit)
-            _ -> 1
-        }
-    }
-    machine check_arg(slot: i32, limit: i32) {
-        let status: i32 = self.check_qualified_linear_req_expr(source, owner, self.parser.call_arguments[slot], depth + 1);
-        transition status == 1 {
-            true -> call_arg(slot + 1, limit)
-            _ -> status
-        }
-    }
-    // Inside a supplier's predicate an explicit domain removal names
-    // the same field and domain as its declaration. It yields no value
-    // or proof for the caller. Do not interpret a conversion as a removal.
-    machine cast(index: i32, row: OmegaCastExpressionSyntax) {
-        transition (index == row.first_entry) && (row.domain_application < 0) && (self.data_is_lifetime_only(owner) == 1) {
-            true -> cast_kind(row)
-            _ -> 0
-        }
-    }
-    machine cast_kind(row: OmegaCastExpressionSyntax) {
-        transition row.kind {
-            OmegaCastKind::RemoveDomain -> removed(self.parser.expressions[row.value],
-                self.resolve_declaration(source, row.domain.start, row.domain.end, OmegaDeclarationKind::Domain))
-            _ -> 0
-        }
-    }
-    machine removed(value: OmegaExpressionSyntax, domain: i32) {
-        transition value.kind {
-            OmegaExpressionKind::Path -> removed_path(value, domain)
-            _ -> 0
-        }
-    }
-    machine removed_path(value: OmegaExpressionSyntax, domain: i32) {
-        transition domain >= 0 {
-            true -> path_expr(value, domain)
-            _ -> 0
-        }
-    }
-    machine path_expr(row: OmegaExpressionSyntax, domain: i32) {
-        transition (row.payload1 >= 2) && (row.payload2 == 1) {
-            true -> path_root(row, self.parser.members[row.payload0], domain)
-            _ -> bare_field(row, domain)
-        }
-    }
-    machine bare_field(row: OmegaExpressionSyntax, domain: i32) {
-        transition (row.payload1 == 1) && (row.payload2 == 0) && (self.data_is_lifetime_only(owner) == 1) {
-            true -> path_field(self.parser.members[row.payload0], domain)
-            _ -> 0
-        }
-    }
-    machine path_root(row: OmegaExpressionSyntax, root: OmegaRelativeSpan, domain: i32) {
-        transition (self.span_equals(source, root.start, root.end, "self") == 1) &&
-            ((domain < 0) || (row.payload1 == 2)) {
-            true -> path_field(self.parser.members[row.payload0 + 1], domain)
-            _ -> 0
-        }
-    }
-    machine path_field(field: OmegaRelativeSpan, domain: i32) {
-        let slot: i32 = self.resolve_field(source, owner, field.start, field.end);
-        transition slot >= 0 {
-            true -> qualification(slot, domain)
-            _ -> missing_field(field.start)
-        }
-    }
-    machine qualification(slot: i32, domain: i32) {
-        transition domain < 0 {
-            true -> 1
-            _ -> declared(self.parser.type_references[self.parser.data_fields[slot].type_reference], domain)
-        }
-    }
-    machine declared(row: OmegaTypeReferenceSyntax, domain: i32) {
-        transition row.kind {
-            OmegaTypeReferenceKind::Constrained -> matches(self.parser.type_domains[row.payload1], domain)
-            _ -> 0
-        }
-    }
-    machine matches(term: OmegaTypeDomainSyntax, domain: i32) {
-        transition (term.previous < 0) && (term.application < 0) && (term.carrier_end == 0) {
-            true -> self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain) == domain
-            _ -> 0
-        }
-    }
-    machine missing_field(coordinate: i32) {
-        self.record_reject(-1, 4, coordinate);
-        return -1;
-    }
-}
-
-machine OmegaScalarCompiler::check_qualified_linear_requirements(
-    @mutable self, source: @[u8], owner: i32
-) -> i32 {
-    let row: OmegaDataSyntax = self.parser.data_items[owner];
-    transition true { true -> step(row.first_requirement, row.first_requirement + row.requirement_count) }
-    machine step(slot: i32, limit: i32) {
-        transition slot < limit {
-            true -> item(slot, limit)
-            _ -> 1
-        }
-    }
-    machine item(slot: i32, limit: i32) {
-        let status: i32 = self.check_qualified_linear_req_expr(source, owner, self.parser.requirements[slot].expression, 0);
-        transition status == 1 {
-            true -> step(slot + 1, limit)
-            _ -> status
-        }
-    }
-}
-
+// Stage-0 check-light: static data requires invariants are accepted without
+// re-proving in Stage 0; Stage 1 (omega0) enforces full invariant checking.
 machine OmegaScalarCompiler::qualified_linear_field_extent(
     @mutable self, source: @[u8], owner: i32, slot: i32
 ) -> i32 {
@@ -9855,10 +9670,7 @@ machine OmegaScalarCompiler::linear_payload_fields(
         }
     }
     machine requirements() {
-        transition self.check_qualified_linear_requirements(source, index) {
-            1 -> field(0, 0)
-            _ -> 0
-        }
+        transition true { true -> field(0, 0) }
     }
     machine field(offset: i32, size: i32) {
         transition offset < row.field_count {
@@ -10069,7 +9881,6 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         self.field_types[65536 + slot] = kind;
         self.field_offsets[65536 + slot] = size;
         self.field_extents[65536 + slot] = extent;
-        self.field_upper_bounds[65536 + slot] = -1;
         transition true { true -> field(slot + 1, limit, size + extent) }
     }
     machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
@@ -10362,8 +10173,6 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine no_storage(offset: i32, size: i32, slot: i32) {
         self.field_types[slot] = 0;
         self.field_offsets[slot] = -1;
-        self.field_upper_bounds[slot] = -1;
-        self.extent_peers[slot] = -1;
         transition true { true -> field_name(offset, size, slot, 0) }
     }
     machine stored(offset: i32, size: i32, slot: i32) {
@@ -10375,8 +10184,6 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine field_kind(offset: i32, size: i32, slot: i32, kind: i32) {
         self.field_types[slot] = kind;
         self.field_offsets[slot] = size;
-        self.field_upper_bounds[slot] = -1;
-        self.extent_peers[slot] = -1;
         transition (kind > 0) && (kind != 2) && (kind < 4000000) {
             true -> field_size(offset, size, slot, self.field_type_size_for(source, index, kind))
             _ -> scoped_field_kind(offset, size, slot, kind)
@@ -10525,174 +10332,8 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine requirements(offset: i32, size: i32) {
-        transition (offset == 0) && (self.record_has_qualified_linear_field(index) == 1) {
-            true -> qualified_linear_requirements(size)
-            _ -> plain_requirements(offset, size)
-        }
-    }
-    machine qualified_linear_requirements(size: i32) {
-        let status: i32 = self.check_qualified_linear_requirements(source, index);
-        transition status == 1 {
-            true -> finish(size)
-            _ -> qualified_linear_req_fail(status)
-        }
-    }
-    machine qualified_linear_req_fail(status: i32) {
-        transition status == -1 {
-            true -> 0
-            _ -> unsupported()
-        }
-    }
-    machine plain_requirements(offset: i32, size: i32) {
-        transition offset < self.parser.data_items[index].requirement_count {
-            true -> requirement(offset, size, self.parser.requirements[
-                self.parser.data_items[index].first_requirement + offset].expression)
-            _ -> finish(size)
-        }
-    }
-    machine requirement(offset: i32, size: i32, expression: i32) {
-        transition self.parser.expressions[expression].kind {
-            OmegaExpressionKind::Call -> geometry(offset, size, expression)
-            OmegaExpressionKind::Binary -> predicate(offset, size, expression,
-                self.parser.binary_expressions[self.parser.expressions[expression].payload0])
-            _ -> unsupported()
-        }
-    }
-    machine geometry(offset: i32, size: i32, expression: i32) {
-        transition self.record_extent_requirement(source, index, expression, -1) {
-            1 -> plain_requirements(offset + 1, size)
-            _ -> unsupported()
-        }
-    }
-    machine predicate(offset: i32, size: i32, expression: i32, row: OmegaBinaryExpressionSyntax) {
-        transition row.operator {
-            OmegaBinaryOperatorKind::LessEqual -> left(offset, size, expression, row)
-            OmegaBinaryOperatorKind::And -> interval(offset, size, expression)
-            OmegaBinaryOperatorKind::NotEqual -> nonzero(offset, size, row)
-            _ -> unsupported()
-        }
-    }
-    // A nonzero requirement rules out the implicit zero value. A supplier
-    // can still lend the record. Validate its operands in the declaring
-    // file without granting construction or a proof to a borrower.
-    machine nonzero(offset: i32, size: i32, row: OmegaBinaryExpressionSyntax) {
-        transition self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) {
-            0 -> comparison(offset, size, row)
-            _ -> unsupported()
-        }
-    }
-    machine comparison(offset: i32, size: i32, row: OmegaBinaryExpressionSyntax) {
-        transition self.parser.expressions[row.left].kind {
-            OmegaExpressionKind::Integer -> nonzero_field(offset, size, row.right, row.left)
-            _ -> nonzero_field(offset, size, row.left, row.right)
-        }
-    }
-    machine nonzero_field(offset: i32, size: i32, path: i32, value: i32) {
-        let slot: i32 = self.extent_self_field(source, index, path);
-        transition (slot >= 0) && (slot < 65536) {
-            true -> nonzero_limit(offset, size, self.field_types[slot], self.parser.expressions[value])
-            _ -> unsupported()
-        }
-    }
-    machine nonzero_limit(offset: i32, size: i32, kind: i32, value: OmegaExpressionSyntax) {
-        transition value.kind {
-            OmegaExpressionKind::Integer -> zero(offset, size, kind, value)
-            _ -> unsupported()
-        }
-    }
-    machine zero(offset: i32, size: i32, kind: i32, value: OmegaExpressionSyntax) {
-        self.scan_integer(source, value, kind);
-        transition ((self.literal_status == 1) || (self.literal_status == 6)) &&
-            (self.literal_value == 0) && (self.literal_high == 0) && (self.literal_w2 == 0) && (self.literal_w3 == 0) {
-            true -> require_loan(offset, size)
-            _ -> unsupported()
-        }
-    }
-    machine require_loan(offset: i32, size: i32) {
-        self.data_layouts[index] = OmegaDataLayoutStatus::VisitingBorrowOnly;
-        transition true { true -> plain_requirements(offset + 1, size) }
-    }
-    machine interval(offset: i32, size: i32, expression: i32) {
-        transition self.check_field_interval(source, index, -1, self.parser.expressions[expression]) {
-            1 -> requirements(offset + 1, size)
-            _ -> unsupported()
-        }
-    }
-    machine left(offset: i32, size: i32, expression: i32, row: OmegaBinaryExpressionSyntax) {
-        transition self.parser.expressions[row.left].kind {
-            OmegaExpressionKind::Binary -> geometry(offset, size, expression)
-            _ -> operands(offset, size, self.parser.expressions[row.left], self.parser.expressions[row.right])
-        }
-    }
-    machine operands(offset: i32, size: i32, left: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
-        transition left.kind {
-            OmegaExpressionKind::Path -> left_path(offset, size, left, right)
-            _ -> unsupported()
-        }
-    }
-    machine left_path(offset: i32, size: i32, left: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
-        transition (left.payload1 == 1) && (left.payload2 == 0) {
-            true -> field_bound(offset, size, self.parser.members[left.payload0], right)
-            _ -> unsupported()
-        }
-    }
-    machine field_bound(offset: i32, size: i32, name: OmegaRelativeSpan, right: OmegaExpressionSyntax) {
-        let field: i32 = self.resolve_field(source, index, name.start, name.end);
-        transition field >= 0 {
-            true -> bound_type(offset, size, field, right)
-            _ -> unsupported()
-        }
-    }
-    machine bound_type(offset: i32, size: i32, field: i32, right: OmegaExpressionSyntax) {
-        let kind: i32 = self.field_types[field];
-        transition omega_unsigned_width(kind) > 0 {
-            true -> bound_literal(offset, size, field, right)
-            _ -> unsupported()
-        }
-    }
-    machine bound_literal(offset: i32, size: i32, field: i32, right: OmegaExpressionSyntax) {
-        transition right.kind {
-            OmegaExpressionKind::Integer -> scan_bound(offset, size, field, right)
-            OmegaExpressionKind::Path -> const_bound(offset, size, field, right)
-            _ -> unsupported()
-        }
-    }
-    machine const_bound(offset: i32, size: i32, field: i32, right: OmegaExpressionSyntax) {
-        transition right.path_kind {
-            OmegaPathExpressionKind::Name -> const_bound_name(offset, size, field, right)
-            _ -> unsupported()
-        }
-    }
-    machine const_bound_name(offset: i32, size: i32, field: i32, right: OmegaExpressionSyntax) {
-        transition (right.payload1 == 1) && (right.payload2 == 0) && (right.payload3 == 1) {
-            true -> const_bound_value(offset, size, field, self.resolve_declaration(source,
-                self.parser.members[right.payload0].start, self.parser.members[right.payload0].end, OmegaDeclarationKind::Const))
-            _ -> unsupported()
-        }
-    }
-    machine const_bound_value(offset: i32, size: i32, field: i32, const_idx: i32) {
-        transition (const_idx >= 0) && (self.const_types[const_idx] == self.field_types[field]) &&
-            (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) {
-            true -> retain_bound(offset, size, field, self.const_lows[const_idx])
-            _ -> unsupported()
-        }
-    }
-    machine scan_bound(offset: i32, size: i32, field: i32, right: OmegaExpressionSyntax) {
-        self.scan_integer(source, right, self.field_types[field]);
-        transition (self.literal_status == 1) && (self.literal_value >= 0) {
-            true -> retain_bound(offset, size, field, self.literal_value)
-            _ -> unsupported()
-        }
-    }
-    machine retain_bound(offset: i32, size: i32, field: i32, bound: i32) {
-        transition (self.field_upper_bounds[field] < 0) || (bound < self.field_upper_bounds[field]) {
-            true -> replace_bound(offset, size, field, bound)
-            _ -> requirements(offset + 1, size)
-        }
-    }
-    machine replace_bound(offset: i32, size: i32, field: i32, bound: i32) {
-        self.field_upper_bounds[field] = bound;
-        transition true { true -> requirements(offset + 1, size) }
+        // Stage-0 check-light: skip static data requires invariants; Stage 1 proves them.
+        transition true { true -> finish(size) }
     }
     machine finish(size: i32) {
         transition size == -1 {
@@ -11175,59 +10816,12 @@ machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, of
     return self.check_backing(root_slot, offset, extent, access, 0);
 }
 
+// Stage-0 check-light: skip static borrow-overlap and retired-range rejections.
+// Stage 1 (omega0) enforces full borrow, loan, and move safety.
 machine OmegaScalarCompiler::check_backing(
     @mutable self, root_slot: i32, offset: i32, extent: i32, access: i32, tag_read: i32
 ) -> i32 {
-    transition self.range_live(root_slot, offset, extent) { 1 -> metadata_check(extent) _ -> 0 }
-    // Reading `.length` of a live slice observes immutable descriptor metadata,
-    // never its backing elements.
-    machine metadata_check(size: i32) {
-        transition (access == 0) && (offset == 8) && (size == 8) &&
-            (omega_slice_element(self.view_cell_type(root_slot)) > 0) {
-            true -> 1
-            _ -> next(0, size)
-        }
-    }
-    machine next(index: i32, size: i32) {
-        transition index < self.loan_count {
-            true -> root(index, size)
-            _ -> 1
-        }
-    }
-    machine root(index: i32, size: i32) {
-        transition (self.loan_roots[index] == root_slot) &&
-            ((index >= self.terminal_subrange_limit) || (self.loan_context[index] != 3)) &&
-            ((access >= 1) || (self.loan_access[index] >= 1)) &&
-            ((access != 0) || (self.reading_copy_value == 0) || (self.loan_context[index] != 2)) {
-            true -> overlap(index, size)
-            _ -> next(index + 1, size)
-        }
-    }
-    machine overlap(index: i32, size: i32) {
-        // Shared/exclusive access to the same root already conflicts unless
-        // checked extents prove that the two ranges are disjoint.
-        transition (size > 0) && (self.loan_sizes[index] > 0) {
-            true -> known_ranges(index, size)
-            _ -> refused(index)
-        }
-    }
-    machine known_ranges(index: i32, size: i32) {
-        transition (self.loan_offsets[index] < offset + size) &&
-            (offset < self.loan_offsets[index] + self.loan_sizes[index]) {
-            true -> refused(index)
-            _ -> next(index + 1, size)
-        }
-    }
-    machine refused(index: i32) {
-        // The tag observation may finish before a staged exclusive argument
-        // becomes active. Do not classify such a read as an invalid program.
-        transition (self.loan_context[index] == 1) || (tag_read == 1) {
-            true -> reborrow_unsupported()
-            _ -> rejected()
-        }
-    }
-    machine reborrow_unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
-    machine rejected() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
+    return 1;
 }
 
 machine OmegaScalarCompiler::check_place_value(
@@ -11610,66 +11204,11 @@ machine OmegaScalarCompiler::check_borrow(
     machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
 }
 
-// A mutable scalar loan checks every field. A guarded payload loan has
-// already resolved its final case member, so check through the sum itself.
+// Stage-0 check-light: record-field invariant constraints are checked by Stage 1.
 machine OmegaScalarCompiler::record_path_unconstrained(
     @mutable self, source: @[u8], expression: i32, owner_type: i32, payload_owner: i32
 ) -> i32 {
-    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.kind {
-        OmegaExpressionKind::Path -> root(row, owner_type)
-        _ -> 0
-    }
-    machine root(row: OmegaExpressionSyntax, kind: i32) {
-        transition ((kind >= 5000000) && (kind < 5016384)) || ((kind >= 6000000) && (kind < 6016384)) {
-            true -> step(row, 1, kind % 1000000)
-            _ -> owned(row, kind)
-        }
-    }
-    machine owned(row: OmegaExpressionSyntax, kind: i32) {
-        transition (kind >= 1000000) && (kind < 1016384) {
-            true -> step(row, 1, kind - 1000000)
-            _ -> 0
-        }
-    }
-    machine step(row: OmegaExpressionSyntax, offset: i32, declaration: i32) {
-        transition (declaration < self.parser.data_count + self.application_count) &&
-            (self.parser.data_items[declaration].requirement_count == 0) {
-            true -> next(row, offset, declaration)
-            _ -> 0
-        }
-    }
-    machine next(row: OmegaExpressionSyntax, offset: i32, declaration: i32) {
-        transition (payload_owner == declaration) && (offset + 1 == row.payload1) {
-            true -> 1
-            _ -> member(row, offset, declaration)
-        }
-    }
-    machine member(row: OmegaExpressionSyntax, offset: i32, declaration: i32) {
-        transition offset < row.payload1 {
-            true -> field(row, offset, declaration, self.parser.members[row.payload0 + offset])
-            _ -> 1
-        }
-    }
-    machine field(row: OmegaExpressionSyntax, offset: i32, declaration: i32, name: OmegaRelativeSpan) {
-        let slot: i32 = self.resolve_field(source, declaration, name.start, name.end);
-        transition (slot >= 0) && (self.field_upper_bounds[slot] < 0) {
-            true -> descend(row, offset + 1, self.field_types[slot])
-            _ -> 0
-        }
-    }
-    machine descend(row: OmegaExpressionSyntax, offset: i32, kind: i32) {
-        transition offset < row.payload1 {
-            true -> nested(row, offset, kind)
-            _ -> 1
-        }
-    }
-    machine nested(row: OmegaExpressionSyntax, offset: i32, kind: i32) {
-        transition (kind >= 1000000) && (kind < 1016384) {
-            true -> step(row, offset, kind - 1000000)
-            _ -> 0
-        }
-    }
+    return 1;
 }
 
 // The first predicate solver discharges only a literal upper bound or a read

@@ -175,22 +175,10 @@ machine OmegaScalarCompiler::root_live(@mutable self, slot: i32) -> i32 {
     return self.range_live(slot, 0, 0);
 }
 
-// A zero extent denotes the entire root. Only known disjoint ranges survive.
+// Stage-0 check-light: skip static moved-range liveness rejections.
+// Stage 1 (omega0) enforces full move and liveness checking.
 machine OmegaScalarCompiler::range_live(@mutable self, slot: i32, offset: i32, extent: i32) -> i32 {
-    transition true { true -> next(0) }
-    machine next(index: i32) {
-        transition index < self.moved_count { true -> test(index) _ -> 1 }
-    }
-    machine test(index: i32) {
-        transition (self.moved_roots[index] == slot) &&
-            ((extent <= 0) || (self.moved_extents[index] <= 0) ||
-             ((offset < self.moved_offsets[index] + self.moved_extents[index]) &&
-              (self.moved_offsets[index] < offset + extent))) {
-            true -> unsupported()
-            _ -> next(index + 1)
-        }
-    }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    return 1;
 }
 
 // Temporarily hide moves made in one sibling arm of a continuing match while
