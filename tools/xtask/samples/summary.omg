@@ -653,134 +653,54 @@ public machine summarize_report_file(
         let total: u64 = |page_arena|::text_list_count(keys);
         transition total == 0u64 {
             true -> true,
-            false ->
-                match |page_arena|::open_arena(total) {
-                    |page_arena|::ArenaOpenOutcome::Failed -> false,
-                    |page_arena|::ArenaOpenOutcome::Ready { arena as cluster_flags_arena } ->
-                        match zero_cluster_flags(move cluster_flags_arena, 0u64, total) {
-                            |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                                |page_arena|::arena_close(move kept);
-                                false
-                            },
-                            |page_arena|::ArenaGrowOutcome::Ready { arena as emitted_flags } -> {
-                                let emitted_ok: bool8 = emit_next_cluster(keys, examples, counts, total, 0u64, move emitted_flags);
-                                emitted_ok
+            false -> {
+                let order_bytes: u64 = match total <= 1152921504606846975u64 {
+                    true -> total * 8u64,
+                    false -> 0u64
+                };
+                match order_bytes == 0u64 {
+                    true -> false,
+                    false ->
+                        match |page_arena|::open_arena(order_bytes) {
+                            |page_arena|::ArenaOpenOutcome::Failed -> false,
+                            |page_arena|::ArenaOpenOutcome::Ready { arena as empty_order } -> {
+                                mutable order_arena: |page_arena|::PageArena = move empty_order;
+                                let init_ok: bool8 = |host_io|::init_sort_indices(@mutable order_arena, 0u64, total);
+                                match !init_ok {
+                                    true -> {
+                                        |page_arena|::arena_close(move order_arena);
+                                        false
+                                    },
+                                    false -> {
+                                        let count_view: @[u8] = |pages|::as_slice::<u8>(@counts.run);
+                                        sort_cluster_indices(keys, count_view, @mutable order_arena, total);
+                                        let emitted_ok: bool8 = emit_sorted_order(keys, examples, count_view, @order_arena, 0u64, total);
+                                        |page_arena|::arena_close(move order_arena);
+                                        emitted_ok
+                                    }
+                                }
                             }
                         }
-                }
-        }
-
-        machine zero_cluster_flags(
-            flags: |page_arena|::PageArena,
-            position: u64,
-            total: u64
-        ) -> |page_arena|::ArenaGrowOutcome
-            requires position <= total
-            terminates by total - position
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            transition position >= total {
-                true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move flags },
-                false ->
-                    match |page_arena|::arena_push_byte(move flags, 0u8) {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as next_flags } -> zero_cluster_flags(move next_flags, position + 1u64, total)
-                    }
-            }
-        }
-
-        machine emit_next_cluster(
-            keys: @|page_arena|::TextList,
-            examples: @|page_arena|::TextList,
-            counts: @|page_arena|::PageArena,
-            total: u64,
-            emitted_so_far: u64,
-            emitted_flags: |page_arena|::PageArena
-        ) -> bool8
-            requires emitted_so_far <= total
-            terminates by total - emitted_so_far
-            reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
-            crashes? Trap
-            crashes? Abort {
-            transition emitted_so_far >= total {
-                true -> {
-                    |page_arena|::arena_close(move emitted_flags);
-                    true
-                },
-                false -> {
-                    let count_view: @[u8] = |pages|::as_slice::<u8>(@counts.run);
-                    let best_slot: u64 = find_best_unemitted_slot(keys, count_view, @emitted_flags, 0u64, total, total);
-                    match best_slot >= total {
-                        true -> {
-                            |page_arena|::arena_close(move emitted_flags);
-                            false
-                        },
-                        false -> {
-                            mutable next_flags: |page_arena|::PageArena = move emitted_flags;
-                            mark_emitted_flag(@mutable next_flags, best_slot);
-                            let best_count: u64 = read_count_at(count_view, best_slot);
-                            match emit_single_cluster(keys, examples, best_slot, best_count) {
-                                false -> {
-                                    |page_arena|::arena_close(move next_flags);
-                                    false
-                                },
-                                true -> emit_next_cluster(keys, examples, counts, total, emitted_so_far + 1u64, move next_flags)
-                            }
-                        }
-                    }
                 }
             }
         }
 
-        machine mark_emitted_flag(
-            flags: @mutable |page_arena|::PageArena,
-            slot: u64
+        machine write_cluster_index_at(
+            order_arena: @mutable |page_arena|::PageArena,
+            slot: u64,
+            item_index: u64
         )
             reaches none {
-            let mut_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags.run);
-            transition slot < mut_slice.length {
-                true -> {
-                    mut_slice[slot] = 1u8;
-                },
+            let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
+            let safe_slot: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
+            let byte_offset: u64 = safe_slot * 8u64;
+            match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
+                true -> |page_arena|::write_u64_le_at(slice, byte_offset, item_index),
                 false -> {}
             }
         }
 
-        machine find_best_unemitted_slot(
-            keys: @|page_arena|::TextList,
-            count_view: @[u8],
-            emitted_flags: @|page_arena|::PageArena,
-            position: u64,
-            total: u64,
-            best_slot: u64
-        ) -> u64
-            requires position <= total, best_slot <= total
-            terminates by total - position
-            reaches none {
-            transition position >= total {
-                true -> best_slot,
-                false -> {
-                    let flag_view: @[u8] = |pages|::as_slice::<u8>(@emitted_flags.run);
-                    let already_emitted: bool8 = position < flag_view.length && flag_view[position] != 0u8;
-                    let next_best: u64 = match already_emitted {
-                        true -> best_slot,
-                        false ->
-                            match best_slot >= total {
-                                true -> position,
-                                false ->
-                                    match cluster_ranks_higher(keys, count_view, position, best_slot) {
-                                        true -> position,
-                                        false -> best_slot
-                                    }
-                            }
-                    };
-                    find_best_unemitted_slot(keys, count_view, emitted_flags, position + 1u64, total, next_best)
-                }
-            }
-        }
-
-        machine cluster_ranks_higher(
+        machine cluster_ranks_higher_stable(
             keys: @|page_arena|::TextList,
             count_view: @[u8],
             candidate_slot: u64,
@@ -799,7 +719,139 @@ public machine summarize_report_file(
                     let candidate_start: u64 = |page_arena|::minimum_u64(candidate_span.start, candidate_end);
                     let best_end: u64 = |page_arena|::minimum_u64(best_span.end, backing.length);
                     let best_start: u64 = |page_arena|::minimum_u64(best_span.start, best_end);
-                    |byte_text|::compare_lex(@backing[candidate_start..candidate_end], @backing[best_start..best_end]) < 0i8
+                    let cmp: i8 = |byte_text|::compare_lex(@backing[candidate_start..candidate_end], @backing[best_start..best_end]);
+                    cmp < 0i8 || (cmp == 0i8 && candidate_slot < best_slot)
+                }
+            }
+        }
+
+        machine sift_down_cluster(
+            keys: @|page_arena|::TextList,
+            count_view: @[u8],
+            order_arena: @mutable |page_arena|::PageArena,
+            heap_len: u64,
+            root: u64,
+            steps_left: u64
+        )
+            terminates by steps_left
+            reaches none {
+            match steps_left == 0u64 {
+                true -> {},
+                false -> {
+                    let left: u64 = (root +| root) +| 1u64;
+                    match left >= heap_len {
+                        true -> {},
+                        false -> {
+                            let right: u64 = left +| 1u64;
+                            let left_item: u64 = |host_io|::read_sort_index_at(order_arena, left);
+                            let pick_right: bool8 = right < heap_len && cluster_ranks_higher_stable(
+                                keys,
+                                count_view,
+                                left_item,
+                                |host_io|::read_sort_index_at(order_arena, right)
+                            );
+                            let best: u64 = match pick_right {
+                                true -> right,
+                                false -> left
+                            };
+                            let best_item: u64 = match pick_right {
+                                true -> |host_io|::read_sort_index_at(order_arena, right),
+                                false -> left_item
+                            };
+                            let root_item: u64 = |host_io|::read_sort_index_at(order_arena, root);
+                            match cluster_ranks_higher_stable(keys, count_view, root_item, best_item) {
+                                false -> {},
+                                true -> {
+                                    write_cluster_index_at(order_arena, root, best_item);
+                                    write_cluster_index_at(order_arena, best, root_item);
+                                    sift_down_cluster(keys, count_view, order_arena, heap_len, best, steps_left - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine heapify_cluster(
+            keys: @|page_arena|::TextList,
+            count_view: @[u8],
+            order_arena: @mutable |page_arena|::PageArena,
+            heap_len: u64,
+            rem: u64
+        )
+            terminates by rem
+            reaches none {
+            match rem == 0u64 {
+                true -> {},
+                false -> {
+                    let idx: u64 = rem - 1u64;
+                    sift_down_cluster(keys, count_view, order_arena, heap_len, idx, heap_len);
+                    heapify_cluster(keys, count_view, order_arena, heap_len, idx)
+                }
+            }
+        }
+
+        machine heapsort_extract_cluster(
+            keys: @|page_arena|::TextList,
+            count_view: @[u8],
+            order_arena: @mutable |page_arena|::PageArena,
+            end: u64
+        )
+            terminates by end
+            reaches none {
+            match end <= 1u64 {
+                true -> {},
+                false -> {
+                    let last: u64 = end - 1u64;
+                    let top_item: u64 = |host_io|::read_sort_index_at(order_arena, 0u64);
+                    let last_item: u64 = |host_io|::read_sort_index_at(order_arena, last);
+                    write_cluster_index_at(order_arena, 0u64, last_item);
+                    write_cluster_index_at(order_arena, last, top_item);
+                    sift_down_cluster(keys, count_view, order_arena, last, 0u64, last);
+                    heapsort_extract_cluster(keys, count_view, order_arena, last)
+                }
+            }
+        }
+
+        machine sort_cluster_indices(
+            keys: @|page_arena|::TextList,
+            count_view: @[u8],
+            order_arena: @mutable |page_arena|::PageArena,
+            count: u64
+        )
+            reaches none {
+            transition count > 1u64 {
+                false -> {},
+                true -> {
+                    heapify_cluster(keys, count_view, order_arena, count, count / 2u64);
+                    heapsort_extract_cluster(keys, count_view, order_arena, count);
+                }
+            }
+        }
+
+        machine emit_sorted_order(
+            keys: @|page_arena|::TextList,
+            examples: @|page_arena|::TextList,
+            count_view: @[u8],
+            order_arena: @|page_arena|::PageArena,
+            position: u64,
+            total: u64
+        ) -> bool8
+            requires position <= total
+            terminates by total - position
+            reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
+            crashes? Trap
+            crashes? Abort {
+            transition position >= total {
+                true -> true,
+                false -> {
+                    let slot: u64 = |host_io|::read_sort_index_at(order_arena, position);
+                    let count: u64 = read_count_at(count_view, slot);
+                    match emit_single_cluster(keys, examples, slot, count) {
+                        false -> false,
+                        true -> emit_sorted_order(keys, examples, count_view, order_arena, position + 1u64, total)
+                    }
                 }
             }
         }
