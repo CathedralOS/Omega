@@ -8116,6 +8116,7 @@ machine retain_linear_relation(
     //   - `p + q`                         -> var_a = p, var_b = q
     //   - `C - q`                         -> constant = C, is_sub = true, sub_var = q
     //   - `p - q`                         -> var_a = p, is_sub = true, sub_var = q
+    //   - `p - C`                         -> var_a = p, constant = C, is_sub = true, sub_var = empty
     //   - `(p + C) - q` or `(C + p) - q`  -> var_a = p, constant = C, is_sub = true, sub_var = q
     machine parse_term(
         tables: @|trees|::SyntaxTreeTables,
@@ -8182,7 +8183,21 @@ machine retain_linear_relation(
     ) -> LinearTerm {
         let sub_p: |ir|::GuardSubject = plain_param_subject(tables, resolved, typed, prepared, program, target, rhs);
         transition sub_p.local == 0u32 {
-            true -> LinearTerm { .. },
+            true -> {
+                let lp: |ir|::GuardSubject = plain_param_subject(tables, resolved, typed, prepared, program, target, lhs);
+                let rc: i128 = linear_const(tables, typed, prepared, rhs);
+                match lp.local != 0u32 && rc >= 0i128 && rc <= 18446744073709551615i128 {
+                    true -> LinearTerm {
+                            valid: true,
+                            var_a: lp,
+                            constant: rc as u64,
+                            is_sub: true,
+                            sub_var: empty,
+                            ..
+                        },
+                    false -> LinearTerm { .. }
+                }
+            },
             false -> {
                 let lc: i128 = linear_const(tables, typed, prepared, lhs);
                 // A collection length is a distinct base, never a scalar
@@ -8317,6 +8332,33 @@ machine retain_linear_relation(
                                 left_a: rt.var_a,
                                 left_b: rt.var_b,
                                 right: lt.var_a,
+                                right_const: lt.constant,
+                                equal: true
+                            }
+                        ),
+                    // Case 4: `a == b - C` or `b - C == a` (exact u64 subtraction implies `b == a + C`)
+                    is_eq && !lt.is_sub && lt.var_a.local != 0u32 && lt.var_b.local == 0u32 && lt.constant == 0u64 && rt.is_sub && rt.sub_var.local == 0u32 && rt.var_a.local != 0u32 ->
+                        retain_guard(
+                            program,
+                            target,
+                            |tside|::TYPE_U64,
+                            |ir|::ScalarGuard::LinearRelation {
+                                left_a: rt.var_a,
+                                left_b: |ir|::GuardSubject { .. },
+                                right: lt.var_a,
+                                right_const: rt.constant,
+                                equal: true
+                            }
+                        ),
+                    is_eq && !rt.is_sub && rt.var_a.local != 0u32 && rt.var_b.local == 0u32 && rt.constant == 0u64 && lt.is_sub && lt.sub_var.local == 0u32 && lt.var_a.local != 0u32 ->
+                        retain_guard(
+                            program,
+                            target,
+                            |tside|::TYPE_U64,
+                            |ir|::ScalarGuard::LinearRelation {
+                                left_a: lt.var_a,
+                                left_b: |ir|::GuardSubject { .. },
+                                right: rt.var_a,
                                 right_const: lt.constant,
                                 equal: true
                             }

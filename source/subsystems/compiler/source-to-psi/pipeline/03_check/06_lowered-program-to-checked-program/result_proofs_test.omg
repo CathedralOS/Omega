@@ -1038,6 +1038,120 @@ public machine test_linear_relation_bounded_caller_rhs_proves_const_sum_bound()
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 }
 
+public machine test_linear_relation_single_shift_tightens_param_range()
+    satisfies LinearRelationGuardTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let u64_ty: u32 = |types|::TYPE_U64;
+
+    // Machine 1 (`copy`): requires start + length <= 65536
+    let c_start: u32 = |ir|::append_local(@mutable program, 301u32, u64_ty, true, false);
+    let c_len: u32 = |ir|::append_local(@mutable program, 302u32, u64_ty, true, false);
+    // Machine 2 (`measure`): requires position in [4, 65536] && position == length + 4, calls copy(4, length)
+    let m_pos: u32 = |ir|::append_local(@mutable program, 303u32, u64_ty, true, false);
+    let m_len: u32 = |ir|::append_local(@mutable program, 304u32, u64_ty, true, false);
+    require_ok(m_pos == 3u32 && m_len == 4u32);
+    program.locals[2].entry_range = |ir|::EntryRange::Bounded { minimum: 4i128, maximum: 65536i128 };
+
+    let b_c: u32 = |ir|::append_block(@mutable program);
+    _ = |ir|::append_inst(@mutable program, b_c, |ir|::OP_PARAM, u64_ty, c_start, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, b_c, |ir|::OP_PARAM, u64_ty, c_len, 0u32, 0u64);
+    let c_zero: u32 = |ir|::append_inst(@mutable program, b_c, |ir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b_c, |ir|::TERM_RETURN, c_zero, 0u32, 0u32, 0u32);
+
+    let b_m: u32 = |ir|::append_block(@mutable program);
+    _ = |ir|::append_inst(@mutable program, b_m, |ir|::OP_PARAM, u64_ty, m_pos, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, b_m, |ir|::OP_PARAM, u64_ty, m_len, 0u32, 0u64);
+    let k4: u32 = |ir|::append_inst(@mutable program, b_m, |ir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 4u64);
+    let ld_len: u32 = |ir|::append_inst(@mutable program, b_m, |ir|::OP_LOAD_LOCAL, u64_ty, m_len, 0u32, 0u64);
+    let arg_start: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(@mutable program, k4) && |ir|::append_arg(@mutable program, ld_len));
+    let call_c: u32 = |ir|::append_inst(@mutable program, b_m, |ir|::OP_CALL, u64_ty, 311u32, arg_start, 2u64);
+    |ir|::set_block_terminator(@mutable program, b_m, |ir|::TERM_RETURN, call_c, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 311u32,
+        spec_id: 311u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: u64_ty,
+        entry_block: b_c,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 312u32,
+        spec_id: 312u32,
+        param_start: 2u32,
+        param_count: 2u32,
+        local_start: 2u32,
+        local_count: 2u32,
+        return_type: u64_ty,
+        entry_block: b_m,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    program.guards[0] = |ir|::EntryGuard {
+        machine_id: 1u32,
+        carrier: u64_ty,
+        predicate: |ir|::ScalarGuard::LinearRelation {
+            left_a: |ir|::GuardSubject { local: c_start, .. },
+            left_b: |ir|::GuardSubject { local: c_len, .. },
+            right: |ir|::GuardSubject { .. },
+            right_const: 65536u64,
+            equal: false
+        }
+    };
+    program.guards[1] = |ir|::EntryGuard {
+        machine_id: 2u32,
+        carrier: u64_ty,
+        predicate: |ir|::ScalarGuard::LinearRelation {
+            left_a: |ir|::GuardSubject { local: m_pos, .. },
+            left_b: |ir|::GuardSubject { .. },
+            right: |ir|::GuardSubject { local: m_len, .. },
+            right_const: 4u64,
+            equal: true
+        }
+    };
+    program.guard_count = 2u64;
+
+    // Positive twin: position in [4, 65536] && position == length + 4 tightens length to [0, 65532], discharging 4 + length <= 65536.
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: non-equality `position <= length + 4` cannot upper-bound `length` -> refused!
+    program.guards[1].predicate = |ir|::ScalarGuard::LinearRelation {
+        left_a: |ir|::GuardSubject { local: m_pos, .. },
+        left_b: |ir|::GuardSubject { .. },
+        right: |ir|::GuardSubject { local: m_len, .. },
+        right_const: 4u64,
+        equal: false
+    };
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 2: position in [4, 65537] && position == length + 4 gives length <= 65533 -> 4 + length <= 65537 -> refused!
+    program.guards[1].predicate = |ir|::ScalarGuard::LinearRelation {
+        left_a: |ir|::GuardSubject { local: m_pos, .. },
+        left_b: |ir|::GuardSubject { .. },
+        right: |ir|::GuardSubject { local: m_len, .. },
+        right_const: 4u64,
+        equal: true
+    };
+    program.locals[2].entry_range = |ir|::EntryRange::Bounded { minimum: 4i128, maximum: 65537i128 };
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
 public machine test_unique_store_in_owning_machine()
     satisfies ResultProofTests::run
     crashes? Trap {
