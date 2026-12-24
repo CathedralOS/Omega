@@ -73,12 +73,6 @@
 3 source-rust/subsystems/compiler/build/publication/output.rs
 13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/build/settings/optimizations/rollback/request.rs
-1 source-rust/subsystems/compiler/foundation/compiler-identity/cargo_outputs.rs
-7 source-rust/subsystems/compiler/foundation/declaration-identity/src/root_grants.rs
-1 source-rust/subsystems/compiler/foundation/declaration-scope/declaration_scope.rs
-1 source-rust/subsystems/compiler/foundation/measurements/src/compile_timings/compile_timings.rs
-1 source-rust/subsystems/compiler/foundation/numeric-literals/evaluated_constant.rs
-2 source-rust/subsystems/compiler/foundation/numeric-literals/numeric_literals.rs
 6 source-rust/subsystems/compiler/foundation/semantic-records/src/declaration_contracts/dependency_reach.rs
 2 source-rust/subsystems/compiler/foundation/semantic-records/src/declaration_contracts/synchronous_invocation.rs
 6 source-rust/subsystems/compiler/foundation/semantic-records/src/fact_transport.rs
@@ -88,8 +82,6 @@
 5 source-rust/subsystems/compiler/foundation/semantic-records/src/source/compiler_evaluation.rs
 8 source-rust/subsystems/compiler/foundation/semantic-records/src/source/source_selections/source_selections.rs
 6 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
-2 source-rust/subsystems/compiler/foundation/source-provenance/source_provenance.rs
-1 source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs
 5 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/boundary_application.rs
 6 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/callback_catalog.rs
 6 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/host_operations.rs

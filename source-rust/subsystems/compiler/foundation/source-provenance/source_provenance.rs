@@ -93,9 +93,9 @@ pub enum ConsumedSourceUnitKind {
 pub struct ConsumedSourceUnit {
     kind: ConsumedSourceUnitKind, // Origin class; determines whether `package` or `toolchain_namespace` must be `Some`.
     package: Option<PackageKeyIdentity>, // `Some` iff `kind` is `PackageAuthored` or `PackageGenerated(_)`.
-    toolchain_namespace: Option<String>, // Non-empty `Some` iff `kind` is `ToolchainOwned` or `ToolchainContract`.
-    relative_path: Vec<String>,          // Non-empty path components; each component is non-empty.
-    byte_count: u64,                     // Byte length of the consumed source unit.
+    toolchain_namespace: Option<std::sync::Arc<str>>, // Non-empty `Some` iff `kind` is `ToolchainOwned` or `ToolchainContract`.
+    relative_path: Vec<std::sync::Arc<str>>, // Non-empty path components; each component is non-empty.
+    byte_count: u64,                         // Byte length of the consumed source unit.
     content_digest: [u8; 32], // Domain-separated BLAKE3 digest from `source_content_digest`.
 }
 
@@ -133,8 +133,11 @@ impl ConsumedSourceUnit {
         Ok(Self {
             kind,
             package,
-            toolchain_namespace,
-            relative_path,
+            toolchain_namespace: toolchain_namespace.map(std::sync::Arc::from),
+            relative_path: relative_path
+                .into_iter()
+                .map(std::sync::Arc::from)
+                .collect(),
             byte_count,
             content_digest,
         })
@@ -152,7 +155,7 @@ impl ConsumedSourceUnit {
         self.toolchain_namespace.as_deref()
     }
 
-    pub fn relative_path(&self) -> &[String] {
+    pub fn relative_path(&self) -> &[std::sync::Arc<str>] {
         &self.relative_path
     }
 

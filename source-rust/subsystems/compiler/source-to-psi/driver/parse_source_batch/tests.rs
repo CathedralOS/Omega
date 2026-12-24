@@ -144,7 +144,7 @@ fn stage_batch_preserves_page_identity_metadata_and_owned_literals() {
         .unwrap();
     assert_eq!(timings.phases().len(), 2);
     assert_eq!(
-        timings.phases()[0].phase,
+        timings.phases()[0].phase.as_ref(),
         "Psi 00: SourceFiles -> TokenStreams"
     );
     assert_eq!(timings.phases()[0].input_kind, Some("bytes"));
@@ -152,7 +152,7 @@ fn stage_batch_preserves_page_identity_metadata_and_owned_literals() {
     assert!(timings.phases()[0].input_units.unwrap_or(0) > 0);
     assert!(timings.phases()[0].output_units.unwrap_or(0) > 0);
     assert_eq!(
-        timings.phases()[1].phase,
+        timings.phases()[1].phase.as_ref(),
         "Psi 01: TokenStreams -> SyntaxTrees"
     );
     assert_eq!(timings.phases()[1].input_kind, Some("tokens"));

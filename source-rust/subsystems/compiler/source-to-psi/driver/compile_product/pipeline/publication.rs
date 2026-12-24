@@ -292,32 +292,38 @@ pub(in super::super) fn authored_root_grant_from_side_table<'a>(
                     selected_targets.clear();
                     break;
                 };
-                selected_targets.push(target.canonical_name().to_owned());
+                selected_targets.push(std::sync::Arc::from(target.canonical_name()));
             }
             selected_targets.sort_unstable();
             selected_targets.dedup();
             (
-                path.clone(),
+                std::sync::Arc::from(path.as_str()),
                 symbols::root_grants::RootGrantSubject::Provider {
-                    declaration: grant.declaration_path.clone(),
-                    application: grant.application.clone(),
+                    declaration: std::sync::Arc::from(grant.declaration_path.as_str()),
+                    application: grant.application.as_deref().map(std::sync::Arc::from),
                 },
             )
         }
-        SideTableRootGrantSubject::BoundaryRequirement { path, .. } => (
-            path.clone(),
-            symbols::root_grants::RootGrantSubject::BoundaryRequirement {
-                declaration: path.clone(),
-                callable: path.clone(),
-            },
-        ),
-        SideTableRootGrantSubject::AcceptedMachine { symbol, path } => (
-            path.clone(),
-            symbols::root_grants::RootGrantSubject::AcceptedMachine {
-                declaration: path.clone(),
-                machine: symbols::SymbolHandle::from_parts(symbol.raw(), 1),
-            },
-        ),
+        SideTableRootGrantSubject::BoundaryRequirement { path, .. } => {
+            let path = std::sync::Arc::from(path.as_str());
+            (
+                std::sync::Arc::clone(&path),
+                symbols::root_grants::RootGrantSubject::BoundaryRequirement {
+                    declaration: std::sync::Arc::clone(&path),
+                    callable: path,
+                },
+            )
+        }
+        SideTableRootGrantSubject::AcceptedMachine { symbol, path } => {
+            let path = std::sync::Arc::from(path.as_str());
+            (
+                std::sync::Arc::clone(&path),
+                symbols::root_grants::RootGrantSubject::AcceptedMachine {
+                    declaration: path,
+                    machine: symbols::SymbolHandle::from_parts(symbol.raw(), 1),
+                },
+            )
+        }
     };
     (
         symbols::root_grants::AuthoredRootGrant {
@@ -633,7 +639,7 @@ mod grant_publication_tests {
             authored_root_grant_from_side_table(&grant, rows.iter(), &sources);
         assert_eq!(package, Some(issuer));
         assert_eq!(published.subject_package, Some(subject));
-        assert_eq!(published.selector, "|child|::Driver");
+        assert_eq!(published.selector.as_ref(), "|child|::Driver");
         assert_eq!(
             published.subject,
             RootGrantSubject::Provider {
@@ -641,10 +647,12 @@ mod grant_publication_tests {
                 application: Some("Driver<Word>".into())
             }
         );
-        assert_eq!(
-            published.selected_targets,
-            ["linux_x86_64", "windows_x86_64"]
-        );
+        let selected_targets: Vec<&str> = published
+            .selected_targets
+            .iter()
+            .map(AsRef::as_ref)
+            .collect();
+        assert_eq!(selected_targets, ["linux_x86_64", "windows_x86_64"]);
         rows.push(choice(3, "Driver<Word>", None));
         assert!(
             authored_root_grant_from_side_table(&grant, rows.iter(), &sources)

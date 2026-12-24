@@ -170,7 +170,7 @@ pub fn selected_provider_grants<'grant, 'native>(
                 ));
             }
         };
-        let key = (declaration.as_str(), application.as_deref().unwrap_or(""));
+        let key = (declaration.as_ref(), application.as_deref().unwrap_or(""));
         let (match_count, matched_plan) = if let Some(rows) = selected_rows.as_deref() {
             let first = rows.partition_point(|(_, plan)| application_key(plan) < key);
             let matches = &rows[first..];
@@ -191,7 +191,7 @@ pub fn selected_provider_grants<'grant, 'native>(
             && !authored
                 .selected_targets
                 .iter()
-                .any(|selected| selected == target.target_name())
+                .any(|selected| selected.as_ref() == target.target_name())
         {
             continue;
         }

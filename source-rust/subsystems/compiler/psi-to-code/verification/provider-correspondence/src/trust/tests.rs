@@ -29,9 +29,9 @@ fn a_native_grant_needs_the_selected_requirement() {
 
 fn claim(index: u32, declaration: &str) -> AuthoredRootGrant {
     AuthoredRootGrant {
-        selector: declaration.to_owned(),
+        selector: declaration.into(),
         subject: RootGrantSubject::AcceptedMachine {
-            declaration: declaration.to_owned(),
+            declaration: declaration.into(),
             machine: symbols::SymbolHandle::from_arena_index(index),
         },
         subject_package: None,

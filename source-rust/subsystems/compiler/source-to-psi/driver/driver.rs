@@ -327,7 +327,7 @@ machine main() -> u64 { helper(41u64) }
             timings
                 .phases()
                 .iter()
-                .any(|row| row.phase == stages::EMIT_PSI.label())
+                .any(|row| row.phase.as_ref() == stages::EMIT_PSI.label())
         );
         let artifact =
             crate::compile(standalone_stage(proved), None).expect("publish proved result");

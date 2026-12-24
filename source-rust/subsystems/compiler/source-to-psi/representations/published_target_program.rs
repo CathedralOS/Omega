@@ -303,9 +303,9 @@ mod tests {
         let root = PackageKeyIdentity::from_digest([1; 32]).unwrap();
         let other = PackageKeyIdentity::from_digest([2; 32]).unwrap();
         let grant = AuthoredRootGrant {
-            selector: "pkg::Service".to_owned(),
+            selector: "pkg::Service".into(),
             subject: RootGrantSubject::Provider {
-                declaration: "pkg::Service".to_owned(),
+                declaration: "pkg::Service".into(),
                 application: None,
             },
             subject_package: Some(root),
@@ -477,9 +477,9 @@ mod tests {
         }
 
         let grant = AuthoredRootGrant {
-            selector: "Clock".to_owned(),
+            selector: "Clock".into(),
             subject: RootGrantSubject::Provider {
-                declaration: "Clock".to_owned(),
+                declaration: "Clock".into(),
                 application: None,
             },
             subject_package: Some(pkg),
