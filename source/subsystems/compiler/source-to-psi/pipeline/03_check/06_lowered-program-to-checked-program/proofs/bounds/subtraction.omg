@@ -1165,15 +1165,22 @@ machine same_expr_worklist(
                             let r2: |ir|::LoweredInst = program.insts[i2 - 1u64];
                             let pure_bin: bool8 = (r1.op == |ir|::OP_MUL || r1.op == |ir|::OP_ADD || r1.op == |ir|::OP_SUB) && r1.op == r2.op
                                 && r1.type_id == r2.type_id && r1.imm_u64 == r2.imm_u64;
-                            transition pure_bin {
-                                false -> false,
-                                true -> {
+                            let pure_cast: bool8 = r1.op == |ir|::OP_CAST && r2.op == |ir|::OP_CAST && r1.type_id == r2.type_id && r1.selection == r2.selection
+                                && r1.arg_b == r2.arg_b && r1.imm_u64 == r2.imm_u64;
+                            transition {
+                                pure_bin -> {
                                     lhs_stack[next_count] = r1.arg_a;
                                     rhs_stack[next_count] = r2.arg_a;
                                     lhs_stack[next_count + 1u64] = r1.arg_b;
                                     rhs_stack[next_count + 1u64] = r2.arg_b;
                                     same_expr_worklist(program, facts, history, lhs_stack, rhs_stack, next_count + 2u64, fuel - 1u64)
-                                }
+                                },
+                                pure_cast -> {
+                                    lhs_stack[next_count] = r1.arg_a;
+                                    rhs_stack[next_count] = r2.arg_a;
+                                    same_expr_worklist(program, facts, history, lhs_stack, rhs_stack, next_count + 1u64, fuel - 1u64)
+                                },
+                                _ -> false
                             }
                         }
                     }
