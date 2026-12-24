@@ -1739,3 +1739,160 @@ public machine encode_scan_byte_sequence(
         }
     }
 }
+
+// Straight-line constant-size x86-64 scalar `ZeroBytes` (0..=80 B):
+// `xor cursor32, cursor32` + `mov [dst + off], cursor` stores with SIB `0x24`
+// for `r12` and REX `0x40` for 8-bit `spl/bpl/sil/dil`.
+// Mirrors `isa-x86_64/src/selected_form_encoding/byte_loops/fixed_length.rs`.
+public machine encode_const_zero_bytes_x64(
+    dst: u8,
+    cursor: u8,
+    byte_count: u64,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length {
+    transition dst < 16u8 && cursor < 16u8 && dst != 4u8 && cursor != 4u8 && dst != cursor && byte_count <= 80u64 {
+        true -> {
+            transition byte_count == 0u64 {
+                true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
+                false -> {
+                    let s0: |sfe|::AppendResult = emit_xor_self(cursor, out, 0u64);
+                    transition s0.ok && s0.next_len <= out.length {
+                        true -> emit_zero_stores(dst, cursor, 0u64, byte_count, s0.next_len, out),
+                        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                    }
+                }
+            }
+        },
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+    }
+
+    machine emit_xor_self(
+        reg: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |sfe|::AppendResult
+        requires reg < 16u8 && pos <= out.length
+        ensures result.next_len <= out.length {
+        let m: u8 = |sfe|::modrm(3u8, reg, reg);
+        transition reg >= 8u8 {
+            true -> p3(out, pos, |sfe|::rex(false, reg, 0u8, reg), 0x31u8, m),
+            false -> p2(out, pos, 0x31u8, m)
+        }
+    }
+
+    machine emit_addr(
+        reg: u8,
+        base: u8,
+        off: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |sfe|::AppendResult
+        requires reg < 16u8 && base < 16u8 && pos <= out.length
+        ensures result.next_len <= out.length {
+        let m: u8 = |sfe|::modrm(1u8, reg, base);
+        transition (base & 7u8) == 4u8 {
+            true -> p3(out, pos, m, 0x24u8, off),
+            false -> p2(out, pos, m, off)
+        }
+    }
+
+    machine emit_zero_store(
+        size: u8,
+        zero_reg: u8,
+        dst: u8,
+        off: u8,
+        out: @mutable [u8],
+        pos: u64
+    ) -> |sfe|::AppendResult
+        requires zero_reg < 16u8 && dst < 16u8 && pos <= out.length
+        ensures result.next_len <= out.length {
+        let p: u8 = |sfe|::rex(false, zero_reg, 0u8, dst);
+        transition {
+            size == 8u8 -> {
+                let s: |sfe|::AppendResult = p2(out, pos, |sfe|::rex64(zero_reg, 0u8, dst), 0x89u8);
+                transition s.ok && s.next_len <= out.length {
+                    true -> emit_addr(zero_reg, dst, off, out, s.next_len),
+                    false -> |sfe|::AppendResult { ok: false, next_len: pos }
+                }
+            },
+            size == 4u8 -> {
+                let s: |sfe|::AppendResult = match p != 0u8 {
+                    true -> p2(out, pos, p, 0x89u8),
+                    false -> p1(out, pos, 0x89u8)
+                };
+                transition s.ok && s.next_len <= out.length {
+                    true -> emit_addr(zero_reg, dst, off, out, s.next_len),
+                    false -> |sfe|::AppendResult { ok: false, next_len: pos }
+                }
+            },
+            size == 2u8 -> {
+                let s: |sfe|::AppendResult = match p != 0u8 {
+                    true -> p3(out, pos, 0x66u8, p, 0x89u8),
+                    false -> p2(out, pos, 0x66u8, 0x89u8)
+                };
+                transition s.ok && s.next_len <= out.length {
+                    true -> emit_addr(zero_reg, dst, off, out, s.next_len),
+                    false -> |sfe|::AppendResult { ok: false, next_len: pos }
+                }
+            },
+            _ -> {
+                let rp: u8 = match p != 0u8 {
+                    true -> p,
+                    false ->
+                        match zero_reg >= 4u8 {
+                            true -> 0x40u8,
+                            false -> 0u8
+                        }
+                };
+                let s: |sfe|::AppendResult = match rp != 0u8 {
+                    true -> p2(out, pos, rp, 0x88u8),
+                    false -> p1(out, pos, 0x88u8)
+                };
+                transition s.ok && s.next_len <= out.length {
+                    true -> emit_addr(zero_reg, dst, off, out, s.next_len),
+                    false -> |sfe|::AppendResult { ok: false, next_len: pos }
+                }
+            }
+        }
+    }
+
+    machine emit_zero_stores(
+        dst: u8,
+        zero_reg: u8,
+        offset: u64,
+        total: u64,
+        pos: u64,
+        out: @mutable [u8]
+    ) -> |sfe|::AppendResult
+        requires dst < 16u8 && zero_reg < 16u8 && offset <= total && total <= 80u64 && pos <= out.length
+        ensures result.next_len <= out.length
+        terminates by total - offset {
+        let rem: u64 = total - offset;
+        transition {
+            rem >= 8u64 -> {
+                let s: |sfe|::AppendResult = emit_zero_store(8u8, zero_reg, dst, offset as u8, out, pos);
+                transition s.ok && s.next_len <= out.length {
+                    true -> emit_zero_stores(dst, zero_reg, offset + 8u64, total, s.next_len, out),
+                    false -> |sfe|::AppendResult { ok: false, next_len: pos }
+                }
+            },
+            rem >= 4u64 -> {
+                let s: |sfe|::AppendResult = emit_zero_store(4u8, zero_reg, dst, offset as u8, out, pos);
+                transition s.ok && s.next_len <= out.length {
+                    true -> emit_zero_stores(dst, zero_reg, offset + 4u64, total, s.next_len, out),
+                    false -> |sfe|::AppendResult { ok: false, next_len: pos }
+                }
+            },
+            rem >= 2u64 -> {
+                let s: |sfe|::AppendResult = emit_zero_store(2u8, zero_reg, dst, offset as u8, out, pos);
+                transition s.ok && s.next_len <= out.length {
+                    true -> emit_zero_stores(dst, zero_reg, offset + 2u64, total, s.next_len, out),
+                    false -> |sfe|::AppendResult { ok: false, next_len: pos }
+                }
+            },
+            rem >= 1u64 -> emit_zero_store(1u8, zero_reg, dst, offset as u8, out, pos),
+            _ -> |sfe|::AppendResult { ok: true, next_len: pos }
+        }
+    }
+}

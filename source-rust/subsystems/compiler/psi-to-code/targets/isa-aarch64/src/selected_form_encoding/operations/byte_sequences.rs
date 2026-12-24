@@ -308,53 +308,7 @@ pub(in crate::selected_form_encoding) fn try_encode(
                     Ok(r) => r,
                     Err(e) => return Some(Err(e)),
                 };
-            // 32-byte scalar pair loop (2x stp xzr, xzr) followed by 16-byte, 8-byte,
-            // and 1-byte tails. Preserves dst and count; clobbers only nzcv (no vector
-            // registers touched, safe for no-vector interrupt handlers).
-            let stp_xzr_neg32 =
-                0xa900_0000 | (0x7c_u32 << 15) | (31 << 10) | ((cur as u32) << 5) | 31;
-            let stp_xzr_neg16 =
-                0xa900_0000 | (0x7e_u32 << 15) | (31 << 10) | ((cur as u32) << 5) | 31;
-            let words = [
-                enc::movz(cur, 32, 0),    // 0: cur = 32
-                enc::cmp_reg(cur, count), // 1: cur vs count
-                enc::b_cond(enc::HI, 9),  // 2: if cur > count -> check16 (11)
-                // loop32 (3):
-                enc::rrr(0x8b00_0000, cur, cur, dst), // 3: add cur, cur, dst
-                stp_xzr_neg32,                        // 4: stp xzr, xzr, [cur, #-32]
-                stp_xzr_neg16,                        // 5: stp xzr, xzr, [cur, #-16]
-                enc::rrr(0xcb00_0000, cur, cur, dst), // 6: sub cur, cur, dst
-                // `adds` + `b.cs` catches u64 wraparound when `count` is near
-                // `u64::MAX` so `cur <= count` cannot loop forever.
-                enc::rri12(0xb100_0000, cur, cur, 32), // 7: adds cur, cur, #32
-                enc::b_cond(enc::HS, 3),               // 8: b.cs check16 (11) on u64 wrap
-                enc::cmp_reg(cur, count),              // 9: cur vs count
-                enc::b_cond(enc::LS, -7),              // 10: if cur <= count -> loop32 (3)
-                // check16 (11): cur == off + 32
-                enc::rri12(0xd100_0000, cur, cur, 16), // 11: cur = off + 16
-                enc::cmp_reg(cur, count),              // 12: cur vs count
-                enc::b_cond(enc::HI, 5),               // 13: if cur > count -> check8 (18)
-                enc::rrr(0x8b00_0000, cur, cur, dst),  // 14: add cur, cur, dst
-                stp_xzr_neg16,                         // 15: stp xzr, xzr, [cur, #-16]
-                enc::rrr(0xcb00_0000, cur, cur, dst),  // 16: sub cur, cur, dst
-                enc::rri12(0x9100_0000, cur, cur, 16), // 17: cur = (off + 16) + 16
-                // check8 (18): cur == off + 16
-                enc::rri12(0xd100_0000, cur, cur, 8), // 18: cur = off + 8
-                enc::cmp_reg(cur, count),             // 19: cur vs count
-                enc::b_cond(enc::HI, 4),              // 20: if cur > count -> check1 (24)
-                enc::rri12(0xd100_0000, cur, cur, 8), // 21: cur = off
-                enc::rrr(0xf820_6800, enc::ZR, dst, cur), // 22: str xzr, [dst, cur]
-                enc::rri12(0x9100_0000, cur, cur, 16), // 23: cur = (off + 8) + 8
-                // check1 (24): cur == off + 8
-                enc::rri12(0xd100_0000, cur, cur, 8), // 24: cur = off
-                enc::cmp_reg(cur, count),             // 25: cur vs count
-                enc::b_cond(enc::EQ, 5),              // 26: if cur == count -> done (31)
-                // byte_loop (27):
-                enc::rrr(0x3820_6800, enc::ZR, dst, cur), // 27: strb wzr, [dst, cur]
-                enc::rri12(0x9100_0000, cur, cur, 1),     // 28: cur += 1
-                enc::cmp_reg(cur, count),                 // 29: cur vs count
-                enc::b_cond(enc::NE, -3),                 // 30: if cur != count -> byte_loop (27)
-            ];
+            let words = encode_zero_bytes_words(dst, count, cur);
             (
                 enc::to_bytes(&words),
                 2,
@@ -606,5 +560,53 @@ pub(crate) const fn encode_vector_copy_bytes_words(
         enc::rri12(0x9100_0000, cursor, cursor, 1),     // 41: cur += 1
         enc::cmp_reg(cursor, count),                    // 42: cur vs count
         enc::b_cond(enc::NE, -4),                       // 43: if cur != count -> byte_loop (39)
+    ]
+}
+
+/// Canonical 31-word (124-byte) AArch64 scalar `ZeroBytes` loop (`stp xzr, xzr`
+/// 32-byte loop + 16/8/1-byte tails). Preserves `dst` and `count`; clobbers
+/// only `cur` and `nzcv` (no vector registers touched).
+pub(super) fn encode_zero_bytes_words(dst: u8, count: u8, cur: u8) -> [u32; 31] {
+    let stp_xzr_neg32 = 0xa900_0000 | (0x7c_u32 << 15) | (31 << 10) | ((cur as u32) << 5) | 31;
+    let stp_xzr_neg16 = 0xa900_0000 | (0x7e_u32 << 15) | (31 << 10) | ((cur as u32) << 5) | 31;
+    [
+        enc::movz(cur, 32, 0),    // 0: cur = 32
+        enc::cmp_reg(cur, count), // 1: cur vs count
+        enc::b_cond(enc::HI, 9),  // 2: if cur > count -> check16 (11)
+        // loop32 (3):
+        enc::rrr(0x8b00_0000, cur, cur, dst), // 3: add cur, cur, dst
+        stp_xzr_neg32,                        // 4: stp xzr, xzr, [cur, #-32]
+        stp_xzr_neg16,                        // 5: stp xzr, xzr, [cur, #-16]
+        enc::rrr(0xcb00_0000, cur, cur, dst), // 6: sub cur, cur, dst
+        // `adds` + `b.cs` catches u64 wraparound when `count` is near
+        // `u64::MAX` so `cur <= count` cannot loop forever.
+        enc::rri12(0xb100_0000, cur, cur, 32), // 7: adds cur, cur, #32
+        enc::b_cond(enc::HS, 3),               // 8: b.cs check16 (11) on u64 wrap
+        enc::cmp_reg(cur, count),              // 9: cur vs count
+        enc::b_cond(enc::LS, -7),              // 10: if cur <= count -> loop32 (3)
+        // check16 (11): cur == off + 32
+        enc::rri12(0xd100_0000, cur, cur, 16), // 11: cur = off + 16
+        enc::cmp_reg(cur, count),              // 12: cur vs count
+        enc::b_cond(enc::HI, 5),               // 13: if cur > count -> check8 (18)
+        enc::rrr(0x8b00_0000, cur, cur, dst),  // 14: add cur, cur, dst
+        stp_xzr_neg16,                         // 15: stp xzr, xzr, [cur, #-16]
+        enc::rrr(0xcb00_0000, cur, cur, dst),  // 16: sub cur, cur, dst
+        enc::rri12(0x9100_0000, cur, cur, 16), // 17: cur = (off + 16) + 16
+        // check8 (18): cur == off + 16
+        enc::rri12(0xd100_0000, cur, cur, 8), // 18: cur = off + 8
+        enc::cmp_reg(cur, count),             // 19: cur vs count
+        enc::b_cond(enc::HI, 4),              // 20: if cur > count -> check1 (24)
+        enc::rri12(0xd100_0000, cur, cur, 8), // 21: cur = off
+        enc::rrr(0xf820_6800, enc::ZR, dst, cur), // 22: str xzr, [dst, cur]
+        enc::rri12(0x9100_0000, cur, cur, 16), // 23: cur = (off + 8) + 8
+        // check1 (24): cur == off + 8
+        enc::rri12(0xd100_0000, cur, cur, 8), // 24: cur = off
+        enc::cmp_reg(cur, count),             // 25: cur vs count
+        enc::b_cond(enc::EQ, 5),              // 26: if cur == count -> done (31)
+        // byte_loop (27):
+        enc::rrr(0x3820_6800, enc::ZR, dst, cur), // 27: strb wzr, [dst, cur]
+        enc::rri12(0x9100_0000, cur, cur, 1),     // 28: cur += 1
+        enc::cmp_reg(cur, count),                 // 29: cur vs count
+        enc::b_cond(enc::NE, -3),                 // 30: if cur != count -> byte_loop (27)
     ]
 }

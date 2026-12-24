@@ -8,17 +8,207 @@ use super::{
 #[cfg(test)]
 mod tests;
 
-/// Replace a complete vector loop only when the incoming value of its count
-/// register is known. Recover candidate operands from the fixed encodings,
-/// then verify every byte against the ISA encoder. On success return the
-/// preserved count register so a subsequent loop can reuse the same fact.
+/// Outcome of verifying (and optionally specializing) a canonical x86-64
+/// `VectorCopyBytes` (94 B), `VectorZeroBytes` (85 B), or scalar `ZeroBytes`
+/// (54 B) sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct X86ByteLoopResult {
+    /// `true` when `bytes` was rewritten to a strictly shorter sequence.
+    pub changed: bool,
+    /// Bitmask of GPRs (`0..=15`) written by the resulting sequence.
+    pub clobbered_gpr_mask: u16,
+}
+
+fn emit_x86_addr(out: &mut Vec<u8>, reg_field: u8, base: u8, off: u8) {
+    out.push(modrm(1, reg_field, base));
+    if (base & 7) == 4 {
+        out.push(0x24);
+    }
+    out.push(off);
+}
+
+fn emit_store_zero_reg(out: &mut Vec<u8>, size: u8, zero_reg: u8, dst: u8, off: u8) {
+    match size {
+        8 => {
+            out.extend([rex64(zero_reg, 0, dst), 0x89]);
+            emit_x86_addr(out, zero_reg, dst, off);
+        }
+        4 => {
+            let p = rex(false, zero_reg, 0, dst);
+            if p != 0 {
+                out.push(p);
+            }
+            out.push(0x89);
+            emit_x86_addr(out, zero_reg, dst, off);
+        }
+        2 => {
+            out.push(0x66);
+            let p = rex(false, zero_reg, 0, dst);
+            if p != 0 {
+                out.push(p);
+            }
+            out.push(0x89);
+            emit_x86_addr(out, zero_reg, dst, off);
+        }
+        1 => {
+            let p = rex(false, zero_reg, 0, dst);
+            if p != 0 {
+                out.push(p);
+            } else if zero_reg >= 4 {
+                out.push(0x40);
+            }
+            out.push(0x88);
+            emit_x86_addr(out, zero_reg, dst, off);
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn specialize_scalar_zero_bytes(
+    bytes: &mut Vec<u8>,
+    constants: &[Option<u64>; 16],
+) -> Option<X86ByteLoopResult> {
+    if bytes.len() != 54 {
+        return None;
+    }
+    let register = |prefix: u8, operand: u8| ((prefix & 4) << 1) | ((operand >> 3) & 7);
+    let cursor = ((bytes[0] & 1) << 3) | (bytes[1] & 7);
+    let count = register(bytes[6], bytes[8]);
+    let dst = ((bytes[11] & 1) << 3) | (bytes[14] & 7);
+    let operands = [dst, count, cursor];
+    if operands.contains(&4) || operands[..2].contains(&cursor) {
+        return None;
+    }
+    let canonical = zero_bytes::encode_scalar_bytes(operands);
+    if bytes.as_slice() != canonical {
+        return None;
+    }
+    let canonical_clobber = 1u16 << cursor;
+    let Some(length) = constants[usize::from(count)] else {
+        return Some(X86ByteLoopResult {
+            changed: false,
+            clobbered_gpr_mask: canonical_clobber,
+        });
+    };
+    if length == 0 {
+        bytes.clear();
+        return Some(X86ByteLoopResult {
+            changed: true,
+            clobbered_gpr_mask: 0,
+        });
+    }
+    let mut out = Vec::with_capacity(48);
+    if length <= 80 {
+        append_self_clear(&mut out, cursor);
+        let mut off = 0u8;
+        let mut left = length as u8;
+        while left >= 8 {
+            emit_store_zero_reg(&mut out, 8, cursor, dst, off);
+            off += 8;
+            left -= 8;
+        }
+        if left >= 4 {
+            emit_store_zero_reg(&mut out, 4, cursor, dst, off);
+            off += 4;
+            left -= 4;
+        }
+        if left >= 2 {
+            emit_store_zero_reg(&mut out, 2, cursor, dst, off);
+            off += 2;
+            left -= 2;
+        }
+        if left >= 1 {
+            emit_store_zero_reg(&mut out, 1, cursor, dst, off);
+        }
+    } else if length <= 0x7fff_ffff {
+        let len_u32 = length as u32;
+        let full_bytes = len_u32 & !7;
+        let rem = (len_u32 & 7) as u8;
+        let sib = ((cursor & 7) << 3) | (dst & 7);
+        append_self_clear(&mut out, cursor);
+        let loop_start = out.len();
+        // mov QWORD PTR [dst + cursor + 0], 0
+        out.extend([
+            rex64(0, cursor, dst),
+            0xc7,
+            modrm(1, 0, 4),
+            sib,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ]);
+        // add cursor, 8
+        out.extend([rex64(0, 0, cursor), 0x83, modrm(3, 0, cursor), 8]);
+        // cmp cursor, full_bytes
+        out.extend([rex64(0, 0, cursor), 0x81, modrm(3, 7, cursor)]);
+        out.extend(full_bytes.to_le_bytes());
+        // jb loop_start
+        let distance = out.len() + 2 - loop_start;
+        out.extend([0x72, (-(distance as i8)) as u8]);
+        // Exact straight-line tail using imm 0 at [dst + cursor + off] (0..=6)
+        let mut off = 0u8;
+        let mut left = rem;
+        if left >= 4 {
+            let p = rex(false, 0, cursor, dst);
+            if p != 0 {
+                out.push(p);
+            }
+            out.extend([0xc7, modrm(1, 0, 4), sib, off, 0, 0, 0, 0]);
+            off += 4;
+            left -= 4;
+        }
+        if left >= 2 {
+            out.push(0x66);
+            let p = rex(false, 0, cursor, dst);
+            if p != 0 {
+                out.push(p);
+            }
+            out.extend([0xc7, modrm(1, 0, 4), sib, off, 0, 0]);
+            off += 2;
+            left -= 2;
+        }
+        if left >= 1 {
+            let p = rex(false, 0, cursor, dst);
+            if p != 0 {
+                out.push(p);
+            }
+            out.extend([0xc6, modrm(1, 0, 4), sib, off, 0]);
+        }
+    } else {
+        return Some(X86ByteLoopResult {
+            changed: false,
+            clobbered_gpr_mask: canonical_clobber,
+        });
+    }
+    if out.len() >= bytes.len() {
+        return Some(X86ByteLoopResult {
+            changed: false,
+            clobbered_gpr_mask: canonical_clobber,
+        });
+    }
+    *bytes = out;
+    Some(X86ByteLoopResult {
+        changed: true,
+        clobbered_gpr_mask: canonical_clobber,
+    })
+}
+
+/// Replace a canonical x86-64 `VectorCopyBytes` (94 B), `VectorZeroBytes`
+/// (85 B), or scalar `ZeroBytes` (54 B) sequence when its count register holds
+/// a known constant. Always returns the exact GPR clobber mask on canonical
+/// match so callers preserve unrelated constants even for dynamic counts.
 pub fn specialize_x86_64_vector_byte_loop(
     alternative: MachineAlternativeKey,
     bytes: &mut Vec<u8>,
     constants: &[Option<u64>; 16],
-) -> Option<usize> {
+) -> Option<X86ByteLoopResult> {
     if alternative.variant != 0 {
         return None;
+    }
+    if alternative.family == Family::ZeroBytes {
+        return specialize_scalar_zero_bytes(bytes, constants);
     }
     let register = |prefix: u8, operand: u8| ((prefix & 4) << 1) | ((operand >> 3) & 7);
     let vector_base = |prefix: u8, sib: u8| ((!prefix & 0x20) >> 2) | (sib & 7);
@@ -39,7 +229,8 @@ pub fn specialize_x86_64_vector_byte_loop(
         if bytes.as_slice() != canonical {
             return None;
         }
-        return VectorLoop {
+        let clobber = (1u16 << cursor) | (1u16 << temporary);
+        let specialized = VectorLoop {
             cursor,
             count,
             setup: &[],
@@ -48,6 +239,14 @@ pub fn specialize_x86_64_vector_byte_loop(
             byte_loop: &canonical[75..],
         }
         .specialize(bytes, constants);
+        return Some(X86ByteLoopResult {
+            changed: specialized.is_some(),
+            clobbered_gpr_mask: if specialized.is_some() && bytes.is_empty() {
+                0
+            } else {
+                clobber
+            },
+        });
     }
     if alternative.family == Family::VectorZeroBytes && bytes.len() == 85 {
         let destination = vector_base(bytes[16], bytes[20]);
@@ -61,7 +260,8 @@ pub fn specialize_x86_64_vector_byte_loop(
         if bytes.as_slice() != canonical {
             return None;
         }
-        return VectorLoop {
+        let clobber = 1u16 << cursor;
+        let specialized = VectorLoop {
             cursor,
             count,
             setup: &canonical[..4],
@@ -70,6 +270,10 @@ pub fn specialize_x86_64_vector_byte_loop(
             byte_loop: &canonical[71..],
         }
         .specialize(bytes, constants);
+        return Some(X86ByteLoopResult {
+            changed: specialized.is_some(),
+            clobbered_gpr_mask: clobber,
+        });
     }
     None
 }

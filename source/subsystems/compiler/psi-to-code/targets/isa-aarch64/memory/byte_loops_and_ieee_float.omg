@@ -2115,3 +2115,97 @@ public machine encode_const_vector_copy_bytes_a64(
         }
     }
 }
+
+// Straight-line constant-size AArch64 `ZeroBytes` (0..=256 B):
+// `stp xzr, xzr` pairs + `str xzr`/`str wzr`/`strh wzr`/`strb wzr` tail.
+// Mirrors `isa-aarch64/src/selected_form_encoding/operations/fixed_length.rs`.
+public machine encode_const_zero_bytes_a64(
+    dst: u8,
+    byte_count: u64,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length {
+    transition dst <= 30u8 && byte_count <= 256u64 {
+        true -> zero_pairs(dst, 0u64, byte_count, 0u64, out),
+        false -> fail_at(0u64)
+    }
+
+    machine word_stp_xzr(
+        rn: u8,
+        byte_offset: u64
+    ) -> u32
+        requires byte_offset <= 256u64 {
+        0xa900_0000u32 | (((byte_offset / 8u64) as u32 & 0x7fu32) << 15u32) | (31u32 << 10u32) | ((rn as u32) << 5u32) | 31u32
+    }
+
+    machine zero_pairs(
+        dst: u8,
+        offset: u64,
+        total: u64,
+        pos: u64,
+        out: @mutable [u8]
+    ) -> |io|::AppendBytesResult
+        requires dst <= 30u8 && offset <= total && total <= 256u64 && pos <= out.length
+        ensures result.next_len <= out.length
+        terminates by total - offset {
+        transition total - offset >= 16u64 {
+            true -> {
+                let s: |io|::AppendBytesResult = push_w(out, pos, word_stp_xzr(dst, offset));
+                transition s.ok && s.next_len <= out.length {
+                    true -> zero_pairs(dst, offset + 16u64, total, s.next_len, out),
+                    false -> fail_at(pos)
+                }
+            },
+            false -> zero_tail(dst, offset, total - offset, pos, out)
+        }
+    }
+
+    machine zero_tail(
+        dst: u8,
+        offset: u64,
+        rem: u64,
+        pos: u64,
+        out: @mutable [u8]
+    ) -> |io|::AppendBytesResult
+        requires dst <= 30u8 && offset <= 256u64 && rem < 16u64 && offset + rem <= 256u64 && pos <= out.length
+        ensures result.next_len <= out.length
+        terminates by rem {
+        transition {
+            rem >= 8u64 -> {
+                let s: |io|::AppendBytesResult = push_w(
+                    out,
+                    pos,
+                    0xf900_0000u32 | ((((offset / 8u64) as u32) & 0xfffu32) << 10u32) | ((dst as u32) << 5u32) | 31u32
+                );
+                transition s.ok && s.next_len <= out.length {
+                    true -> zero_tail(dst, offset + 8u64, rem - 8u64, s.next_len, out),
+                    false -> fail_at(pos)
+                }
+            },
+            rem >= 4u64 -> {
+                let s: |io|::AppendBytesResult = push_w(
+                    out,
+                    pos,
+                    0xb900_0000u32 | ((((offset / 4u64) as u32) & 0xfffu32) << 10u32) | ((dst as u32) << 5u32) | 31u32
+                );
+                transition s.ok && s.next_len <= out.length {
+                    true -> zero_tail(dst, offset + 4u64, rem - 4u64, s.next_len, out),
+                    false -> fail_at(pos)
+                }
+            },
+            rem >= 2u64 -> {
+                let s: |io|::AppendBytesResult = push_w(
+                    out,
+                    pos,
+                    0x7900_0000u32 | ((((offset / 2u64) as u32) & 0xfffu32) << 10u32) | ((dst as u32) << 5u32) | 31u32
+                );
+                transition s.ok && s.next_len <= out.length {
+                    true -> zero_tail(dst, offset + 2u64, rem - 2u64, s.next_len, out),
+                    false -> fail_at(pos)
+                }
+            },
+            rem >= 1u64 -> push_w(out, pos, 0x3900_0000u32 | (((offset as u32) & 0xfffu32) << 10u32) | ((dst as u32) << 5u32) | 31u32),
+            _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
+        }
+    }
+}
