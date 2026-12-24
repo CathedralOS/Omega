@@ -10,7 +10,9 @@ use target_provider_admission::TerminalTargetProviderProposal;
 /// Native completion adds application roots and demanded values to this owner.
 /// It is never encoded in saved native inputs.
 pub struct ProductScalarCompletion {
-    pub(super) completed: build_time_evaluation::scalars::ScalarApplicationCompletion, // Product-phase scalar results; extended in place with native demand.
+    pub(super) completed: build_time_evaluation::scalars::ScalarApplicationCompletion<
+        super::TargetRealizedIntrinsics,
+    >, // Product-phase scalar results; extended in place with native demand.
     pub(super) proposals: Vec<TerminalTargetProviderProposal>, // Snapshot checked field-by-field in `extend` to reject proposal drift.
 }
 

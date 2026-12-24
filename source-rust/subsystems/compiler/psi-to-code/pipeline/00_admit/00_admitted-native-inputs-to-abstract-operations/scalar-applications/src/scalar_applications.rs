@@ -120,7 +120,7 @@ pub fn prepare<'scope>(
                 ),
                 targets: Some(terminal_target_context(artifact.view(), scope)),
                 providers,
-                import_realizations: Some(Box::new(realizations)),
+                import_realizations: Some(realizations),
                 address_model: Ok(address_model),
                 carrier_layout: profile.native_realization().map(target_carrier_layout),
             })
@@ -138,7 +138,7 @@ pub fn prepare<'scope>(
 /// entry's reach. Both that declaration and an authored provider selection
 /// must have a realization on the selected target. Feature-dependent operations
 /// also require the product's admitted deployment features.
-struct TargetRealizedIntrinsics {
+pub(super) struct TargetRealizedIntrinsics {
     profile: target::TargetProfile, // Target profile governing numeric realization and feature support.
     x86_fma: Option<target::AdmittedX86ScalarFmaProvider>, // Admitted FMA provider when the deployment enables x86 scalar FMA.
     artifact: Arc<terminal_codec::CanonicalTerminalArtifact>, // Canonical artifact whose boundary-machine identities we resolve.
@@ -165,10 +165,12 @@ impl TargetRealizedIntrinsics {
 }
 
 impl build_time_evaluation::scalars::TargetImportRealizations for TargetRealizedIntrinsics {
+    type Admitted = AdmittedIntrinsics;
+
     fn admit(
         &self,
         imports: &[semantic_vocabulary::BoundaryMachineId],
-    ) -> Result<Box<dyn build_time_evaluation::scalars::AdmittedImportRealizations>, String> {
+    ) -> Result<AdmittedIntrinsics, String> {
         use numeric_intrinsic_admission as admission;
         let module = self.artifact.view().module();
         // Catalog admission matches selected rows by callable identity. An
@@ -230,11 +232,11 @@ impl build_time_evaluation::scalars::TargetImportRealizations for TargetRealized
                 .collect::<Vec<_>>()
                 .join("; ")
         })?;
-        Ok(Box::new(AdmittedIntrinsics(intrinsics)))
+        Ok(AdmittedIntrinsics(intrinsics))
     }
 }
 
-struct AdmittedIntrinsics(numeric_intrinsic_admission::AdmittedTerminalIntrinsics);
+pub(super) struct AdmittedIntrinsics(numeric_intrinsic_admission::AdmittedTerminalIntrinsics);
 
 impl build_time_evaluation::scalars::AdmittedImportRealizations for AdmittedIntrinsics {
     fn realizes(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {

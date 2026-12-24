@@ -195,27 +195,33 @@ pub(super) fn prepare<'host, 'code>(
                 let scope = scope.ok_or("Build helper requires its explicit deployment")?;
                 let scope_profile = TargetProfile::from_canonical_target_name(scope)
                     .map_err(|diagnostic| diagnostic.message)?;
-                Ok(ScalarScopeEvaluation {
-                    application_roots: None,
-                    import_realizations: None,
-                    layout_target: Some(
-                        scope_profile
-                            .layout_target_facts()
-                            .ok_or("scalar evaluation target has no immutable layout catalogue")?,
-                    ),
-                    targets: Some(terminal_target_context(artifact.view(), scope)),
-                    providers: admitted.selection().clone(),
-                    address_model: Ok(target::TargetSemantics::close_address_model(scope_profile)
-                        .map(|model| semantic_vocabulary::ScalarAddressModel {
-                            target: scope.to_owned(),
-                            carrier: model.carrier(),
-                            semantics_version: model.semantics_version(),
-                            commitment: model.commitment(),
+                Ok(
+                    ScalarScopeEvaluation::<build_time_evaluation::scalars::NoImportRealizations> {
+                        application_roots: None,
+                        import_realizations: None,
+                        layout_target: Some(
+                            scope_profile.layout_target_facts().ok_or(
+                                "scalar evaluation target has no immutable layout catalogue",
+                            )?,
+                        ),
+                        targets: Some(terminal_target_context(artifact.view(), scope)),
+                        providers: admitted.selection().clone(),
+                        address_model: Ok(target::TargetSemantics::close_address_model(
+                            scope_profile,
+                        )
+                        .map(|model| {
+                            semantic_vocabulary::ScalarAddressModel {
+                                target: scope.to_owned(),
+                                carrier: model.carrier(),
+                                semantics_version: model.semantics_version(),
+                                commitment: model.commitment(),
+                            }
                         })),
-                    carrier_layout: scope_profile
-                        .native_realization()
-                        .map(runtime_abi::target_carrier_layout),
-                })
+                        carrier_layout: scope_profile
+                            .native_realization()
+                            .map(runtime_abi::target_carrier_layout),
+                    },
+                )
             },
         )
         .map_err(|reason| format!("Build helper scalar completion: {reason}"))?
