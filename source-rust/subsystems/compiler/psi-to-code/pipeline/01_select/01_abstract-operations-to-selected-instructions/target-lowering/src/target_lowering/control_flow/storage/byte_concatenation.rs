@@ -83,13 +83,13 @@ pub(crate) fn lower<'a>(
                 )?;
                 if source.access != StructuralAccess::SharedBorrow
                     || authority.access == StructuralAccess::WriteOnlyBorrow
-                    || !function.operations().any(|candidate| {
-                        matches!(candidate,
-                    AbstractOperation::StructuralByteSequenceFieldLength {
-                        source: measured, path, field: measured_field, result, ..
-                    } if *measured == source.place && *path == source.path
-                        && measured_field == field && result.value == *length)
-                    })
+                    || !live.byte_field_lengths.get(length).is_some_and(
+                        |(measured, path, measured_field)| {
+                            *measured == source.place
+                                && path.as_ref() == source.path.as_slice()
+                                && measured_field == field
+                        },
+                    )
                 {
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 }

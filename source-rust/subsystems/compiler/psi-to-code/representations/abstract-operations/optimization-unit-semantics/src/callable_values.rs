@@ -50,21 +50,25 @@ fn project<'a, 'f>(
     reusable: Option<crate::descriptor_results::ReusableReferenceGraph>,
     invalidated_machines: &[semantic_vocabulary::MachineId],
 ) -> CallableValueResult<CallableValueProgram<'a>> {
-    let mut graph = crate::descriptor_results::optimized_reference_catalog_graph_reusing(
-        functions,
-        boundaries,
-        structural_types,
-        catalog,
-        |_, node| Some(Cow::Borrowed(&node.operation)),
-        reusable,
-        invalidated_machines,
-    )
-    .ok_or("callable provenance cannot reconstruct current Abstract storage flow")?;
+    let (mut graph, minimal_flags) =
+        crate::descriptor_results::optimized_reference_catalog_graph_for_callables_reusing(
+            functions,
+            boundaries,
+            structural_types,
+            catalog,
+            |_, node| Some(Cow::Borrowed(&node.operation)),
+            reusable,
+            invalidated_machines,
+        )
+        .ok_or("callable provenance cannot reconstruct current Abstract storage flow")?;
     let type_index =
         terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(structural_types);
-    let project_one = |(function, flow): (
+    let project_one = |(function, (flow, is_minimal)): (
         &'f PsiOptimizationFunction,
-        &terminal_semantics::descriptor_results::DescriptorMachine,
+        (
+            &terminal_semantics::descriptor_results::DescriptorMachine,
+            bool,
+        ),
     )|
      -> CallableValueResult<(
         (semantic_vocabulary::MachineId, CallableValueBody),
@@ -675,8 +679,17 @@ fn project<'a, 'f>(
                         | O::ExternalCompletion { .. }
                         | O::Crash { .. }
                         | O::PrivilegeExit { .. } => {
-                            stored_callable_definition(flow, position, result.value)
-                                .unwrap_or(CallableDefinition::Unsupported)
+                            if is_minimal
+                                || !matches!(
+                                    result.scalar_type,
+                                    semantic_vocabulary::ScalarType::Callable(_)
+                                )
+                            {
+                                CallableDefinition::Unsupported
+                            } else {
+                                stored_callable_definition(flow, position, result.value)
+                                    .unwrap_or(CallableDefinition::Unsupported)
+                            }
                         }
                     };
                     body.insert_value(result.value, result.scalar_type, definition, false)?;
@@ -818,23 +831,25 @@ fn project<'a, 'f>(
                 }
             }
         }
-        body.retain_unexposed_call_inputs(flow, catalog, |(id, index)| {
-            let node = function.block(id)?.nodes.get(index as usize)?;
-            let mut operands = Vec::new();
-            crate::unit_validation::function_structure::visit_operation_place_inputs(
-                &node.operation,
-                |place| operands.push(place),
-            );
-            for edge in &node.successors {
-                operands.extend(
-                    edge.structural_bindings
-                        .iter()
-                        .map(|binding| binding.argument.place),
+        if !is_minimal {
+            body.retain_unexposed_call_inputs(flow, catalog, |(id, index)| {
+                let node = function.block(id)?.nodes.get(index as usize)?;
+                let mut operands = Vec::new();
+                crate::unit_validation::function_structure::visit_operation_place_inputs(
+                    &node.operation,
+                    |place| operands.push(place),
                 );
-                operands.extend(edge.cleanup_actions.iter().map(|action| action.place()));
-            }
-            Some(operands)
-        });
+                for edge in &node.successors {
+                    operands.extend(
+                        edge.structural_bindings
+                            .iter()
+                            .map(|binding| binding.argument.place),
+                    );
+                    operands.extend(edge.cleanup_actions.iter().map(|action| action.place()));
+                }
+                Some(operands)
+            });
+        }
         for (_, position, edge, successor, ordinal, cleanup) in cleanups {
             let site = CallableInvocationSite::CleanupAction {
                 edge,
@@ -865,7 +880,7 @@ fn project<'a, 'f>(
     };
     let projected = functions
         .iter()
-        .zip(graph.iter())
+        .zip(graph.iter().zip(minimal_flags.iter().copied()))
         .map(project_one)
         .collect::<CallableValueResult<Vec<_>>>()?;
     let mut bodies = Vec::with_capacity(projected.len());

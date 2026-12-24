@@ -394,10 +394,15 @@ pub(crate) fn replace_byte(
         path,
         *field,
     )?;
-    if !function.operations().any(|operation| matches!(operation,
-    AbstractOperation::StructuralByteSequenceFieldLength { source, path: measured_path, field: measured_field, result, .. }
-    if source == destination && terminal_semantics::structural_paths_select_same_location(measured_path, path) && measured_field == field && result.value == *length))
-{ return Err(LoweringError::unsupported_control_flow(function.machine)); }
+    if !live.byte_field_lengths.get(length).is_some_and(
+        |(source, measured_path, measured_field)| {
+            source == destination
+                && terminal_semantics::structural_paths_select_same_location(measured_path, path)
+                && measured_field == field
+        },
+    ) {
+        return Err(LoweringError::unsupported_control_flow(function.machine));
+    }
     let index_value = *live
         .integers
         .get(index)

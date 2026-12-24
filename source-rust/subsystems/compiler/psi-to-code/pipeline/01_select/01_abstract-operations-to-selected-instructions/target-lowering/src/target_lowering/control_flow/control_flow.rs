@@ -419,6 +419,14 @@ pub(crate) struct LiveDefinitions<'a> {
     retired_reference_roots: DenseIdSet<PlaceId>, // Owned roots already discarded in this block.
     reference_edge_exits: Vec<ReferenceEdgeStorage>, // Per-arm exits captured by `with_edge_scope`.
     pub(super) allow_scalar_cleanup: bool, // True when target policy permits scalar-only cleanup lowering.
+    pub(super) byte_field_lengths: DenseIdMap<
+        ValueId,
+        (
+            PlaceId,
+            Box<[terminal_psi::StructuralPathSegment]>,
+            semantic_vocabulary::StructuralFieldId,
+        ),
+    >, // Length values established by StructuralByteSequenceFieldLength.
 }
 
 #[derive(Clone, Copy)]
@@ -881,6 +889,14 @@ pub(crate) fn lower(
         }
     }
     let mut places = IdSet::new();
+    let mut byte_field_lengths: DenseIdMap<
+        ValueId,
+        (
+            PlaceId,
+            Box<[terminal_psi::StructuralPathSegment]>,
+            semantic_vocabulary::StructuralFieldId,
+        ),
+    > = DenseIdMap::new();
     for parameter in &function.structural_parameters {
         if !places.insert(parameter.place) {
             return Err(LoweringError::unsupported_control_flow(function.machine));
@@ -916,6 +932,19 @@ pub(crate) fn lower(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 100+ variant operation catalog"
         )]
+        if let AbstractOperation::StructuralByteSequenceFieldLength {
+            source,
+            path,
+            field,
+            result,
+            ..
+        } = operation
+        {
+            byte_field_lengths.insert(
+                result.value,
+                (*source, path.clone().into_boxed_slice(), *field),
+            );
+        }
         let established = match operation {
             AbstractOperation::EstablishPrimitiveLocal { result, .. }
             | AbstractOperation::PackedIntegerUnary { result, .. }
@@ -1192,6 +1221,7 @@ pub(crate) fn lower(
         retired_reference_roots: DenseIdSet::new(),
         reference_edge_exits: Vec::new(),
         allow_scalar_cleanup,
+        byte_field_lengths,
     };
     enum DomWalkStep {
         Enter(u32),
@@ -1539,13 +1569,16 @@ pub(crate) fn lower(
         }
     }
     let mut blocks = Vec::with_capacity(lowered.len());
-    for pending in lowered {
+    for (block_pos, pending) in lowered.into_iter().enumerate() {
         let mut pending =
             pending.ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         // Live arrivals can revisit a pending block. Stable source annotations
         // are copied only once, when publishing the final target graph.
         let source = function
-            .block(pending.block)
+            .blocks
+            .get(block_pos)
+            .filter(|block| block.id == pending.block)
+            .or_else(|| function.block(pending.block))
             .ok_or(LoweringError::InstructionMetadata {
                 machine: function.machine,
                 block: pending.block,
