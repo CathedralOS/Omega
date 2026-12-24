@@ -171,6 +171,29 @@ machine fill_overlay_positions(
     }
 }
 
+machine make_test_overlay_cell(
+    root_id: u64,
+    parent_type_id: u64,
+    field_id: u64,
+    cell_kind: u8,
+    backing_id: u64,
+    scalar_type: u8,
+    initial_value: u64,
+    has_initial_value: bool8
+) -> |ovl|::OverlayCell {
+    |ovl|::OverlayCell {
+        root_id: root_id,
+        parent_type_id: parent_type_id,
+        field_id: field_id,
+        cell_kind: cell_kind,
+        backing_id: backing_id,
+        scalar_type: scalar_type,
+        initial_value: initial_value,
+        has_initial_value: has_initial_value,
+        active: true
+    }
+}
+
 public machine test_overlay_bit_storage_groups_and_subtree()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap {
@@ -180,19 +203,31 @@ public machine test_overlay_bit_storage_groups_and_subtree()
     let high_field: |ovl|::OverlayFieldDescriptor = make_contiguous_overlay_field(3u64, |ovl|::OVERLAY_SCALAR_U8, 8u8, 8u8);
     let group_fields: [|ovl|::OverlayFieldDescriptor; 3] = [word_field, low_field, high_field];
 
-    mutable store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
+    mutable backings: [|ovl|::OverlayBitBacking; 4];
     // Consistent initial values: word = 0x3412 (13330), low = 0x12 (18), high = 0x34 (52).
-    expect_true(|ovl|::overlay_store_add_cell(@mutable store, 10u64, 5u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U16, 13330u64, true) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::overlay_store_add_cell(@mutable store, 10u64, 5u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 18u64, true) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::overlay_store_add_cell(@mutable store, 10u64, 5u64, 3u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 52u64, true) == |ovl|::OVERLAY_OK);
+    mutable cells: [|ovl|::OverlayCell; 3] = [
+        make_test_overlay_cell(10u64, 5u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U16, 13330u64, true),
+        make_test_overlay_cell(10u64, 5u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 18u64, true),
+        make_test_overlay_cell(10u64, 5u64, 3u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 52u64, true)
+    ];
 
-    let bind_outcome: |ovl|::OverlayBindOutcome = |ovl|::bind_overlay_group(@mutable store, 10u64, 5u64, @group_fields[..], 3u64);
+    let bind_outcome: |ovl|::OverlaySliceBindOutcome = |ovl|::bind_overlay_group_slices(
+        @mutable backings[..],
+        0u64,
+        1u64,
+        @mutable cells[..],
+        3u64,
+        10u64,
+        5u64,
+        @group_fields[..],
+        3u64
+    );
     expect_true(bind_outcome.status == |ovl|::OVERLAY_OK && bind_outcome.bit_extent == 16u8);
 
-    let backing_slot: u64 = |ovl|::overlay_store_find_backing(@store, bind_outcome.backing_id);
-    match backing_slot < |ovl|::MAX_OVERLAY_BACKINGS {
+    let backing_slot: u64 = |ovl|::overlay_find_backing_slice(@backings[..], bind_outcome.backing_count, bind_outcome.backing_id);
+    match backing_slot < bind_outcome.backing_count {
         true -> {
-            mutable backing: |ovl|::OverlayBitBacking = store.backings[backing_slot];
+            mutable backing: |ovl|::OverlayBitBacking = backings[backing_slot];
             expect_true(|ovl|::overlay_scalar_read(@backing, @word_field).raw_bits == 13330u64);
             expect_true(|ovl|::overlay_scalar_read(@backing, @low_field).raw_bits == 18u64);
             expect_true(|ovl|::overlay_scalar_read(@backing, @high_field).raw_bits == 52u64);
@@ -211,27 +246,29 @@ public machine test_overlay_bit_storage_groups_and_subtree()
     };
 
     // Contradictory overlapping initial values fail with STRUCTURAL_CONTENTS_INVALID.
-    mutable bad_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
-    expect_true(|ovl|::overlay_store_add_cell(@mutable bad_store, 11u64, 5u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U16, 13330u64, true) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::overlay_store_add_cell(@mutable bad_store, 11u64, 5u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 99u64, true) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::bind_overlay_group(@mutable bad_store, 11u64, 5u64, @group_fields[..], 3u64).status == |ovl|::OVERLAY_STRUCTURAL_CONTENTS_INVALID);
+    mutable bad_backings: [|ovl|::OverlayBitBacking; 4];
+    mutable bad_cells: [|ovl|::OverlayCell; 2] = [
+        make_test_overlay_cell(11u64, 5u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U16, 13330u64, true),
+        make_test_overlay_cell(11u64, 5u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 99u64, true)
+    ];
+    expect_true(|ovl|::bind_overlay_group_slices(@mutable bad_backings[..], 0u64, 1u64, @mutable bad_cells[..], 2u64, 11u64, 5u64, @group_fields[..], 3u64).status == |ovl|::OVERLAY_STRUCTURAL_CONTENTS_INVALID);
 
     // Non-overlay resident cell fails with NON_OVERLAY_RESIDENT.
-    mutable resident_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
-    expect_true(|ovl|::overlay_store_add_cell(
-        @mutable resident_store,
+    mutable resident_backings: [|ovl|::OverlayBitBacking; 4];
+    mutable resident_cells: [|ovl|::OverlayCell; 1] = [make_test_overlay_cell(12u64, 5u64, 1u64, |ovl|::CELL_KIND_NON_OVERLAY_SCALAR, 0u64, |ovl|::OVERLAY_SCALAR_U16, 0u64, false)];
+    expect_true(|ovl|::bind_overlay_group_slices(
+        @mutable resident_backings[..],
+        0u64,
+        1u64,
+        @mutable resident_cells[..],
+        1u64,
         12u64,
         5u64,
-        1u64,
-        |ovl|::CELL_KIND_NON_OVERLAY_SCALAR,
-        0u64,
-        |ovl|::OVERLAY_SCALAR_U16,
-        0u64,
-        false
-    ) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::bind_overlay_group(@mutable resident_store, 12u64, 5u64, @group_fields[..], 3u64).status == |ovl|::OVERLAY_NON_OVERLAY_RESIDENT);
+        @group_fields[..],
+        3u64
+    ).status == |ovl|::OVERLAY_NON_OVERLAY_RESIDENT);
 
-    // bind_overlay_subtree sorts, deduplicates, and binds groups under a root.
+    // bind_overlay_subtree_slices sorts, deduplicates, and binds groups under a root.
     mutable group_def: |ovl|::OverlayGroupDefinition;
     group_def.parent_type_id = 5u64;
     group_def.first_field_id = 1u64;
@@ -241,13 +278,27 @@ public machine test_overlay_bit_storage_groups_and_subtree()
     group_def.fields[2u64] = high_field;
     let group_defs: [|ovl|::OverlayGroupDefinition; 1] = [group_def];
 
-    mutable subtree_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
-    expect_true(|ovl|::overlay_store_add_cell(@mutable subtree_store, 20u64, 5u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 7u64, true) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::overlay_store_add_cell(@mutable subtree_store, 20u64, 5u64, 3u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 1u64, true) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::bind_overlay_subtree(@mutable subtree_store, 20u64, @group_defs[..], 1u64) == |ovl|::OVERLAY_OK);
-    expect_true(subtree_store.backing_count == 1u64);
-    expect_true(subtree_store.cells[0u64].cell_kind == |ovl|::CELL_KIND_OVERLAY_SCALAR);
-    expect_true(subtree_store.cells[0u64].backing_id == subtree_store.cells[1u64].backing_id);
+    mutable subtree_backings: [|ovl|::OverlayBitBacking; 4];
+    mutable subtree_cells: [|ovl|::OverlayCell; 2] = [
+        make_test_overlay_cell(20u64, 5u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 7u64, true),
+        make_test_overlay_cell(20u64, 5u64, 3u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 1u64, true)
+    ];
+    mutable key_scratch: [|ovl|::OverlayGroupKey; 4];
+    let subtree_out: |ovl|::OverlaySubtreeBindOutcome = |ovl|::bind_overlay_subtree_slices(
+        @mutable subtree_backings[..],
+        0u64,
+        1u64,
+        @mutable subtree_cells[..],
+        2u64,
+        20u64,
+        @group_defs[..],
+        1u64,
+        @mutable key_scratch[..]
+    );
+    expect_true(subtree_out.status == |ovl|::OVERLAY_OK);
+    expect_true(subtree_out.backing_count == 1u64);
+    expect_true(subtree_cells[0u64].cell_kind == |ovl|::CELL_KIND_OVERLAY_SCALAR);
+    expect_true(subtree_cells[0u64].backing_id == subtree_cells[1u64].backing_id);
 }
 
 public machine test_primitive_storage_plans_endpoints_and_staged_writes()
@@ -332,24 +383,32 @@ public machine test_primitive_storage_plans_endpoints_and_staged_writes()
     expect_true(|ps|::original_scalar_storage_endpoint(oob_view).status == |ps|::STORAGE_ERROR_VIEW_OUT_OF_BOUNDS);
 
     // 5. Staged writes validation + commit + observation.
-    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
-    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+    mutable writes: [|ps|::PrimitiveStorageWriteEntry; 4];
+    mutable cells: [|ps|::PrimitiveStorageCell; 4];
 
     let view_storage: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(view_ep, |ps|::SCALAR_TYPE_U8, false);
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @view_storage, |ps|::SCALAR_TYPE_U8, 65u64, 10u64) == |ps|::STORAGE_ERROR_READ_ONLY_ENDPOINT);
+    expect_true(|ps|::primitive_storage_writes_stage_slice(@mutable writes[..], 0u64, @view_storage, |ps|::SCALAR_TYPE_U8, 65u64, 10u64).status == |ps|::STORAGE_ERROR_READ_ONLY_ENDPOINT);
 
     mutable guest_ep: |ps|::PrimitiveStorageEndpointRecord = scalar_ep;
     guest_ep.home_kind = |ps|::HOME_GUEST_STORAGE;
     let guest_ro: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(guest_ep, |ps|::SCALAR_TYPE_U32, false);
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @guest_ro, |ps|::SCALAR_TYPE_U32, 99u64, 0u64) == |ps|::STORAGE_ERROR_GUEST_IMMUTABLE);
+    expect_true(|ps|::primitive_storage_writes_stage_slice(@mutable writes[..], 0u64, @guest_ro, |ps|::SCALAR_TYPE_U32, 99u64, 0u64).status == |ps|::STORAGE_ERROR_GUEST_IMMUTABLE);
 
     let array_storage: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(resolved_view.endpoint, |ps|::SCALAR_TYPE_U8, true);
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @array_storage, |ps|::SCALAR_TYPE_U8, 65u64, 10u64) == |ps|::STORAGE_OK);
-    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
-    expect_true(writes.write_count == 0u64);
+    let stage_out: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(
+        @mutable writes[..],
+        0u64,
+        @array_storage,
+        |ps|::SCALAR_TYPE_U8,
+        65u64,
+        10u64
+    );
+    expect_true(stage_out.status == |ps|::STORAGE_OK && stage_out.count == 1u64);
+    let commit_out: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_commit_slices(@writes[..], stage_out.count, @mutable cells[..], 0u64);
+    expect_true(commit_out.status == |ps|::STORAGE_OK && commit_out.count == 1u64);
 
     // Observe byte 2 of view_ep -> reads original array element 6 -> 65.
-    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@view_storage, @cells);
+    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation_slice(@view_storage, @cells[..], commit_out.count);
     expect_true(observed.status == |ps|::STORAGE_OK && observed.raw_bits == 65u64);
 
     // 6. primitive_local_type_matches.
@@ -418,72 +477,122 @@ public machine test_aggregate_projection_planning_reading_and_staging()
     ];
 
     // Wrong byte width rejected.
-    expect_true(|agp|::aggregate_projection_storage(|ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_U16, 1u64, 4u64, false, @geometry[..], 2u64).status == |agp|::PROJECTION_BYTE_WIDTH_MISMATCH);
+    mutable plan_fragments: [|ps|::PrimitiveStorageFragment; 8];
+    expect_true(|agp|::aggregate_projection_storage_into(
+        |ps|::SCALAR_TYPE_U16,
+        |ps|::SCALAR_TYPE_U16,
+        1u64,
+        4u64,
+        false,
+        @geometry[..],
+        2u64,
+        @mutable plan_fragments[..]
+    ).status == |agp|::PROJECTION_BYTE_WIDTH_MISMATCH);
 
     // Valid spanning plan over [8..24).
-    let plan_outcome: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(
+    let plan_outcome: |agp|::SliceProjectionPlanOutcome = |agp|::aggregate_projection_storage_into(
         |ps|::SCALAR_TYPE_U16,
         |ps|::SCALAR_TYPE_U16,
         1u64,
         2u64,
         true,
         @geometry[..],
-        2u64
+        2u64,
+        @mutable plan_fragments[..]
     );
     expect_true(plan_outcome.status == |agp|::PROJECTION_OK);
-    expect_true(plan_outcome.plan.fragment_count == 2u64 && !plan_outcome.plan.shared);
-    expect_true(plan_outcome.plan.fragments[0u64].source_bit_offset == 8u8 && plan_outcome.plan.fragments[0u64].destination_bit_offset == 0u8
-        && plan_outcome.plan.fragments[0u64].bit_length == 8u8);
-    expect_true(plan_outcome.plan.fragments[1u64].source_bit_offset == 0u8 && plan_outcome.plan.fragments[1u64].destination_bit_offset == 8u8
-        && plan_outcome.plan.fragments[1u64].bit_length == 8u8);
+    expect_true(plan_outcome.fragment_count == 2u64 && !plan_outcome.shared);
+    expect_true(plan_fragments[0u64].source_bit_offset == 8u8 && plan_fragments[0u64].destination_bit_offset == 0u8 && plan_fragments[0u64].bit_length == 8u8);
+    expect_true(plan_fragments[1u64].source_bit_offset == 0u8 && plan_fragments[1u64].destination_bit_offset == 8u8 && plan_fragments[1u64].bit_length == 8u8);
 
     // Tag byte permits reading (shared = true) but refuses writing.
     mutable tag_geometry: [|agp|::AggregateGeometryFragment; 1] = [|agp|::AggregateGeometryFragment { endpoint: ep_low, stored_scalar_type: |ps|::SCALAR_TYPE_U8, logical_scalar_type: |ps|::SCALAR_TYPE_U8, bit_offset: 0u64, bit_length: 8u8, is_tag_byte: true, addressable_cell: false }];
-    let tag_read_plan: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(
+    mutable tag_fragments: [|ps|::PrimitiveStorageFragment; 4];
+    let tag_read_plan: |agp|::SliceProjectionPlanOutcome = |agp|::aggregate_projection_storage_into(
         |ps|::SCALAR_TYPE_U8,
         |ps|::SCALAR_TYPE_U8,
         0u64,
         1u64,
         false,
         @tag_geometry[..],
-        1u64
+        1u64,
+        @mutable tag_fragments[..]
     );
-    expect_true(tag_read_plan.status == |agp|::PROJECTION_OK && tag_read_plan.plan.shared);
-    let tag_write_plan: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(
+    expect_true(tag_read_plan.status == |agp|::PROJECTION_OK && tag_read_plan.shared);
+    let tag_write_plan: |agp|::SliceProjectionPlanOutcome = |agp|::aggregate_projection_storage_into(
         |ps|::SCALAR_TYPE_U8,
         |ps|::SCALAR_TYPE_U8,
         0u64,
         1u64,
         true,
         @tag_geometry[..],
-        1u64
+        1u64,
+        @mutable tag_fragments[..]
     );
     expect_true(tag_write_plan.status == |agp|::PROJECTION_READ_ONLY_TAG_BYTE);
 
     // 3. Seed backing cells: ep_low = 0x2211 (8721), ep_high = 0x4433 (17459).
     // Projected middle 16 bits [8..24) = 0x3322 (13090).
-    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
-    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, ep_low, |ps|::SCALAR_TYPE_U16, 8721u64) == |ps|::STORAGE_OK);
-    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, ep_high, |ps|::SCALAR_TYPE_U16, 17459u64) == |ps|::STORAGE_OK);
+    mutable cells: [|ps|::PrimitiveStorageCell; 4];
+    let set_low: |ps|::SliceCountStatus = |ps|::primitive_storage_cells_set_slice(@mutable cells[..], 0u64, ep_low, |ps|::SCALAR_TYPE_U16, 8721u64);
+    expect_true(set_low.status == |ps|::STORAGE_OK);
+    let set_high: |ps|::SliceCountStatus = |ps|::primitive_storage_cells_set_slice(@mutable cells[..], set_low.count, ep_high, |ps|::SCALAR_TYPE_U16, 17459u64);
+    expect_true(set_high.status == |ps|::STORAGE_OK);
 
-    let initial_read: |agp|::ProjectionReadOutcome = |agp|::read_storage_projection(@plan_outcome.plan, @cells, |ps|::SCALAR_TYPE_U16);
+    let initial_read: |agp|::ProjectionReadOutcome = |agp|::read_storage_projection_slices(
+        plan_outcome.stored_scalar_type,
+        @plan_fragments[..],
+        plan_outcome.fragment_count,
+        @cells[..],
+        set_high.count,
+        |ps|::SCALAR_TYPE_U16
+    );
     expect_true(initial_read.status == |agp|::PROJECTION_OK && initial_read.raw_bits == 13090u64);
 
     // 4. Stage projection write of 0xBBAA (48042) across [8..24).
     // Expected ep_low = 0xAA11 (43537), ep_high = 0x44BB (17595).
-    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
-    expect_true(|agp|::stage_projection(@mutable writes, @cells, @plan_outcome.plan, 48042u64, |ps|::SCALAR_TYPE_U16, true, 0u64) == |agp|::PROJECTION_OK);
+    mutable writes: [|ps|::PrimitiveStorageWriteEntry; 4];
+    let staged: |agp|::SliceStageOutcome = |agp|::stage_projection_slices(
+        @mutable writes[..],
+        0u64,
+        @cells[..],
+        set_high.count,
+        plan_outcome.stored_scalar_type,
+        plan_outcome.logical_scalar_type,
+        @plan_fragments[..],
+        plan_outcome.fragment_count,
+        48042u64,
+        |ps|::SCALAR_TYPE_U16,
+        true,
+        0u64
+    );
+    expect_true(staged.status == |agp|::PROJECTION_OK);
 
-    // pending_storage_value sees staged ep_low before commit!
-    let pending_low: |agp|::PendingValueOutcome = |agp|::pending_storage_value(@writes, @cells, ep_low, |ps|::empty_storage_encoding());
+    // pending_storage_value_slices sees staged ep_low before commit!
+    let pending_low: |agp|::PendingValueOutcome = |agp|::pending_storage_value_slices(
+        @writes[..],
+        staged.write_count,
+        @cells[..],
+        set_high.count,
+        ep_low,
+        |ps|::empty_storage_encoding()
+    );
     expect_true(pending_low.status == |agp|::PROJECTION_OK && pending_low.from_staged_write && pending_low.raw_bits == 43537u64);
 
     // Commit and verify both backing cells preserved untouched neighbor bytes.
-    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
-    expect_true(|ps|::primitive_storage_cells_get(@cells, ep_low).raw_bits == 43537u64);
-    expect_true(|ps|::primitive_storage_cells_get(@cells, ep_high).raw_bits == 17595u64);
+    let committed: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_commit_slices(@writes[..], staged.write_count, @mutable cells[..], set_high.count);
+    expect_true(committed.status == |ps|::STORAGE_OK);
+    expect_true(|ps|::primitive_storage_cells_get_slice(@cells[..], committed.count, ep_low).raw_bits == 43537u64);
+    expect_true(|ps|::primitive_storage_cells_get_slice(@cells[..], committed.count, ep_high).raw_bits == 17595u64);
 
-    let after_read: |agp|::ProjectionReadOutcome = |agp|::read_storage_projection(@plan_outcome.plan, @cells, |ps|::SCALAR_TYPE_U16);
+    let after_read: |agp|::ProjectionReadOutcome = |agp|::read_storage_projection_slices(
+        plan_outcome.stored_scalar_type,
+        @plan_fragments[..],
+        plan_outcome.fragment_count,
+        @cells[..],
+        committed.count,
+        |ps|::SCALAR_TYPE_U16
+    );
     expect_true(after_read.status == |agp|::PROJECTION_OK && after_read.raw_bits == 48042u64);
 }
 
@@ -508,17 +617,27 @@ public machine test_signed_byte_codec_round_trip()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap {
     let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_I8, |ps|::SCALAR_TYPE_I64);
-    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
-    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+    mutable writes: [|ps|::PrimitiveStorageWriteEntry; 4];
+    mutable cells: [|ps|::PrimitiveStorageCell; 4];
     // The logical i64 values -128, -129 and +128 have distinct fit results.
     let minimum: u64 = 18446744073709551488u64;
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_I64, minimum, 0u64) == |ps|::STORAGE_OK);
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_I64, minimum - 1u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_I64, 128u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
-    expect_true(writes.write_count == 1u64 && writes.entries[0u64].raw_bits == 128u64);
-    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
-    expect_true(cells.cells[0u64].scalar_type == |ps|::SCALAR_TYPE_U8);
-    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@storage, @cells);
+    let st1: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(@mutable writes[..], 0u64, @storage, |ps|::SCALAR_TYPE_I64, minimum, 0u64);
+    expect_true(st1.status == |ps|::STORAGE_OK && st1.count == 1u64 && writes[0u64].raw_bits == 128u64);
+    let st2: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(
+        @mutable writes[..],
+        st1.count,
+        @storage,
+        |ps|::SCALAR_TYPE_I64,
+        minimum - 1u64,
+        0u64
+    );
+    expect_true(st2.status == |ps|::STORAGE_ERROR_SCALAR_RANGE && st2.count == 1u64);
+    let st3: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(@mutable writes[..], st2.count, @storage, |ps|::SCALAR_TYPE_I64, 128u64, 0u64);
+    expect_true(st3.status == |ps|::STORAGE_ERROR_SCALAR_RANGE && st3.count == 1u64);
+    let committed: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_commit_slices(@writes[..], st3.count, @mutable cells[..], 0u64);
+    expect_true(committed.status == |ps|::STORAGE_OK && committed.count == 1u64);
+    expect_true(cells[0u64].scalar_type == |ps|::SCALAR_TYPE_U8);
+    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation_slice(@storage, @cells[..], committed.count);
     expect_true(observed.status == |ps|::STORAGE_OK && observed.raw_bits == minimum && observed.observed_scalar_type == |ps|::SCALAR_TYPE_I64);
 }
 
@@ -526,20 +645,22 @@ public machine test_encoded_write_retains_source_type()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap {
     let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_I8, |ps|::SCALAR_TYPE_I8);
-    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_I8, 255u64, 0u64) == |ps|::STORAGE_OK);
-    expect_true(writes.entries[0u64].stored_scalar_type == |ps|::SCALAR_TYPE_U8 && writes.entries[0u64].raw_bits == 255u64);
+    mutable writes: [|ps|::PrimitiveStorageWriteEntry; 4];
+    let st: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(@mutable writes[..], 0u64, @storage, |ps|::SCALAR_TYPE_I8, 255u64, 0u64);
+    expect_true(st.status == |ps|::STORAGE_OK && st.count == 1u64);
+    expect_true(writes[0u64].stored_scalar_type == |ps|::SCALAR_TYPE_U8 && writes[0u64].raw_bits == 255u64);
 }
 
 public machine test_encoded_write_checks_boolean_source()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap {
     let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_BOOL, |ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_U8);
-    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_U8, 2u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
-    expect_true(writes.write_count == 0u64);
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_U8, 1u64, 0u64) == |ps|::STORAGE_OK);
-    expect_true(writes.entries[0u64].stored_scalar_type == |ps|::SCALAR_TYPE_BOOL);
+    mutable writes: [|ps|::PrimitiveStorageWriteEntry; 4];
+    let bad: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(@mutable writes[..], 0u64, @storage, |ps|::SCALAR_TYPE_U8, 2u64, 0u64);
+    expect_true(bad.status == |ps|::STORAGE_ERROR_SCALAR_RANGE && bad.count == 0u64);
+    let ok: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(@mutable writes[..], bad.count, @storage, |ps|::SCALAR_TYPE_U8, 1u64, 0u64);
+    expect_true(ok.status == |ps|::STORAGE_OK && ok.count == 1u64);
+    expect_true(writes[0u64].stored_scalar_type == |ps|::SCALAR_TYPE_BOOL);
 }
 
 public machine test_encoded_reads_extend_by_view_sign()
@@ -547,19 +668,34 @@ public machine test_encoded_reads_extend_by_view_sign()
     crashes? Trap {
     let signed_view: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_I16, |ps|::SCALAR_TYPE_I32);
     let unsigned_view: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_I32);
-    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
-    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, signed_view.endpoint, |ps|::SCALAR_TYPE_U16, 65535u64) == |ps|::STORAGE_OK);
-    let negative: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@signed_view, @cells);
-    let positive: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@unsigned_view, @cells);
+    mutable cells: [|ps|::PrimitiveStorageCell; 4];
+    let seeded: |ps|::SliceCountStatus = |ps|::primitive_storage_cells_set_slice(
+        @mutable cells[..],
+        0u64,
+        signed_view.endpoint,
+        |ps|::SCALAR_TYPE_U16,
+        65535u64
+    );
+    expect_true(seeded.status == |ps|::STORAGE_OK);
+    let negative: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation_slice(@signed_view, @cells[..], seeded.count);
+    let positive: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation_slice(@unsigned_view, @cells[..], seeded.count);
     expect_true(negative.status == |ps|::STORAGE_OK && negative.raw_bits == 4294967295u64);
     expect_true(positive.status == |ps|::STORAGE_OK && positive.raw_bits == 65535u64);
 
     let incompatible: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_I16, |ps|::SCALAR_TYPE_U32);
-    expect_true(|ps|::scalar_reference_observation(@incompatible, @cells).status == |ps|::STORAGE_ERROR_TYPE_MISMATCH);
-    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @incompatible, |ps|::SCALAR_TYPE_U32, 1u64, 0u64) == |ps|::STORAGE_ERROR_TYPE_MISMATCH);
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @unsigned_view, |ps|::SCALAR_TYPE_I32, 65536u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
-    expect_true(writes.write_count == 0u64);
+    expect_true(|ps|::scalar_reference_observation_slice(@incompatible, @cells[..], seeded.count).status == |ps|::STORAGE_ERROR_TYPE_MISMATCH);
+    mutable writes: [|ps|::PrimitiveStorageWriteEntry; 4];
+    let bad1: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(@mutable writes[..], 0u64, @incompatible, |ps|::SCALAR_TYPE_U32, 1u64, 0u64);
+    expect_true(bad1.status == |ps|::STORAGE_ERROR_TYPE_MISMATCH && bad1.count == 0u64);
+    let bad2: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(
+        @mutable writes[..],
+        bad1.count,
+        @unsigned_view,
+        |ps|::SCALAR_TYPE_I32,
+        65536u64,
+        0u64
+    );
+    expect_true(bad2.status == |ps|::STORAGE_ERROR_SCALAR_RANGE && bad2.count == 0u64);
 }
 
 machine check_boolean_view_bytes(
@@ -589,22 +725,46 @@ public machine test_boolean_view_reads_and_assigns_bytes()
     let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_BOOL, |ps|::SCALAR_TYPE_BOOL);
     check_boolean_view_bytes(storage.encoding, 0u64);
     expect_true(|ps|::primitive_storage_encoding_source_value(storage.encoding, 256u64).status == |ps|::STORAGE_ERROR_SCALAR_RANGE);
-    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
-    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, storage.endpoint, |ps|::SCALAR_TYPE_U8, 128u64) == |ps|::STORAGE_OK);
-    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@storage, @cells);
+    mutable cells: [|ps|::PrimitiveStorageCell; 4];
+    let seeded: |ps|::SliceCountStatus = |ps|::primitive_storage_cells_set_slice(@mutable cells[..], 0u64, storage.endpoint, |ps|::SCALAR_TYPE_U8, 128u64);
+    expect_true(seeded.status == |ps|::STORAGE_OK);
+    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation_slice(@storage, @cells[..], seeded.count);
     expect_true(observed.status == |ps|::STORAGE_OK && observed.raw_bits == 1u64);
-    expect_true(cells.cells[0u64].raw_bits == 128u64);
-    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
-    let live: |agp|::PendingValueOutcome = |agp|::pending_storage_value(@writes, @cells, storage.endpoint, storage.encoding);
+    expect_true(cells[0u64].raw_bits == 128u64);
+    mutable writes: [|ps|::PrimitiveStorageWriteEntry; 4];
+    let live: |agp|::PendingValueOutcome = |agp|::pending_storage_value_slices(@writes[..], 0u64, @cells[..], seeded.count, storage.endpoint, storage.encoding);
     expect_true(live.status == |agp|::PROJECTION_OK && !live.from_staged_write && live.raw_bits == 1u64);
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_BOOL, 128u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
-    expect_true(writes.write_count == 0u64);
-    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_BOOL, observed.raw_bits, 0u64) == |ps|::STORAGE_OK);
-    let pending: |agp|::PendingValueOutcome = |agp|::pending_storage_value(@writes, @cells, storage.endpoint, storage.encoding);
+    let bad_stage: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(
+        @mutable writes[..],
+        0u64,
+        @storage,
+        |ps|::SCALAR_TYPE_BOOL,
+        128u64,
+        0u64
+    );
+    expect_true(bad_stage.status == |ps|::STORAGE_ERROR_SCALAR_RANGE && bad_stage.count == 0u64);
+    let ok_stage: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_stage_slice(
+        @mutable writes[..],
+        bad_stage.count,
+        @storage,
+        |ps|::SCALAR_TYPE_BOOL,
+        observed.raw_bits,
+        0u64
+    );
+    expect_true(ok_stage.status == |ps|::STORAGE_OK && ok_stage.count == 1u64);
+    let pending: |agp|::PendingValueOutcome = |agp|::pending_storage_value_slices(
+        @writes[..],
+        ok_stage.count,
+        @cells[..],
+        seeded.count,
+        storage.endpoint,
+        storage.encoding
+    );
     expect_true(pending.status == |agp|::PROJECTION_OK && pending.from_staged_write && pending.raw_bits == 1u64);
-    expect_true(cells.cells[0u64].raw_bits == 128u64);
-    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
-    expect_true(cells.cells[0u64].scalar_type == |ps|::SCALAR_TYPE_U8 && cells.cells[0u64].raw_bits == 1u64);
+    expect_true(cells[0u64].raw_bits == 128u64);
+    let committed: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_commit_slices(@writes[..], ok_stage.count, @mutable cells[..], seeded.count);
+    expect_true(committed.status == |ps|::STORAGE_OK);
+    expect_true(cells[0u64].scalar_type == |ps|::SCALAR_TYPE_U8 && cells[0u64].raw_bits == 1u64);
 }
 
 public machine test_boolean_projection_preserves_neighbor_byte()
@@ -623,51 +783,144 @@ public machine test_boolean_projection_preserves_neighbor_byte()
     };
     let geometry: [|agp|::AggregateGeometryFragment; 1] = [field];
     let boolean: u8 = |ps|::SCALAR_TYPE_BOOL;
-    let invalid: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(|ps|::SCALAR_TYPE_U16, boolean, 0u64, 2u64, true, @geometry[..], 1u64);
+    mutable scratch_frags: [|ps|::PrimitiveStorageFragment; 4];
+    let invalid: |agp|::SliceProjectionPlanOutcome = |agp|::aggregate_projection_storage_into(
+        |ps|::SCALAR_TYPE_U16,
+        boolean,
+        0u64,
+        2u64,
+        true,
+        @geometry[..],
+        1u64,
+        @mutable scratch_frags[..]
+    );
     expect_true(invalid.status == |agp|::PROJECTION_SCALAR_MISMATCH);
     mutable incompatible: |agp|::AggregateGeometryFragment = field;
     incompatible.logical_scalar_type = boolean;
     let invalid_geometry: [|agp|::AggregateGeometryFragment; 1] = [incompatible];
-    let invalid_field: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(boolean, boolean, 1u64, 1u64, true, @invalid_geometry[..], 1u64);
+    let invalid_field: |agp|::SliceProjectionPlanOutcome = |agp|::aggregate_projection_storage_into(
+        boolean,
+        boolean,
+        1u64,
+        1u64,
+        true,
+        @invalid_geometry[..],
+        1u64,
+        @mutable scratch_frags[..]
+    );
     expect_true(invalid_field.status == |agp|::PROJECTION_SCALAR_MISMATCH);
-    let projection: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(boolean, boolean, 1u64, 1u64, true, @geometry[..], 1u64);
+    mutable proj_frags: [|ps|::PrimitiveStorageFragment; 4];
+    let projection: |agp|::SliceProjectionPlanOutcome = |agp|::aggregate_projection_storage_into(
+        boolean,
+        boolean,
+        1u64,
+        1u64,
+        true,
+        @geometry[..],
+        1u64,
+        @mutable proj_frags[..]
+    );
     expect_true(projection.status == |agp|::PROJECTION_OK);
-    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+    mutable cells: [|ps|::PrimitiveStorageCell; 4];
     // The high byte of 0x80a5 is true. Assigning it writes 0x01a5.
-    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, endpoint, |ps|::SCALAR_TYPE_U16, 32933u64) == |ps|::STORAGE_OK);
-    let observed: |agp|::ProjectionReadOutcome = |agp|::read_storage_projection(@projection.plan, @cells, boolean);
-    expect_true(observed.status == |agp|::PROJECTION_OK && observed.raw_bits == 1u64 && cells.cells[0u64].raw_bits == 32933u64);
-    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
-    let byte_slot: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(|ps|::SCALAR_TYPE_U8, boolean, 1u64, 1u64, true, @geometry[..], 1u64);
+    let seeded: |ps|::SliceCountStatus = |ps|::primitive_storage_cells_set_slice(@mutable cells[..], 0u64, endpoint, |ps|::SCALAR_TYPE_U16, 32933u64);
+    expect_true(seeded.status == |ps|::STORAGE_OK);
+    let observed: |agp|::ProjectionReadOutcome = |agp|::read_storage_projection_slices(
+        projection.stored_scalar_type,
+        @proj_frags[..],
+        projection.fragment_count,
+        @cells[..],
+        seeded.count,
+        boolean
+    );
+    expect_true(observed.status == |agp|::PROJECTION_OK && observed.raw_bits == 1u64 && cells[0u64].raw_bits == 32933u64);
+    mutable writes: [|ps|::PrimitiveStorageWriteEntry; 4];
+    mutable byte_slot_frags: [|ps|::PrimitiveStorageFragment; 4];
+    let byte_slot: |agp|::SliceProjectionPlanOutcome = |agp|::aggregate_projection_storage_into(
+        |ps|::SCALAR_TYPE_U8,
+        boolean,
+        1u64,
+        1u64,
+        true,
+        @geometry[..],
+        1u64,
+        @mutable byte_slot_frags[..]
+    );
     expect_true(byte_slot.status == |agp|::PROJECTION_OK);
-    expect_true(|agp|::stage_projection(@mutable writes, @cells, @byte_slot.plan, 128u64, boolean, true, 0u64) == |agp|::PROJECTION_SCALAR_MISMATCH);
-    expect_true(writes.write_count == 0u64);
-    expect_true(|agp|::stage_projection(@mutable writes, @cells, @projection.plan, observed.raw_bits, boolean, true, 0u64) == |agp|::PROJECTION_OK);
-    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
-    expect_true(cells.cells[0u64].raw_bits == 421u64);
-    expect_true(|agp|::stage_projection(@mutable writes, @cells, @projection.plan, 0u64, boolean, true, 0u64) == |agp|::PROJECTION_OK);
-    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
-    expect_true(cells.cells[0u64].raw_bits == 165u64);
+    let bad_stage: |agp|::SliceStageOutcome = |agp|::stage_projection_slices(
+        @mutable writes[..],
+        0u64,
+        @cells[..],
+        seeded.count,
+        byte_slot.stored_scalar_type,
+        byte_slot.logical_scalar_type,
+        @byte_slot_frags[..],
+        byte_slot.fragment_count,
+        128u64,
+        boolean,
+        true,
+        0u64
+    );
+    expect_true(bad_stage.status == |agp|::PROJECTION_SCALAR_MISMATCH && bad_stage.write_count == 0u64);
+    let st1: |agp|::SliceStageOutcome = |agp|::stage_projection_slices(
+        @mutable writes[..],
+        0u64,
+        @cells[..],
+        seeded.count,
+        projection.stored_scalar_type,
+        projection.logical_scalar_type,
+        @proj_frags[..],
+        projection.fragment_count,
+        observed.raw_bits,
+        boolean,
+        true,
+        0u64
+    );
+    expect_true(st1.status == |agp|::PROJECTION_OK);
+    let cm1: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_commit_slices(@writes[..], st1.write_count, @mutable cells[..], seeded.count);
+    expect_true(cm1.status == |ps|::STORAGE_OK);
+    expect_true(cells[0u64].raw_bits == 421u64);
+    let st2: |agp|::SliceStageOutcome = |agp|::stage_projection_slices(
+        @mutable writes[..],
+        0u64,
+        @cells[..],
+        cm1.count,
+        projection.stored_scalar_type,
+        projection.logical_scalar_type,
+        @proj_frags[..],
+        projection.fragment_count,
+        0u64,
+        boolean,
+        true,
+        0u64
+    );
+    expect_true(st2.status == |agp|::PROJECTION_OK);
+    let cm2: |ps|::SliceCountStatus = |ps|::primitive_storage_writes_commit_slices(@writes[..], st2.write_count, @mutable cells[..], cm1.count);
+    expect_true(cm2.status == |ps|::STORAGE_OK);
+    expect_true(cells[0u64].raw_bits == 165u64);
 }
 
 public machine test_encoded_boolean_and_width_checks()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap {
     let boolean: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_BOOL);
-    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
-    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, boolean.endpoint, |ps|::SCALAR_TYPE_U8, 2u64) == |ps|::STORAGE_OK);
+    mutable cells: [|ps|::PrimitiveStorageCell; 4];
+    let c1: |ps|::SliceCountStatus = |ps|::primitive_storage_cells_set_slice(@mutable cells[..], 0u64, boolean.endpoint, |ps|::SCALAR_TYPE_U8, 2u64);
+    expect_true(c1.status == |ps|::STORAGE_OK);
 
-    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@boolean, @cells);
+    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation_slice(@boolean, @cells[..], c1.count);
     expect_true(observed.status == |ps|::STORAGE_OK && observed.raw_bits == 1u64);
     let direct: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(boolean.endpoint, |ps|::SCALAR_TYPE_BOOL, true);
-    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, direct.endpoint, |ps|::SCALAR_TYPE_BOOL, 128u64) == |ps|::STORAGE_OK);
-    let truth: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@direct, @cells);
-    expect_true(truth.status == |ps|::STORAGE_OK && truth.raw_bits == 1u64 && cells.cells[0u64].raw_bits == 128u64);
-    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, boolean.endpoint, |ps|::SCALAR_TYPE_U8, 1u64) == |ps|::STORAGE_OK);
+    let c2: |ps|::SliceCountStatus = |ps|::primitive_storage_cells_set_slice(@mutable cells[..], c1.count, direct.endpoint, |ps|::SCALAR_TYPE_BOOL, 128u64);
+    expect_true(c2.status == |ps|::STORAGE_OK);
+    let truth: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation_slice(@direct, @cells[..], c2.count);
+    expect_true(truth.status == |ps|::STORAGE_OK && truth.raw_bits == 1u64 && cells[0u64].raw_bits == 128u64);
+    let c3: |ps|::SliceCountStatus = |ps|::primitive_storage_cells_set_slice(@mutable cells[..], c2.count, boolean.endpoint, |ps|::SCALAR_TYPE_U8, 1u64);
+    expect_true(c3.status == |ps|::STORAGE_OK);
     let wider: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_U16);
-    expect_true(|ps|::scalar_reference_observation(@wider, @cells).status == |ps|::STORAGE_ERROR_SCALAR_RANGE);
+    expect_true(|ps|::scalar_reference_observation_slice(@wider, @cells[..], c3.count).status == |ps|::STORAGE_ERROR_SCALAR_RANGE);
     let invalid: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_BOOL, |ps|::SCALAR_TYPE_U16);
-    expect_true(|ps|::scalar_reference_observation(@invalid, @cells).status == |ps|::STORAGE_ERROR_TYPE_MISMATCH);
+    expect_true(|ps|::scalar_reference_observation_slice(@invalid, @cells[..], c3.count).status == |ps|::STORAGE_ERROR_TYPE_MISMATCH);
 }
 
 public machine test_primitive_storage_access_array_offsets_view_walk_and_atomics()
@@ -1774,7 +2027,7 @@ public machine test_overlay_storage_commit_and_projection_atomicity()
     expect_true(bad_width_out.status == |ovl|::OVERLAY_SCALAR_RANGE_INVALID && bad_width_out.backing_count == 0u64);
     expect_true(max_id_cells[0u64].cell_kind == |ovl|::CELL_KIND_EMPTY);
 
-    // 3. bind_overlay_subtree is atomic when a second group fails validation or overlaps fields.
+    // 3. bind_overlay_subtree_slices is atomic when a second group fails validation or overlaps fields.
     mutable g0: |ovl|::OverlayGroupDefinition;
     g0.parent_type_id = 10u64;
     g0.first_field_id = 1u64;
@@ -1789,15 +2042,29 @@ public machine test_overlay_storage_commit_and_projection_atomicity()
     g1.fields[1u64] = make_contiguous_overlay_field(2u64, |ovl|::OVERLAY_SCALAR_U8, 0u8, 8u8);
     let two_groups: [|ovl|::OverlayGroupDefinition; 2] = [g0, g1];
 
-    mutable sub_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
-    expect_true(|ovl|::overlay_store_add_cell(@mutable sub_store, 5u64, 10u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 7u64, true) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::overlay_store_add_cell(@mutable sub_store, 5u64, 11u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 1u64, true) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::overlay_store_add_cell(@mutable sub_store, 5u64, 11u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 2u64, true) == |ovl|::OVERLAY_OK);
+    mutable sub_backings: [|ovl|::OverlayBitBacking; 4];
+    mutable sub_cells: [|ovl|::OverlayCell; 3] = [
+        make_test_overlay_cell(5u64, 10u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 7u64, true),
+        make_test_overlay_cell(5u64, 11u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 1u64, true),
+        make_test_overlay_cell(5u64, 11u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 2u64, true)
+    ];
+    mutable sub_keys: [|ovl|::OverlayGroupKey; 4];
 
     // Group 1 has contradictory initial values (1 vs 2 on bits [0..8)): group 0 must stay unbound.
-    expect_true(|ovl|::bind_overlay_subtree(@mutable sub_store, 5u64, @two_groups[..], 2u64) == |ovl|::OVERLAY_STRUCTURAL_CONTENTS_INVALID);
-    expect_true(sub_store.backing_count == 0u64 && sub_store.next_backing_id == 1u64);
-    expect_true(sub_store.cells[0u64].cell_kind == |ovl|::CELL_KIND_EMPTY && sub_store.cells[0u64].backing_id == 0u64);
+    let sub_fail: |ovl|::OverlaySubtreeBindOutcome = |ovl|::bind_overlay_subtree_slices(
+        @mutable sub_backings[..],
+        0u64,
+        1u64,
+        @mutable sub_cells[..],
+        3u64,
+        5u64,
+        @two_groups[..],
+        2u64,
+        @mutable sub_keys[..]
+    );
+    expect_true(sub_fail.status == |ovl|::OVERLAY_STRUCTURAL_CONTENTS_INVALID);
+    expect_true(sub_fail.backing_count == 0u64 && sub_fail.next_backing_id == 1u64);
+    expect_true(sub_cells[0u64].cell_kind == |ovl|::CELL_KIND_EMPTY && sub_cells[0u64].backing_id == 0u64);
 
     // 4. primitive_storage_writes_commit_slices is atomic on capacity exhaustion and deduplicates repeated endpoints.
     mutable ep_a: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
@@ -1942,7 +2209,17 @@ public machine test_projection_overlay_address_and_guest_table_hardening()
             addressable_cell: true
         }
     ];
-    expect_true(|agp|::aggregate_projection_storage(|ps|::SCALAR_TYPE_U32, |ps|::SCALAR_TYPE_U32, 0u64, 4u64, false, @dup_geom[..], 2u64).status == |agp|::PROJECTION_FRAGMENT_OUT_OF_RANGE);
+    mutable harden_frags: [|ps|::PrimitiveStorageFragment; 4];
+    expect_true(|agp|::aggregate_projection_storage_into(
+        |ps|::SCALAR_TYPE_U32,
+        |ps|::SCALAR_TYPE_U32,
+        0u64,
+        4u64,
+        false,
+        @dup_geom[..],
+        2u64,
+        @mutable harden_frags[..]
+    ).status == |agp|::PROJECTION_FRAGMENT_OUT_OF_RANGE);
 
     // Positive twin: disjoint fragments covering [0..16) and [16..32) succeed.
     let disjoint_geom: [|agp|::AggregateGeometryFragment; 2] = [
@@ -1957,37 +2234,47 @@ public machine test_projection_overlay_address_and_guest_table_hardening()
             addressable_cell: true
         }
     ];
-    let disjoint_plan: |agp|::AggregateProjectionOutcome = |agp|::aggregate_projection_storage(
+    let disjoint_plan: |agp|::SliceProjectionPlanOutcome = |agp|::aggregate_projection_storage_into(
         |ps|::SCALAR_TYPE_U32,
         |ps|::SCALAR_TYPE_U32,
         0u64,
         4u64,
         false,
         @disjoint_geom[..],
-        2u64
+        2u64,
+        @mutable harden_frags[..]
     );
-    expect_true(disjoint_plan.status == |agp|::PROJECTION_OK && disjoint_plan.plan.fragment_count == 2u64);
+    expect_true(disjoint_plan.status == |agp|::PROJECTION_OK && disjoint_plan.fragment_count == 2u64);
 
-    // Oversized geometry_count fails closed instead of silently clamping.
-    expect_true(|agp|::aggregate_projection_storage(|ps|::SCALAR_TYPE_U32, |ps|::SCALAR_TYPE_U32, 0u64, 4u64, false, @disjoint_geom[..], 3u64).status == |agp|::PROJECTION_CAPACITY_EXCEEDED);
+    // Tight output fragment buffer fails closed with PROJECTION_CAPACITY_EXCEEDED.
+    expect_true(|agp|::aggregate_projection_storage_into(
+        |ps|::SCALAR_TYPE_U32,
+        |ps|::SCALAR_TYPE_U32,
+        0u64,
+        4u64,
+        false,
+        @disjoint_geom[..],
+        2u64,
+        @mutable harden_frags[0u64..1u64]
+    ).status == |agp|::PROJECTION_CAPACITY_EXCEEDED);
 
     // projection_bits and read_storage_projection_slices reject overflowing bit offsets/widths.
     let overflow_frag: [|ps|::PrimitiveStorageFragment; 1] = [|ps|::PrimitiveStorageFragment { endpoint: ep0, stored_scalar_type: |ps|::SCALAR_TYPE_U8, addressable_cell: true, source_bit_offset: 0u8, destination_bit_offset: 60u8, bit_length: 8u8 }];
     let vals: [u64; 1] = [255u64];
     expect_true(|agp|::projection_bits(@overflow_frag[..], 1u64, @vals[..]).status == |agp|::PROJECTION_INVALID_BIT_MASK);
 
-    mutable proj_cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
-    expect_true(|ps|::primitive_storage_cells_set(@mutable proj_cells, ep0, |ps|::SCALAR_TYPE_U8, 171u64) == |ps|::STORAGE_OK);
+    mutable proj_cells: [|ps|::PrimitiveStorageCell; 4];
+    let proj_seed: |ps|::SliceCountStatus = |ps|::primitive_storage_cells_set_slice(@mutable proj_cells[..], 0u64, ep0, |ps|::SCALAR_TYPE_U8, 171u64);
+    expect_true(proj_seed.status == |ps|::STORAGE_OK);
     let src_overflow_frag: [|ps|::PrimitiveStorageFragment; 1] = [|ps|::PrimitiveStorageFragment { endpoint: ep0, stored_scalar_type: |ps|::SCALAR_TYPE_U8, addressable_cell: true, source_bit_offset: 4u8, destination_bit_offset: 0u8, bit_length: 8u8 }];
-    expect_true(|agp|::read_storage_projection_slices(|ps|::SCALAR_TYPE_U8, @src_overflow_frag[..], 1u64, @proj_cells.cells[..], 1u64, |ps|::SCALAR_TYPE_U8).status == |agp|::PROJECTION_INVALID_BIT_MASK);
-
-    // Oversized plan.fragment_count / writes.write_count fail closed in fixed-cap wrappers.
-    mutable oversized_plan: |agp|::AggregateProjectionPlan = disjoint_plan.plan;
-    oversized_plan.fragment_count = |agp|::MAX_PROJECTION_FRAGMENTS + 1u64;
-    expect_true(|agp|::read_storage_projection(@oversized_plan, @proj_cells, |ps|::SCALAR_TYPE_U32).status == |agp|::PROJECTION_FRAGMENT_OUT_OF_RANGE);
-    mutable oversized_writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
-    oversized_writes.write_count = |ps|::MAX_STAGED_WRITES + 1u64;
-    expect_true(|agp|::pending_storage_value(@oversized_writes, @proj_cells, ep0, |ps|::empty_storage_encoding()).status == |agp|::PROJECTION_READ_FAILED);
+    expect_true(|agp|::read_storage_projection_slices(
+        |ps|::SCALAR_TYPE_U8,
+        @src_overflow_frag[..],
+        1u64,
+        @proj_cells[..],
+        proj_seed.count,
+        |ps|::SCALAR_TYPE_U8
+    ).status == |agp|::PROJECTION_INVALID_BIT_MASK);
 
     // 2. Overlay rejects duplicate bit positions in a single field descriptor.
     mutable dup_field: |ovl|::OverlayFieldDescriptor = |ovl|::overlay_field_descriptor_empty();
@@ -2004,35 +2291,75 @@ public machine test_projection_overlay_address_and_guest_table_hardening()
     expect_true(|ovl|::overlay_scalar_write(@mutable backing, @dup_field, 1u64) == |ovl|::OVERLAY_BIT_OUT_OF_RANGE);
 
     let dup_group: [|ovl|::OverlayFieldDescriptor; 1] = [dup_field];
-    mutable dup_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
-    expect_true(|ovl|::overlay_store_add_cell(@mutable dup_store, 1u64, 1u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 0u64, true) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::bind_overlay_group(@mutable dup_store, 1u64, 1u64, @dup_group[..], 1u64).status == |ovl|::OVERLAY_BIT_OUT_OF_RANGE);
+    mutable dup_backings: [|ovl|::OverlayBitBacking; 2];
+    mutable dup_cells: [|ovl|::OverlayCell; 1] = [make_test_overlay_cell(1u64, 1u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 0u64, true)];
+    expect_true(|ovl|::bind_overlay_group_slices(@mutable dup_backings[..], 0u64, 1u64, @mutable dup_cells[..], 1u64, 1u64, 1u64, @dup_group[..], 1u64).status == |ovl|::OVERLAY_BIT_OUT_OF_RANGE);
 
     // Inherited backing must match exact bit_extent and all bit values.
     let low_field: |ovl|::OverlayFieldDescriptor = make_contiguous_overlay_field(1u64, |ovl|::OVERLAY_SCALAR_U8, 0u8, 8u8);
     let word_field: |ovl|::OverlayFieldDescriptor = make_contiguous_overlay_field(2u64, |ovl|::OVERLAY_SCALAR_U16, 0u8, 16u8);
     let small_group: [|ovl|::OverlayFieldDescriptor; 1] = [low_field];
     let wider_group: [|ovl|::OverlayFieldDescriptor; 2] = [low_field, word_field];
-    mutable inh_store: |ovl|::OverlayStore = |ovl|::overlay_store_new();
-    expect_true(|ovl|::overlay_store_add_cell(@mutable inh_store, 7u64, 2u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 5u64, true) == |ovl|::OVERLAY_OK);
-    let bound_small: |ovl|::OverlayBindOutcome = |ovl|::bind_overlay_group(@mutable inh_store, 7u64, 2u64, @small_group[..], 1u64);
+    mutable inh_backings: [|ovl|::OverlayBitBacking; 4];
+    mutable inh_cells: [|ovl|::OverlayCell; 2];
+    inh_cells[0u64] = make_test_overlay_cell(7u64, 2u64, 1u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U8, 5u64, true);
+    let bound_small: |ovl|::OverlaySliceBindOutcome = |ovl|::bind_overlay_group_slices(
+        @mutable inh_backings[..],
+        0u64,
+        1u64,
+        @mutable inh_cells[..],
+        1u64,
+        7u64,
+        2u64,
+        @small_group[..],
+        1u64
+    );
     expect_true(bound_small.status == |ovl|::OVERLAY_OK && bound_small.bit_extent == 8u8);
     // Re-binding the exact same 8-bit group succeeds.
-    let rebind_same: |ovl|::OverlayBindOutcome = |ovl|::bind_overlay_group(@mutable inh_store, 7u64, 2u64, @small_group[..], 1u64);
+    let rebind_same: |ovl|::OverlaySliceBindOutcome = |ovl|::bind_overlay_group_slices(
+        @mutable inh_backings[..],
+        bound_small.backing_count,
+        bound_small.next_backing_id,
+        @mutable inh_cells[..],
+        1u64,
+        7u64,
+        2u64,
+        @small_group[..],
+        1u64
+    );
     expect_true(rebind_same.status == |ovl|::OVERLAY_OK && rebind_same.backing_id == bound_small.backing_id);
     // Attempting to silently widen an inherited 8-bit backing to 16 bits fails closed.
-    expect_true(|ovl|::overlay_store_add_cell(@mutable inh_store, 7u64, 2u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U16, 5u64, true) == |ovl|::OVERLAY_OK);
-    expect_true(|ovl|::bind_overlay_group(@mutable inh_store, 7u64, 2u64, @wider_group[..], 2u64).status == |ovl|::OVERLAY_STRUCTURAL_CONTENTS_INVALID);
+    inh_cells[1u64] = make_test_overlay_cell(7u64, 2u64, 2u64, |ovl|::CELL_KIND_EMPTY, 0u64, |ovl|::OVERLAY_SCALAR_U16, 5u64, true);
+    expect_true(|ovl|::bind_overlay_group_slices(
+        @mutable inh_backings[..],
+        rebind_same.backing_count,
+        rebind_same.next_backing_id,
+        @mutable inh_cells[..],
+        2u64,
+        7u64,
+        2u64,
+        @wider_group[..],
+        2u64
+    ).status == |ovl|::OVERLAY_STRUCTURAL_CONTENTS_INVALID);
 
-    // Oversized group_field_count / group_def_count / group_def.field_count fail closed.
-    expect_true(|ovl|::bind_overlay_group(@mutable inh_store, 7u64, 2u64, @small_group[..], 2u64).status == |ovl|::OVERLAY_CAPACITY_EXCEEDED);
+    // Oversized group_def.field_count fails closed.
     mutable bad_def: |ovl|::OverlayGroupDefinition;
     bad_def.parent_type_id = 2u64;
     bad_def.first_field_id = 1u64;
     bad_def.field_count = |ovl|::MAX_OVERLAY_GROUP_FIELDS + 1u64;
     let bad_defs: [|ovl|::OverlayGroupDefinition; 1] = [bad_def];
-    expect_true(|ovl|::bind_overlay_subtree(@mutable inh_store, 7u64, @bad_defs[..], 1u64) == |ovl|::OVERLAY_CAPACITY_EXCEEDED);
-    expect_true(|ovl|::bind_overlay_subtree(@mutable inh_store, 7u64, @bad_defs[..], 2u64) == |ovl|::OVERLAY_CAPACITY_EXCEEDED);
+    mutable bad_keys: [|ovl|::OverlayGroupKey; 2];
+    expect_true(|ovl|::bind_overlay_subtree_slices(
+        @mutable inh_backings[..],
+        rebind_same.backing_count,
+        rebind_same.next_backing_id,
+        @mutable inh_cells[..],
+        2u64,
+        7u64,
+        @bad_defs[..],
+        1u64,
+        @mutable bad_keys[..]
+    ).status == |ovl|::OVERLAY_CAPACITY_EXCEEDED);
 
     // 3. encode_storage_address rejects path_len > path.length instead of emitting a truncated encoding.
     let short_path: [|sa|::Coordinate; 1] = [|sa|::Coordinate { kind: |sa|::COORD_FIELD, value: 4u64 }];
