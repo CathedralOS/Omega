@@ -345,21 +345,16 @@ fn machine_needs_claim_walk(
     false
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn publish(
+/// Publish every machine and callable header claim contract before storage
+/// planning, then return the conservative per-machine claim-walk roster so
+/// `expand_displaced_stores` and `storage_plan` can fuse `claims::Mode::Publish`
+/// into their ownership walks against the exact final headers.
+pub(crate) fn publish_headers(
     diagnostic: MachineId,
-    origins: ClaimOrigins<'_>,
     module: &mut TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
-    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
-    dirty: &[usize],
     finished_slots: &[bool],
-    parallel: bool,
-) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
+) -> Checked<(Option<Vec<bool>>, Vec<bool>)> {
     let type_flags = type_needs_claims(&module.types.structural_types);
-    // Complete every public header before deriving call rows. The body and a
-    // selected requirement can expose different contracts; neither borrows the
-    // other's private promises. Boundary custody is separately authenticated.
     let headers = module
         .execution
         .declaration_contracts
@@ -409,7 +404,6 @@ pub(crate) fn publish(
             obligation: None,
         })
     };
-    let _ = parallel;
     for header in headers {
         publish_header(header)?;
     }
@@ -418,8 +412,16 @@ pub(crate) fn publish(
         &module.types.structural_types,
     )
     .map_err(|error| preparation_error(diagnostic, error, None))?;
+    let needs_walk = compute_needs_walk_with_flags(module, type_flags.as_deref());
+    Ok((type_flags, needs_walk))
+}
+
+fn compute_needs_walk_with_flags(
+    module: &TerminalModule,
+    type_flags: Option<&[bool]>,
+) -> Vec<bool> {
     let machine_ordinals = MachineOrdinals::new(module);
-    let needs_walk: Vec<bool> = match (&type_flags, &machine_ordinals) {
+    match (type_flags, &machine_ordinals) {
         (Some(flags), Some(ordinals)) => {
             let any_claim_type = flags.iter().any(|&flag| flag);
             let has_stable_accessors = !module.access.access_view_plans.is_empty();
@@ -451,7 +453,28 @@ pub(crate) fn publish(
                 .collect()
         }
         _ => vec![true; module.machines.len()],
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn publish(
+    diagnostic: MachineId,
+    origins: ClaimOrigins<'_>,
+    module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
+    dirty: &[usize],
+    finished_slots: &[bool],
+    prepublished_headers: Option<Option<Vec<bool>>>,
+    mut saved_claims: Vec<Option<terminal_semantics::plain_affine::ClaimsPlan>>,
+    parallel: bool,
+) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
+    let _ = parallel;
+    let type_flags = match prepublished_headers {
+        Some(flags) => flags,
+        None => publish_headers(diagnostic, module, finished_slots)?.0,
     };
+    let needs_walk = compute_needs_walk_with_flags(module, type_flags.as_deref());
     // Every caller sees the published contract above. Installing its callee's
     // plan only fills local claim bindings, transfers and receipts. These are
     // outputs of the ownership walk, never inputs to another machine's walk.
@@ -465,26 +488,47 @@ pub(crate) fn publish(
         .collect();
     let mut carried_out = carried;
     if !active.is_empty() {
-        let (plans, returned_carried): (
-            Vec<_>,
-            Option<terminal_semantics::ReusableModuleAnalyses>,
-        ) = {
-            let walks = crate::lower::machine_order::ModuleWalks::from_reusable(
-                module,
-                nominal_calls,
-                carried_out.take(),
-                dirty,
-            );
-            let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
-            let out: Vec<_> = active.iter().map(plan).collect();
-            (out, walks.into_reusable())
-        };
-        carried_out = returned_carried;
+        let mut plans: Vec<Option<Checked<terminal_semantics::plain_affine::ClaimsPlan>>> =
+            Vec::with_capacity(active.len());
+        let mut missing_positions: Vec<usize> = Vec::new();
+        let mut missing_slots: Vec<usize> = Vec::new();
+        for (pos, &slot) in active.iter().enumerate() {
+            if let Some(plan) = saved_claims.get_mut(slot).and_then(Option::take) {
+                plans.push(Some(Ok(plan)));
+            } else {
+                plans.push(None);
+                missing_positions.push(pos);
+                missing_slots.push(slot);
+            }
+        }
+        if !missing_slots.is_empty() {
+            let (computed, returned_carried): (
+                Vec<_>,
+                Option<terminal_semantics::ReusableModuleAnalyses>,
+            ) = {
+                let walks = crate::lower::machine_order::ModuleWalks::from_reusable(
+                    module,
+                    nominal_calls,
+                    carried_out.take(),
+                    dirty,
+                );
+                let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
+                let out: Vec<_> = missing_slots.iter().map(plan).collect();
+                (out, walks.into_reusable())
+            };
+            carried_out = returned_carried;
+            for (pos, result) in missing_positions.into_iter().zip(computed) {
+                let machine_id = module.machines[active[pos]].id;
+                plans[pos] = Some(
+                    result.map_err(|error| preparation_error(machine_id, error, Some(&origins))),
+                );
+            }
+        }
         for (slot, planned) in active.into_iter().zip(plans) {
             let machine = &mut module.machines[slot];
             let machine_id = machine.id;
             let refused = |error| preparation_error(machine_id, error, Some(&origins));
-            let plan = planned.map_err(refused)?;
+            let plan = planned.expect("every active claim slot resolved")?;
             if plan.entry_claims != machine.contract.entry_claims {
                 return Err(crate::publication::identity(
                     machine.id,
@@ -700,6 +744,8 @@ mod tests {
                 None,
                 &[],
                 &[],
+                None,
+                Vec::new(),
                 parallel,
             )
             .unwrap();

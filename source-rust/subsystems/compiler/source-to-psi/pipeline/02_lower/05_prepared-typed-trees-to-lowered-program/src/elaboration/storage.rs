@@ -120,6 +120,16 @@ fn finish_storage_inner(
         parallel,
     )?;
     elaboration.data_requires_origins = data_requires_origins;
+    // Publish header claim contracts and compute conservative claim-walk flags
+    // before storage planning so `expand_displaced_stores` and `storage_plan`
+    // can fuse `claims::Mode::Publish` into their ownership walks against the
+    // exact final `entry_claims` and `content_entry_claims`.
+    let (claim_type_flags, claim_needs_walk) =
+        publication::claims::publish_headers(diagnostic, module, finished_slots)?;
+    let module_has_disposable_type_parameter = module.types.structural_types.iter().any(|decl| {
+        matches!(decl.shape, terminal_psi::StructuralTypeShape::TypeParameter)
+            && decl.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+    });
     let (carried, displaced_dirty, type_has_borrowed_storage, mut displaced_plans) =
         expand_displaced_stores(
             module,
@@ -129,6 +139,7 @@ fn finish_storage_inner(
             carried,
             &[],
             finished_slots,
+            &claim_needs_walk,
             parallel,
         )?;
     let mut summary_changed_machines: Vec<MachineId> = displaced_dirty
@@ -254,6 +265,8 @@ fn finish_storage_inner(
     } else {
         IdTable::default()
     };
+    let mut saved_claims: Vec<Option<terminal_semantics::plain_affine::ClaimsPlan>> =
+        (0..module.machines.len()).map(|_| None).collect();
     let mut reused_displaced_plans: IdTable<
         MachineId,
         Option<terminal_semantics::plain_affine::Plan>,
@@ -284,9 +297,24 @@ fn finish_storage_inner(
         displaced_plans.clear();
         table
     };
+    let slot_by_machine: IdTable<MachineId, Option<usize>> = {
+        let mut table = IdTable::default();
+        for (slot, machine) in module.machines.iter().enumerate() {
+            let pushed = table.push(Some(slot));
+            if pushed != machine.id {
+                return Err(Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Machine),
+                    "storage machines are not dense",
+                ));
+            }
+        }
+        table
+    };
     for _ in 0..MAX_STORAGE_CONVERGENCE_ROUNDS {
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
         let mut unchanged = sources.map(|_, _| None);
+        let has_saved_claims: Vec<bool> = saved_claims.iter().map(Option::is_some).collect();
         let (next_carried, next_dirty) = {
             let sources = &*sources;
             lower::machine_order::plan_then_apply_speculative_outcomes(
@@ -310,7 +338,17 @@ fn finish_storage_inner(
                         ..Default::default()
                     })))
                 },
-                |walks, machine| storage_plan(walks, machine, names, sources),
+                |walks, machine| {
+                    let want_claims = slot_by_machine
+                        .get(machine.id)
+                        .copied()
+                        .flatten()
+                        .is_some_and(|slot| {
+                            claim_needs_walk.get(slot).copied().unwrap_or(false)
+                                && !has_saved_claims[slot]
+                        });
+                    storage_plan(walks, machine, names, sources, want_claims)
+                },
                 |plan| match plan {
                     Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),
                     _ => None,
@@ -323,7 +361,7 @@ fn finish_storage_inner(
                         return Ok(lower::machine_order::ApplyOutcome::Unchanged);
                     }
                     match plan? {
-                        Ok(plan) => {
+                        Ok(mut plan) => {
                             // A non-invoking `DiscardRoot`/`RetireHome` roster edit
                             // cannot affect native-address observations in a machine
                             // that never produces or consumes a local storage address.
@@ -338,14 +376,24 @@ fn finish_storage_inner(
                                 });
                             let allow_dead_successor_invariant =
                                 !keep_retained_analyses || machine.id.get() == 1;
-                            let (mut outcome, changed_rosters) = install_storage_plan_outcome(
-                                machine,
-                                &plan,
-                                machine_tracks_native_addresses,
-                                allow_dead_successor_invariant,
-                                &type_id_has_borrowed,
-                                &pure_literal_or_input_machines,
-                            )?;
+                            let planned_claims = plan.claims.take();
+                            let (mut outcome, changed_rosters, claim_roster_changed) =
+                                install_storage_plan_outcome(
+                                    machine,
+                                    &plan,
+                                    machine_tracks_native_addresses,
+                                    allow_dead_successor_invariant,
+                                    module_has_disposable_type_parameter,
+                                    &type_id_has_borrowed,
+                                    &pure_literal_or_input_machines,
+                                )?;
+                            if let Some(slot) = slot_by_machine.get(machine.id).copied().flatten() {
+                                if claim_roster_changed {
+                                    saved_claims[slot] = None;
+                                } else if let Some(claims) = planned_claims {
+                                    saved_claims[slot] = Some(claims);
+                                }
+                            }
                             let has_borrowed =
                                 machine_has_borrowed_storage.get(machine.id) != Some(&false);
                             if outcome == lower::machine_order::ApplyOutcome::AffectsCallers {
@@ -453,6 +501,9 @@ fn finish_storage_inner(
         if follow_up_ends_dirty.is_empty() {
             break;
         }
+        for &slot in &follow_up_ends_dirty {
+            saved_claims[slot] = None;
+        }
         // Expansion is restricted to the machines with new reference ends.
         // Treat all of them as changed, even if a walk consumes their dirty slots.
         let mut invalidated = arena::IdSet::new();
@@ -483,6 +534,9 @@ fn finish_storage_inner(
             Some(&follow_up_ends_dirty),
             parallel,
         )?;
+        for &slot in &next_dirty {
+            saved_claims[slot] = None;
+        }
         summary_changed_machines.extend(next_dirty.iter().map(|&slot| module.machines[slot].id));
         carried = next_carried;
         dirty = next_dirty;
@@ -495,6 +549,8 @@ fn finish_storage_inner(
         carried,
         &dirty,
         finished_slots,
+        Some(claim_type_flags),
+        saved_claims,
         parallel,
     )?;
     // Reuse already-built module analyses for write-frame inference, then
@@ -541,55 +597,66 @@ fn storage_plan(
     machine: &terminal_psi::TerminalMachine,
     names: &IdTable<MachineId, MachineNames>,
     sources: &IdTable<MachineId, MachineSources>,
+    with_claims: bool,
 ) -> Checked<Checked<terminal_semantics::plain_affine::Plan>> {
     let module = walks.module();
     let walks = walks.affine(machine.id);
-    let plan = walks.and_then(|walks| walks.plan()).map_err(|error| {
-        let refusal = lower::machine_order::WalkRefusal::new(&error);
-        let origin = refusal.origin(sources.get(machine.id));
-        let operation = match refusal.concerns {
-            Construct::Operation(at) => machine
-                .operations()
-                .find(|operation| operation.id == at)
-                .map(|operation| {
-                    terminal_semantics::OperationSemanticTag::for_operation(&operation.kind).name()
-                }),
-            Construct::Edge(_) => Some("control-flow edge"),
-            _ => None,
-        };
-        // A linear value lost on an edge with no written position (the
-        // end of a body) is reported where the value was made: the call
-        // whose result `_ =` drops, or the construction a local holds.
-        let source_span = origin.and_then(|origin| origin.span()).or_else(|| {
-            let terminal_semantics::plain_affine::Error::Unconsumed { place, .. } = error else {
-                return None;
+    let plan = walks
+        .and_then(|walks| {
+            if with_claims {
+                walks.plan_with_claims()
+            } else {
+                walks.plan()
+            }
+        })
+        .map_err(|error| {
+            let refusal = lower::machine_order::WalkRefusal::new(&error);
+            let origin = refusal.origin(sources.get(machine.id));
+            let operation = match refusal.concerns {
+                Construct::Operation(at) => machine
+                    .operations()
+                    .find(|operation| operation.id == at)
+                    .map(|operation| {
+                        terminal_semantics::OperationSemanticTag::for_operation(&operation.kind)
+                            .name()
+                    }),
+                Construct::Edge(_) => Some("control-flow edge"),
+                _ => None,
             };
-            let (producer, _) = machine
-                .structural_place(place)?
-                .kind
-                .as_operation_result()?;
-            sources.get(machine.id)?.operations.get(producer)?.span()
-        });
-        let detail = refusal.detail;
-        terminal_check_tables::Refusal {
-            reason: refusal.reason,
-            site: terminal_check_tables::RefusalSite::Machine(machine.id, refusal.concerns),
-            source_span,
-            detail: {
-                let detail = match operation {
-                    Some(operation) => format!("while checking {operation}: {detail}"),
-                    None => detail.to_owned(),
+            // A linear value lost on an edge with no written position (the
+            // end of a body) is reported where the value was made: the call
+            // whose result `_ =` drops, or the construction a local holds.
+            let source_span = origin.and_then(|origin| origin.span()).or_else(|| {
+                let terminal_semantics::plain_affine::Error::Unconsumed { place, .. } = error
+                else {
+                    return None;
                 };
-                match names.get(machine.id) {
-                    Some(name) => {
-                        format!("while checking storage in `{}`: {detail}", name.machine)
+                let (producer, _) = machine
+                    .structural_place(place)?
+                    .kind
+                    .as_operation_result()?;
+                sources.get(machine.id)?.operations.get(producer)?.span()
+            });
+            let detail = refusal.detail;
+            terminal_check_tables::Refusal {
+                reason: refusal.reason,
+                site: terminal_check_tables::RefusalSite::Machine(machine.id, refusal.concerns),
+                source_span,
+                detail: {
+                    let detail = match operation {
+                        Some(operation) => format!("while checking {operation}: {detail}"),
+                        None => detail.to_owned(),
+                    };
+                    match names.get(machine.id) {
+                        Some(name) => {
+                            format!("while checking storage in `{}`: {detail}", name.machine)
+                        }
+                        None => detail,
                     }
-                    None => detail,
-                }
-            },
-            obligation: None,
-        }
-    });
+                },
+                obligation: None,
+            }
+        });
     let plan = match plan {
         Ok(plan) => plan,
         Err(refused) => return Ok(Err(refused)),
@@ -635,18 +702,24 @@ fn install_storage_plan_outcome(
     plan: &terminal_semantics::plain_affine::Plan,
     module_tracks_native_addresses: bool,
     allow_dead_successor_invariant: bool,
+    module_has_disposable_type_parameter: bool,
     type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
     pure_literal_or_input_machines: &arena::IdSet<MachineId>,
-) -> Checked<(lower::machine_order::ApplyOutcome, bool)> {
-    let (any_changed, successor_borrowed_rosters_changed, invoke_owned_changed) =
-        install_storage_plan_detail(
-            machine,
-            plan,
-            module_tracks_native_addresses,
-            allow_dead_successor_invariant,
-            type_id_has_borrowed,
-            pure_literal_or_input_machines,
-        )?;
+) -> Checked<(lower::machine_order::ApplyOutcome, bool, bool)> {
+    let (
+        any_changed,
+        successor_borrowed_rosters_changed,
+        invoke_owned_changed,
+        claim_roster_changed,
+    ) = install_storage_plan_detail(
+        machine,
+        plan,
+        module_tracks_native_addresses,
+        allow_dead_successor_invariant,
+        module_has_disposable_type_parameter,
+        type_id_has_borrowed,
+        pure_literal_or_input_machines,
+    )?;
     // `StoreStructuralField::disposition`, non-`InvokeOwned` cleanup actions on
     // non-successor exit/return/crash edges, and non-`InvokeOwned` cleanup
     // actions on successor edges whose discarded roots cannot carry borrowed
@@ -663,7 +736,11 @@ fn install_storage_plan_outcome(
     } else {
         lower::machine_order::ApplyOutcome::Unchanged
     };
-    Ok((outcome, successor_borrowed_rosters_changed))
+    Ok((
+        outcome,
+        successor_borrowed_rosters_changed,
+        claim_roster_changed,
+    ))
 }
 
 /// Returns `(any_changed, successor_borrowed_rosters_changed, invoke_owned_changed)`.
@@ -1091,12 +1168,13 @@ fn install_storage_plan_detail(
     plan: &terminal_semantics::plain_affine::Plan,
     module_tracks_native_addresses: bool,
     allow_dead_successor_invariant: bool,
+    module_has_disposable_type_parameter: bool,
     type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
     pure_literal_or_input_machines: &arena::IdSet<MachineId>,
-) -> Checked<(bool, bool, bool)> {
+) -> Checked<(bool, bool, bool, bool)> {
     let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
     if plan.stores.is_empty() && plan.cleanup.is_empty() && !has_scheduled_roots {
-        return Ok((false, false, false));
+        return Ok((false, false, false, false));
     }
     let place_borrowed_flags: Vec<(semantic_vocabulary::PlaceId, bool)> =
         if module_tracks_native_addresses {
@@ -1140,6 +1218,7 @@ fn install_storage_plan_detail(
     )> = Vec::new();
     let mut successor_borrowed_rosters_changed = false;
     let mut invoke_owned_changed = false;
+    let mut disposable_param_cleanup_changed = false;
     for block in &mut machine.blocks {
         if update_stores {
             for operation in &mut block.operations {
@@ -1181,6 +1260,15 @@ fn install_storage_plan_detail(
                     let before = actions.len();
                     actions.retain(|action| {
                         if plan.scheduled_roots.contains(action.place()) {
+                            if module_has_disposable_type_parameter
+                                && matches!(
+                                    action,
+                                    terminal_psi::TerminalAffineCleanupAction::DiscardRoot(_)
+                                        | terminal_psi::TerminalAffineCleanupAction::DiscardResidual(_)
+                                )
+                            {
+                                disposable_param_cleanup_changed = true;
+                            }
                             if successor_target.is_some() && place_has_borrowed(action.place()) {
                                 edge_borrowed_places.push(action.place());
                             }
@@ -1200,8 +1288,19 @@ fn install_storage_plan_detail(
                             terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
                         ) {
                             invoke_owned_changed = true;
-                        } else if successor_target.is_some() && place_has_borrowed(action.place()) {
-                            edge_borrowed_places.push(action.place());
+                        } else {
+                            if module_has_disposable_type_parameter
+                                && matches!(
+                                    action,
+                                    terminal_psi::TerminalAffineCleanupAction::DiscardRoot(_)
+                                        | terminal_psi::TerminalAffineCleanupAction::DiscardResidual(_)
+                                )
+                            {
+                                disposable_param_cleanup_changed = true;
+                            }
+                            if successor_target.is_some() && place_has_borrowed(action.place()) {
+                                edge_borrowed_places.push(action.place());
+                            }
                         }
                     }
                     actions.extend(scheduled.iter().cloned());
@@ -1243,6 +1342,7 @@ fn install_storage_plan_detail(
         stores_changed || rosters_changed,
         successor_borrowed_rosters_changed,
         invoke_owned_changed,
+        invoke_owned_changed || disposable_param_cleanup_changed,
     ))
 }
 
@@ -1266,6 +1366,7 @@ fn expand_displaced_stores(
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty_in: &[usize],
     finished_slots: &[bool],
+    claim_needs_walk: &[bool],
     _parallel: bool,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
@@ -1412,7 +1513,17 @@ fn expand_displaced_stores(
             Option<terminal_semantics::plain_affine::Plan>,
         )> {
             let machine = &module.machines[machine_index];
-            let Ok(plan) = walks.affine(machine.id).and_then(|walks| walks.plan()) else {
+            let want_claims = claim_needs_walk
+                .get(machine_index)
+                .copied()
+                .unwrap_or(false);
+            let Ok(plan) = walks.affine(machine.id).and_then(|walks| {
+                if want_claims {
+                    walks.plan_with_claims()
+                } else {
+                    walks.plan()
+                }
+            }) else {
                 return None;
             };
             let displacements: Vec<Displacement> = candidates

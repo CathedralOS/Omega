@@ -939,7 +939,11 @@ impl Lowering<'_> {
         subject: PlaceId,
         exact: ExactPlaceId,
         observations: &[Observation],
+        prev_segments: &mut Vec<CanonicalStructuralPathSegment>,
+        prev_leaves: &mut Vec<ExactPlaceId>,
     ) -> Checked<()> {
+        prev_segments.clear();
+        prev_leaves.clear();
         for observation in observations {
             if observation.root != subject {
                 return Err(self.internal("a contract observation has no structural subject"));
@@ -949,9 +953,18 @@ impl Lowering<'_> {
             {
                 continue;
             }
-            let mut leaf = exact;
-            for &segment in &observation.path {
+            let shared = prev_segments
+                .iter()
+                .zip(observation.path.iter())
+                .take_while(|(left, right)| left == right)
+                .count();
+            prev_segments.truncate(shared);
+            prev_leaves.truncate(shared);
+            let mut leaf = prev_leaves.last().copied().unwrap_or(exact);
+            for &segment in &observation.path[shared..] {
                 leaf = self.project(leaf, projection(segment))?;
+                prev_segments.push(segment);
+                prev_leaves.push(leaf);
             }
             if observation.extent {
                 leaf = self.project(leaf, Segment::Extent)?;
@@ -1116,6 +1129,8 @@ impl Lowering<'_> {
                 }
             }
         }
+        let mut prev_segments: Vec<CanonicalStructuralPathSegment> = Vec::new();
+        let mut prev_leaves: Vec<ExactPlaceId> = Vec::new();
         for (exact, carrier, domain_ids) in seed_obs_fast {
             let slot = (exact.get() - 1) as usize;
             if slot >= seed_done.len() {
@@ -1126,14 +1141,26 @@ impl Lowering<'_> {
                 if let Some(obs) = default_observations.type_observations(carrier)
                     && !obs.is_empty()
                 {
-                    self.name_default_observations(subject, exact, obs)?;
+                    self.name_default_observations(
+                        subject,
+                        exact,
+                        obs,
+                        &mut prev_segments,
+                        &mut prev_leaves,
+                    )?;
                 }
             }
             for id in domain_ids {
                 if let Some(obs) = default_observations.domain_observations(id)
                     && !obs.is_empty()
                 {
-                    self.name_default_observations(subject, exact, obs)?;
+                    self.name_default_observations(
+                        subject,
+                        exact,
+                        obs,
+                        &mut prev_segments,
+                        &mut prev_leaves,
+                    )?;
                 }
             }
         }
@@ -1161,6 +1188,7 @@ impl Lowering<'_> {
         let mut segments_buf: Vec<Segment> = Vec::new();
         let mut structural_path_buf: Vec<StructuralPathSegment> = Vec::new();
         let mut next_place = 1usize;
+        let mut saw_fixed_index_segment = false;
         let mut propagated_demands: Vec<Option<ScalarType>> = Vec::new();
         loop {
             let mut progressed = false;
@@ -1188,6 +1216,9 @@ impl Lowering<'_> {
                         (root, step)
                     }
                     PlaceOrigin::Projection { parent, segment } => {
+                        if matches!(segment, Segment::FixedIndex(_)) {
+                            saw_fixed_index_segment = true;
+                        }
                         let parent_slot = (parent.get() - 1) as usize;
                         if parent_slot < place_slot
                             && let Some(root) = place_roots[parent_slot]
@@ -1377,7 +1408,13 @@ impl Lowering<'_> {
                     if !obs.is_empty() {
                         let slot = (exact.get() - 1) as usize;
                         if !seed_done.get(slot).copied().unwrap_or(false) {
-                            self.name_default_observations(subject, exact, obs)?;
+                            self.name_default_observations(
+                                subject,
+                                exact,
+                                obs,
+                                &mut prev_segments,
+                                &mut prev_leaves,
+                            )?;
                         }
                     }
                     continue;
@@ -1410,13 +1447,25 @@ impl Lowering<'_> {
                     if let Some(obs) = default_observations.type_observations(carrier)
                         && !obs.is_empty()
                     {
-                        self.name_default_observations(subject, exact, obs)?;
+                        self.name_default_observations(
+                            subject,
+                            exact,
+                            obs,
+                            &mut prev_segments,
+                            &mut prev_leaves,
+                        )?;
                     }
                     for id in domain_ids {
                         if let Some(obs) = default_observations.domain_observations(id)
                             && !obs.is_empty()
                         {
-                            self.name_default_observations(subject, exact, obs)?;
+                            self.name_default_observations(
+                                subject,
+                                exact,
+                                obs,
+                                &mut prev_segments,
+                                &mut prev_leaves,
+                            )?;
                         }
                     }
                 } else {
@@ -1479,10 +1528,12 @@ impl Lowering<'_> {
                     }
                 }
             }
-            let before_places = self.tables.places.len();
-            self.name_elements_beneath_formals()?;
-            if self.tables.places.len() > before_places {
-                progressed = true;
+            if saw_fixed_index_segment {
+                let before_places = self.tables.places.len();
+                self.name_elements_beneath_formals()?;
+                if self.tables.places.len() > before_places {
+                    progressed = true;
+                }
             }
             if !progressed && next_place > self.tables.places.len() {
                 break;

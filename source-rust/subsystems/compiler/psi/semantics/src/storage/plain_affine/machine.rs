@@ -313,6 +313,17 @@ impl<'s> MachineAffine<'s> {
         self.analyze(false, None, None)
     }
 
+    /// Plan storage and logical claim transport in one ownership walk. If the
+    /// combined walk refuses (for example on an unavailable place that `plan`
+    /// records without returning early), fall back to `plan` with `claims: None`
+    /// so later claim publication reports the original refusal site and order.
+    pub fn plan_with_claims(&self) -> Result<Plan, Error> {
+        match self.walk(false, None, Some(claims::Mode::Publish)) {
+            Ok(walked) => Ok(walked.plan),
+            Err(_) => self.plan(),
+        }
+    }
+
     /// Resolve dead descriptor candidates against the same exact ownership
     /// frontier that supplies residual cleanup. Moved or already disposed
     /// leaves are not released again, and borrowed descriptor storage never
