@@ -240,6 +240,11 @@ pub(crate) struct PassOneCapturedMachineHints {
 pub(crate) struct PassOneMachineHints {
     context: Option<semantic_vocabulary::PropositionContext>,
     entries: Vec<(ObligationId, ProgramPoint, PassOneProofHint)>,
+    /// Secondary index `(goal_hash, entry_index)` sorted by `(goal_hash, entry_index)`
+    /// so Pass 2 obligations whose `ObligationId` or `ProgramPoint` shifted after
+    /// optimization still find exact-goal Pass 1 proofs in O(log N) when
+    /// `context_matches(context)` holds.
+    by_goal: Vec<(u64, u32)>,
     pub(crate) settled_joins: Option<Vec<(BlockId, Proposition)>>,
     pub(crate) settled_preserving: Option<std::sync::Arc<[ObligationId]>>,
 }
@@ -289,9 +294,24 @@ impl PassOneMachineHints {
                 compacted.push((obligation, point, hint));
             }
         }
+        use std::hash::BuildHasher as _;
+        let hasher = arena::BuildIndexHasher;
+        let mut by_goal: Vec<(u64, u32)> = compacted
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (_, _, hint))| {
+                u32::try_from(index)
+                    .ok()
+                    .map(|idx| (hasher.hash_one(&hint.goal), idx))
+            })
+            .collect();
+        if by_goal.len() > 1 && !by_goal.is_sorted() {
+            by_goal.sort_unstable();
+        }
         Some(Self {
             context,
             entries: compacted,
+            by_goal,
             settled_joins,
             settled_preserving,
         })
@@ -315,6 +335,34 @@ impl PassOneMachineHints {
             }
         }
         None
+    }
+
+    /// Visits up to `max_candidates` Pass 1 hints with `hint.goal == *goal`,
+    /// stopping early as soon as `visit` returns `true`. Callers must verify
+    /// `self.context_matches(context)` and re-admit every cited assumption and
+    /// axiom at the Pass 2 program point.
+    pub(crate) fn for_each_by_goal<'a>(
+        &'a self,
+        goal: &Proposition,
+        max_candidates: usize,
+        mut visit: impl FnMut(&'a PassOneProofHint) -> bool,
+    ) {
+        use std::hash::BuildHasher as _;
+        let key = arena::BuildIndexHasher.hash_one(goal);
+        let start = self.by_goal.partition_point(|&(hash, _)| hash < key);
+        let mut checked = 0usize;
+        for &(hash, index) in &self.by_goal[start..] {
+            if hash != key || checked >= max_candidates {
+                break;
+            }
+            let hint = &self.entries[index as usize].2;
+            if &hint.goal == goal {
+                checked += 1;
+                if visit(hint) {
+                    return;
+                }
+            }
+        }
     }
 }
 
