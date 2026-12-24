@@ -331,7 +331,7 @@ machine method(
     let count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
     let result: u32 = |types|::type_data_c(@typed.pool, signature);
     transition {
-        signature == |types|::TYPE_NONE || slot >= typed.boundary_types.methods.length || slot >= typed.waiting.length -> false,
+        signature == |types|::TYPE_NONE || slot >= |types|::MAX_SYMBOLS || slot >= typed.waiting.length -> false,
         offset > typed.pool.args.length || count > typed.pool.args.length - offset || offset + count >(typed.pool.args_count as u64) -> false,
         _ -> {
             let waiting: |types|::WaitingContract = typed.waiting[slot];
@@ -341,7 +341,7 @@ machine method(
                 may_block: |semantics|::modality_is_possible(waiting.block_modality),
                 ..
             };
-            let row: |types|::DeclaredBoundary = typed.boundary_types.methods[slot];
+            let row: |types|::DeclaredBoundary = |types|::boundary_method_at(@typed.boundary_types, slot);
             transition row {
                 |types|::DeclaredBoundary::Unsupported -> false,
                 |types|::DeclaredBoundary::Absent -> {

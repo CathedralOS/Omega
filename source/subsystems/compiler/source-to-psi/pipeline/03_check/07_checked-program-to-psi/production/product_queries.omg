@@ -45,7 +45,7 @@ public machine author_of(
     transition {
         caller == 0 || caller > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |syntax|::Origin { .. },
         resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE -> |syntax|::Origin { .. },
-        _ -> resolved.machine_origin[slot]
+        _ -> |symbols|::machine_origin_at(resolved, slot)
     }
 }
 

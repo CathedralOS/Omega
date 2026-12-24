@@ -255,6 +255,55 @@ public machine intern_name(
     }
 }
 
+public data Prefix [copy] {
+    bytes: [u8; 16];
+    used: u64;
+}
+
+// Sparse open-addressing symbol tables for publication facts populated on only
+// a tiny fraction of symbols. Keys store one-based symbol IDs (`slot + 1u64`)
+// so zero keys remain empty. Each table tracks `entry_buckets` for `O(count)`
+// clearing without faulting unused pages, and sets `overflowed` on saturation.
+public const MAX_SPARSE_MACHINE_ORIGINS: u64 = 32768u64;
+public const MACHINE_ORIGIN_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_PREFIXES: u64 = 8192u64;
+public const PREFIX_BUCKETS: u64 = 16384u64;
+public const MAX_SPARSE_CORE_VOCAB: u64 = 8192u64;
+public const CORE_VOCAB_BUCKETS: u64 = 16384u64;
+
+public data SparseOriginTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; MACHINE_ORIGIN_BUCKETS];
+    keys: [u32; MAX_SPARSE_MACHINE_ORIGINS];
+    entry_buckets: [u16; MAX_SPARSE_MACHINE_ORIGINS];
+    values: [Origin; MAX_SPARSE_MACHINE_ORIGINS];
+}
+
+public data SparsePrefixTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; PREFIX_BUCKETS];
+    keys: [u32; MAX_SPARSE_PREFIXES];
+    entry_buckets: [u16; MAX_SPARSE_PREFIXES];
+    values: [Prefix; MAX_SPARSE_PREFIXES];
+}
+
+public data SparseCoreVocabularyTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; CORE_VOCAB_BUCKETS];
+    keys: [u32; MAX_SPARSE_CORE_VOCAB];
+    entry_buckets: [u16; MAX_SPARSE_CORE_VOCAB];
+    values: [|vocabulary|::CoreVocabularyResult; MAX_SPARSE_CORE_VOCAB];
+}
+
+public data SparseIndexInsert [copy] {
+    entry_index: u64;
+    inserted: bool8;
+    ok: bool8;
+}
+
 public data Publication {
     names: NamePool;
     symbol_count: u32;
@@ -274,11 +323,11 @@ public data Publication {
     lifetime_count: [u32; MAX_SYMBOLS];
     has_body: [bool8; MAX_SYMBOLS];
     contract: [bool8; MAX_SYMBOLS];
-    prefix: [Prefix; MAX_SYMBOLS];
+    prefix: SparsePrefixTable;
     build_role: [u8; MAX_SYMBOLS];
     protocol_id: [u8; MAX_SYMBOLS];
     installed_core: [bool8; MAX_SYMBOLS];
-    machine_origin: [Origin; MAX_SYMBOLS];
+    machine_origin: SparseOriginTable;
     symbol_kind: [u8; MAX_SYMBOLS];
     symbol_name: [u32; MAX_SYMBOLS];
     symbol_parent: [u32; MAX_SYMBOLS];
@@ -294,7 +343,7 @@ public data Publication {
     multiplicity: [u8; MAX_SYMBOLS];
     build_prelude_data: [bool8; MAX_SYMBOLS];
     machine_attached_data: [u32; MAX_SYMBOLS];
-    core_vocabulary: [|vocabulary|::CoreVocabularyResult; MAX_SYMBOLS];
+    core_vocabulary: SparseCoreVocabularyTable;
 }
 
 public machine first_child_symbol(
@@ -358,8 +407,14 @@ public machine symbol_vocabulary(
 ) -> |vocabulary|::CoreVocabularyResult {
     let id: u64 = symbol as u64;
     transition {
-        id == 0 || id >(resolved.symbol_count as u64) || id > resolved.core_vocabulary.length -> |vocabulary|::CoreVocabularyResult { found: false, .. },
-        _ -> resolved.core_vocabulary[id - 1]
+        id == 0u64 || id >(resolved.symbol_count as u64) || id > MAX_SYMBOLS -> |vocabulary|::CoreVocabularyResult { found: false, .. },
+        _ -> {
+            let raw: u64 = pub_sparse_find(@resolved.core_vocabulary.buckets[..], @resolved.core_vocabulary.keys[..], resolved.core_vocabulary.count, id - 1u64);
+            match raw > 0u64 && raw - 1u64 < resolved.core_vocabulary.values.length {
+                true -> resolved.core_vocabulary.values[raw - 1u64],
+                false -> |vocabulary|::CoreVocabularyResult { found: false, .. }
+            }
+        }
     }
 }
 
@@ -396,20 +451,20 @@ public machine declaration_file(
     }
 }
 
-public data Prefix [copy] {
-    bytes: [u8; 16];
-    used: u64;
-}
-
 public machine module_prefix(
     facts: @Publication,
     scope: u32
 ) -> Prefix {
     let id: u64 = scope as u64;
     transition {
-        id == 0 || id > MAX_SYMBOLS || scope > facts.symbol_count -> Prefix { .. },
-        facts.prefix[id - 1].used > 16 -> Prefix { .. },
-        _ -> facts.prefix[id - 1]
+        id == 0u64 || id > MAX_SYMBOLS || scope > facts.symbol_count -> Prefix { .. },
+        _ -> {
+            let raw: u64 = pub_sparse_find(@facts.prefix.buckets[..], @facts.prefix.keys[..], facts.prefix.count, id - 1u64);
+            match raw > 0u64 && raw - 1u64 < facts.prefix.values.length && facts.prefix.values[raw - 1u64].used <= 16u64 {
+                true -> facts.prefix.values[raw - 1u64],
+                false -> Prefix { .. }
+            }
+        }
     }
 }
 
@@ -486,4 +541,320 @@ public machine bounded(
     names: @NamePool
 ) -> bool8 {
     (names.count as u64) <= names.starts.length && (names.count as u64) <= names.lengths.length && (names.byte_len as u64) <= names.bytes.length
+}
+
+machine pub_sparse_hash(
+    key: u32,
+    bucket_len: u64
+) -> u64
+    requires bucket_len > 0u64 {
+    let mixed: u64 = (key as u64) * 2654435761u64;
+    let folded: u64 = mixed ^ (mixed >> 16u64);
+    let mask: u64 = bucket_len - 1u64;
+    let raw: u64 = folded & mask;
+    match raw < bucket_len {
+        true -> raw,
+        false -> 0u64
+    }
+}
+
+machine pub_sparse_next(
+    pos: u64,
+    bucket_len: u64
+) -> u64
+    requires bucket_len > 0u64 {
+    match pos < bucket_len - 1u64 {
+        true -> pos + 1u64,
+        false -> 0u64
+    }
+}
+
+machine pub_probe_find(
+    buckets: @[u16],
+    keys: @[u32],
+    count: u64,
+    key: u32,
+    pos: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> 0u64,
+        _ -> {
+            let raw: u64 = buckets[pos] as u64;
+            transition {
+                raw == 0u64 -> 0u64,
+                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key -> raw,
+                _ -> pub_probe_find(buckets, keys, count, key, pub_sparse_next(pos, buckets.length), remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine pub_sparse_find(
+    buckets: @[u16],
+    keys: @[u32],
+    count: u64,
+    slot: u64
+) -> u64 {
+    transition slot >= MAX_SYMBOLS || count > keys.length || buckets.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let key: u32 = (slot + 1u64) as u32;
+            let start: u64 = pub_sparse_hash(key, buckets.length);
+            pub_probe_find(buckets, keys, count, key, start, buckets.length)
+        }
+    }
+}
+
+machine pub_probe_insert(
+    buckets: @mutable [u16],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u16],
+    count: u64,
+    key: u32,
+    pos: u64,
+    remaining: u64
+) -> SparseIndexInsert
+    terminates by remaining {
+    transition {
+        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> SparseIndexInsert { .. },
+        _ -> {
+            let raw: u64 = buckets[pos] as u64;
+            transition {
+                raw == 0u64 -> {
+                    transition count < keys.length && count < entry_buckets.length && count < 65535u64 && pos <= 65535u64 {
+                        true -> {
+                            keys[count] = key;
+                            entry_buckets[count] = pos as u16;
+                            buckets[pos] = (count + 1u64) as u16;
+                            SparseIndexInsert { entry_index: count, inserted: true, ok: true }
+                        },
+                        false -> SparseIndexInsert { .. }
+                    }
+                },
+                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key ->
+                    SparseIndexInsert { entry_index: raw - 1u64, inserted: false, ok: true },
+                _ -> pub_probe_insert(buckets, keys, entry_buckets, count, key, pub_sparse_next(pos, buckets.length), remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine pub_sparse_insert(
+    buckets: @mutable [u16],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u16],
+    count: u64,
+    slot: u64
+) -> SparseIndexInsert {
+    transition slot >= MAX_SYMBOLS || count > keys.length || buckets.length == 0u64 {
+        true -> SparseIndexInsert { .. },
+        false -> {
+            let key: u32 = (slot + 1u64) as u32;
+            let start: u64 = pub_sparse_hash(key, buckets.length);
+            pub_probe_insert(buckets, keys, entry_buckets, count, key, start, buckets.length)
+        }
+    }
+}
+
+public machine pub_clear_sparse_index(
+    buckets: @mutable [u16],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u16],
+    entry: u64,
+    limit: u64
+)
+    requires entry <= limit
+    terminates by limit - entry {
+    transition entry < limit && entry < keys.length && entry < entry_buckets.length {
+        true -> {
+            let bucket: u64 = entry_buckets[entry] as u64;
+            match bucket < buckets.length {
+                true -> {
+                    buckets[bucket] = 0u16;
+                },
+                false -> {}
+            };
+            entry_buckets[entry] = 0u16;
+            keys[entry] = 0u32;
+            pub_clear_sparse_index(buckets, keys, entry_buckets, entry + 1u64, limit)
+        },
+        false -> {}
+    }
+}
+
+public machine clear_publication_sparse_tables(
+    facts: @mutable Publication
+) {
+    match facts.machine_origin.count == 0u64 && !facts.machine_origin.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match facts.machine_origin.count <= MAX_SPARSE_MACHINE_ORIGINS {
+                true -> facts.machine_origin.count,
+                false -> MAX_SPARSE_MACHINE_ORIGINS
+            };
+            pub_clear_sparse_index(
+                @mutable facts.machine_origin.buckets[..],
+                @mutable facts.machine_origin.keys[..],
+                @mutable facts.machine_origin.entry_buckets[..],
+                0u64,
+                limit
+            );
+            facts.machine_origin.count = 0u64;
+            facts.machine_origin.overflowed = false;
+        }
+    };
+    match facts.prefix.count == 0u64 && !facts.prefix.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match facts.prefix.count <= MAX_SPARSE_PREFIXES {
+                true -> facts.prefix.count,
+                false -> MAX_SPARSE_PREFIXES
+            };
+            pub_clear_sparse_index(@mutable facts.prefix.buckets[..], @mutable facts.prefix.keys[..], @mutable facts.prefix.entry_buckets[..], 0u64, limit);
+            facts.prefix.count = 0u64;
+            facts.prefix.overflowed = false;
+        }
+    };
+    match facts.core_vocabulary.count == 0u64 && !facts.core_vocabulary.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match facts.core_vocabulary.count <= MAX_SPARSE_CORE_VOCAB {
+                true -> facts.core_vocabulary.count,
+                false -> MAX_SPARSE_CORE_VOCAB
+            };
+            pub_clear_sparse_index(
+                @mutable facts.core_vocabulary.buckets[..],
+                @mutable facts.core_vocabulary.keys[..],
+                @mutable facts.core_vocabulary.entry_buckets[..],
+                0u64,
+                limit
+            );
+            facts.core_vocabulary.count = 0u64;
+            facts.core_vocabulary.overflowed = false;
+        }
+    }
+}
+
+public machine publication_sparse_overflowed(
+    facts: @Publication
+) -> bool8 {
+    facts.machine_origin.overflowed || facts.prefix.overflowed || facts.core_vocabulary.overflowed
+}
+
+public machine machine_origin_at(
+    facts: @Publication,
+    slot: u64
+) -> Origin {
+    let raw: u64 = pub_sparse_find(@facts.machine_origin.buckets[..], @facts.machine_origin.keys[..], facts.machine_origin.count, slot);
+    match raw > 0u64 && raw - 1u64 < facts.machine_origin.values.length {
+        true -> facts.machine_origin.values[raw - 1u64],
+        false -> Origin { .. }
+    }
+}
+
+public machine set_machine_origin(
+    facts: @mutable Publication,
+    slot: u64,
+    value: Origin
+) -> bool8 {
+    transition value.source_id == 0u64 && value.span.start == 0u64 && value.span.end == 0u64 {
+        true -> true,
+        false -> {
+            let res: SparseIndexInsert = pub_sparse_insert(
+                @mutable facts.machine_origin.buckets[..],
+                @mutable facts.machine_origin.keys[..],
+                @mutable facts.machine_origin.entry_buckets[..],
+                facts.machine_origin.count,
+                slot
+            );
+            match res.ok && res.entry_index < facts.machine_origin.values.length {
+                true -> {
+                    facts.machine_origin.values[res.entry_index] = value;
+                    match res.inserted && facts.machine_origin.count < facts.machine_origin.keys.length {
+                        true -> {
+                            facts.machine_origin.count = facts.machine_origin.count + 1u64;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                false -> {
+                    facts.machine_origin.overflowed = true;
+                    false
+                }
+            }
+        }
+    }
+}
+
+public machine set_module_prefix(
+    facts: @mutable Publication,
+    slot: u64,
+    value: Prefix
+) -> bool8 {
+    transition value.used == 0u64 {
+        true -> true,
+        false -> {
+            let res: SparseIndexInsert = pub_sparse_insert(
+                @mutable facts.prefix.buckets[..],
+                @mutable facts.prefix.keys[..],
+                @mutable facts.prefix.entry_buckets[..],
+                facts.prefix.count,
+                slot
+            );
+            match res.ok && res.entry_index < facts.prefix.values.length {
+                true -> {
+                    facts.prefix.values[res.entry_index] = value;
+                    match res.inserted && facts.prefix.count < facts.prefix.keys.length {
+                        true -> {
+                            facts.prefix.count = facts.prefix.count + 1u64;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                false -> {
+                    facts.prefix.overflowed = true;
+                    false
+                }
+            }
+        }
+    }
+}
+
+public machine set_core_vocabulary(
+    facts: @mutable Publication,
+    slot: u64,
+    value: |vocabulary|::CoreVocabularyResult
+) -> bool8 {
+    transition !value.found {
+        true -> true,
+        false -> {
+            let res: SparseIndexInsert = pub_sparse_insert(
+                @mutable facts.core_vocabulary.buckets[..],
+                @mutable facts.core_vocabulary.keys[..],
+                @mutable facts.core_vocabulary.entry_buckets[..],
+                facts.core_vocabulary.count,
+                slot
+            );
+            match res.ok && res.entry_index < facts.core_vocabulary.values.length {
+                true -> {
+                    facts.core_vocabulary.values[res.entry_index] = value;
+                    match res.inserted && facts.core_vocabulary.count < facts.core_vocabulary.keys.length {
+                        true -> {
+                            facts.core_vocabulary.count = facts.core_vocabulary.count + 1u64;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                false -> {
+                    facts.core_vocabulary.overflowed = true;
+                    false
+                }
+            }
+        }
+    }
 }
