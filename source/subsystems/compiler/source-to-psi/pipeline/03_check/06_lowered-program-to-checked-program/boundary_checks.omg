@@ -62,10 +62,10 @@ machine check_boundary_crash(
                         false -> {},
                         true -> {
                             let member_slot: u64 = member_id - 1u64;
-                            transition member_slot < facts.boundary_crashes.length {
+                            transition member_slot < |lowered_types|::MAX_SYMBOLS {
                                 false -> {},
                                 true -> {
-                                    let crash_bits: u8 = facts.boundary_crashes[member_slot];
+                                    let crash_bits: u8 = |lowered_types|::boundary_crash_at(facts, member_slot);
                                     let caller: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
                                     match {
                                         (crash_bits & |lowered_types|::BOUNDARY_CRASH_TRAP) != 0u8 && !caller.trap.unconditional && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, facts.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_TRAP, block_idx, program.boundary_crash_count, false) ->

@@ -549,7 +549,7 @@ public machine test_byte_predicate_domain_and_requires_twins()
     // }
     |ir|::init_lowered_program(@mutable program);
     let path_sym: u32 = 10u32;
-    program.types.byte_field_domains[(path_sym - 1u32) as u64] = 1u32;
+    _ = |types|::set_byte_field_domain(@mutable program.types, (path_sym - 1u32) as u64, 1u32);
     let path_loc: u32 = |ir|::append_local(@mutable program, path_sym, ref_slice_u8, true, false);
     let idx_loc: u32 = |ir|::append_local(@mutable program, 11u32, |types|::TYPE_U64, true, false);
     let prefix_loc: u32 = |ir|::append_local(@mutable program, 12u32, ref_slice_u8, false, false);
@@ -658,11 +658,11 @@ public machine test_byte_predicate_domain_and_requires_twins()
 
     // Negative twin 1: Utf8 is NOT preserved across subslicing -> refused!
     require_ok(requal == 10u32);
-    program.types.byte_field_domains[(path_sym - 1u32) as u64] = 2u32;
+    _ = |types|::set_byte_field_domain(@mutable program.types, (path_sym - 1u32) as u64, 2u32);
     program.insts[9].imm_u64 = 2u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
-    program.types.byte_field_domains[(path_sym - 1u32) as u64] = 1u32;
+    _ = |types|::set_byte_field_domain(@mutable program.types, (path_sym - 1u32) as u64, 1u32);
     program.insts[9].imm_u64 = 1u64;
 
     // Negative twin 2: calling from_requires with unguarded `other` slice -> refused!

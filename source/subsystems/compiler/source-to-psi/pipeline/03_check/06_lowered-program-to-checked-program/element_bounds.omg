@@ -236,8 +236,8 @@ machine apply_domain_element_bounds(
                     row.op == |lpir|::OP_LOAD_LOCAL && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.locals.length -> {
                         let sym: u32 = program.locals[(row.arg_a - 1u32) as u64].sym_id;
                         let sym_slot: u64 = (sym as u64) -| 1u64;
-                        let bound_dom: u32 = match sym > 0u32 && sym_slot < facts.binding_domains.length {
-                            true -> facts.binding_domains[sym_slot],
+                        let bound_dom: u32 = match sym > 0u32 && sym_slot < |lowered_types|::MAX_SYMBOLS {
+                            true -> |lowered_types|::binding_domain_at(facts, sym_slot),
                             false -> 0u32
                         };
                         match bound_dom != 0u32 {

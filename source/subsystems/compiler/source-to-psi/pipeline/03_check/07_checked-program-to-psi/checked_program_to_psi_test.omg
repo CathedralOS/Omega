@@ -153,7 +153,7 @@ public machine test_multi_arg_generic_and_address_storage_twins()
     // Sym 1: Pair<A, B> with generic params A (sym 5, decl 0) and B (sym 6, decl 1).
     types.publication.symbol_kind[0] = |declarations|::KIND_DATA;
     types.publication.symbol_parent[0] = |declarations|::ROOT_SYMBOL;
-    types.publication.parameter_start[0] = 1u32;
+    _ = |declarations|::set_parameter_start(@mutable types.publication, 0u64, 1u32);
     types.publication.parameter_count[0] = 2u32;
     types.data_parameters[0] = |facts|::DataParameters { arguments: 2u32, lifetimes: 0u32 };
 
@@ -166,7 +166,7 @@ public machine test_multi_arg_generic_and_address_storage_twins()
     // Sym 4: Wrap<T> with generic param T (sym 7, decl 2).
     types.publication.symbol_kind[3] = |declarations|::KIND_DATA;
     types.publication.symbol_parent[3] = |declarations|::ROOT_SYMBOL;
-    types.publication.parameter_start[3] = 3u32;
+    _ = |declarations|::set_parameter_start(@mutable types.publication, 3u64, 3u32);
     types.publication.parameter_count[3] = 1u32;
     types.data_parameters[3] = |facts|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
 
@@ -184,9 +184,9 @@ public machine test_multi_arg_generic_and_address_storage_twins()
     types.publication.symbol_kind[6] = |declarations|::KIND_GENERIC_PARAM;
     types.publication.symbol_parent[6] = 4u32;
     types.publication.symbol_decl_index[6] = 2u32;
-    types.publication.first_member[0] = 5u32;
-    types.publication.next_member[4] = 6u32;
-    types.publication.first_member[3] = 7u32;
+    _ = |declarations|::set_first_member(@mutable types.publication, 0u64, 5u32);
+    _ = |declarations|::set_next_member(@mutable types.publication, 4u64, 6u32);
+    _ = |declarations|::set_first_member(@mutable types.publication, 3u64, 7u32);
 
     // Pool types:
     // 20 = TagA, 21 = TagB, 22 = Pair<TagA, TagB>, 23 = Pair<TagA> (bad arity),

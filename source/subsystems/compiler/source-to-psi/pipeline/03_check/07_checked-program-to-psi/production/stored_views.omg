@@ -177,8 +177,8 @@ public machine qualified_literal(
                                                     true -> false,
                                                     false -> {
                                                         let field_sym: u64 = program.fields[field_idx].symbol as u64;
-                                                        let src_dom: u64 = match field_sym > 0u64 && field_sym <= typed.byte_field_domains.length {
-                                                            true -> typed.byte_field_domains[field_sym - 1u64] as u64,
+                                                        let src_dom: u64 = match field_sym > 0u64 && field_sym <= |types|::MAX_SYMBOLS {
+                                                            true -> |types|::byte_field_domain_at(typed, field_sym - 1u64) as u64,
                                                             false -> 0u64
                                                         };
                                                         transition src_dom == 0u64 || src_dom > typed.domain_predicates.length {

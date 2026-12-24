@@ -364,7 +364,7 @@ machine owner_of(
         (primitive || core_memory) && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
         !primitive && !core_memory && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
         !core_memory && !applied && (row.member_arguments != 0 || resolved.parameter_count[id - 1] != 0) -> 0,
-        !core_memory && (resolved.lifetime_count[id - 1] != 0 && !independent_result(typed, shape, input)) -> 0,
+        !core_memory && (|symbols|::lifetime_count_at(resolved, id - 1) != 0 && !independent_result(typed, shape, input)) -> 0,
         typed.waiting[id - 1].block_modality == |semantics|::MODALITY_MUST -> 0,
         typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
         typed.waiting[id - 1].suspend_modality == |semantics|::MODALITY_MUST -> 0,
@@ -380,7 +380,7 @@ machine owner_of(
             let index: u64 = (owner as u64) -| 1;
             transition {
                 owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length || index >= resolved.parameter_count.length -> 0,
-                resolved.lifetime_count[index] != 0 -> 0,
+                |symbols|::lifetime_count_at(resolved, index) != 0 -> 0,
                 row.receiver == 0 && resolved.parameter_count[index] != 0 -> 0,
                 row.receiver != 0 && (|types|::type_kind(@typed.pool, row.receiver) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_a(@typed.pool, row.receiver) != owner || resolved.parameter_count[index] != |types|::type_data_c(@typed.pool, row.receiver)) ->
                     0,
@@ -1043,7 +1043,7 @@ machine mark_services(
             transition {
                 owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.symbol_kind.length -> false,
                 !resolved.symbol_is_boundary_trait[owner - 1] || resolved.symbol_kind[owner - 1] != |symbols|::KIND_TRAIT -> false,
-                resolved.parameter_count[owner - 1] != 0 || resolved.lifetime_count[owner - 1] != 0 -> false,
+                resolved.parameter_count[owner - 1] != 0 || |symbols|::lifetime_count_at(resolved, owner - 1) != 0 -> false,
                 _ -> {
                     let id: u64 = service(resolved, owner as u32, 0u32, catalog, input);
                     transition {
@@ -1149,7 +1149,10 @@ machine publish_parents(
         row: u64
     ) -> bool8 {
         let generic_trait: bool8 = owner > 0 && owner <= (resolved.symbol_count as u64) && owner <= resolved.symbol_kind.length && resolved.symbol_is_boundary_trait[owner - 1]
-            && resolved.symbol_kind[owner - 1] == |symbols|::KIND_TRAIT && (resolved.parameter_count[owner - 1] != 0 || resolved.lifetime_count[owner - 1] != 0);
+            && resolved.symbol_kind[owner - 1] == |symbols|::KIND_TRAIT && (resolved.parameter_count[owner - 1] != 0 || |symbols|::lifetime_count_at(
+            resolved,
+            owner - 1
+        ) != 0);
         let no_extra_parents: bool8 = row == 0 || (row <= program.service_closures.length && program.service_closures[row - 1].count == 1 && program.service_closures[row - 1].symbols[0] == owner);
         generic_trait && no_extra_parents
     }

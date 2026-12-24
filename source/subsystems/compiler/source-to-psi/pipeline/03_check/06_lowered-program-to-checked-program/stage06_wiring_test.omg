@@ -542,12 +542,12 @@ public machine test_boundary_termination_requires_caller_coverage()
     program.machine_count = 1;
     program.types.boundary_count = 1;
     program.types.boundary_applications[0].symbol = 1;
-    program.types.callable_contracts[0].may_diverge = true;
+    _ = |lowered_types|::set_callable_contract(@mutable program.types, 0u64, |lowered_types|::CallableContract { may_diverge: true,.. });
     require_ok(!|call_progress|::permits_requirement(@program, @program.types, 1, 1));
     program.progress[0].may_diverge = true;
     require_ok(|call_progress|::permits_requirement(@program, @program.types, 1, 1));
     program.progress[0].may_diverge = false;
-    program.types.callable_contracts[0].may_diverge = false;
+    _ = |lowered_types|::set_callable_contract(@mutable program.types, 0u64, |lowered_types|::CallableContract { .. });
     require_ok(|call_progress|::permits_requirement(@program, @program.types, 1, 1));
     program.types.boundary_count = 0;
     require_ok(!|call_progress|::permits_requirement(@program, @program.types, 1, 1));
