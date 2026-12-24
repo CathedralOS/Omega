@@ -25,6 +25,7 @@ use {system}/console/stderr.omg as err;
 
 use project_build/inputs/host_target.omg as hosted;
 use project_build/project_build.omg as build;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/planning/staged_entry.omg as staged;
@@ -59,9 +60,10 @@ public machine list_profiles(
     }
 }
 
+const DUMP_DECL_INITIAL_BYTES: u64 = 65536u64;
+
 data DumpScratch {
     ids: [|prefix|::IdentitySlot; 1024];
-    declarations: [u8; 65536];
     metadata: |mi|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
 }
@@ -127,17 +129,43 @@ machine emit_psi_dumps_in_slot(
     emission: @|executable|::Workspace,
     slot: @mutable DumpScratch
 ) -> bool8
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    transition |db|::allocate::<u8>(DUMP_DECL_INITIAL_BYTES) {
+        |db|::CreateOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("omega: could not allocate --dump-* declaration buffer");
+            false
+        },
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<u8>(move buffer, DUMP_DECL_INITIAL_BYTES) {
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u8>(move unchanged);
+                    |err|::ErrorConsole::write_line("omega: could not allocate --dump-* declaration buffer");
+                    false
+                },
+                |db|::GrowOutcome::Ok { buffer as sized } -> {
+                    mutable active: |db|::DynamicBuffer<u8> = move sized;
+                    let ok: bool8 = emit_psi_dumps_with_decls(scope, artifact, request, emission, slot, |db|::as_mut_slice::<u8>(@mutable active));
+                    |db|::release::<u8>(move active);
+                    ok
+                }
+            }
+    }
+}
+
+machine emit_psi_dumps_with_decls(
+    scope: @[u8],
+    artifact: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    emission: @|executable|::Workspace,
+    slot: @mutable DumpScratch,
+    declarations: @mutable [u8]
+) -> bool8
     reaches |process|::StandardError
     terminates?
     crashes? Trap {
-    match |mi|::read_for_execution(
-            artifact,
-            |closed|::default_load_limits(),
-            @mutable slot.ids[..],
-            @mutable slot.declarations[..],
-            @mutable slot.metadata,
-            @mutable slot.tables
-        ) {
+    match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), @mutable slot.ids[..], declarations, @mutable slot.metadata, @mutable slot.tables) {
         |mi|::ModuleInspection::Module { summary } -> {
             write_dump_sections(scope, @summary, request, emission);
             true
@@ -156,7 +184,7 @@ machine emit_psi_dumps_in_slots(
     emission: @|executable|::Workspace,
     slots: @mutable [DumpScratch]
 ) -> bool8
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |vm|::OsPageMemory
     terminates?
     crashes? Trap {
     transition slots.length > 0u64 {

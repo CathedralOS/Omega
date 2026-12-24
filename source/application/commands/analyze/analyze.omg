@@ -93,6 +93,7 @@ const MAX_BLOCKS: u64 = |control_cycles|::MAX_BLOCKS;
 const MAX_EDGES: u64 = |control_cycles|::MAX_EDGES;
 
 const ANALYZE_ARTIFACT_INITIAL_BYTES: u64 = 8388608u64;
+const ANALYZE_WIRE_INITIAL_BYTES: u64 = 1048576u64;
 
 public data AnalyzeWorkspace {
     scratch: AnalyzeScratch;
@@ -175,7 +176,6 @@ public data AnalyzeScratch {
     sparse_fields: [|model|::TextSlice; 2048];
     wire_strings: [|model|::TextSlice; 4096];
     wire_identities: [|sa_wire|::WireIdentityEntry; 1024];
-    wire_buf: [u8; 1048576];
     // Reused in order for inspection, a single machine literal index, and rendering.
     shared_bytes: [u8; 2097152];
     path_buf: [u8; 4096];
@@ -3451,7 +3451,7 @@ machine execute_artifact(
     ws: @mutable AnalyzeWorkspace,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     let target_profile: u8 = |target_option|::resolve(req.has_target, req.target_arg_index, req.verbose);
@@ -3506,7 +3506,7 @@ machine inspect_and_analyze(
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch
 ) -> i32
-    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     match req.artifact_arg_index != 0 {
@@ -3711,7 +3711,7 @@ machine run_analysis_on_module(
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch
 ) -> i32
-    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     |timings|::begin(trace, |timings|::Stage::InspectPsi);
@@ -3935,6 +3935,30 @@ machine emit_wire_report(
     header: |model|::ReportHeader,
     scratch: @mutable AnalyzeScratch
 ) -> bool8
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition allocate_bytes_buffer(ANALYZE_WIRE_INITIAL_BYTES) {
+        |db|::CreateOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+            false
+        },
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+            let ok: bool8 = blocks? emit_wire_report_into(trace, wire_arg_index, header, scratch, |db|::as_mut_slice::<u8>(@mutable active));
+            |db|::release::<u8>(move active);
+            ok
+        }
+    }
+}
+
+machine emit_wire_report_into(
+    trace: @mutable |timings|::Trace,
+    wire_arg_index: u64,
+    header: |model|::ReportHeader,
+    scratch: @mutable AnalyzeScratch,
+    wire_buf: @mutable [u8]
+) -> bool8
     reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -3956,16 +3980,16 @@ machine emit_wire_report(
                 @scratch.sparse_fields[..],
                 @mutable scratch.wire_strings[..],
                 @mutable scratch.wire_identities[..],
-                @mutable scratch.wire_buf[..]
+                wire_buf
             );
-            transition enc.status != |sa_wire|::WIRE_OK || enc.bytes_written > scratch.wire_buf.length {
+            transition enc.status != |sa_wire|::WIRE_OK || enc.bytes_written > wire_buf.length {
                 true -> {
                     |err|::ErrorConsole::write_line("cannot analyze program: failed to encode binary report");
                     false
                 },
                 false -> {
                     let verified: |wire_dec|::DecodeOutcome = |wire_dec|::decode_report(
-                        @scratch.wire_buf[..],
+                        @wire_buf[..],
                         enc.bytes_written,
                         @mutable scratch.wire_strings[..],
                         @mutable scratch.wire_identities[..],
@@ -3984,7 +4008,7 @@ machine emit_wire_report(
                             |timings|::begin(trace, |timings|::Stage::WireWrite);
                             blocks? |new_file|::save(
                                 @scratch.wire_path_buf[0..wlen],
-                                @scratch.wire_buf[0..enc.bytes_written],
+                                @wire_buf[0..enc.bytes_written],
                                 "cannot analyze program: cannot save report: ",
                                 "cannot analyze program: missing report file name"
                             )
@@ -4091,7 +4115,7 @@ machine publish_and_analyze_checked(
     analysis: @mutable AnalyzeWorkspace,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
     crashes? Trap {
