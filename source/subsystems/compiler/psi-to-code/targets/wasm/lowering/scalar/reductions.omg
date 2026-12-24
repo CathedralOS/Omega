@@ -1169,77 +1169,30 @@ machine rewrite_loop(
                                                 allocated_v128
                                             ),
                                         true -> {
-                                            transition next_index <= op_count {
-                                                false ->
-                                                    rewrite_loop(
-                                                        ops,
-                                                        reads,
-                                                        op_count,
-                                                        local_count,
-                                                        private_memory,
-                                                        terms,
-                                                        out_ops,
-                                                        index + 1u64,
-                                                        copied,
-                                                        state,
-                                                        allocated_v128
-                                                    ),
-                                                true -> {
-                                                    transition found.term_count >= 2u64 && found.term_count <= MAX_REDUCTION_TERMS {
-                                                        false ->
-                                                            rewrite_loop(
-                                                                ops,
-                                                                reads,
-                                                                op_count,
-                                                                local_count,
-                                                                private_memory,
-                                                                terms,
-                                                                out_ops,
-                                                                index + 1u64,
-                                                                copied,
-                                                                state,
-                                                                allocated_v128
-                                                            ),
-                                                        true -> {
-                                                            let s_prefix: |am|::EmitStreamResult = copy_ops_range(ops, copied, index, out_ops, state);
-                                                            let emitted: EmitReductionStep = emit_matched_reduction(
-                                                                terms,
-                                                                found.term_count,
-                                                                found.op_kind,
-                                                                found.result_local,
-                                                                local_count,
-                                                                out_ops,
-                                                                s_prefix,
-                                                                allocated_v128
-                                                            );
-                                                            transition op_count - next_index < op_count - index {
-                                                                true ->
-                                                                    rewrite_loop(
-                                                                        ops,
-                                                                        reads,
-                                                                        op_count,
-                                                                        local_count,
-                                                                        private_memory,
-                                                                        terms,
-                                                                        out_ops,
-                                                                        next_index,
-                                                                        next_index,
-                                                                        emitted.state,
-                                                                        emitted.allocated_v128
-                                                                    ),
-                                                                false ->
-                                                                    ReductionLowerOutcome {
-                                                                        ok: false,
-                                                                        written: emitted.state.count,
-                                                                        rewritten: true,
-                                                                        allocated_v128_local: emitted.allocated_v128,
-                                                                        v128_local_index: local_count
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            let s_prefix: |am|::EmitStreamResult = copy_ops_range(ops, copied, index, out_ops, state);
+                                            let emitted: EmitReductionStep = emit_matched_reduction(
+                                                terms,
+                                                found.term_count,
+                                                found.op_kind,
+                                                found.result_local,
+                                                local_count,
+                                                out_ops,
+                                                s_prefix,
+                                                allocated_v128
+                                            );
+                                            rewrite_loop(
+                                                ops,
+                                                reads,
+                                                op_count,
+                                                local_count,
+                                                private_memory,
+                                                terms,
+                                                out_ops,
+                                                next_index,
+                                                next_index,
+                                                emitted.state,
+                                                emitted.allocated_v128
+                                            )
                                         }
                                     }
                                 }
