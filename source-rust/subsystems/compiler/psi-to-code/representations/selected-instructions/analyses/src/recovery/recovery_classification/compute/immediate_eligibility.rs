@@ -163,23 +163,23 @@ fn future_uses(
     victim: VirtualRegisterId,
     range: &selected_instructions::VirtualLiveRange,
 ) -> Result<Vec<RecoveryFutureUse>, RecoveryClassificationError> {
-    let choice_block = selected
-        .blocks
-        .iter()
-        .find(|candidate| candidate.id == choice.block);
+    let choice_block = selected.block(choice.block).or_else(|| {
+        selected
+            .blocks
+            .iter()
+            .find(|candidate| candidate.id == choice.block)
+    });
     let mut uses = Vec::new();
     for occurrence in ranges.occurrences(range) {
         if occurrence.point < choice.point || occurrence.access != RegisterOperandAccess::Use {
             continue;
         }
-        let block = ranges
-            .block_domains
-            .iter()
-            .find(|domain| domain.start <= occurrence.point && occurrence.point < domain.end)
-            .ok_or(RecoveryClassificationError::VictimMismatch {
+        let block = ranges.block_domain_at(occurrence.point).ok_or(
+            RecoveryClassificationError::VictimMismatch {
                 function,
                 register: victim.0,
-            })?;
+            },
+        )?;
         let Some(candidate) = choice_block.filter(|_| block.block == choice.block) else {
             return Err(RecoveryClassificationError::VictimMismatch {
                 function,

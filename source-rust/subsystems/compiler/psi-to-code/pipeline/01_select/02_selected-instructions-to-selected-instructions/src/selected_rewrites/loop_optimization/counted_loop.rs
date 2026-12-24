@@ -172,7 +172,9 @@ pub(crate) fn discover_counted_vector_loops(function: &SelectedFunction) -> Vec<
 }
 
 pub(crate) fn block_index(function: &SelectedFunction, id: SelectedBlockId) -> Option<usize> {
-    function.blocks.iter().position(|block| block.id == id)
+    function
+        .block_index(id)
+        .or_else(|| function.blocks.iter().position(|block| block.id == id))
 }
 
 fn match_header_branch(
