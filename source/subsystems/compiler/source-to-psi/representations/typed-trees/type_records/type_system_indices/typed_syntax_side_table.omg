@@ -194,6 +194,8 @@ public data TypePool {
     count: u32;
     indexed_count: u32;
     epoch: u16;
+    builtin_snap_valid: bool8;
+    builtin_snap_bkt: [u32; 17];
     args: [u32; MAX_TYPE_ARGS];
     args_count: u32;
 }
@@ -3270,9 +3272,10 @@ machine hash_type_row(
             }
         },
         _ -> {
-            let h1: u64 = mix_type_hash(seed ^ (data_a as u64));
-            let h2: u64 = mix_type_hash(h1 ^ (data_b as u64));
-            mix_type_hash(h2 ^ (data_c as u64))
+            let word_a: u64 = ((kind as u64) << 32u64) | (data_a as u64);
+            let word_b: u64 = ((data_b as u64) << 32u64) | (data_c as u64);
+            let mixed: u64 = (word_a *% 11400714819323198487u64) ^ (word_b *% 14029467366897019727u64);
+            mix_type_hash(mixed)
         }
     };
     ((full ^ (full >> 32u64)) & 4294967295u64) as u32
@@ -4318,6 +4321,7 @@ public machine init_for_symbols(
     typed.sealed_primitives = |primitives|::SealedPrimitiveTable { .. };
     typed.intrinsic_decls = |primitives|::CoreIntrinsicDecls { .. };
     reset_domain_index_param_symbols(typed);
+    let prior_pool_count: u32 = typed.pool.count;
     typed.pool.count = 0u32;
     bump_type_epoch(@mutable typed.pool);
     typed.pool.indexed_count = 0u32;
@@ -4379,23 +4383,90 @@ public machine init_for_symbols(
     typed.metrics = zero_typed_metrics();
 
     // Seed canonical builtin types in exact 1..17 order matching TYPE_* constants.
-    _ = intern_type(@mutable typed.pool, TY_KIND_UNIT, 0u32, 0u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_BOOL, 0u32, 0u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_NEVER, 0u32, 0u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_STR, 0u32, 0u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_INT, 0u32, 8u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_INT, 0u32, 16u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_INT, 0u32, 32u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_INT, 0u32, 64u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_INT, 1u32, 8u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_INT, 1u32, 16u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_INT, 1u32, 32u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_INT, 1u32, 64u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_INT, 0u32, 0u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_FLOAT, 32u32, 0u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_FLOAT, 64u32, 0u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_UNTYPED_INT, 0u32, 0u32, 0u32);
-    _ = intern_type(@mutable typed.pool, TY_KIND_UNTYPED_FLOAT, 0u32, 0u32, 0u32);
+    match typed.pool.builtin_snap_valid && prior_pool_count >= 17u32 && typed.pool.kind[0u64] == TY_KIND_UNIT {
+        true -> {
+            let epoch_hi: u32 = (typed.pool.epoch as u32) << 16u32;
+            replay_builtin_types(@mutable typed.pool, epoch_hi, 0u64);
+            typed.pool.count = 17u32;
+            typed.pool.indexed_count = 17u32;
+        },
+        false -> {
+            _ = intern_type(@mutable typed.pool, TY_KIND_UNIT, 0u32, 0u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_BOOL, 0u32, 0u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_NEVER, 0u32, 0u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_STR, 0u32, 0u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_INT, 0u32, 8u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_INT, 0u32, 16u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_INT, 0u32, 32u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_INT, 0u32, 64u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_INT, 1u32, 8u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_INT, 1u32, 16u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_INT, 1u32, 32u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_INT, 1u32, 64u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_INT, 0u32, 0u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_FLOAT, 32u32, 0u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_FLOAT, 64u32, 0u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_UNTYPED_INT, 0u32, 0u32, 0u32);
+            _ = intern_type(@mutable typed.pool, TY_KIND_UNTYPED_FLOAT, 0u32, 0u32, 0u32);
+            capture_builtin_types(@mutable typed.pool, 0u64, 0u64);
+        }
+    };
+
+    machine replay_builtin_types(
+        pool: @mutable TypePool,
+        epoch_hi: u32,
+        slot: u64
+    )
+        requires slot <= 17u64
+        terminates by 17u64 - slot {
+        transition slot < 17u64 {
+            false -> {},
+            true -> {
+                let bkt: u64 = pool.builtin_snap_bkt[slot] as u64;
+                match bkt < TYPE_HASH_BUCKETS {
+                    true -> {
+                        pool.buckets[bkt] = epoch_hi | ((slot + 1u64) as u32);
+                    },
+                    false -> {}
+                };
+                replay_builtin_types(pool, epoch_hi, slot + 1u64)
+            }
+        }
+    }
+
+    machine capture_builtin_types(
+        pool: @mutable TypePool,
+        slot: u64,
+        captured: u64
+    )
+        requires slot <= 17u64 && captured <= slot
+        terminates by 17u64 - slot {
+        transition slot < 17u64 {
+            false -> {
+                pool.builtin_snap_valid = captured == 17u64;
+            },
+            true -> {
+                let probe: TypeProbeResult = probe_type_row(
+                    pool,
+                    pool.kind[slot],
+                    pool.data_a[slot],
+                    pool.data_b[slot],
+                    pool.data_c[slot],
+                    pool.hashes[slot],
+                    17u64
+                );
+                match probe.found && probe.bucket < TYPE_HASH_BUCKETS && probe.type_id == ((slot + 1u64) as u32) {
+                    true -> {
+                        pool.builtin_snap_bkt[slot] = probe.bucket as u32;
+                        capture_builtin_types(pool, slot + 1u64, captured + 1u64)
+                    },
+                    false -> {
+                        pool.builtin_snap_valid = false;
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Call this directly after initialization, while every page column is empty.

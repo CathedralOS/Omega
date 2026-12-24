@@ -1389,6 +1389,18 @@ public machine resolve_source_value_fast(
     resolve_source_in_kind_fast(source, scope_symbol, start, end, KIND_BITS_VALUE_OR_TYPE, true, true, resolved)
 }
 
+// Same single-call lookup as `resolve_source_value_fast`, but keeps overloaded
+// machine symbols so direct call resolution can map them to their overload group.
+public machine resolve_source_call_fast(
+    source: @[u8],
+    scope_symbol: u32,
+    start: u64,
+    end: u64,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    resolve_source_in_kind_fast(source, scope_symbol, start, end, KIND_BITS_VALUE_OR_TYPE, true, false, resolved)
+}
+
 public machine resolve_source_type_fast(
     source: @[u8],
     scope_symbol: u32,

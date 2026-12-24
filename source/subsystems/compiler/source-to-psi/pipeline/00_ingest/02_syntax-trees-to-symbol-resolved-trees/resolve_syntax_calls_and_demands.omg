@@ -1027,36 +1027,65 @@ public machine direct_call_group(
                 // A static call retains the full path in the callee. A
                 // module or trait receiver has already had first choice.
                 let qualified: bool8 = members.count > 1;
-                let id: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, name, !qualified, resolved);
-                // Lexical lookup walks newest first. Every member
-                // points back to the first declaration of its group.
-                let selected: Candidate = candidate(resolved, scope, name.source_span.source_id as u64, id);
-                let member: u32 = selected.symbol;
-                transition {
-                    qualified && (member == 0 || (member as u64) > |primitives|::MAX_SYMBOLS || resolved.symbol_kind[(member - 1) as u64] != |rside|::KIND_MACHINE) ->
-                        Candidate { .. },
-                    // Select a proof declaration even when the written
-                    // application is invalid. Stage 03 checks its arguments.
-                    member == |primitives|::SYMBOL_NONE && id != 0 && scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= |primitives|::MAX_SYMBOLS ->
-                        Candidate {
-                            symbol: proof_target(resolved, scope, id, name.source_span.span),
-                            ..
+                let fast_member: u32 = match !qualified && extra == 0u32 && name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && (scope == 0u32 || (scope as u64) > |primitives|::MAX_SYMBOLS
+                        || resolved.symbol_kind[(scope - 1u32) as u64] != |rside|::KIND_DATA) {
+                    true -> |rside|::resolve_source_call_fast(source, scope, start, end, resolved),
+                    false -> |primitives|::SYMBOL_NONE
+                };
+                match fast_member != |primitives|::SYMBOL_NONE {
+                    true ->
+                        match {
+                            call.machine_arguments.count != 0 ->
+                                match |rside|::overloaded(resolved, fast_member) || has_plain_call_types(resolved, fast_member) || has_non_plain_call_args(
+                                        resolved,
+                                        fast_member
+                                    ) {
+                                    true -> Candidate { symbol: fast_member, public_only: false },
+                                    false -> Candidate { .. }
+                                },
+                            (fast_member as u64) <= |primitives|::MAX_SYMBOLS ->
+                                Candidate {
+                                    symbol: resolved.machine_overloads[(fast_member - 1u32) as u64].group,
+                                    public_only: false
+                                },
+                            _ -> Candidate { .. }
                         },
-                    call.machine_arguments.count != 0 ->
-                        match |rside|::overloaded(resolved, member) || has_plain_call_types(resolved, member) || has_non_plain_call_args(resolved, member) {
-                            true -> selected,
-                            false -> Candidate { .. }
-                        },
-                    qualified && !|rside|::overloaded(resolved, member) && index <= |primitives|::MAX_EXPR_SYMS -> {
-                        resolved.expr_syms[index - 1] = member;
-                        selected
-                    },
-                    member > 0 && (member as u64) <= |primitives|::MAX_SYMBOLS ->
-                        Candidate {
-                            symbol: resolved.machine_overloads[(member - 1) as u64].group,
-                            public_only: selected.public_only
-                        },
-                    _ -> Candidate { .. }
+                    false -> {
+                        let id: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, name, !qualified, resolved);
+                        // Lexical lookup walks newest first. Every member
+                        // points back to the first declaration of its group.
+                        let selected: Candidate = candidate(resolved, scope, name.source_span.source_id as u64, id);
+                        let member: u32 = selected.symbol;
+                        transition {
+                            qualified && (member == 0 || (member as u64) > |primitives|::MAX_SYMBOLS || resolved.symbol_kind[(member - 1) as u64] != |rside|::KIND_MACHINE) ->
+                                Candidate { .. },
+                            // Select a proof declaration even when the written
+                            // application is invalid. Stage 03 checks its arguments.
+                            member == |primitives|::SYMBOL_NONE && id != 0 && scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= |primitives|::MAX_SYMBOLS ->
+                                Candidate {
+                                    symbol: proof_target(resolved, scope, id, name.source_span.span),
+                                    ..
+                                },
+                            call.machine_arguments.count != 0 ->
+                                match |rside|::overloaded(resolved, member) || has_plain_call_types(resolved, member) || has_non_plain_call_args(
+                                        resolved,
+                                        member
+                                    ) {
+                                    true -> selected,
+                                    false -> Candidate { .. }
+                                },
+                            qualified && !|rside|::overloaded(resolved, member) && index <= |primitives|::MAX_EXPR_SYMS -> {
+                                resolved.expr_syms[index - 1] = member;
+                                selected
+                            },
+                            member > 0 && (member as u64) <= |primitives|::MAX_SYMBOLS ->
+                                Candidate {
+                                    symbol: resolved.machine_overloads[(member - 1) as u64].group,
+                                    public_only: selected.public_only
+                                },
+                            _ -> Candidate { .. }
+                        }
+                    }
                 }
             }
         }
