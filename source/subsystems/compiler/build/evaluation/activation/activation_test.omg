@@ -882,28 +882,38 @@ public machine test_modular_proof_plan_reuse_dag_and_refusals()
     crashes? Trap {
     let contract_v1: [u8; 32] = make_digest32(10u8);
     let contract_v2: [u8; 32] = make_digest32(20u8);
+    let zero_digest: [u8; 32] = zero_value::<[u8; 32]>();
     let abi_a: [u8; 32] = make_digest32(30u8);
+    let abi_1_changed: [u8; 32] = make_digest32(31u8);
     let body_0: [u8; 32] = make_digest32(40u8);
     let body_1: [u8; 32] = make_digest32(50u8);
     let body_2: [u8; 32] = make_digest32(60u8);
     let body_3: [u8; 32] = make_digest32(70u8);
     let body_1_changed: [u8; 32] = make_digest32(51u8);
 
-    // Reverse read-dependency CSR: 0 -> [1, 2], 1 -> [2], 2 -> [], 3 -> [].
-    // So changing machine 1 invalidates {1, 2} while leaving {0, 3} untouched.
-    mutable offsets: [u32; 5] = zero_value::<[u32; 5]>();
-    mutable cursors: [u32; 4] = zero_value::<[u32; 4]>();
-    mutable targets: [u32; 3] = zero_value::<[u32; 3]>();
-    mutable csr_hdr: |csr|::CsrHeader = zero_value::<|csr|::CsrHeader>();
-    require_true(|csr|::csr_begin_count(4u32, @mutable offsets[..]).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_count(4u32, @mutable offsets[..], 0u32).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_count(4u32, @mutable offsets[..], 0u32).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_count(4u32, @mutable offsets[..], 1u32).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_start_fill(4u32, @mutable offsets[..], @mutable cursors[..], 3u64, @mutable csr_hdr).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_fill_push_u32(@csr_hdr, @offsets[..], @mutable cursors[..], @mutable targets[..], 0u32, 1u32).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_fill_push_u32(@csr_hdr, @offsets[..], @mutable cursors[..], @mutable targets[..], 0u32, 2u32).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_fill_push_u32(@csr_hdr, @offsets[..], @mutable cursors[..], @mutable targets[..], 1u32, 2u32).code == |csr|::CSR_OK);
-    require_true(|csr|::csr_fill_finish(@csr_hdr, @offsets[..], @cursors[..]).code == |csr|::CSR_OK);
+    // ABI reverse-dependency CSR: 0 -> [1], 1 -> [2], 2 -> [], 3 -> [].
+    mutable abi_offsets: [u32; 5] = zero_value::<[u32; 5]>();
+    mutable abi_cursors: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable abi_targets: [u32; 2] = zero_value::<[u32; 2]>();
+    mutable abi_csr_hdr: |csr|::CsrHeader = zero_value::<|csr|::CsrHeader>();
+    require_true(|csr|::csr_begin_count(4u32, @mutable abi_offsets[..]).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(4u32, @mutable abi_offsets[..], 0u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(4u32, @mutable abi_offsets[..], 1u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_start_fill(4u32, @mutable abi_offsets[..], @mutable abi_cursors[..], 2u64, @mutable abi_csr_hdr).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@abi_csr_hdr, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 0u32, 1u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@abi_csr_hdr, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 1u32, 2u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_finish(@abi_csr_hdr, @abi_offsets[..], @abi_cursors[..]).code == |csr|::CSR_OK);
+
+    // Body reverse-dependency CSR: 0 -> [2], 1 -> [], 2 -> [], 3 -> [].
+    mutable body_offsets: [u32; 5] = zero_value::<[u32; 5]>();
+    mutable body_cursors: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable body_targets: [u32; 1] = zero_value::<[u32; 1]>();
+    mutable body_csr_hdr: |csr|::CsrHeader = zero_value::<|csr|::CsrHeader>();
+    require_true(|csr|::csr_begin_count(4u32, @mutable body_offsets[..]).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(4u32, @mutable body_offsets[..], 0u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_start_fill(4u32, @mutable body_offsets[..], @mutable body_cursors[..], 1u64, @mutable body_csr_hdr).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@body_csr_hdr, @body_offsets[..], @mutable body_cursors[..], @mutable body_targets[..], 0u32, 2u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_finish(@body_csr_hdr, @body_offsets[..], @body_cursors[..]).code == |csr|::CSR_OK);
 
     let prior: [|mpp|::MachineProofRow; 4] = [
         |mpp|::MachineProofRow { machine_id: 1u64, abi_hash: abi_a, content_sha256: body_0 },
@@ -911,7 +921,7 @@ public machine test_modular_proof_plan_reuse_dag_and_refusals()
         |mpp|::MachineProofRow { machine_id: 3u64, abi_hash: abi_a, content_sha256: body_2 },
         |mpp|::MachineProofRow { machine_id: 4u64, abi_hash: abi_a, content_sha256: body_3 }
     ];
-    let current_partial: [|mpp|::MachineProofRow; 4] = [
+    let current_body_only: [|mpp|::MachineProofRow; 4] = [
         |mpp|::MachineProofRow { machine_id: 1u64, abi_hash: abi_a, content_sha256: body_0 },
         |mpp|::MachineProofRow {
             machine_id: 2u64,
@@ -921,107 +931,502 @@ public machine test_modular_proof_plan_reuse_dag_and_refusals()
         |mpp|::MachineProofRow { machine_id: 3u64, abi_hash: abi_a, content_sha256: body_2 },
         |mpp|::MachineProofRow { machine_id: 4u64, abi_hash: abi_a, content_sha256: body_3 }
     ];
+    let current_abi_change: [|mpp|::MachineProofRow; 4] = [
+        |mpp|::MachineProofRow { machine_id: 1u64, abi_hash: abi_a, content_sha256: body_0 },
+        |mpp|::MachineProofRow {
+            machine_id: 2u64,
+            abi_hash: abi_1_changed,
+            content_sha256: body_1_changed
+        },
+        |mpp|::MachineProofRow { machine_id: 3u64, abi_hash: abi_a, content_sha256: body_2 },
+        |mpp|::MachineProofRow { machine_id: 4u64, abi_hash: abi_a, content_sha256: body_3 }
+    ];
+    let current_zero_digest: [|mpp|::MachineProofRow; 4] = [
+        |mpp|::MachineProofRow {
+            machine_id: 1u64,
+            abi_hash: abi_a,
+            content_sha256: zero_digest
+        },
+        |mpp|::MachineProofRow { machine_id: 2u64, abi_hash: abi_a, content_sha256: body_1 },
+        |mpp|::MachineProofRow { machine_id: 3u64, abi_hash: abi_a, content_sha256: body_2 },
+        |mpp|::MachineProofRow { machine_id: 4u64, abi_hash: abi_a, content_sha256: body_3 }
+    ];
 
     mutable probe_slots: [|probe|::DirectProbeSlotU64U32; 16] = zero_value::<[|probe|::DirectProbeSlotU64U32; 16]>();
     mutable probe_hdr: |probe|::DirectProbeHeader = |probe|::direct_probe_u64_u32_init(@mutable probe_slots[..], 16u64);
     mutable dirty_marks: [u32; 8] = zero_value::<[u32; 8]>();
     mutable dirty_hdr: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable dirty_marks[..], 4u64);
+    mutable abi_dirty_marks: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable abi_dirty_hdr: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable abi_dirty_marks[..], 4u64);
     mutable stack: [u32; 8] = zero_value::<[u32; 8]>();
 
     // 1. All unchanged -> REUSE_ALL with zero dirty rows.
     let res_same: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @prior[..],
-        @csr_hdr,
-        @offsets[..],
-        @targets[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
         @mutable probe_hdr,
         @mutable probe_slots[..],
         @mutable dirty_hdr,
         @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
         @mutable stack[..]
     );
     require_true(res_same.status == |mpp|::MODULAR_OK && res_same.decision == |mpp|::MODULAR_DECISION_REUSE_ALL);
     require_true(res_same.unchanged_count == 4u64 && res_same.recheck_count == 0u64);
 
-    // 2. Single body change -> PARTIAL_RECHECK marks {1, 2} only via CSR closure.
-    let res_part: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+    // 2. Body-only change on row 1 (no body readers) -> rechecks ONLY row 1, NOT ABI caller row 2!
+    let res_body_only: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
         @contract_v1,
         @contract_v1,
         @prior[..],
-        @current_partial[..],
-        @csr_hdr,
-        @offsets[..],
-        @targets[..],
+        @current_body_only[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
         @mutable probe_hdr,
         @mutable probe_slots[..],
         @mutable dirty_hdr,
         @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
         @mutable stack[..]
     );
-    require_true(res_part.status == |mpp|::MODULAR_OK && res_part.decision == |mpp|::MODULAR_DECISION_PARTIAL_RECHECK);
-    require_true(res_part.unchanged_count == 2u64 && res_part.recheck_count == 2u64);
+    require_true(res_body_only.status == |mpp|::MODULAR_OK && res_body_only.decision == |mpp|::MODULAR_DECISION_PARTIAL_RECHECK);
+    require_true(res_body_only.unchanged_count == 3u64 && res_body_only.recheck_count == 1u64);
+    require_true(!|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 0u32));
+    require_true(|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 1u32));
+    require_true(!|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 2u32));
+    require_true(!|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 3u32));
+
+    // 3. ABI change on row 1 -> invalidates row 1 AND ABI caller row 2.
+    let res_abi_row: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
+        @contract_v1,
+        @contract_v1,
+        @prior[..],
+        @current_abi_change[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_abi_row.status == |mpp|::MODULAR_OK && res_abi_row.decision == |mpp|::MODULAR_DECISION_PARTIAL_RECHECK);
+    require_true(res_abi_row.unchanged_count == 2u64 && res_abi_row.recheck_count == 2u64);
     require_true(!|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 0u32));
     require_true(|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 1u32));
     require_true(|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 2u32));
     require_true(!|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 3u32));
 
-    // 3. Contract abi_hash mismatch -> FULL_RECHECK marks all 4 rows.
+    // 4. Contract abi_hash mismatch -> FULL_RECHECK marks all 4 rows.
     let res_abi: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
         @contract_v1,
         @contract_v2,
         @prior[..],
         @prior[..],
-        @csr_hdr,
-        @offsets[..],
-        @targets[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
         @mutable probe_hdr,
         @mutable probe_slots[..],
         @mutable dirty_hdr,
         @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
         @mutable stack[..]
     );
     require_true(res_abi.status == |mpp|::MODULAR_OK && res_abi.decision == |mpp|::MODULAR_DECISION_FULL_RECHECK);
     require_true(res_abi.recheck_count == 4u64 && res_abi.unchanged_count == 0u64);
 
-    // 4. Duplicate machine ID fails closed with FULL_RECHECK.
+    // 5. declarations_equal == false -> FULL_RECHECK marks all 4 rows.
+    let res_decl: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        false,
+        @contract_v1,
+        @contract_v1,
+        @prior[..],
+        @prior[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_decl.status == |mpp|::MODULAR_OK && res_decl.decision == |mpp|::MODULAR_DECISION_FULL_RECHECK);
+    require_true(res_decl.recheck_count == 4u64 && res_decl.unchanged_count == 0u64);
+
+    // 6. All-zero digest (row or contract) fails closed with MODULAR_ERR_ZERO_DIGEST.
+    let res_zero_row: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
+        @contract_v1,
+        @contract_v1,
+        @prior[..],
+        @current_zero_digest[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_zero_row.status == |mpp|::MODULAR_ERR_ZERO_DIGEST && res_zero_row.decision == |mpp|::MODULAR_DECISION_FULL_RECHECK);
+    let res_zero_contract: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
+        @zero_digest,
+        @contract_v1,
+        @prior[..],
+        @prior[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_zero_contract.status == |mpp|::MODULAR_ERR_ZERO_DIGEST && res_zero_contract.decision == |mpp|::MODULAR_DECISION_FULL_RECHECK);
+
+    // 7. Duplicate machine ID fails closed with FULL_RECHECK.
     let dup_rows: [|mpp|::MachineProofRow; 2] = [
         |mpp|::MachineProofRow { machine_id: 7u64, abi_hash: abi_a, content_sha256: body_0 },
         |mpp|::MachineProofRow { machine_id: 7u64, abi_hash: abi_a, content_sha256: body_0 }
     ];
     let res_dup: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
         @contract_v1,
         @contract_v1,
         @dup_rows[..],
         @prior[..],
-        @csr_hdr,
-        @offsets[..],
-        @targets[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
         @mutable probe_hdr,
         @mutable probe_slots[..],
         @mutable dirty_hdr,
         @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
         @mutable stack[..]
     );
     require_true(res_dup.status == |mpp|::MODULAR_ERR_DUPLICATE_MACHINE && res_dup.decision == |mpp|::MODULAR_DECISION_FULL_RECHECK);
 
-    // 5. Malformed CSR header fails closed with FULL_RECHECK.
-    let bad_csr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 2u32, item_count: 3u32 };
+    // 8. Malformed CSR header fails closed with FULL_RECHECK.
+    let bad_csr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 2u32, item_count: 2u32 };
     let res_csr: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @prior[..],
         @bad_csr,
-        @offsets[..],
-        @targets[..],
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
         @mutable probe_hdr,
         @mutable probe_slots[..],
         @mutable dirty_hdr,
         @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
         @mutable stack[..]
     );
     require_true(res_csr.status == |mpp|::MODULAR_ERR_CSR_INVALID && res_csr.decision == |mpp|::MODULAR_DECISION_FULL_RECHECK);
+}
+
+machine fill_rows_100(
+    rows: @mutable [|mpp|::MachineProofRow; 100],
+    index: u64
+)
+    requires index <= 100u64
+    terminates by 100u64 - index {
+    transition index < 100u64 {
+        false -> {},
+        true -> {
+            let row_seed: u8 = ((index + 1u64) as u8);
+            rows[index] = |mpp|::MachineProofRow {
+                machine_id: index + 1u64,
+                abi_hash: make_digest32(row_seed),
+                content_sha256: make_digest32(row_seed +% 128u8)
+            };
+            fill_rows_100(rows, index + 1u64)
+        }
+    }
+}
+
+public machine test_modular_proof_plan_100_machine_o1_scale_and_two_edge_soundness()
+    satisfies BuildEvaluationActivationTests::run
+    crashes? Trap {
+    let contract_v1: [u8; 32] = make_digest32(10u8);
+    let zero_digest: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable prior: [|mpp|::MachineProofRow; 100] = zero_value::<[|mpp|::MachineProofRow; 100]>();
+    fill_rows_100(@mutable prior, 0u64);
+
+    // ABI reverse-dependency CSR over 100 machines:
+    //   0 -> [1, 2], 50 -> [51], 51 -> [52]; all other rows empty.
+    mutable abi_offsets: [u32; 101] = zero_value::<[u32; 101]>();
+    mutable abi_cursors: [u32; 100] = zero_value::<[u32; 100]>();
+    mutable abi_targets: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable abi_csr_hdr: |csr|::CsrHeader = zero_value::<|csr|::CsrHeader>();
+    require_true(|csr|::csr_begin_count(100u32, @mutable abi_offsets[..]).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(100u32, @mutable abi_offsets[..], 0u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(100u32, @mutable abi_offsets[..], 0u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(100u32, @mutable abi_offsets[..], 50u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(100u32, @mutable abi_offsets[..], 51u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_start_fill(100u32, @mutable abi_offsets[..], @mutable abi_cursors[..], 4u64, @mutable abi_csr_hdr).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@abi_csr_hdr, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 0u32, 1u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@abi_csr_hdr, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 0u32, 2u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@abi_csr_hdr, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 50u32, 51u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@abi_csr_hdr, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 51u32, 52u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_finish(@abi_csr_hdr, @abi_offsets[..], @abi_cursors[..]).code == |csr|::CSR_OK);
+
+    // Body reverse-dependency CSR over 100 machines:
+    //   10 -> [11] (machine 11 read machine 10's body during proof).
+    mutable body_offsets: [u32; 101] = zero_value::<[u32; 101]>();
+    mutable body_cursors: [u32; 100] = zero_value::<[u32; 100]>();
+    mutable body_targets: [u32; 1] = zero_value::<[u32; 1]>();
+    mutable body_csr_hdr: |csr|::CsrHeader = zero_value::<|csr|::CsrHeader>();
+    require_true(|csr|::csr_begin_count(100u32, @mutable body_offsets[..]).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(100u32, @mutable body_offsets[..], 10u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_start_fill(100u32, @mutable body_offsets[..], @mutable body_cursors[..], 1u64, @mutable body_csr_hdr).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@body_csr_hdr, @body_offsets[..], @mutable body_cursors[..], @mutable body_targets[..], 10u32, 11u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_finish(@body_csr_hdr, @body_offsets[..], @body_cursors[..]).code == |csr|::CSR_OK);
+
+    mutable probe_slots: [|probe|::DirectProbeSlotU64U32; 256] = zero_value::<[|probe|::DirectProbeSlotU64U32; 256]>();
+    mutable probe_hdr: |probe|::DirectProbeHeader = |probe|::direct_probe_u64_u32_init(@mutable probe_slots[..], 256u64);
+    mutable dirty_marks: [u32; 100] = zero_value::<[u32; 100]>();
+    mutable dirty_hdr: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable dirty_marks[..], 100u64);
+    mutable abi_dirty_marks: [u32; 100] = zero_value::<[u32; 100]>();
+    mutable abi_dirty_hdr: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable abi_dirty_marks[..], 100u64);
+    mutable stack: [u32; 100] = zero_value::<[u32; 100]>();
+
+    // Case A: Unchanged -> 100/100 skipped (REUSE_ALL).
+    let res_a: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
+        @contract_v1,
+        @contract_v1,
+        @prior[..],
+        @prior[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_a.status == |mpp|::MODULAR_OK && res_a.decision == |mpp|::MODULAR_DECISION_REUSE_ALL);
+    require_true(res_a.unchanged_count == 100u64 && res_a.recheck_count == 0u64);
+
+    // Case B: Body-only edit to leaf 99 (no body readers) -> 99/100 skipped, 1 rechecked (O(1)).
+    mutable cur_leaf: [|mpp|::MachineProofRow; 100] = prior;
+    cur_leaf[99u64].content_sha256 = make_digest32(250u8);
+    let res_b: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
+        @contract_v1,
+        @contract_v1,
+        @prior[..],
+        @cur_leaf[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_b.status == |mpp|::MODULAR_OK && res_b.decision == |mpp|::MODULAR_DECISION_PARTIAL_RECHECK);
+    require_true(res_b.unchanged_count == 99u64 && res_b.recheck_count == 1u64);
+    require_true(|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 99u32));
+    require_true(!|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 50u32));
+
+    // Case C: Body-only edit to row 10 (WITH body reader 11) -> 98/100 skipped, {10, 11} rechecked.
+    mutable cur_body_read: [|mpp|::MachineProofRow; 100] = prior;
+    cur_body_read[10u64].content_sha256 = make_digest32(251u8);
+    let res_c: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
+        @contract_v1,
+        @contract_v1,
+        @prior[..],
+        @cur_body_read[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_c.status == |mpp|::MODULAR_OK && res_c.decision == |mpp|::MODULAR_DECISION_PARTIAL_RECHECK);
+    require_true(res_c.unchanged_count == 98u64 && res_c.recheck_count == 2u64);
+    require_true(|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 10u32));
+    require_true(|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 11u32));
+    require_true(!|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 12u32));
+
+    // Case D: ABI edit to row 50 (abi_rev: 50 -> 51 -> 52) -> 97/100 skipped, {50, 51, 52} rechecked.
+    mutable cur_abi_50: [|mpp|::MachineProofRow; 100] = prior;
+    cur_abi_50[50u64].abi_hash = make_digest32(252u8);
+    let res_d: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
+        @contract_v1,
+        @contract_v1,
+        @prior[..],
+        @cur_abi_50[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_d.status == |mpp|::MODULAR_OK && res_d.decision == |mpp|::MODULAR_DECISION_PARTIAL_RECHECK);
+    require_true(res_d.unchanged_count == 97u64 && res_d.recheck_count == 3u64);
+    require_true(|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 50u32));
+    require_true(|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 51u32));
+    require_true(|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 52u32));
+    require_true(!|mpp|::modular_proof_row_needs_recheck(@dirty_hdr, @dirty_marks[..], 53u32));
+
+    // Case E: Negative twins (declarations_equal=false, zero digest, malformed body_rev CSR) fail closed.
+    let res_e_decl: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        false,
+        @contract_v1,
+        @contract_v1,
+        @prior[..],
+        @prior[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_e_decl.status == |mpp|::MODULAR_OK && res_e_decl.decision == |mpp|::MODULAR_DECISION_FULL_RECHECK);
+    require_true(res_e_decl.recheck_count == 100u64 && res_e_decl.unchanged_count == 0u64);
+
+    let res_e_zero: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
+        @contract_v1,
+        @zero_digest,
+        @prior[..],
+        @prior[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @body_csr_hdr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_e_zero.status == |mpp|::MODULAR_ERR_ZERO_DIGEST && res_e_zero.decision == |mpp|::MODULAR_DECISION_FULL_RECHECK);
+
+    let bad_body_csr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 100u32, item_count: 5u32 };
+    let res_e_csr: |mpp|::ModularProofPlanResult = |mpp|::modular_proof_plan(
+        true,
+        @contract_v1,
+        @contract_v1,
+        @prior[..],
+        @prior[..],
+        @abi_csr_hdr,
+        @abi_offsets[..],
+        @abi_targets[..],
+        @bad_body_csr,
+        @body_offsets[..],
+        @body_targets[..],
+        @mutable probe_hdr,
+        @mutable probe_slots[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable abi_dirty_hdr,
+        @mutable abi_dirty_marks[..],
+        @mutable stack[..]
+    );
+    require_true(res_e_csr.status == |mpp|::MODULAR_ERR_CSR_INVALID && res_e_csr.decision == |mpp|::MODULAR_DECISION_FULL_RECHECK);
 }
