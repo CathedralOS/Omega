@@ -10,11 +10,21 @@ use identity/operation_and_unit_identity.omg as oui;
 use optimization_unit.omg as ou_ep;
 
 public data OuTestBufs {
-    sets: |dom|::DominatorSets;
-    scratch: |dom|::DomScratch;
+    out_offsets: [u32; 66];
+    out_cursor: [u32; 65];
+    out_targets: [u32; 65];
+    order: [u32; 65];
+    seen: [bool8; 65];
+    stack_node: [u32; 65];
+    stack_edge: [u32; 65];
+    dirty: [bool8; 65];
+    next_row: [u64; 2];
+    rows: [u64; 130];
     enc: |de|::DomainDigestEncoder;
     sorted_facts: [|pg|::AcceptedObligationFactRecord; 64];
-    seed_output: |sc|::SeedOutputBuffers;
+    declared_places: [u64; 64];
+    entry_claims: [u64; 64];
+    effect_links: [|sc|::SeedNodeEffectLink; 64];
 }
 
 public data OuTestFn = machine(bufs: @mutable OuTestBufs) crashes? Trap;
@@ -46,8 +56,8 @@ machine require_ok(
 
 machine fill_chain65(
     chain_blocks: @mutable [u64],
-    chain_offsets: @mutable [u64],
-    chain_sources: @mutable [u64],
+    chain_offsets: @mutable [u32],
+    chain_sources: @mutable [u32],
     i: u64
 )
     requires i <= 65u64 && 65u64 <= chain_blocks.length && 66u64 <= chain_offsets.length && 64u64 <= chain_sources.length
@@ -55,41 +65,41 @@ machine fill_chain65(
     transition i < 65u64 {
         true -> {
             chain_blocks[i] = 101u64 + i * 3u64;
-            chain_offsets[i] = i;
+            chain_offsets[i] = i as u32;
             match i < 64u64 {
                 true -> {
-                    chain_sources[i] = i + 1u64;
+                    chain_sources[i] = (i + 1u64) as u32;
                 },
                 _ -> {}
             };
             fill_chain65(chain_blocks, chain_offsets, chain_sources, i + 1u64)
         },
         _ -> {
-            chain_offsets[65u64] = 64u64;
+            chain_offsets[65u64] = 64u32;
         }
     }
 }
 
 machine check_chain65(
-    sets: @|dom|::DominatorSets,
+    rows: @[u64],
     chain_blocks: @[u64],
     b: u64
 )
-    requires b <= 65u64 && 65u64 <= chain_blocks.length
+    requires b <= 65u64 && 65u64 <= chain_blocks.length && 130u64 <= rows.length
     crashes? Trap
     terminates by 65u64 - b {
     transition b < 65u64 {
         true -> {
-            require_ok((sets.rows[b * 2u64 + 1u64] >> 1u64) == 0u64);
-            require_ok(|dom|::dom_contains(sets, chain_blocks[b], chain_blocks[b]));
-            require_ok(|dom|::dom_contains(sets, chain_blocks[b], chain_blocks[64u64]));
+            require_ok((rows[b * 2u64 + 1u64] >> 1u64) == 0u64);
+            require_ok(|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[b], chain_blocks[b]));
+            require_ok(|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[b], chain_blocks[64u64]));
             match b > 0u64 {
                 true -> {
-                    require_ok(!|dom|::dom_contains(sets, chain_blocks[b], chain_blocks[b - 1u64]));
+                    require_ok(!|dom|::dom_contains_slices(chain_blocks, 2u64, rows, chain_blocks[b], chain_blocks[b - 1u64]));
                 },
                 _ -> {}
             };
-            check_chain65(sets, chain_blocks, b + 1u64)
+            check_chain65(rows, chain_blocks, b + 1u64)
         },
         _ -> {}
     }
@@ -107,45 +117,67 @@ public machine test_dominance_diamond_loop_and_word_boundary(
     //   40 -> 20 (back-edge loop)
     //   50 (unreachable, no predecessors)
     let blocks: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
-    let inc_offsets: [u64; 6] = [0u64, 0u64, 2u64, 3u64, 5u64, 5u64];
-    let inc_sources: [u64; 5] = [0u64, 3u64, 0u64, 1u64, 2u64];
-    let ok: bool8 = |dom|::dom_solve(@blocks[..], true, 10u64, @inc_offsets[..], @inc_sources[..], @mutable bufs.scratch, @mutable bufs.sets);
+    let inc_offsets: [u32; 6] = [0u32, 0u32, 2u32, 3u32, 5u32, 5u32];
+    let inc_sources: [u32; 5] = [0u32, 3u32, 0u32, 1u32, 2u32];
+    let ok: bool8 = |dom|::dom_solve_slices(
+        @blocks[..],
+        true,
+        10u64,
+        @inc_offsets[..],
+        @inc_sources[..],
+        @mutable bufs.out_offsets[..],
+        @mutable bufs.out_cursor[..],
+        @mutable bufs.out_targets[..],
+        @mutable bufs.order[..],
+        @mutable bufs.seen[..],
+        @mutable bufs.stack_node[..],
+        @mutable bufs.stack_edge[..],
+        @mutable bufs.dirty[..],
+        @mutable bufs.next_row[..],
+        @mutable bufs.rows[..]
+    );
     require_ok(ok);
-    require_ok(bufs.sets.block_count == 5u64 && bufs.sets.word_count == 1u64);
-    require_ok(|dom|::dom_contains(@bufs.sets, 10u64, 10u64));
-    require_ok(!|dom|::dom_contains(@bufs.sets, 10u64, 20u64));
-    require_ok(|dom|::dom_contains(@bufs.sets, 20u64, 10u64));
-    require_ok(|dom|::dom_contains(@bufs.sets, 20u64, 20u64));
-    require_ok(!|dom|::dom_contains(@bufs.sets, 20u64, 40u64));
-    require_ok(|dom|::dom_contains(@bufs.sets, 40u64, 10u64));
-    require_ok(!|dom|::dom_contains(@bufs.sets, 40u64, 20u64));
-    require_ok(!|dom|::dom_contains(@bufs.sets, 40u64, 30u64));
-    require_ok(|dom|::dom_contains(@bufs.sets, 40u64, 40u64));
-    require_ok(|dom|::dom_contains(@bufs.sets, 50u64, 50u64));
-    require_ok(!|dom|::dom_contains(@bufs.sets, 50u64, 10u64));
-    require_ok(!|dom|::dom_contains(@bufs.sets, 99u64, 10u64));
+    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 10u64, 10u64));
+    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 10u64, 20u64));
+    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 20u64, 10u64));
+    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 20u64, 20u64));
+    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 20u64, 40u64));
+    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 10u64));
+    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 20u64));
+    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 30u64));
+    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 40u64, 40u64));
+    require_ok(|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 50u64, 50u64));
+    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 50u64, 10u64));
+    require_ok(!|dom|::dom_contains_slices(@blocks[..], 1u64, @bufs.rows[..], 99u64, 10u64));
 
     // Reversed 65-block chain crossing the 64-bit word boundary:
     mutable chain_blocks: [u64; 65];
-    mutable chain_offsets: [u64; 66];
-    mutable chain_sources: [u64; 64];
+    mutable chain_offsets: [u32; 66];
+    mutable chain_sources: [u32; 64];
     fill_chain65(@mutable chain_blocks[..], @mutable chain_offsets[..], @mutable chain_sources[..], 0u64);
 
-    let ok65: bool8 = |dom|::dom_solve(
+    let ok65: bool8 = |dom|::dom_solve_slices(
         @chain_blocks[..],
         true,
         chain_blocks[64u64],
         @chain_offsets[..],
         @chain_sources[..],
-        @mutable bufs.scratch,
-        @mutable bufs.sets
+        @mutable bufs.out_offsets[..],
+        @mutable bufs.out_cursor[..],
+        @mutable bufs.out_targets[..],
+        @mutable bufs.order[..],
+        @mutable bufs.seen[..],
+        @mutable bufs.stack_node[..],
+        @mutable bufs.stack_edge[..],
+        @mutable bufs.dirty[..],
+        @mutable bufs.next_row[..],
+        @mutable bufs.rows[..]
     );
     require_ok(ok65);
-    require_ok(bufs.sets.word_count == 2u64);
-    check_chain65(@bufs.sets, @chain_blocks[..], 0u64);
-    require_ok(|dom|::dom_contains(@bufs.sets, chain_blocks[0u64], chain_blocks[63u64]));
-    require_ok(|dom|::dom_contains(@bufs.sets, chain_blocks[0u64], chain_blocks[64u64]));
-    require_ok(!|dom|::dom_contains(@bufs.sets, chain_blocks[63u64], chain_blocks[0u64]));
+    check_chain65(@bufs.rows[..], @chain_blocks[..], 0u64);
+    require_ok(|dom|::dom_contains_slices(@chain_blocks[..], 2u64, @bufs.rows[..], chain_blocks[0u64], chain_blocks[63u64]));
+    require_ok(|dom|::dom_contains_slices(@chain_blocks[..], 2u64, @bufs.rows[..], chain_blocks[0u64], chain_blocks[64u64]));
+    require_ok(!|dom|::dom_contains_slices(@chain_blocks[..], 2u64, @bufs.rows[..], chain_blocks[63u64], chain_blocks[0u64]));
 }
 
 public machine test_obligation_fact_identity_and_cleanup_custody(
@@ -379,7 +411,7 @@ public machine test_seed_order_unoptimized_and_structural_descent(
 )
     satisfies OptimizationUnitTests::run
     crashes? Trap {
-    require_ok(bufs.sets.block_count == 0u64);
+    require_ok(bufs.rows.length == 130u64);
     let good_fns: [|pg|::SeedFunctionHeader; 2] = [
         |pg|::SeedFunctionHeader { machine: 1u64, block_offset: 0u64, block_count: 2u64 },
         |pg|::SeedFunctionHeader { machine: 2u64, block_offset: 2u64, block_count: 1u64 }
@@ -661,7 +693,7 @@ public machine test_seed_construction_ordering_effects_and_dedup(
     let empty_u64: [u64; 0] = [];
     let empty_claims: [|sc|::SeedEntryClaim; 0] = [];
     let empty_ops: [|sc|::SeedOperationPlace; 0] = [];
-    let missing_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed(
+    let missing_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed_with_scratch(
         7u64,
         0u64,
         @empty_blocks[..],
@@ -671,7 +703,9 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         0u64,
         @empty_claims[..],
         @empty_ops[..],
-        @mutable bufs.seed_output
+        @mutable bufs.declared_places[..],
+        @mutable bufs.entry_claims[..],
+        @mutable bufs.effect_links[..]
     );
     require_ok(missing_res.status == |sc|::SEED_ERR_MISSING_BLOCKS && missing_res.offending_id == 7u64);
 
@@ -680,7 +714,7 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         |sc|::SeedBlockInput { block_id: 5u64, parameter_count: 0u64, operation_count: 1u64 },
         |sc|::SeedBlockInput { block_id: 3u64, parameter_count: 0u64, operation_count: 1u64 }
     ];
-    let bad_order_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed(
+    let bad_order_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed_with_scratch(
         7u64,
         0u64,
         @bad_blocks[..],
@@ -690,13 +724,15 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         0u64,
         @empty_claims[..],
         @empty_ops[..],
-        @mutable bufs.seed_output
+        @mutable bufs.declared_places[..],
+        @mutable bufs.entry_claims[..],
+        @mutable bufs.effect_links[..]
     );
     require_ok(bad_order_res.status == |sc|::SEED_ERR_UNORDERED_BLOCK && bad_order_res.offending_id == 3u64);
 
     // Parameter index overflow refusal.
     let one_block: [|sc|::SeedBlockInput; 1] = [|sc|::SeedBlockInput { block_id: 1u64, parameter_count: 0u64, operation_count: 1u64 }];
-    let param_overflow: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed(
+    let param_overflow: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed_with_scratch(
         9u64,
         4294967296u64,
         @one_block[..],
@@ -706,7 +742,9 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         0u64,
         @empty_claims[..],
         @empty_ops[..],
-        @mutable bufs.seed_output
+        @mutable bufs.declared_places[..],
+        @mutable bufs.entry_claims[..],
+        @mutable bufs.effect_links[..]
     );
     require_ok(param_overflow.status == |sc|::SEED_ERR_PARAM_INDEX_OVERFLOW && param_overflow.offending_id == 9u64);
 
@@ -727,7 +765,7 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         |sc|::SeedOperationPlace { place_id: 0u64, has_obligation: false },
         |sc|::SeedOperationPlace { place_id: 15u64, has_obligation: true }
     ];
-    let summary: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed(
+    let summary: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed_with_scratch(
         11u64,
         2u64,
         @blocks[..],
@@ -737,30 +775,32 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         25u64,
         @entry_claims[..],
         @operations[..],
-        @mutable bufs.seed_output
+        @mutable bufs.declared_places[..],
+        @mutable bufs.entry_claims[..],
+        @mutable bufs.effect_links[..]
     );
     require_ok(summary.status == |sc|::SEED_OK);
     require_ok(summary.node_count == 3u64 && summary.effect_token_end == 3u64);
     require_ok(summary.fact_count == 2u64);
     // Effect links: (block 1, node 0, 0->1), (block 1, node 1, 1->2), (block 4, node 0, 2->3).
-    require_ok(bufs.seed_output.effect_links[0u64].block_id == 1u64 && bufs.seed_output.effect_links[0u64].node_index == 0u32 && bufs.seed_output.effect_links[0u64].effect_input == 0u64
-        && bufs.seed_output.effect_links[0u64].effect_output == 1u64);
-    require_ok(bufs.seed_output.effect_links[1u64].block_id == 1u64 && bufs.seed_output.effect_links[1u64].node_index == 1u32 && bufs.seed_output.effect_links[1u64].effect_input == 1u64
-        && bufs.seed_output.effect_links[1u64].effect_output == 2u64);
-    require_ok(bufs.seed_output.effect_links[2u64].block_id == 4u64 && bufs.seed_output.effect_links[2u64].node_index == 0u32 && bufs.seed_output.effect_links[2u64].effect_input == 2u64
-        && bufs.seed_output.effect_links[2u64].effect_output == 3u64);
+    require_ok(bufs.effect_links[0u64].block_id == 1u64 && bufs.effect_links[0u64].node_index == 0u32 && bufs.effect_links[0u64].effect_input == 0u64
+        && bufs.effect_links[0u64].effect_output == 1u64);
+    require_ok(bufs.effect_links[1u64].block_id == 1u64 && bufs.effect_links[1u64].node_index == 1u32 && bufs.effect_links[1u64].effect_input == 1u64
+        && bufs.effect_links[1u64].effect_output == 2u64);
+    require_ok(bufs.effect_links[2u64].block_id == 4u64 && bufs.effect_links[2u64].node_index == 0u32 && bufs.effect_links[2u64].effect_input == 2u64
+        && bufs.effect_links[2u64].effect_output == 3u64);
     // Sorted deduplicated places: [5, 10, 15, 20, 25, 30].
     require_ok(summary.declared_place_count == 6u64);
-    require_ok(bufs.seed_output.declared_places[0u64] == 5u64);
-    require_ok(bufs.seed_output.declared_places[1u64] == 10u64);
-    require_ok(bufs.seed_output.declared_places[2u64] == 15u64);
-    require_ok(bufs.seed_output.declared_places[3u64] == 20u64);
-    require_ok(bufs.seed_output.declared_places[4u64] == 25u64);
-    require_ok(bufs.seed_output.declared_places[5u64] == 30u64);
+    require_ok(bufs.declared_places[0u64] == 5u64);
+    require_ok(bufs.declared_places[1u64] == 10u64);
+    require_ok(bufs.declared_places[2u64] == 15u64);
+    require_ok(bufs.declared_places[3u64] == 20u64);
+    require_ok(bufs.declared_places[4u64] == 25u64);
+    require_ok(bufs.declared_places[5u64] == 30u64);
     // Sorted deduplicated entry claims: [50, 90].
     require_ok(summary.entry_claim_count == 2u64);
-    require_ok(bufs.seed_output.entry_claims[0u64] == 50u64);
-    require_ok(bufs.seed_output.entry_claims[1u64] == 90u64);
+    require_ok(bufs.entry_claims[0u64] == 50u64);
+    require_ok(bufs.entry_claims[1u64] == 90u64);
 
     // Already-sorted fast path with duplicates.
     let sorted_claims: [|sc|::SeedEntryClaim; 3] = [
@@ -768,7 +808,7 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         |sc|::SeedEntryClaim { input_place: 2u64, claim_id: 10u64 },
         |sc|::SeedEntryClaim { input_place: 3u64, claim_id: 20u64 }
     ];
-    let sorted_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed(
+    let sorted_res: |sc|::SeedFunctionSummary = |sc|::reconstruct_function_seed_with_scratch(
         12u64,
         0u64,
         @one_block[..],
@@ -778,11 +818,13 @@ public machine test_seed_construction_ordering_effects_and_dedup(
         0u64,
         @sorted_claims[..],
         @empty_ops[..],
-        @mutable bufs.seed_output
+        @mutable bufs.declared_places[..],
+        @mutable bufs.entry_claims[..],
+        @mutable bufs.effect_links[..]
     );
     require_ok(sorted_res.status == |sc|::SEED_OK);
     require_ok(sorted_res.declared_place_count == 3u64 && sorted_res.entry_claim_count == 2u64);
-    require_ok(bufs.seed_output.entry_claims[0u64] == 10u64 && bufs.seed_output.entry_claims[1u64] == 20u64);
+    require_ok(bufs.entry_claims[0u64] == 10u64 && bufs.entry_claims[1u64] == 20u64);
 }
 
 public machine test_identity_encoding_and_unoptimized_guards(
@@ -1061,38 +1103,8 @@ public machine test_proposition_and_scalar_term_identity_codecs(
         }
     ];
     let z32: [u8; 32] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        24u8,
-        25u8,
-        26u8,
-        27u8,
-        28u8,
-        29u8,
-        30u8,
-        31u8,
-        32u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
+        28u8, 29u8, 30u8, 31u8, 32u8
     ];
     let fc: |pi|::WireFloatContract = |pi|::WireFloatContract {
         format: 2u16,
@@ -1402,38 +1414,8 @@ public machine test_atomic_and_operation_identity_codecs(
     require_ok(!|oui|::encode_element_view_region(@mutable bufs.enc, 9u8, 0u64, 0u64, 0u64));
 
     let z32: [u8; 32] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        24u8,
-        25u8,
-        26u8,
-        27u8,
-        28u8,
-        29u8,
-        30u8,
-        31u8,
-        32u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
+        28u8, 29u8, 30u8, 31u8, 32u8
     ];
     let ram_fields: [|oui|::WireRamFieldCodec; 2] = [
         |oui|::WireRamFieldCodec {
@@ -1503,38 +1485,8 @@ public machine test_unit_facts_and_access_view_plans_codecs(
     satisfies OptimizationUnitTests::run
     crashes? Trap {
     let z32: [u8; 32] = [
-        11u8,
-        22u8,
-        33u8,
-        44u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        24u8,
-        25u8,
-        26u8,
-        27u8,
-        28u8,
-        29u8,
-        30u8,
-        31u8,
-        32u8
+        11u8, 22u8, 33u8, 44u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8,
+        27u8, 28u8, 29u8, 30u8, 31u8, 32u8
     ];
     let prop_pool: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let recv_pool: [u8; 2] = [9u8, 8u8];
@@ -1620,10 +1572,9 @@ public machine test_wired_all_optimization_unit_entrypoints(
     satisfies OptimizationUnitTests::run
     crashes? Trap {
     // 1. dominance + graph_queries
-    mutable dsets: |dom|::DominatorSets;
-    dsets.block_count = 0u64;
-    dsets.word_count = 0u64;
-    require_ok(!|ou_ep|::ou_dom_contains(@dsets, 0u64, 0u64));
+    let empty_dom_blocks: [u64; 0] = [];
+    let empty_dom_rows: [u64; 0] = [];
+    require_ok(!|ou_ep|::ou_dom_contains_slices(@empty_dom_blocks[..], 0u64, @empty_dom_rows[..], 0u64, 0u64));
     let empty_fns: [|gq|::FunctionIndexRow; 0] = [];
     require_ok(!|ou_ep|::ou_function_index(@empty_fns[..], 1u64).found);
 
@@ -1649,7 +1600,7 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
 )
     satisfies OptimizationUnitTests::run
     crashes? Trap {
-    require_ok(bufs.sets.block_count <= 1000000u64);
+    require_ok(bufs.rows.length == 130u64);
     // 1. Single-word fast path (4-block diamond: 0 -> {1, 2} -> 3, with empty next_row slice!).
     let d_blocks: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let d_inc_off: [u32; 5] = [0u32, 0u32, 1u32, 2u32, 4u32];
