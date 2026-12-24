@@ -96,8 +96,7 @@
 2 source/subsystems/compiler/psi-to-code/targets/target/features/cpu_feature_policies.omg
 1 source/subsystems/compiler/psi-to-code/targets/target_abi_driver/stages/arch_lowering_and_isa.omg
 1 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_binary.omg
-4 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_body.omg
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/atomics_and_memory64.omg
+2 source/subsystems/compiler/psi-to-code/targets/wasm/binary/validator_body.omg
 6 source/subsystems/compiler/psi-to-code/targets/x86_64-encoding/crypto.omg
 8 source/subsystems/compiler/psi-to-code/targets/x86_64-encoding/packed_integer/sse.omg
 6 source/subsystems/compiler/psi-to-code/targets/x86_64-encoding/packed_integer/vex_decode.omg

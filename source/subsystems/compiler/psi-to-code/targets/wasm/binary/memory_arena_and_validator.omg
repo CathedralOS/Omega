@@ -69,7 +69,7 @@ public machine align_up_u64(
     let rem: u64 = value % align;
     match rem == 0u64 {
         true -> value,
-        _ -> value + (align - rem)
+        false -> value + (align - rem)
     }
 }
 
@@ -85,7 +85,7 @@ public machine finalize_memory_layout(
     let data_end: u64 = NULL_GUARD_END + static_len;
     let flag_reserve_end: u64 = match is_shared {
         true -> align_up_u64(data_end, 4u64) + 4u64,
-        _ -> data_end
+        false -> data_end
     };
     let stack_limit: u64 = align_up_u64(flag_reserve_end, SHADOW_STACK_ALIGN);
     let stack_base: u64 = stack_limit + SHADOW_STACK_RESERVE;
@@ -96,16 +96,16 @@ public machine finalize_memory_layout(
         true ->
             match req_max_pages >= initial_pages {
                 true -> req_max_pages,
-                _ -> initial_pages
+                false -> initial_pages
             },
-        _ ->
+        false ->
             match is_shared {
                 true ->
                     match SHARED_DEFAULT_MAX_PAGES >= initial_pages {
                         true -> SHARED_DEFAULT_MAX_PAGES,
-                        _ -> initial_pages
+                        false -> initial_pages
                     },
-                _ -> 0u64
+                false -> 0u64
             }
     };
     WasmMemoryLayout {
@@ -137,7 +137,7 @@ machine find_blob_loop(
         _ ->
             match blobs[i].content_hash == content_hash && blobs[i].byte_len == byte_len {
                 true -> i,
-                _ -> find_blob_loop(blobs, count, content_hash, byte_len, i + 1u64)
+                false -> find_blob_loop(blobs, count, content_hash, byte_len, i + 1u64)
             }
     }
 }
@@ -155,11 +155,11 @@ public machine intern_static_blob(
     requires raw_align <= 65536u64 {
     let align: u64 = match raw_align == 0u64 {
         true -> 1u64,
-        _ -> raw_align
+        false -> raw_align
     };
     let found: u64 = match align <= 16u64 {
         true -> find_blob_loop(@blobs[..], blob_count, content_hash, byte_len, 0u64),
-        _ -> blob_count
+        false -> blob_count
     };
     match found < blob_count && blobs[found].addr % align == 0u64 {
         true -> StaticInternResult {
@@ -168,7 +168,7 @@ public machine intern_static_blob(
                 next_static_len: static_len,
                 next_blob_count: blob_count
             },
-        _ -> {
+        false -> {
             let cur: u64 = NULL_GUARD_END + static_len;
             let aligned: u64 = align_up_u64(cur, align);
             let pad: u64 = aligned - cur;
@@ -196,7 +196,7 @@ public machine intern_static_blob(
                             }
                         }
                     },
-                _ -> StaticInternResult {
+                false -> StaticInternResult {
                         ok: true,
                         addr: aligned,
                         next_static_len: next_len,
@@ -220,7 +220,7 @@ machine seen_hash_before(
         _ ->
             match exports[j].name_hash == target {
                 true -> true,
-                _ -> seen_hash_before(exports, target, limit, j + 1u64)
+                false -> seen_hash_before(exports, target, limit, j + 1u64)
             }
     }
 }
@@ -241,36 +241,36 @@ machine validate_exports_loop(
             let row: WasmExportRow = exports[i];
             match seen_hash_before(exports, row.name_hash, i, 0u64) {
                 true -> EXP_DUPLICATE_NAME,
-                _ ->
+                false ->
                     match row.kind == EXPORT_FUNC {
                         true ->
                             match row.index < total_funcs {
                                 true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, i + 1u64),
-                                _ -> EXP_OUT_OF_BOUNDS
+                                false -> EXP_OUT_OF_BOUNDS
                             },
-                        _ ->
+                        false ->
                             match row.kind == EXPORT_TABLE {
                                 true ->
                                     match row.index < total_tables {
                                         true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, i + 1u64),
-                                        _ -> EXP_OUT_OF_BOUNDS
+                                        false -> EXP_OUT_OF_BOUNDS
                                     },
-                                _ ->
+                                false ->
                                     match row.kind == EXPORT_MEMORY {
                                         true ->
                                             match row.index < total_memories {
                                                 true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, i + 1u64),
-                                                _ -> EXP_OUT_OF_BOUNDS
+                                                false -> EXP_OUT_OF_BOUNDS
                                             },
-                                        _ ->
+                                        false ->
                                             match row.kind == EXPORT_GLOBAL {
                                                 true ->
                                                     match row.index < total_globals {
                                                         true ->
                                                             validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, i + 1u64),
-                                                        _ -> EXP_OUT_OF_BOUNDS
+                                                        false -> EXP_OUT_OF_BOUNDS
                                                     },
-                                                _ -> EXP_INVALID_KIND
+                                                false -> EXP_INVALID_KIND
                                             }
                                     }
                             }
@@ -302,7 +302,7 @@ machine contains_u64(
         _ ->
             match vals[i] == target {
                 true -> true,
-                _ -> contains_u64(vals, target, i + 1u64)
+                false -> contains_u64(vals, target, i + 1u64)
             }
     }
 }
@@ -319,7 +319,7 @@ machine check_ambient_imports(
         _ ->
             match !contains_u64(allowed, seen[i], 0u64) {
                 true -> true,
-                _ -> check_ambient_imports(seen, allowed, i + 1u64)
+                false -> check_ambient_imports(seen, allowed, i + 1u64)
             }
     }
 }
@@ -336,7 +336,7 @@ machine check_missing_imports(
         _ ->
             match !contains_u64(seen, allowed[i], 0u64) {
                 true -> true,
-                _ -> check_missing_imports(seen, allowed, i + 1u64)
+                false -> check_missing_imports(seen, allowed, i + 1u64)
             }
     }
 }
@@ -351,10 +351,10 @@ public machine validate_component_imports(
         _ ->
             match check_ambient_imports(seen, allowed, 0u64) {
                 true -> COMP_IMP_AMBIENT,
-                _ ->
+                false ->
                     match check_missing_imports(seen, allowed, 0u64) {
                         true -> COMP_IMP_MISSING,
-                        _ -> COMP_IMP_OK
+                        false -> COMP_IMP_OK
                     }
             }
     }

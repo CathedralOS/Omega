@@ -413,7 +413,11 @@ fn select(
     None
 }
 
-pub(super) fn select_rotates(functions: &mut [DefinedFunction], types: &[FuncType], imported: u32) {
+pub(in crate::wasm::lower) fn select_rotates(
+    functions: &mut [DefinedFunction],
+    types: &[FuncType],
+    imported: u32,
+) {
     let operations = Operations {
         imported,
         helpers: functions

@@ -399,8 +399,6 @@
 1 source/subsystems/compiler/psi-to-code/targets/target/image/foreign_locator.omg
 1 source/subsystems/compiler/psi-to-code/targets/target/target_profile.omg
 1 source/subsystems/compiler/psi-to-code/targets/target_abi_driver/stages/abi_and_layout.omg
-1 source/subsystems/compiler/psi-to-code/targets/wasm/components/id_table_and_imports_exports/id_table_and_imports_exports.omg
-1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/cfg/graph.omg
 1 source/subsystems/compiler/psi-to-code/targets/x86_64-encoding/packed_integer/evex.omg
 1 source/subsystems/compiler/psi-to-code/targets/x86_64-encoding/packed_integer/vex_decode.omg
 1 source/subsystems/compiler/psi/access/capabilities/capabilities.omg

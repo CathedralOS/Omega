@@ -257,8 +257,8 @@ impl Literal {
         expected_reads.sort_unstable();
         expected_reads.dedup();
         if read.unit_uses != expected_reads
-            || read.unit_defs != returned.implicit_defs
-            || read.unit_clobbers != returned.clobbers
+            || *read.unit_defs != *returned.implicit_defs
+            || *read.unit_clobbers != *returned.clobbers
         {
             return Err("return effects");
         }
