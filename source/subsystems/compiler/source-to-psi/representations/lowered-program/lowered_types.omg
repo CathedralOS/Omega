@@ -905,16 +905,16 @@ public data DeclaredBoundary [copy] {
     case Method(first: u32, count: u32, result: |publication|::Range, terminates_guarantee: bool8);
 }
 
-public const MAX_BOUNDARY_METHODS: u64 = 4096u64;
-public const BOUNDARY_METHOD_BUCKETS: u64 = 8192u64;
-public const MAX_BOUNDARY_PARAMETERS: u64 = 4096u64;
+public const MAX_BOUNDARY_METHODS: u64 = 8192u64;
+public const BOUNDARY_METHOD_BUCKETS: u64 = 16384u64;
+public const MAX_BOUNDARY_PARAMETERS: u64 = 16384u64;
 
 public data SparseBoundaryMethodTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; BOUNDARY_METHOD_BUCKETS];
+    buckets: [u32; BOUNDARY_METHOD_BUCKETS];
     keys: [u32; MAX_BOUNDARY_METHODS];
-    entry_buckets: [u16; MAX_BOUNDARY_METHODS];
+    entry_buckets: [u32; MAX_BOUNDARY_METHODS];
     values: [DeclaredBoundary; MAX_BOUNDARY_METHODS];
 }
 
