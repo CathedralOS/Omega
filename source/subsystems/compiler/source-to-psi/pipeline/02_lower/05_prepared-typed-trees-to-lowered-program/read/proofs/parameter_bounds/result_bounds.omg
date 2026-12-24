@@ -35,6 +35,48 @@ machine find_result_lower_slot(
     }
 }
 
+machine find_result_lower_slot_for_param(
+    program: @|ir|::LoweredProgram,
+    owner: u64,
+    param_local: u32,
+    offset: u64,
+    limit: u64
+) -> u64
+    requires offset <= limit && limit <= |ir|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
+    terminates by limit - offset {
+    transition offset == limit {
+        true -> limit,
+        false -> {
+            let row: |ir|::ResultLowerBound = program.result_lower_bounds[offset];
+            match row.owner == owner && (row.param_local == param_local || row.param_local == 0u32) {
+                true -> offset,
+                false -> find_result_lower_slot_for_param(program, owner, param_local, offset + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine ensure_result_lower_slot_for_param(
+    program: @mutable |ir|::LoweredProgram,
+    owner: u64,
+    param_local: u32
+) -> u64 {
+    let limit: u64 = match program.result_lower_bound_count <= |ir|::MAX_RESULT_LOWER_BOUNDS {
+        true -> program.result_lower_bound_count,
+        false -> |ir|::MAX_RESULT_LOWER_BOUNDS
+    };
+    let found: u64 = find_result_lower_slot_for_param(program, owner, param_local, 0u64, limit);
+    transition {
+        found < limit -> found,
+        limit < |ir|::MAX_RESULT_LOWER_BOUNDS && limit < program.result_lower_bounds.length -> {
+            program.result_lower_bounds[limit] = |ir|::ResultLowerBound { owner: owner, .. };
+            program.result_lower_bound_count = limit + 1u64;
+            limit
+        },
+        _ -> |ir|::MAX_RESULT_LOWER_BOUNDS
+    }
+}
+
 machine ensure_result_lower_slot(
     program: @mutable |ir|::LoweredProgram,
     owner: u64
@@ -165,7 +207,7 @@ public machine retain_result_lower_param(
         (!direct && !reversed) || !is_unsigned_result_carrier(typed, carrier) -> false,
         !is_result_expr(resolved, typed, target, carrier, generation, res_handle) || param_local == |ir|::LOCAL_NONE -> false,
         _ -> {
-            let slot: u64 = ensure_result_lower_slot(program, owner);
+            let slot: u64 = ensure_result_lower_slot_for_param(program, owner, param_local);
             transition slot >= |ir|::MAX_RESULT_LOWER_BOUNDS || slot >= program.result_lower_bounds.length {
                 true -> false,
                 false -> {
