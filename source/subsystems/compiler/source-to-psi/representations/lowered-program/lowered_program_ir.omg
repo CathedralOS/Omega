@@ -5494,27 +5494,35 @@ public machine set_origin_initializer(
             }
         },
         false -> {
-            let res: IrSparseInsert = ir_sparse_insert(
-                @mutable program.origin_initializers.buckets[..],
-                @mutable program.origin_initializers.keys[..],
-                @mutable program.origin_initializers.entry_buckets[..],
-                program.origin_initializers.count,
-                slot,
-                MAX_LOWERED_INSTS
-            );
-            match res.ok && res.entry_index < program.origin_initializers.values.length {
-                true -> {
-                    program.origin_initializers.values[res.entry_index] = value;
-                    match res.inserted && program.origin_initializers.count < MAX_SPARSE_ORIGIN_INITIALIZERS {
-                        true -> {
-                            program.origin_initializers.count = program.origin_initializers.count + 1u64;
-                        },
-                        false -> {}
-                    }
-                },
+            transition program.origin_initializers.overflowed {
+                true -> {},
                 false -> {
-                    program.origin_initializers.overflowed = true;
-                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                    let res: IrSparseInsert = ir_sparse_insert(
+                        @mutable program.origin_initializers.buckets[..],
+                        @mutable program.origin_initializers.keys[..],
+                        @mutable program.origin_initializers.entry_buckets[..],
+                        program.origin_initializers.count,
+                        slot,
+                        MAX_LOWERED_INSTS
+                    );
+                    match res.ok && res.entry_index < program.origin_initializers.values.length {
+                        true -> {
+                            program.origin_initializers.values[res.entry_index] = value;
+                            match res.inserted && program.origin_initializers.count < MAX_SPARSE_ORIGIN_INITIALIZERS {
+                                true -> {
+                                    program.origin_initializers.count = program.origin_initializers.count + 1u64;
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {
+                            // `origin_initializers` is best-effort diagnostic metadata
+                            // for Stage 06 refusal formatting (`source_diagnostics.omg`),
+                            // so saturation drops extra local-name hints instead of
+                            // failing lowering of large programs.
+                            program.origin_initializers.overflowed = true;
+                        }
+                    }
                 }
             }
         }
