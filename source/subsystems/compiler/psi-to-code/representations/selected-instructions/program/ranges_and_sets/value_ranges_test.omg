@@ -4,8 +4,11 @@ use ranges_and_sets/value_ranges.omg as vr;
 use program.omg as prog_ep;
 
 public data ValueRangesTestBufs {
-    ranges: |vr|::SelectedValueRanges;
-    func: |vr|::SelectedFunctionBounds;
+    register_ranges: [|vr|::RegisterRangeEntry; 8];
+    block_offsets: [u32; 8];
+    block_entries: [|vr|::RegisterRangeEntry; 8];
+    virtual_register_ids: [u32; 8];
+    block_ids: [u32; 8];
 }
 
 public trait ValueRangesTests {
@@ -41,15 +44,6 @@ machine require_true(
     }
 }
 
-machine reset_vr_bufs(
-    bufs: @mutable ValueRangesTestBufs
-) {
-    let r: |vr|::SelectedValueRanges;
-    let f: |vr|::SelectedFunctionBounds;
-    bufs.ranges = r;
-    bufs.func = f;
-}
-
 machine make_range(
     lo: i64,
     hi: i64
@@ -62,55 +56,98 @@ public machine test_selected_value_ranges_lookup_intersection_and_function_verif
 )
     satisfies ValueRangesTests::run
     crashes? Trap {
-    reset_vr_bufs(bufs);
-    require_true(|vr|::is_empty(@bufs.ranges));
-
     // Two dense virtual registers (0, 1) and one dense block (0).
-    bufs.func.ids_are_positions = true;
-    bufs.func.virtual_register_count = 2u64;
-    bufs.func.virtual_register_ids[0u64] = 0u32;
-    bufs.func.virtual_register_ids[1u64] = 1u32;
-    bufs.func.block_count = 1u64;
-    bufs.func.block_ids[0u64] = 0u32;
+    bufs.virtual_register_ids[0u64] = 0u32;
+    bufs.virtual_register_ids[1u64] = 1u32;
+    bufs.block_ids[0u64] = 0u32;
 
-    bufs.ranges.register_range_count = 2u64;
-    bufs.ranges.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 100i64) };
-    bufs.ranges.register_ranges[1u64] = |vr|::RegisterRangeEntry { register: 1u32, range: make_range(10i64, 50i64) };
-    bufs.ranges.block_offset_count = 2u64;
-    bufs.ranges.block_offsets[0u64] = 0u32;
-    bufs.ranges.block_offsets[1u64] = 1u32;
-    bufs.ranges.block_entry_count = 1u64;
-    bufs.ranges.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 15i64) };
+    bufs.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 100i64) };
+    bufs.register_ranges[1u64] = |vr|::RegisterRangeEntry { register: 1u32, range: make_range(10i64, 50i64) };
+    bufs.block_offsets[0u64] = 0u32;
+    bufs.block_offsets[1u64] = 1u32;
+    bufs.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 15i64) };
 
-    require_true(!|vr|::is_empty(@bufs.ranges));
-    let r0: |vr|::OptValueRange = |vr|::register_range(@bufs.ranges, 0u32);
+    let r0: |vr|::OptValueRange = |vr|::register_range_slice(@bufs.register_ranges[..], 2u64, 0u32);
     require_true(r0.some && |vr|::value_range_eq(r0.value, make_range(0i64, 100i64)));
-    let r_miss: |vr|::OptValueRange = |vr|::register_range(@bufs.ranges, 5u32);
+    let r_miss: |vr|::OptValueRange = |vr|::register_range_slice(@bufs.register_ranges[..], 2u64, 5u32);
     require_true(!r_miss.some);
 
-    let at_b0: |vr|::OptValueRange = |vr|::range_at_block(@bufs.ranges, 0u32, 0u32);
+    let at_b0: |vr|::OptValueRange = |vr|::range_at_block_slices(
+        @bufs.register_ranges[..],
+        2u64,
+        @bufs.block_offsets[..],
+        2u64,
+        @bufs.block_entries[..],
+        1u64,
+        0u32,
+        0u32
+    );
     require_true(at_b0.some && |vr|::value_range_eq(at_b0.value, make_range(0i64, 15i64)));
 
     // Disjoint block refinement falls back to base range.
-    bufs.ranges.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(200i64, 300i64) };
-    let fallback: |vr|::OptValueRange = |vr|::range_at_block(@bufs.ranges, 0u32, 0u32);
+    bufs.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(200i64, 300i64) };
+    let fallback: |vr|::OptValueRange = |vr|::range_at_block_slices(
+        @bufs.register_ranges[..],
+        2u64,
+        @bufs.block_offsets[..],
+        2u64,
+        @bufs.block_entries[..],
+        1u64,
+        0u32,
+        0u32
+    );
     require_true(fallback.some && |vr|::value_range_eq(fallback.value, make_range(0i64, 100i64)));
-    bufs.ranges.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 15i64) };
+    bufs.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 15i64) };
 
-    // Valid table passes both verify_invariants and verify_for_function.
-    require_true(|vr|::verify_invariants(@bufs.ranges) == |vr|::SVR_OK);
-    require_true(|vr|::verify_for_function(@bufs.ranges, @bufs.func) == |vr|::SVR_OK);
+    // Valid table passes both verify_invariants_slices and verify_for_function_slices.
+    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 2u64, @bufs.block_offsets[..], 2u64, @bufs.block_entries[..], 1u64) == |vr|::SVR_OK);
+    require_true(|vr|::verify_for_function_slices(
+        @bufs.register_ranges[..],
+        2u64,
+        @bufs.block_offsets[..],
+        2u64,
+        @bufs.block_entries[..],
+        1u64,
+        true,
+        @bufs.virtual_register_ids[..],
+        2u64,
+        @bufs.block_ids[..],
+        1u64
+    ) == |vr|::SVR_OK);
 
     // Negative: non-dense block ID rejected when block_offsets non-empty.
-    bufs.func.block_ids[0u64] = 3u32;
-    require_true(|vr|::verify_for_function(@bufs.ranges, @bufs.func) == |vr|::SVR_ERR_NON_DENSE_BLOCK_IDS);
-    bufs.func.block_ids[0u64] = 0u32;
+    bufs.block_ids[0u64] = 3u32;
+    require_true(|vr|::verify_for_function_slices(
+        @bufs.register_ranges[..],
+        2u64,
+        @bufs.block_offsets[..],
+        2u64,
+        @bufs.block_entries[..],
+        1u64,
+        true,
+        @bufs.virtual_register_ids[..],
+        2u64,
+        @bufs.block_ids[..],
+        1u64
+    ) == |vr|::SVR_ERR_NON_DENSE_BLOCK_IDS);
+    bufs.block_ids[0u64] = 0u32;
 
     // Negative: CSR offset length mismatches block_count + 1.
-    bufs.ranges.block_offset_count = 3u64;
-    bufs.ranges.block_offsets[1u64] = 0u32;
-    bufs.ranges.block_offsets[2u64] = 1u32;
-    require_true(|vr|::verify_for_function(@bufs.ranges, @bufs.func) == |vr|::SVR_ERR_CSR_OFFSET_LEN_MISMATCH);
+    bufs.block_offsets[1u64] = 0u32;
+    bufs.block_offsets[2u64] = 1u32;
+    require_true(|vr|::verify_for_function_slices(
+        @bufs.register_ranges[..],
+        2u64,
+        @bufs.block_offsets[..],
+        3u64,
+        @bufs.block_entries[..],
+        1u64,
+        true,
+        @bufs.virtual_register_ids[..],
+        2u64,
+        @bufs.block_ids[..],
+        1u64
+    ) == |vr|::SVR_ERR_CSR_OFFSET_LEN_MISMATCH);
 }
 
 public machine test_selected_value_ranges_rejects_corrupt_tables_and_non_dense_regs(
@@ -119,57 +156,66 @@ public machine test_selected_value_ranges_rejects_corrupt_tables_and_non_dense_r
     satisfies ValueRangesTests::run
     crashes? Trap {
     // Negative: unsorted register keys.
-    reset_vr_bufs(bufs);
-    bufs.ranges.register_range_count = 2u64;
-    bufs.ranges.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 1u32, range: make_range(0i64, 10i64) };
-    bufs.ranges.register_ranges[1u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 10i64) };
-    require_true(|vr|::verify_invariants(@bufs.ranges) == |vr|::SVR_ERR_NOT_STRICTLY_SORTED);
+    bufs.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 1u32, range: make_range(0i64, 10i64) };
+    bufs.register_ranges[1u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 10i64) };
+    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 2u64, @bufs.block_offsets[..], 0u64, @bufs.block_entries[..], 0u64) == |vr|::SVR_ERR_NOT_STRICTLY_SORTED);
 
     // Negative: inverted interval bounds.
-    reset_vr_bufs(bufs);
-    bufs.ranges.register_range_count = 1u64;
-    bufs.ranges.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(20i64, 10i64) };
-    require_true(|vr|::verify_invariants(@bufs.ranges) == |vr|::SVR_ERR_INVERTED_BOUNDS);
+    bufs.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(20i64, 10i64) };
+    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 1u64, @bufs.block_offsets[..], 0u64, @bufs.block_entries[..], 0u64) == |vr|::SVR_ERR_INVERTED_BOUNDS);
 
     // Negative: block entries present without CSR offsets.
-    reset_vr_bufs(bufs);
-    bufs.ranges.block_entry_count = 1u64;
-    bufs.ranges.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 5i64) };
-    require_true(|vr|::verify_invariants(@bufs.ranges) == |vr|::SVR_ERR_BLOCK_ENTRIES_WITHOUT_OFFSETS);
+    bufs.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 5i64) };
+    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 0u64, @bufs.block_entries[..], 1u64) == |vr|::SVR_ERR_BLOCK_ENTRIES_WITHOUT_OFFSETS);
 
     // Negative: CSR offsets do not start at zero.
-    reset_vr_bufs(bufs);
-    bufs.ranges.block_offset_count = 2u64;
-    bufs.ranges.block_offsets[0u64] = 1u32;
-    bufs.ranges.block_offsets[1u64] = 1u32;
-    bufs.ranges.block_entry_count = 1u64;
-    bufs.ranges.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 5i64) };
-    require_true(|vr|::verify_invariants(@bufs.ranges) == |vr|::SVR_ERR_CSR_NONZERO_START);
+    bufs.block_offsets[0u64] = 1u32;
+    bufs.block_offsets[1u64] = 1u32;
+    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 2u64, @bufs.block_entries[..], 1u64) == |vr|::SVR_ERR_CSR_NONZERO_START);
 
     // Negative: CSR terminal offset disagrees with block_entry_count.
-    bufs.ranges.block_offsets[0u64] = 0u32;
-    bufs.ranges.block_offsets[1u64] = 2u32;
-    require_true(|vr|::verify_invariants(@bufs.ranges) == |vr|::SVR_ERR_CSR_TERMINAL_MISMATCH);
+    bufs.block_offsets[0u64] = 0u32;
+    bufs.block_offsets[1u64] = 2u32;
+    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 2u64, @bufs.block_entries[..], 1u64) == |vr|::SVR_ERR_CSR_TERMINAL_MISMATCH);
 
     // Negative: non-monotonic CSR offsets.
-    bufs.ranges.block_offset_count = 3u64;
-    bufs.ranges.block_offsets[0u64] = 0u32;
-    bufs.ranges.block_offsets[1u64] = 2u32;
-    bufs.ranges.block_offsets[2u64] = 1u32;
-    require_true(|vr|::verify_invariants(@bufs.ranges) == |vr|::SVR_ERR_CSR_NON_MONOTONIC_OR_OOB);
+    bufs.block_offsets[0u64] = 0u32;
+    bufs.block_offsets[1u64] = 2u32;
+    bufs.block_offsets[2u64] = 1u32;
+    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 3u64, @bufs.block_entries[..], 1u64) == |vr|::SVR_ERR_CSR_NON_MONOTONIC_OR_OOB);
 
     // Positive + negative twin with non-dense virtual register IDs (e.g. [7, 19]).
-    reset_vr_bufs(bufs);
-    bufs.func.ids_are_positions = false;
-    bufs.func.virtual_register_count = 2u64;
-    bufs.func.virtual_register_ids[0u64] = 7u32;
-    bufs.func.virtual_register_ids[1u64] = 19u32;
-    bufs.ranges.register_range_count = 1u64;
-    bufs.ranges.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 19u32, range: make_range(-50i64, 50i64) };
-    require_true(|vr|::verify_for_function(@bufs.ranges, @bufs.func) == |vr|::SVR_OK);
+    bufs.virtual_register_ids[0u64] = 7u32;
+    bufs.virtual_register_ids[1u64] = 19u32;
+    bufs.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 19u32, range: make_range(-50i64, 50i64) };
+    require_true(|vr|::verify_for_function_slices(
+        @bufs.register_ranges[..],
+        1u64,
+        @bufs.block_offsets[..],
+        0u64,
+        @bufs.block_entries[..],
+        0u64,
+        false,
+        @bufs.virtual_register_ids[..],
+        2u64,
+        @bufs.block_ids[..],
+        0u64
+    ) == |vr|::SVR_OK);
 
-    bufs.ranges.register_ranges[0u64].register = 99u32;
-    require_true(|vr|::verify_for_function(@bufs.ranges, @bufs.func) == |vr|::SVR_ERR_UNDECLARED_REGISTER);
+    bufs.register_ranges[0u64].register = 99u32;
+    require_true(|vr|::verify_for_function_slices(
+        @bufs.register_ranges[..],
+        1u64,
+        @bufs.block_offsets[..],
+        0u64,
+        @bufs.block_entries[..],
+        0u64,
+        false,
+        @bufs.virtual_register_ids[..],
+        2u64,
+        @bufs.block_ids[..],
+        0u64
+    ) == |vr|::SVR_ERR_UNDECLARED_REGISTER);
 }
 
 machine fill_dense_value_ranges(
@@ -251,8 +297,7 @@ public machine test_selected_value_ranges_unbounded_slices_above_caps(
 )
     satisfies ValueRangesTests::run
     crashes? Trap {
-    reset_vr_bufs(bufs);
-    // 1. 80 registers (> SVR_MAX_REGISTERS=64), 40 blocks (> SVR_MAX_BLOCKS=32), 80 block refinements (> SVR_MAX_BLOCK_ENTRIES=64).
+    // 1. 80 registers (> 64), 40 blocks (> 32), 80 block refinements (> 64).
     mutable reg_ranges: [|vr|::RegisterRangeEntry; 80];
     mutable vreg_ids: [u32; 80];
     mutable block_ids: [u32; 40];

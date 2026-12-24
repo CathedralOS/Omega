@@ -4,7 +4,8 @@ use selected_functions.omg as sf;
 use structural_case.omg as sc;
 
 public data ProgramStorageTestBufs {
-    edge: |sc|::SelectedStructuralCaseEdge;
+    edge_hdr: |sc|::SelectedStructuralCaseEdgeHeader;
+    edge_payloads: [|sc|::SelectedCasePayloadBinding; 4];
     func: |sf|::SelectedFunctionSummary;
     base_tbl: |sf|::SelectedFunctionsTable;
     cur_tbl: |sf|::SelectedFunctionsTable;
@@ -65,7 +66,7 @@ public machine test_structural_case_dispatch_and_payload_transport(
     require_true(bs.present && bs.value == 24u32);
     require_true(!|sc|::dispatch_source_local_slot(borrowed).present);
 
-    |sc|::case_edge_init(@mutable bufs.edge, borrowed, 5u64, 1u64);
+    |sc|::case_edge_init_header(@mutable bufs.edge_hdr, borrowed, 5u64, 1u64);
     let binding: |sc|::SelectedCasePayloadBinding = |sc|::SelectedCasePayloadBinding {
         field_id: 10u64,
         byte_offset: 8u32,
@@ -76,9 +77,9 @@ public machine test_structural_case_dispatch_and_payload_transport(
             parameter_vreg: 12u32
         }
     };
-    require_true(|sc|::case_edge_push_payload(@mutable bufs.edge, binding));
-    require_true(bufs.edge.payload_len == 1u64);
-    require_true(bufs.edge.payloads[0u64].transport.parameter_vreg == 12u32);
+    require_true(|sc|::case_edge_push_payload_slice(@mutable bufs.edge_hdr, @mutable bufs.edge_payloads[..], binding));
+    require_true(bufs.edge_hdr.payload_len == 1u64);
+    require_true(bufs.edge_payloads[0u64].transport.parameter_vreg == 12u32);
 
     // Unknown dispatch source kind and unknown payload transport kind fail closed.
     let bad_source: |sc|::SelectedCaseDispatchSource = |sc|::SelectedCaseDispatchSource {
@@ -96,8 +97,8 @@ public machine test_structural_case_dispatch_and_payload_transport(
         byte_size: 8u32,
         transport: |sc|::SelectedCasePayloadTransport { kind: 99u8, argument_vreg: 11u32, parameter_vreg: 12u32 }
     };
-    require_true(!|sc|::case_edge_push_payload(@mutable bufs.edge, bad_binding));
-    require_true(bufs.edge.payload_len == 1u64);
+    require_true(!|sc|::case_edge_push_payload_slice(@mutable bufs.edge_hdr, @mutable bufs.edge_payloads[..], bad_binding));
+    require_true(bufs.edge_hdr.payload_len == 1u64);
 }
 
 public machine test_selected_functions_dense_ids_and_paged_sharing(

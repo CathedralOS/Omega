@@ -216,12 +216,6 @@ public machine prog_case_edge_push_payload_slice(
     |sp_sc|::case_edge_push_payload_slice(edge, payloads, binding)
 }
 
-public machine prog_value_ranges_verify_invariants(
-    ranges: @|sp_vr|::SelectedValueRanges
-) -> u8 {
-    |sp_vr|::verify_invariants(ranges)
-}
-
 public machine prog_value_ranges_verify_invariants_slices(
     register_ranges: @[|sp_vr|::RegisterRangeEntry],
     register_range_count: u64,
