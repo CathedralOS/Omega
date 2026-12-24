@@ -681,6 +681,8 @@ public const MAX_RESULT_FIELD_IDENTITIES: u64 = 2048u64;
 public data ResultFieldIdentity [copy] {
     owner: u64;
     parameter: u32;
+    // When `result_is_length` is true: 0 means direct parameter/field; >0 encodes
+    // `outer_field_offset + 1` for a depth-2 parameter path (`buffer.storage.count`).
     position: u32;
     source_has_field: bool8;
     source_position: u32;

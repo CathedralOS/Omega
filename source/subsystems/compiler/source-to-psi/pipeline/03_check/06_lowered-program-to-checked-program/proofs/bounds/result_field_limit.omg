@@ -513,6 +513,7 @@ machine ordered_fields(
     inst: |ir|::LoweredInst
 ) -> bool8 {
     let right: u32 = constructor_field(program, inst, goal.result_peer -| 1);
+    let left_field_val: u32 = constructor_field(program, inst, goal.prefix_offsets[0]);
     let via_ctor: bool8 = goal.owner < 4294967295u64 && (constructor_bound(
         program,
         facts,
@@ -525,7 +526,13 @@ machine ordered_fields(
         goal.prefix_offsets[0],
         right,
         false
-    ) || ctor_add_peer_le(program, facts, workspace, verdict, goal, item, inst, right));
+    ) || ctor_add_peer_le(program, facts, workspace, verdict, goal, item, inst, right) || (!goal.strict && ctor_call_field_le_peer(
+        program,
+        facts,
+        @workspace.history,
+        left_field_val,
+        right
+    )) || (!goal.strict && ctor_peer_call_lower_bound(program, facts, @workspace.history, left_field_val, right)));
     let via_call: bool8 = !via_ctor && inst.op == |ir|::OP_CALL && call_proves_result_peer(program, inst, goal);
     let via_param: bool8 = !via_ctor && !via_call && (inst.op == |ir|::OP_PARAM || inst.op == |ir|::OP_LOAD_LOCAL) && param_proves_result_peer(
         program,
@@ -533,6 +540,172 @@ machine ordered_fields(
         item.id
     );
     via_ctor || via_call || via_param
+}
+
+machine peer_exprs_match(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    lhs: u32,
+    rhs: u32
+) -> bool8 {
+    let lid: u64 = |bounds|::unique_immutable_init(program, lhs) as u64;
+    let rid: u64 = |bounds|::unique_immutable_init(program, rhs) as u64;
+    let lloc: u32 = |bounds|::stable_local(program, lhs);
+    let rloc: u32 = |bounds|::stable_local(program, rhs);
+    lhs != 0u32 && rhs != 0u32 && (lhs == rhs || (lid != 0u64 && lid == rid) || (lloc != 0u32 && lloc == rloc) || (lid > 0u64 && lid <= program.insts.length
+        && rid > 0u64 && rid <= program.insts.length && |bounds|::fixed_field(program, program.insts[lid - 1u64], program.insts[rid - 1u64]))
+        || |projection|::same_path_with_types(program, facts, history, lhs, rhs, 0u64, 16u64))
+}
+
+machine call_arg_for_param(
+    program: @|ir|::LoweredProgram,
+    callee: |ir|::LoweredMachine,
+    call_inst: |ir|::LoweredInst,
+    param_local: u32
+) -> u32 {
+    let pstart: u32 = callee.param_start;
+    transition param_local <= pstart || (param_local - pstart - 1u32) >= callee.param_count {
+        true -> 0u32,
+        false -> {
+            let pos: u64 = (call_inst.arg_b as u64) + ((param_local - pstart - 1u32) as u64);
+            match pos < (program.arg_count as u64) && pos < program.args.length {
+                true -> program.args[pos],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+// Proves `left_val <= right_val` when `left_val` reads field `f` of a call
+// whose `ensures result.f <= param` binds `param` to an expression equal to `right_val`.
+machine ctor_call_field_le_peer(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    left_val: u32,
+    right_val: u32
+) -> bool8 {
+    let lid: u64 = |bounds|::unique_immutable_init(program, left_val) as u64;
+    transition lid == 0u64 || lid > program.insts.length || right_val == 0u32 {
+        true -> false,
+        false -> {
+            let frow: |ir|::LoweredInst = program.insts[lid - 1u64];
+            let call_id: u64 = match frow.op == |ir|::OP_FIELD_READ && frow.imm_u64 == 0u64 {
+                true -> |bounds|::unique_immutable_init(program, frow.arg_a) as u64,
+                false -> 0u64
+            };
+            transition call_id == 0u64 || call_id > program.insts.length || program.insts[call_id - 1u64].op != |ir|::OP_CALL {
+                true -> false,
+                false -> {
+                    let call_inst: |ir|::LoweredInst = program.insts[call_id - 1u64];
+                    let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+                    let lim: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                        true -> program.ensures_field_bound_count,
+                        false -> program.ensures_field_bounds.length
+                    };
+                    transition cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length
+                            && !program.residual_ensures[cid - 1u64] {
+                        false -> false,
+                        true -> scan_field_bounds(program, facts, history, cid - 1u64, call_inst, frow.arg_b, right_val, 0u64, lim)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_field_bounds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        callee_slot: u64,
+        call_inst: |ir|::LoweredInst,
+        field_off: u32,
+        right_val: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires callee_slot < program.machines.length && slot <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[slot];
+                let ok: bool8 = row.owner == callee_slot && row.guard_field == 0u32 && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_off
+                    && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && row.value_param != 0u32 && !row.value_param_is_length
+                    && row.result_peer == 0u32 && peer_exprs_match(
+                    program,
+                    facts,
+                    history,
+                    call_arg_for_param(program, program.machines[callee_slot], call_inst, row.value_param),
+                    right_val
+                );
+                transition ok {
+                    true -> true,
+                    false -> scan_field_bounds(program, facts, history, callee_slot, call_inst, field_off, right_val, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Proves `left_val <= right_val` when `right_val` is a call whose
+// `ensures result >= param` binds `param` to an expression equal to `left_val`.
+machine ctor_peer_call_lower_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    left_val: u32,
+    right_val: u32
+) -> bool8 {
+    let rid: u64 = |bounds|::unique_immutable_init(program, right_val) as u64;
+    transition rid == 0u64 || rid > program.insts.length || left_val == 0u32 || program.insts[rid - 1u64].op != |ir|::OP_CALL {
+        true -> false,
+        false -> {
+            let call_inst: |ir|::LoweredInst = program.insts[rid - 1u64];
+            let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+            let lim: u64 = match program.result_lower_bound_count <= program.result_lower_bounds.length {
+                true -> program.result_lower_bound_count,
+                false -> program.result_lower_bounds.length
+            };
+            transition cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length
+                    && !program.residual_ensures[cid - 1u64] {
+                false -> false,
+                true -> scan_lower(program, facts, history, cid - 1u64, call_inst, left_val, 0u64, lim)
+            }
+        }
+    }
+
+    machine scan_lower(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        callee_slot: u64,
+        call_inst: |ir|::LoweredInst,
+        left_val: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires callee_slot < program.machines.length && slot <= limit && limit <= program.result_lower_bounds.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let row: |ir|::ResultLowerBound = program.result_lower_bounds[slot];
+                let ok: bool8 = row.owner == callee_slot && row.param_local != 0u32 && !row.allow_zero_param && peer_exprs_match(
+                    program,
+                    facts,
+                    history,
+                    call_arg_for_param(program, program.machines[callee_slot], call_inst, row.param_local),
+                    left_val
+                );
+                transition ok {
+                    true -> true,
+                    false -> scan_lower(program, facts, history, callee_slot, call_inst, left_val, slot + 1u64, limit)
+                }
+            }
+        }
+    }
 }
 
 machine call_proves_result_peer(
