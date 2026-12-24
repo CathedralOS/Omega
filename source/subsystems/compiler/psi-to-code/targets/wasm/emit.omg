@@ -13,6 +13,7 @@ use components/component_validator.omg as comp_val;
 use binary/leb128.omg as leb;
 use lowering/lower_storage_and_scalar.omg as lower_scalar;
 use lowering/memory_layout.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use binary/module_codec.omg;
 use core_module.omg;
 use binary/memory_arena_and_validator.omg as arena;
@@ -186,12 +187,19 @@ machine copy_entry_params(
     )
         requires idx <= src.length && src.length <= dst.length
         terminates by src.length - idx {
-        transition idx < src.length {
+        transition src.length >= 8u64 && idx <= src.length - 8u64 && dst.length >= 8u64 && idx <= dst.length - 8u64 {
             true -> {
-                dst[idx] = src[idx];
-                copy_loop(src, dst, idx + 1u64)
+                |byte_obs|::store_u64_le(dst, idx, |byte_obs|::load_u64_le(src, idx));
+                copy_loop(src, dst, idx + 8u64)
             },
-            false -> {}
+            false ->
+                match idx < src.length {
+                    true -> {
+                        dst[idx] = src[idx];
+                        copy_loop(src, dst, idx + 1u64)
+                    },
+                    false -> {}
+                }
         }
     }
 }

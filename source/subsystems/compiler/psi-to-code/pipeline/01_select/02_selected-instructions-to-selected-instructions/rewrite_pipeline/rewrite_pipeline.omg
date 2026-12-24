@@ -2074,7 +2074,8 @@ machine rewrite_function(
             let compare: bool8 = cleanup && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA;
             let arch: u8 = |ctrack|::to_addr_arch(program.target_arch);
             let local: bool8 = pass in FunctionPass::Local;
-            let reaching: bool8 = local && count > 1 && (rules.fold_booleans || rules.fold_branches);
+            let has_flags: bool8 = !program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_FLAGS) != 0u8;
+            let reaching: bool8 = local && count > 1 && has_flags && (rules.fold_booleans || rules.fold_branches);
             let query: |available|::Query = match rules.equivalent_compares {
                 true -> |available|::Query::Equivalent,
                 false -> |available|::Query::Redundant
@@ -2085,9 +2086,9 @@ machine rewrite_function(
                 reaching && !|available|::analyze(program, block_start, entry - block_start, parameters, @work.graph.spans[..count], @work.graph.targets[..count * 2], |available|::Query::Reaching, @mutable constants.incoming[block_start..block_end], @mutable work.comparisons) ->
                     false,
                 local -> rewrite_blocks_loop(program, arch, block_start, block_end, constants) == |selected_ir|::REWRITE_OK,
-                compare && rules.repeated_compares && !|available|::analyze(program, block_start, entry - block_start, parameters, @work.graph.spans[..count], @work.graph.targets[..count * 2], query, @mutable constants.incoming[0..0], @mutable work.comparisons) ->
+                compare && has_flags && rules.repeated_compares && !|available|::analyze(program, block_start, entry - block_start, parameters, @work.graph.spans[..count], @work.graph.targets[..count * 2], query, @mutable constants.incoming[0..0], @mutable work.comparisons) ->
                     false,
-                compare && rules.dead_compares && !|flags|::remove_dead(program, block_start, @work.graph.spans[..count], @work.graph.targets[..count * 2], @mutable work.flags) ->
+                compare && has_flags && rules.dead_compares && !|flags|::remove_dead(program, block_start, @work.graph.spans[..count], @work.graph.targets[..count * 2], @mutable work.flags) ->
                     false,
                 cleanup && !rules.scalar -> {
                     work.cleanup_threaded[fn_index] = false;
@@ -2846,7 +2847,7 @@ public machine rewrite_with_workspace(
             |ctrack|::record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_UNSUPPORTED_TARGET, arch as u64),
         blocks > |selected_ir|::MAX_SELECTED_BLOCKS || functions > |selected_ir|::MAX_SELECTED_FUNCTIONS || !|branch_cfg|::valid_function_ranges(program, blocks) ->
             |ctrack|::record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
-        pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
+        !program.op_flags_valid && pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
         !local && !cleanup -> finish_rewrite_packed(program, true),
         _ -> {
             workspace.constants.rules = rules;
@@ -2859,7 +2860,7 @@ public machine rewrite_with_workspace(
                 false -> {}
             };
             transition {
-                !alpha && rules.leaf_inline && |leaf_inline|::inline_leaf_calls(program) && pack_instructions(program) != |selected_ir|::REWRITE_OK ->
+                !alpha && rules.leaf_inline && (!program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_DIRECT_CALL) != 0u8) && |leaf_inline|::inline_leaf_calls(program) && pack_instructions(program) != |selected_ir|::REWRITE_OK ->
                     program.refusal_code,
                 local && !rewrite_functions(program, 0, functions, FunctionPass::Local, @mutable workspace.constants, @mutable workspace.functions) ->
                     match program.admitted {
