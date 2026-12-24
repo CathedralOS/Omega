@@ -1674,14 +1674,33 @@ pub(crate) fn decide_indexed_with_arrivals(
             }
             return Ok(ArrivalOutcome::Verified);
         }
-        if let Some(MachineProofHints::Reuse { hints, .. }) = proof_hints
-            && let Some(hint) = hints.find(obligation, point, &goal)
-        {
-            if let Some(outcome) = try_hint(&shared_index, hint, &goal, hypotheses) {
-                return Ok(outcome);
-            }
-            if matches!(available, NarrowedKnowledge::Narrowed(_)) {
-                need_full_hint_check = Some(hint);
+        if let Some(MachineProofHints::Reuse { hints, .. }) = proof_hints {
+            if let Some(hint) = hints.find(obligation, point, &goal) {
+                if let Some(outcome) = try_hint(&shared_index, hint, &goal, hypotheses) {
+                    return Ok(outcome);
+                }
+                if matches!(available, NarrowedKnowledge::Narrowed(_)) {
+                    need_full_hint_check = Some(hint);
+                }
+            } else if hints.context_matches(context) {
+                let mut matched_outcome = None;
+                let mut fallback_hint = None;
+                hints.for_each_by_goal(&goal, 8, |hint| {
+                    if let Some(outcome) = try_hint(&shared_index, hint, &goal, hypotheses) {
+                        matched_outcome = Some(outcome);
+                        return true;
+                    }
+                    if fallback_hint.is_none() {
+                        fallback_hint = Some(hint);
+                    }
+                    false
+                });
+                if let Some(outcome) = matched_outcome {
+                    return Ok(outcome);
+                }
+                if matches!(available, NarrowedKnowledge::Narrowed(_)) {
+                    need_full_hint_check = fallback_hint;
+                }
             }
         }
     }
@@ -1942,8 +1961,8 @@ pub(crate) fn decide_indexed_discharged(
         allow_collection_seal_reuse,
         ..
     }) = proof_hints
-        && let Some(hint) = hints.find(obligation, point, &goal)
     {
+        let exact_hint = hints.find(obligation, point, &goal);
         let reusable_verified_or_seal = match seal_mode {
             SealHintMode::None => Some(None),
             SealHintMode::OperationSafety => pass1_seals
@@ -1966,8 +1985,9 @@ pub(crate) fn decide_indexed_discharged(
                 .map(Some),
             SealHintMode::Retained => None,
         };
-        let try_hint =
+        let try_single_hint =
             |knowledge: &SharedKnowledgeIndex,
+             hint: &crate::discharge::PassOneProofHint,
              hypotheses: &Hypotheses<&Proposition>|
              -> Option<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)> {
                 if let Some(maybe_seal) = reusable_verified_or_seal {
@@ -2057,18 +2077,47 @@ pub(crate) fn decide_indexed_discharged(
                     None,
                 ))
             };
+        let try_any_hint =
+            |knowledge: &SharedKnowledgeIndex,
+             hypotheses: &Hypotheses<&Proposition>|
+             -> Option<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)> {
+                if let Some(hint) = exact_hint
+                    && let Some(discharged) = try_single_hint(knowledge, hint, hypotheses)
+                {
+                    return Some(discharged);
+                }
+                if hints.context_matches(context) {
+                    let mut matched = None;
+                    hints.for_each_by_goal(&goal, 8, |hint| {
+                        if exact_hint.is_some_and(|exact| std::ptr::eq(exact, hint)) {
+                            return false;
+                        }
+                        if let Some(discharged) = try_single_hint(knowledge, hint, hypotheses) {
+                            matched = Some(discharged);
+                            return true;
+                        }
+                        false
+                    });
+                    if matched.is_some() {
+                        return matched;
+                    }
+                }
+                None
+            };
         let initial = match &available {
             NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
         };
-        if let Some(discharged) = try_hint(&shared_index, initial) {
+        if let Some(discharged) = try_any_hint(&shared_index, initial) {
             return Ok(discharged);
         }
-        if matches!(available, NarrowedKnowledge::Narrowed(_)) {
+        if matches!(available, NarrowedKnowledge::Narrowed(_))
+            && (exact_hint.is_some() || hints.context_matches(context))
+        {
             drop(available);
             let saved_kept = knowledge.save_kept_rows();
             {
                 let full = knowledge.full_borrowed(graph, tables, id, concerns, point)?;
-                if let Some(discharged) = try_hint(&shared_index, &full) {
+                if let Some(discharged) = try_any_hint(&shared_index, &full) {
                     return Ok(discharged);
                 }
             }
@@ -2920,5 +2969,21 @@ mod arrival_resolution_tests {
         assert_eq!(hint_one.used_assumptions, vec![atom(10)]);
         assert_eq!(hint_two.used_assumptions, vec![atom(20)]);
         assert!(hints.find(obligation, edge_one, &atom(99)).is_none());
+
+        // Positive: shifted ObligationId/ProgramPoint still finds exact-goal hints via `for_each_by_goal`.
+        let mut by_goal_hits = 0usize;
+        hints.for_each_by_goal(&goal, 8, |_| {
+            by_goal_hits += 1;
+            false
+        });
+        assert_eq!(by_goal_hits, 2);
+
+        // Negative: unmatched goal returns zero candidates.
+        let mut unmatched_hits = 0usize;
+        hints.for_each_by_goal(&atom(99), 8, |_| {
+            unmatched_hits += 1;
+            false
+        });
+        assert_eq!(unmatched_hits, 0);
     }
 }

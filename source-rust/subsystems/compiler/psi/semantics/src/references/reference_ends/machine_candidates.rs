@@ -14,6 +14,32 @@ pub(super) fn machine_candidates(
 ) -> Result<Candidates, Error> {
     validate_call_owners(type_index, machine, prepared)
         .map_err(|detail| Error::local(machine.id, None, detail))?;
+    // Pure scalar or non-borrowed-storage machines without calls cannot produce
+    // any reference-end candidates or dependencies; return early before building
+    // predecessor CSRs, dead-tail cutoffs, and symmetry tables.
+    if prepared.calls.is_empty() {
+        let has_borrowed_param = machine.structural_parameters.iter().any(|parameter| {
+            parameter.access == StructuralAccess::Owned
+                && type_index.has_borrowed_storage(parameter.structural_type)
+        });
+        let has_borrowed_block_work = has_borrowed_param
+            || machine.blocks.iter().any(|block| {
+                block.structural_parameters.iter().any(|parameter| {
+                    parameter.access == StructuralAccess::Owned
+                        && type_index.has_borrowed_storage(parameter.structural_type)
+                }) || block.operations.iter().any(|operation| {
+                    operation.declared_invocation().is_some()
+                        || operation.kind.callable_invocation().is_some()
+                        || operation
+                            .result
+                            .as_structural()
+                            .is_some_and(|out| type_index.has_borrowed_storage(out.structural_type))
+                })
+            });
+        if !has_borrowed_block_work {
+            return Ok(Candidates::default());
+        }
+    }
     // Compiler-inserted cleanup must leave the original descriptors available
     // at each indexed replacement or call that can observe their contents.
     let contents = required_contents(module, type_index, machine, prepared, analysis)?;
