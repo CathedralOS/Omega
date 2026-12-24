@@ -113,7 +113,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
     pub fn uses_local_storage(
         &self,
         boundary: BoundaryMachineId,
-        resolver: &dyn crate::TerminalProviderStorageResolver,
+        resolver: &(impl crate::TerminalProviderStorageResolver + ?Sized),
     ) -> bool {
         self.storage_resolver
             .as_deref()
@@ -198,7 +198,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
 
     pub fn bind_storage_resolver(
         &mut self,
-        resolver: std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>,
+        resolver: std::rc::Rc<impl crate::TerminalProviderStorageResolver + 'host>,
     ) -> Result<(), String> {
         if self.pending.is_some() || self.storage_resolver.is_some() {
             return Err("component provider storage resolver is active or already bound".into());
