@@ -2,7 +2,9 @@
 
 use crate::source_acquisition::limits::{SOURCE_BYTE_ABSOLUTE_LIMIT, SOURCE_ENTRY_ABSOLUTE_LIMIT};
 use crate::source_acquisition::tree::capture::FileBytes;
-use crate::source_acquisition::tree::filesystem::require_unchanged_entry;
+use crate::source_acquisition::tree::filesystem::{
+    RETAINED_DIRECTORY_HANDLES, require_unchanged_entry,
+};
 use platform_custody::capability::{
     ambient_authority,
     fs::{Dir as CapabilityDir, FollowSymlinks, Metadata, OpenOptions as CapabilityOpenOptions},
@@ -469,7 +471,7 @@ impl LocalDiscoveryReader {
             .open_subdir(parent_rel)
             .and_then(|parent| parent.open_dir_nofollow(leaf).ok())
             .map(Arc::new);
-        if self.subdirs.len() < 256 {
+        if self.subdirs.len() < RETAINED_DIRECTORY_HANDLES {
             let insert_at = self
                 .subdirs
                 .binary_search_by(|(existing, _)| existing.as_str().cmp(relative_dir))
@@ -497,37 +499,24 @@ impl LocalDiscoveryReader {
     }
 
     pub fn read_wave(&mut self, relative_paths: &[String]) -> Vec<Option<Arc<str>>> {
-        let mut requests: Vec<(Option<Arc<CapabilityDir>>, String, PathBuf)> =
-            Vec::with_capacity(relative_paths.len());
+        // Each parent handle is dropped before the next file opens unless
+        // `open_subdir` retained it, so a wide wave stays within its handle limit.
+        let mut texts = Vec::with_capacity(relative_paths.len());
         for relative_path in relative_paths {
+            let display_path = self.root.join(relative_path);
+            if self.root_dir.is_none() {
+                texts.push(discovery_text(&display_path).ok());
+                continue;
+            }
             let (parent_rel, leaf) = match relative_path.rsplit_once('/') {
                 Some((parent, leaf)) => (parent, leaf),
                 None => ("", relative_path.as_str()),
             };
-            let parent_dir = if self.root_dir.is_some() {
-                self.open_subdir(parent_rel)
-            } else {
-                None
-            };
-            requests.push((parent_dir, leaf.to_owned(), self.root.join(relative_path)));
+            texts.push(self.open_subdir(parent_rel).and_then(|parent_dir| {
+                discovery_text_in_dir(&parent_dir, OsStr::new(leaf), &display_path).ok()
+            }));
         }
-
-        let read_one =
-            |(parent_dir, leaf, display_path): &(Option<Arc<CapabilityDir>>, String, PathBuf)| {
-                match parent_dir {
-                    Some(dir) => discovery_text_in_dir(dir, OsStr::new(leaf), display_path).ok(),
-                    None => None,
-                }
-            };
-
-        if self.root_dir.is_none() {
-            return requests
-                .iter()
-                .map(|(_, _, display_path)| discovery_text(display_path).ok())
-                .collect();
-        }
-
-        requests.iter().map(read_one).collect()
+        texts
     }
 }
 
