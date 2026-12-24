@@ -1167,7 +1167,7 @@ machine save_syntax_rows(
         binding: @mutable ResolvedPage
     ) -> bool8 {
         match binding.syntax_extent {
-            |rside|::SyntaxExtent::Unknown -> false,
+            |rside|::SyntaxExtent::Unknown -> binding.source_id == 0 && binding.generation == 0 && binding.occurrence_count == 0,
             |rside|::SyntaxExtent::Rows { rows } ->
                 |rside|::clear_ids(@mutable binding.static_syms[..], rows.static_arguments) && |rside|::clear_ids(
                     @mutable binding.type_syms[..],

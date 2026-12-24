@@ -3356,8 +3356,6 @@ machine reset_common_state(
     resolved.occurrence_count = 0;
     clear_syntax(resolved);
     clear_expressions(resolved);
-    resolved.expression_extent = ExpressionExtent::Unknown;
-    resolved.syntax_extent = SyntaxExtent::Unknown;
 }
 
 public machine reset_preserving_builtins(
@@ -3393,6 +3391,7 @@ public machine reset_preserving_builtins(
 public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    let fresh_zeroed: bool8 = resolved.names.epoch == 0u16 && resolved.symbol_count == 0u32 && resolved.occurrence_count == 0u64 && resolved.imported_file_count == 0u64;
     resolved.seeded_intact = false;
     resolved.first_fixed_core = SYMBOL_NONE;
     resolved.active_module = ROOT_SYMBOL;
@@ -3455,10 +3454,16 @@ public machine init_side_table(
     // SYMBOL_NONE is zero. Clear only the proved active prefix when known,
     // falling back to a full column clear when extent is unknown.
     resolved.occurrence_count = 0;
-    clear_syntax(resolved);
-    clear_expressions(resolved);
-    resolved.expression_extent = ExpressionExtent::Unknown;
-    resolved.syntax_extent = SyntaxExtent::Unknown;
+    match fresh_zeroed && resolved.syntax_extent in SyntaxExtent::Unknown && resolved.expression_extent in ExpressionExtent::Unknown {
+        true -> {
+            resolved.syntax_extent = syntax_extent(0, 0, 0, 0);
+            resolved.expression_extent = ExpressionExtent::Rows { count: 0 };
+        },
+        false -> {
+            clear_syntax(resolved);
+            clear_expressions(resolved);
+        }
+    };
 
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
     _ = insert_symbol_raw(resolved, KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);
