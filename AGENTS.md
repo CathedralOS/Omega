@@ -43,7 +43,7 @@ Omega is a proof-checked systems language whose programs are data-oriented state
 
 ## Bootstrap mandate
 
-For bootstrap work, [bootstrap/MINIMIZATION.md](bootstrap/MINIMIZATION.md) governs and authorizes competing peer variants, topology/IR changes, and accelerators (ordinary Omega safety and proof semantics remain required). Record unresolved bootstrap questions in [OWNER_QUESTIONS_BOOTSTRAP.md](OWNER_QUESTIONS_BOOTSTRAP.md).
+For bootstrap work, [bootstrap/MINIMIZATION.md](bootstrap/MINIMIZATION.md) governs and authorizes competing peer variants, topology/IR changes, lifting arbitrary private capacity limits, and accelerators (ordinary Omega safety and proof semantics remain required in Stage 1+ `omega0`, `omega`, and the Rust comparator). **Stage 0 (`bootstrap/omega`) is check-light and its feature surface is frozen:** adding new Omega language features, static proof/bounds/termination/borrow checkers, or `SUBSET.md` widenings to `bootstrap/omega/compiler/` is design-blocked and requires an explicit owner ruling in [OWNER_QUESTIONS_BOOTSTRAP.md](OWNER_QUESTIONS_BOOTSTRAP.md). Simplify `source/` to stay within the subset rather than widening Epsilon.
 
 **Keep both source trees navigable.** Give each area a recognizable entrance that shows who calls it and where the next decision happens. Group mixed responsibilities by the work they do. Keep uniform catalogs such as independent commands together. When either implementation has the clearer route, use it in both trees where the responsibilities match. Preserve real package and target boundaries. Update the caller, build plans, bootstrap inputs, tests and navigation links together. See the [paired source map](source/README.md).
 

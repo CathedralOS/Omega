@@ -3,8 +3,11 @@
 [Whole-chain minimization](MINIMIZATION.md) sets the goal, architecture rules,
 and comparison policy. This document defines what construction results mean.
 That mandate supersedes the earlier requirement for a single fixed pipeline and
-formal correctness certificates at every step. Omega's ordinary proof checking
-and safety rules remain unchanged.
+formal correctness certificates at every step. Product Omega's ordinary proof
+checking and safety rules remain unchanged in Stage 1+ (`omega0`, `omega`, and
+the Rust comparator). Stage 0 (`bootstrap/omega`) is check-light: it performs
+sound parsing, resolution, layout, and Alpha lowering without duplicating full
+static proof, bounds, termination, or borrow checking.
 
 <a id="selected-execution-chain"></a>
 
@@ -44,16 +47,31 @@ rules.
 
 ## Source subjects
 
-The bootstrap compiler implements enough of Omega to compile the Omega compiler
-source closure. Every supported feature keeps its specified meaning, and
-unsupported features fail explicitly. Do not weaken the product Omega language,
-accept invalid programs, or match only specific files or AST shapes.
-Conservative authoring and a [documented subset](omega/SUBSET.md) are allowed; two full,
-independent Omega implementations are not required. Dependency packages (`core`,
-`allocation`, `system`, and others) remain full Omega under
-[validation subjects](../wiki/spec/build/validation_subjects.md): the bootstrap
-compiler loads and checks only the dependency files and declarations the subject
-closure demands rather than contorting `source/library/` to fit the subset.
+The Stage-0 bootstrap compiler implements a frozen, check-light
+[documented subset](omega/SUBSET.md) of Omega — enough to parse, resolve, lay
+out, and lower the Omega compiler's Alpha bootstrap closure
+(`source/application/alpha_main.omg`) to Alpha. Every supported runtime
+construct keeps its specified execution meaning, and unsupported runtime
+constructs fail explicitly. Stage 0 parses and accepts `requires`, `ensures`,
+`terminates`, and ownership annotations without duplicating Omega's static
+proof, bounds, termination-ranking, or borrow/aliasing checkers; Stage 1
+(`omega0`) enforces the full product Omega language and proof rules on the
+unmodified product closure and negative rejection suites. Never weaken the
+product Omega language (Stage 1+) or match only specific files or AST shapes.
+
+**Hard ceiling on Stage 0:** Adding new Omega language features, static proof
+or borrow checkers, or `SUBSET.md` widenings to `bootstrap/omega/compiler/` is
+design-blocked and requires an explicit owner ruling in
+[OWNER_QUESTIONS_BOOTSTRAP.md](../OWNER_QUESTIONS_BOOTSTRAP.md). Conservative
+authoring and simplifying `source/` (especially keeping `alpha_main.omg`
+isolated from hosted-only `PageStorage`/`PageBuffer`/generic declarations) are
+preferred over widening Epsilon; two full, independent Omega implementations
+are not required. Dependency packages (`core`, `allocation`, `system`, and
+others) remain full Omega under
+[validation subjects](../wiki/spec/build/validation_subjects.md): Stage 0 loads
+only the dependency files and declarations actually demanded by the Alpha
+bootstrap closure rather than contorting `source/library/` or implementing
+unused full-Omega declarations in Epsilon.
 
 Each variant names its exact sources and dependencies. The interpreted
 languages keep their ASCII source rules and manifest formats until a variant

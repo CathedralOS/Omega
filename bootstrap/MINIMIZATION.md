@@ -23,11 +23,27 @@ Keep route measurements in the [development wiki](../wiki/development/bootstrap/
 
 ## Architectural authority
 
-Implementers may change stage count, language facilities, representations,
-interpreted versus compiled execution, VM versus native targets, and repository
+Implementers may change stage count, internal representations, interpreted
+versus compiled execution, VM versus native targets, and repository
 organization. They may implement and adopt those changes within this mandate;
 an architecture experiment does not need a separate owner ruling merely because
-it differs from the existing chain. Omega's required semantics remain binding.
+it differs from the existing chain. Product Omega's required semantics remain
+binding in Stage 1+ (`omega0`, `omega`, and the Rust comparator).
+
+**Stage-0 (`bootstrap/omega`) feature freeze:** Expanding the Omega language
+surface supported by `bootstrap/omega/compiler/`, widening
+[SUBSET.md](omega/SUBSET.md), or adding static proof, bounds, termination, or
+borrow checkers in Epsilon is **not** delegated. Any such expansion requires an
+explicit owner ruling in
+[OWNER_QUESTIONS_BOOTSTRAP.md](../OWNER_QUESTIONS_BOOTSTRAP.md). Stage 0 is a
+check-light, sound-lowering compiler: it parses unmodified Omega contract and
+termination annotations, performs the resolution and type/layout analysis
+required to emit sound Alpha code, and delegates full static proof and safety
+enforcement to Stage 1 (`omega0`) compiling the unmodified product source
+closure and passing its negative rejection suites. Simplifying `source/` to
+stay within the frozen Stage-0 subset and removing redundant proof-checking
+machinery from `bootstrap/omega/compiler/` are explicitly authorized without an
+owner ruling.
 
 Variants are peers. Use separate worktrees and branches to advance materially
 different approaches concurrently. No variant is designated selected during
@@ -41,9 +57,11 @@ inputs, hosts and results in the [tested routes](../wiki/development/bootstrap/R
 Use **bootstrap compiler** for the compiler that first builds the Omega compiler,
 and **Omega compiler** for the product. Historical C/D labels and artifact paths
 may remain in old records; they are not the public names. A bootstrap compiler
-need not implement every Omega facility. Supported facilities preserve their
-specified semantics; unsupported cases fail explicitly. File/hash allowlists,
-source-specific recognizers and manufactured output do not count as compilation.
+need not implement every Omega facility or duplicate the product compiler's
+static proof checkers. Supported runtime facilities preserve their specified
+execution semantics; unsupported runtime constructs fail explicitly. File/hash
+allowlists, source-specific recognizers and manufactured output do not count as
+compilation.
 
 ## Retention test
 
@@ -141,9 +159,14 @@ fate. Continue viable alternatives and independent work.
 ## Owner escalation
 
 Make engineering and architectural decisions autonomously within this mandate.
-Record unresolved changes to required semantics, trust claims or the goal itself
-in [OWNER_QUESTIONS_BOOTSTRAP.md](../OWNER_QUESTIONS_BOOTSTRAP.md), with evidence,
-alternatives and a recommendation. Routine architecture choices, documented
-accelerators and capacity adjustments already authorized here are not owner
-questions. Do not claim guarantees unsupported by the actual execution route.
-Continue independent work while genuine owner questions await answers.
+Record unresolved changes to required semantics, trust claims, the goal itself,
+or **any proposal to widen `bootstrap/omega/SUBSET.md` or add new language
+features or static proof/checker rules to `bootstrap/omega/compiler/`** in
+[OWNER_QUESTIONS_BOOTSTRAP.md](../OWNER_QUESTIONS_BOOTSTRAP.md), with
+evidence (including why `source/` cannot stay within the frozen subset),
+alternatives and a recommendation. Routine architecture choices, removing
+redundant Stage-0 checker bloat, simplifying `source/` to fit the subset,
+documented accelerators and lifting arbitrary private capacity limits already
+authorized here are not owner questions. Do not claim guarantees unsupported by
+the actual execution route. Continue independent work while genuine owner
+questions await answers.
