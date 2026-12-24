@@ -663,209 +663,237 @@ machine clear_type_buckets(
     |symbols|::clear_u32_rows(@mutable pool.buckets[..], TYPE_HASH_BUCKETS);
 }
 
+machine clear_u8_rows(
+    rows: @mutable [u8],
+    end: u64
+)
+    requires end <= rows.length
+    terminates by end {
+    transition {
+        end >= 8u64 -> {
+            rows[end - 1u64] = 0u8;
+            rows[end - 2u64] = 0u8;
+            rows[end - 3u64] = 0u8;
+            rows[end - 4u64] = 0u8;
+            rows[end - 5u64] = 0u8;
+            rows[end - 6u64] = 0u8;
+            rows[end - 7u64] = 0u8;
+            rows[end - 8u64] = 0u8;
+            clear_u8_rows(rows, end - 8u64)
+        },
+        end > 0u64 -> {
+            rows[end - 1u64] = 0u8;
+            clear_u8_rows(rows, end - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Write full fallback columns in place instead of constructing `zero_value`
+// temporaries sized to `MAX_TYPED_SYMBOLS` / `MAX_EXPR_TYPES`.
 machine clear_policy_operators(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.policy_operators = zero_value::<[PolicyOperator; MAX_TYPED_SYMBOLS]>();
+    clear_policy_operators_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_result_lifetime_deps(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.result_lifetime_deps = zero_value::<[ResultLifetimeDeps; MAX_TYPED_SYMBOLS]>();
+    clear_result_lifetime_deps_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_numeric_policy_modules(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.numeric_policy_modules = zero_value::<[bool8; MAX_TYPED_SYMBOLS]>();
+    clear_numeric_policy_modules_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_sym_types(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_sym_types_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_binding_domains(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.binding_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_binding_domains_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_index_values(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.index_values = zero_value::<[IndexValue; MAX_TYPED_SYMBOLS]>();
+    clear_index_values_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_receiver_captures(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.receiver_captures = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_receiver_captures_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_scalar_alias_targets(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.scalar_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_scalar_alias_targets_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_provider_alias_targets(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.provider_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_provider_alias_targets_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_direct_provider_targets(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.direct_provider_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_direct_provider_targets_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_byte_field_domains(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.byte_field_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_byte_field_domains_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_atomic_domains(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.atomic_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_atomic_domains_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_plain_scalar_fields(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.plain_scalar_fields = zero_value::<[bool8; MAX_TYPED_SYMBOLS]>();
+    clear_plain_scalar_fields_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_waiting(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
+    clear_waiting_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_callable_contracts(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.callable_contracts = zero_value::<[CallableContract; MAX_TYPED_SYMBOLS]>();
+    clear_callable_contracts_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_boundary_types_methods(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.boundary_types.methods = zero_value::<[DeclaredBoundary; MAX_TYPED_SYMBOLS]>();
+    clear_boundary_types_methods_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_boundary_owner(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_boundary_owner_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_boundary_crashes(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.boundary_crashes = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
+    clear_boundary_crashes_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_data_parameters(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.data_parameters = zero_value::<[DataParameters; MAX_TYPED_SYMBOLS]>();
+    clear_data_parameters_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_variant_owner(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_variant_owner_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_variant_arity(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    clear_variant_arity_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_domain_predicates(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
+    clear_domain_predicates_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_access_policies(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.access_policies = zero_value::<[AccessPolicySelection; MAX_TYPED_SYMBOLS]>();
+    clear_access_policies_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_ranking_expression_custody(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.ranking_expression_custody = zero_value::<[RankingExpressionCustody; MAX_TYPED_SYMBOLS]>();
+    clear_ranking_expression_custody_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_sym_storage_usage(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
+    clear_sym_storage_usage_prefix(typed, 0u64, MAX_TYPED_SYMBOLS);
 }
 
 machine clear_membership_domains(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.membership_domains = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    |symbols|::clear_u32_rows(@mutable typed.membership_domains[..], MAX_EXPR_TYPES);
 }
 
 machine clear_expr_types(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.expr_types = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    |symbols|::clear_u32_rows(@mutable typed.expr_types[..], MAX_EXPR_TYPES);
 }
 
 machine clear_member_fields(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.member_fields = zero_value::<[u32; MAX_EXPR_TYPES]>();
-    typed.initializer_fields = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    |symbols|::clear_u32_rows(@mutable typed.member_fields[..], MAX_EXPR_TYPES);
+    |symbols|::clear_u32_rows(@mutable typed.initializer_fields[..], MAX_EXPR_TYPES);
 }
 
 machine clear_selection_ids(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.selection_ids = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    |symbols|::clear_u32_rows(@mutable typed.selection_ids[..], MAX_EXPR_TYPES);
 }
 
 machine clear_call_targets(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.call_targets = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    |symbols|::clear_u32_rows(@mutable typed.call_targets[..], MAX_EXPR_TYPES);
 }
 
 machine clear_inferred_calls(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.inferred_calls = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    |symbols|::clear_u32_rows(@mutable typed.inferred_calls[..], MAX_EXPR_TYPES);
 }
 
 machine clear_default_trait_applications(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.default_trait_applications = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    |symbols|::clear_u32_rows(@mutable typed.default_trait_applications[..], MAX_EXPR_TYPES);
 }
 
 machine clear_expr_meaning_kinds(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.expr_meaning_kinds = zero_value::<[u8; MAX_EXPR_TYPES]>();
+    clear_u8_rows(@mutable typed.expr_meaning_kinds[..], MAX_EXPR_TYPES);
 }
 
 machine clear_expr_result_routes(
     typed: @mutable TypedSyntaxSideTable
 ) {
-    typed.expr_result_routes = zero_value::<[u8; MAX_EXPR_TYPES]>();
+    clear_u8_rows(@mutable typed.expr_result_routes[..], MAX_EXPR_TYPES);
 }
 
 public machine begin_field_selection(
@@ -2881,10 +2909,23 @@ machine closed_argument(
     transition {
         limit == 0 || limit > MAX_TYPES || (kind != TY_KIND_REFERENCE && kind != TY_KIND_SLICE && kind != TY_KIND_ARRAY && kind != TY_KIND_ATOMIC && kind != TY_KIND_GENERIC_INSTANCE) ->
             TYPE_NONE,
-        _ -> {
-            mutable closed: [bool8; MAX_TYPES];
-            scan_closed_argument(resolved, pool, @mutable closed[..], 0, limit, boundary)
-        }
+        limit <= 256u64 -> {
+            mutable closed_small: [bool8; 256];
+            scan_closed_argument(resolved, pool, @mutable closed_small[..], 0, limit, boundary)
+        },
+        _ -> closed_argument_large(resolved, pool, limit, boundary)
+    }
+
+    // Isolate the 64 KiB `MAX_TYPES` buffer so small pools avoid probing it.
+    machine closed_argument_large(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @TypePool,
+        limit: u64,
+        boundary: bool8
+    ) -> u32
+        requires limit > 0u64 && limit <= MAX_TYPES {
+        mutable closed: [bool8; MAX_TYPES];
+        scan_closed_argument(resolved, pool, @mutable closed[..], 0, limit, boundary)
     }
 }
 
