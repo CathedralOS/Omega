@@ -95,6 +95,26 @@ public machine find_nl_simd(
         }
     }
 
+    // Zero-spill, zero-`addp` 64-byte NEON newline scan: tests 4x16 B in parallel
+    // with `umaxv.16b` (no `str/ldr` forwarding stall), and locates the exact
+    // byte via register `fmov` + `rbit`/`clz` only when a match exists.
+    machine first_eq_lane16(
+        eq: @|mask|::Mask<u8, 16>
+    ) -> u64
+        ensures result <= 16u64 {
+        let lo: u64 = |u8x16|::low_u64(@|simd|::Lanes { values: eq.lanes });
+        transition lo != 0u64 {
+            true -> (|int_ops|::trailing_zeros_u64(lo) % 64u64) >> 3u64,
+            false -> {
+                let hi: u64 = |u8x16|::low_u64(@|u8x16|::zip_hi_u64(@|simd|::Lanes { values: eq.lanes }, @|simd|::Lanes { values: eq.lanes }));
+                transition hi != 0u64 {
+                    true -> 8u64 + ((|int_ops|::trailing_zeros_u64(hi) % 64u64) >> 3u64),
+                    false -> 16u64
+                }
+            }
+        }
+    }
+
     machine loop_nl(
         src: @[u8],
         i: u64,
@@ -105,31 +125,54 @@ public machine find_nl_simd(
         ensures result >= i, result <= end
         terminates by end - i {
         transition {
-            end >= 32u64 && i <= end - 32u64 -> {
+            end >= 64u64 && i <= end - 64u64 && |arm|::cpu_supports(|arm|::Feature::Neon) -> {
                 let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
                 let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i + 16u64);
+                let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i + 32u64);
+                let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i + 48u64);
                 let eq0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v0, v_nl);
                 let eq1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v1, v_nl);
-                let has_nl: bool8 = match |arm|::cpu_supports(|arm|::Feature::Neon) {
-                    true -> |u8x16|::reduce_max(@|u8x16|::bit_or(@|simd|::Lanes { values: eq0.lanes }, @|simd|::Lanes { values: eq1.lanes })) != 0u8,
-                    false -> true
-                };
-                let bits: u64 = match has_nl {
-                    true -> |mask|::to_bitmask_u8x16(@eq0) | (|mask|::to_bitmask_u8x16(@eq1) <<% 16u64),
-                    false -> 0u64
-                };
-                transition bits != 0u64 {
-                    true -> ((i + 32u64) - (32u64 - (|int_ops|::trailing_zeros_u64(bits) % 32u64))),
-                    _ -> loop_nl(src, i + 32u64, end, v_nl)
+                let eq2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v2, v_nl);
+                let eq3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v3, v_nl);
+                let any01: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@|simd|::Lanes { values: eq0.lanes }, @|simd|::Lanes { values: eq1.lanes });
+                let any23: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@|simd|::Lanes { values: eq2.lanes }, @|simd|::Lanes { values: eq3.lanes });
+                let any: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@any01, @any23);
+                transition |u8x16|::reduce_max(@any) == 0u8 {
+                    true -> loop_nl(src, i + 64u64, end, v_nl),
+                    false -> {
+                        let p0: u64 = first_eq_lane16(@eq0);
+                        transition p0 < 16u64 {
+                            true -> (i + 64u64) - (64u64 - p0),
+                            false -> {
+                                let p1: u64 = first_eq_lane16(@eq1);
+                                transition p1 < 16u64 {
+                                    true -> (i + 64u64) - (48u64 - p1),
+                                    false -> {
+                                        let p2: u64 = first_eq_lane16(@eq2);
+                                        transition p2 < 16u64 {
+                                            true -> (i + 64u64) - (32u64 - p2),
+                                            false -> {
+                                                let p3: u64 = first_eq_lane16(@eq3);
+                                                transition p3 < 16u64 {
+                                                    true -> (i + 64u64) - (16u64 - p3),
+                                                    false -> loop_nl(src, i + 64u64, end, v_nl)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             },
             end >= 16u64 && i <= end - 16u64 -> {
                 let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, i);
                 let eq: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v, v_nl);
-                let bits: u64 = |mask|::to_bitmask_u8x16(@eq);
-                transition bits != 0u64 {
-                    true -> ((i + 16u64) - (16u64 - (|int_ops|::trailing_zeros_u64(bits) % 16u64))),
-                    _ -> loop_nl(src, i + 16u64, end, v_nl)
+                let p: u64 = first_eq_lane16(@eq);
+                transition p < 16u64 {
+                    true -> (i + 16u64) - (16u64 - p),
+                    false -> loop_nl(src, i + 16u64, end, v_nl)
                 }
             },
             _ -> tail_nl(src, i, end)
