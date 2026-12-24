@@ -932,22 +932,9 @@ public machine validate_case_replacement_leaf_preservation(
 }
 
 // The known and requiring sets survive across walks. The visited set is scratch.
-public const CONTENTS_BITSET_LIMIT: u64 = 256u64;
-
-public data TypeContentsRequirements [copy] {
-    known_words: [u64; 4];
-    requiring_words: [u64; 4];
-    visited_words: [u64; 4];
-}
-
 public data TypeContentsLookup [copy] {
     known: bool8;
     required: bool8;
-}
-
-public machine type_contents_requirements_empty(
-) -> TypeContentsRequirements {
-    zero_value::<TypeContentsRequirements>()
 }
 
 public machine type_contents_lookup_slice(
@@ -1050,49 +1037,13 @@ machine or_u64_words_loop(
     }
 }
 
+// Commit only after the walk exhausts the subgraph without a required leaf.
 public machine type_contents_mark_non_requiring_slice(
     known_words: @mutable [u64],
     visited_words: @[u64]
 )
     requires known_words.length == visited_words.length {
     or_u64_words_loop(known_words, visited_words, 0u64)
-}
-
-public machine type_contents_lookup(
-    requirements: @TypeContentsRequirements,
-    type_id: u64
-) -> TypeContentsLookup {
-    type_contents_lookup_slice(@requirements.known_words[..], @requirements.requiring_words[..], type_id)
-}
-
-public machine type_contents_record(
-    requirements: @mutable TypeContentsRequirements,
-    type_id: u64,
-    required: bool8
-) {
-    type_contents_record_slice(@mutable requirements.known_words[..], @mutable requirements.requiring_words[..], type_id, required)
-}
-
-// A walk that finds a required leaf can leave unproven types in visited_words.
-public machine type_contents_begin_walk(
-    requirements: @mutable TypeContentsRequirements
-) {
-    type_contents_begin_walk_slice(@mutable requirements.visited_words[..])
-}
-
-public machine type_contents_visit(
-    requirements: @mutable TypeContentsRequirements,
-    type_id: u64
-) -> bool8
-    requires type_id < CONTENTS_BITSET_LIMIT {
-    type_contents_visit_slice(@mutable requirements.visited_words[..], type_id)
-}
-
-// Commit only after the walk exhausts the subgraph without a required leaf.
-public machine type_contents_mark_non_requiring(
-    requirements: @mutable TypeContentsRequirements
-) {
-    type_contents_mark_non_requiring_slice(@mutable requirements.known_words[..], @requirements.visited_words[..])
 }
 
 // Entry scalar-field requirement DFS, required-type validation, bind guards,
@@ -1468,29 +1419,6 @@ public machine type_contents_requires_contents_with_scratch(
                 }
             }
     }
-}
-
-// Mirrors `TypeContentsRequirements::requires_contents` (`scalar_fields.rs:226-259`).
-public machine type_contents_requires_contents(
-    requirements: @mutable TypeContentsRequirements,
-    decls: @[ScalarReqTypeDecl],
-    decl_count: u64,
-    fields: @[ScalarReqFieldDecl],
-    root_type_id: u64
-) -> bool8
-    requires decl_count <= decls.length {
-    mutable pending: [u64; 128] = zero_value::<[u64; 128]>();
-    type_contents_requires_contents_with_scratch(
-        @mutable requirements.known_words[..],
-        @mutable requirements.requiring_words[..],
-        @mutable requirements.visited_words[..],
-        @mutable pending[..],
-        decls,
-        decl_count,
-        fields,
-        root_type_id,
-        512u64
-    )
 }
 
 // Mirrors `entry::validate` and `entry::validate_required_type` (`scalar_fields.rs:28-151`).

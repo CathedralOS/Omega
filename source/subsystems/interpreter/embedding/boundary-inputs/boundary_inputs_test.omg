@@ -1029,45 +1029,49 @@ public machine test_borrowed_completion_visible_leaves()
 public machine test_type_contents_requirements_bitset_and_union()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap {
-    mutable reqs: |sfbc|::TypeContentsRequirements = |sfbc|::type_contents_requirements_empty();
-    require_true(!|sfbc|::type_contents_lookup(@reqs, 1u64).known);
-    |sfbc|::type_contents_record(@mutable reqs, 1u64, true);
-    let hit1: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 1u64);
+    mutable known: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable requiring: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable visited: [u64; 4] = zero_value::<[u64; 4]>();
+    require_true(!|sfbc|::type_contents_lookup_slice(@known[..], @requiring[..], 1u64).known);
+    |sfbc|::type_contents_record_slice(@mutable known[..], @mutable requiring[..], 1u64, true);
+    let hit1: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup_slice(@known[..], @requiring[..], 1u64);
     require_true(hit1.known && hit1.required);
 
-    |sfbc|::type_contents_begin_walk(@mutable reqs);
-    require_true(|sfbc|::type_contents_visit(@mutable reqs, 2u64));
-    require_true(|sfbc|::type_contents_visit(@mutable reqs, 130u64));
-    require_true(!|sfbc|::type_contents_visit(@mutable reqs, 2u64));
-    |sfbc|::type_contents_mark_non_requiring(@mutable reqs);
-    let hit2: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 2u64);
-    let hit130: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 130u64);
-    let hit1_after: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 1u64);
+    |sfbc|::type_contents_begin_walk_slice(@mutable visited[..]);
+    require_true(|sfbc|::type_contents_visit_slice(@mutable visited[..], 2u64));
+    require_true(|sfbc|::type_contents_visit_slice(@mutable visited[..], 130u64));
+    require_true(!|sfbc|::type_contents_visit_slice(@mutable visited[..], 2u64));
+    |sfbc|::type_contents_mark_non_requiring_slice(@mutable known[..], @visited[..]);
+    let hit2: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup_slice(@known[..], @requiring[..], 2u64);
+    let hit130: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup_slice(@known[..], @requiring[..], 130u64);
+    let hit1_after: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup_slice(@known[..], @requiring[..], 1u64);
     require_true(hit2.known && !hit2.required);
     require_true(hit130.known && !hit130.required);
     require_true(hit1_after.known && hit1_after.required);
-    require_true(!|sfbc|::type_contents_lookup(@reqs, 4u64).known);
+    require_true(!|sfbc|::type_contents_lookup_slice(@known[..], @requiring[..], 4u64).known);
 }
 
 public machine test_type_contents_discards_unproven_visits_after_a_required_leaf()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap {
-    mutable requirements: |sfbc|::TypeContentsRequirements = |sfbc|::type_contents_requirements_empty();
-    |sfbc|::type_contents_begin_walk(@mutable requirements);
-    require_true(|sfbc|::type_contents_visit(@mutable requirements, 1u64));
-    require_true(|sfbc|::type_contents_visit(@mutable requirements, 255u64));
-    |sfbc|::type_contents_record(@mutable requirements, 1u64, true);
+    mutable known: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable requiring: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable visited: [u64; 4] = zero_value::<[u64; 4]>();
+    |sfbc|::type_contents_begin_walk_slice(@mutable visited[..]);
+    require_true(|sfbc|::type_contents_visit_slice(@mutable visited[..], 1u64));
+    require_true(|sfbc|::type_contents_visit_slice(@mutable visited[..], 255u64));
+    |sfbc|::type_contents_record_slice(@mutable known[..], @mutable requiring[..], 1u64, true);
 
-    |sfbc|::type_contents_begin_walk(@mutable requirements);
-    require_true(|sfbc|::type_contents_visit(@mutable requirements, 4u64));
-    require_true(|sfbc|::type_contents_visit(@mutable requirements, 5u64));
-    require_true(!|sfbc|::type_contents_visit(@mutable requirements, 4u64));
-    |sfbc|::type_contents_mark_non_requiring(@mutable requirements);
-    require_true(|sfbc|::type_contents_lookup(@requirements, 1u64).required);
-    require_true(|sfbc|::type_contents_lookup(@requirements, 5u64).known);
-    require_true(!|sfbc|::type_contents_lookup(@requirements, 255u64).known);
-    require_true(|sfbc|::type_contents_visit(@mutable requirements, 255u64));
-    require_true(!|sfbc|::type_contents_lookup(@requirements, 256u64).known);
+    |sfbc|::type_contents_begin_walk_slice(@mutable visited[..]);
+    require_true(|sfbc|::type_contents_visit_slice(@mutable visited[..], 4u64));
+    require_true(|sfbc|::type_contents_visit_slice(@mutable visited[..], 5u64));
+    require_true(!|sfbc|::type_contents_visit_slice(@mutable visited[..], 4u64));
+    |sfbc|::type_contents_mark_non_requiring_slice(@mutable known[..], @visited[..]);
+    require_true(|sfbc|::type_contents_lookup_slice(@known[..], @requiring[..], 1u64).required);
+    require_true(|sfbc|::type_contents_lookup_slice(@known[..], @requiring[..], 5u64).known);
+    require_true(!|sfbc|::type_contents_lookup_slice(@known[..], @requiring[..], 255u64).known);
+    require_true(|sfbc|::type_contents_visit_slice(@mutable visited[..], 255u64));
+    require_true(!|sfbc|::type_contents_lookup_slice(@known[..], @requiring[..], 256u64).known);
 }
 
 public machine test_case_tags_use_the_full_nonzero_identity()
@@ -2287,7 +2291,8 @@ machine check_sequence_groups_loop(
 }
 
 machine check_prefix_cursor_row(
-    state: @mutable |sc|::ByteArrayPrefixCursor,
+    state: @mutable |sc|::ByteArrayPrefixCursorHeader,
+    sorted_indices: @[u64],
     leaves: @[|sc|::ContentsLeafDescriptor],
     leaf_count: u64,
     leaf_segs: @[|sc|::ContentsPathSegment],
@@ -2295,7 +2300,7 @@ machine check_prefix_cursor_row(
     col: u64
 )
     requires leaf_count <= leaves.length
-    requires state.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
+    requires state.count <= sorted_indices.length
     requires state.cursor <= state.count
     requires col <= 2u64
     crashes? Trap
@@ -2307,8 +2312,9 @@ machine check_prefix_cursor_row(
                 |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: row },
                 |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: col }
             ];
-            let hit: bool8 = |sc|::advance_byte_array_prefix_cursor(
+            let hit: bool8 = |sc|::advance_byte_array_prefix_cursor_slice(
                 state,
+                sorted_indices,
                 leaves,
                 leaf_count,
                 leaf_segs,
@@ -2317,21 +2323,22 @@ machine check_prefix_cursor_row(
             );
             let expected: bool8 = row == 1u64 || row == 3u64;
             require_true(hit == expected);
-            require_true(state.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY && state.cursor <= state.count);
-            check_prefix_cursor_row(state, leaves, leaf_count, leaf_segs, row, col + 1u64)
+            require_true(state.count <= sorted_indices.length && state.cursor <= state.count);
+            check_prefix_cursor_row(state, sorted_indices, leaves, leaf_count, leaf_segs, row, col + 1u64)
         }
     }
 }
 
 machine check_prefix_cursor_grid(
-    state: @mutable |sc|::ByteArrayPrefixCursor,
+    state: @mutable |sc|::ByteArrayPrefixCursorHeader,
+    sorted_indices: @[u64],
     leaves: @[|sc|::ContentsLeafDescriptor],
     leaf_count: u64,
     leaf_segs: @[|sc|::ContentsPathSegment],
     row: u64
 )
     requires leaf_count <= leaves.length
-    requires state.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY
+    requires state.count <= sorted_indices.length
     requires state.cursor <= state.count
     requires row <= 5u64
     crashes? Trap
@@ -2339,9 +2346,9 @@ machine check_prefix_cursor_grid(
     transition row < 5u64 {
         false -> {},
         true -> {
-            check_prefix_cursor_row(state, leaves, leaf_count, leaf_segs, row, 0u64);
-            require_true(state.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY && state.cursor <= state.count);
-            check_prefix_cursor_grid(state, leaves, leaf_count, leaf_segs, row + 1u64)
+            check_prefix_cursor_row(state, sorted_indices, leaves, leaf_count, leaf_segs, row, 0u64);
+            require_true(state.count <= sorted_indices.length && state.cursor <= state.count);
+            check_prefix_cursor_grid(state, sorted_indices, leaves, leaf_count, leaf_segs, row + 1u64)
         }
     }
 }
@@ -2351,17 +2358,7 @@ public machine test_structural_contents_sequence_grouping_leaf_ordering_and_pref
     crashes? Trap {
     // 1. Sequence element grouping preserves gaps, singletons, and nested paths (`contents.rs:652`).
     let widths: [u64; 11] = [
-        0u64,
-        1u64,
-        0u64,
-        2u64,
-        3u64,
-        4u64,
-        7u64,
-        8u64,
-        9u64,
-        33u64,
-        0u64
+        0u64, 1u64, 0u64, 2u64, 3u64, 4u64, 7u64, 8u64, 9u64, 33u64, 0u64
     ];
     mutable seq_paths: [|sc|::ContentsPathSpan; 80] = zero_value::<[|sc|::ContentsPathSpan; 80]>();
     mutable seq_segs: [|sc|::ContentsPathSegment; 160] = zero_value::<[|sc|::ContentsPathSegment; 160]>();
@@ -2433,26 +2430,40 @@ public machine test_structural_contents_sequence_grouping_leaf_ordering_and_pref
             leaf_id: 1u64
         }
     ];
-    mutable prefix_cursor: |sc|::ByteArrayPrefixCursor = |sc|::init_byte_array_prefix_cursor(@deferred[..], 3u64, @cursor_segs[..]);
+    mutable prefix_indices: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable prefix_cursor: |sc|::ByteArrayPrefixCursorHeader = |sc|::init_byte_array_prefix_cursor_into(
+        @deferred[..],
+        3u64,
+        @cursor_segs[..],
+        @mutable prefix_indices[..]
+    );
     require_true(prefix_cursor.count == 2u64 && !prefix_cursor.overflowed);
-    check_prefix_cursor_grid(@mutable prefix_cursor, @deferred[..], 3u64, @cursor_segs[..], 0u64);
+    check_prefix_cursor_grid(@mutable prefix_cursor, @prefix_indices[..], @deferred[..], 3u64, @cursor_segs[..], 0u64);
 
     // Empty root byte-array prefix matches all elements.
     let root_arr: [|sc|::ContentsLeafDescriptor; 1] = [|sc|::ContentsLeafDescriptor { kind: |sc|::CONTENTS_LEAF_BYTE_ARRAY, path: |sc|::ContentsPathSpan { start: 0u64, len: 0u64 }, leaf_id: 0u64 }];
-    mutable root_cursor: |sc|::ByteArrayPrefixCursor = |sc|::init_byte_array_prefix_cursor(@root_arr[..], 1u64, @cursor_segs[..]);
+    mutable root_indices: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable root_cursor: |sc|::ByteArrayPrefixCursorHeader = |sc|::init_byte_array_prefix_cursor_into(
+        @root_arr[..],
+        1u64,
+        @cursor_segs[..],
+        @mutable root_indices[..]
+    );
     let q0: [|sc|::ContentsPathSegment; 1] = [|sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 0u64 }];
     let q1: [|sc|::ContentsPathSegment; 1] = [|sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: 1u64 }];
-    require_true(|sc|::advance_byte_array_prefix_cursor(
+    require_true(|sc|::advance_byte_array_prefix_cursor_slice(
         @mutable root_cursor,
+        @root_indices[..],
         @root_arr[..],
         1u64,
         @cursor_segs[..],
         @q0[..],
         |sc|::ContentsPathSpan { start: 0u64, len: 1u64 }
     ));
-    require_true(root_cursor.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY && root_cursor.cursor <= root_cursor.count);
-    require_true(|sc|::advance_byte_array_prefix_cursor(
+    require_true(root_cursor.count <= root_indices.length && root_cursor.cursor <= root_cursor.count);
+    require_true(|sc|::advance_byte_array_prefix_cursor_slice(
         @mutable root_cursor,
+        @root_indices[..],
         @root_arr[..],
         1u64,
         @cursor_segs[..],
@@ -2681,18 +2692,61 @@ public machine test_scalar_fields_requirements_dfs_entry_validation_and_override
             field_count: 0u64
         }
     ];
-    mutable reqs: |sfbc|::TypeContentsRequirements = |sfbc|::type_contents_requirements_empty();
-    require_true(|sfbc|::type_contents_requires_contents(@mutable reqs, @req_decls[..], 5u64, @req_fields[..], 1u64));
-    require_true(!|sfbc|::type_contents_requires_contents(@mutable reqs, @req_decls[..], 5u64, @req_fields[..], 4u64));
-    let look5: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 5u64);
-    let look1: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 1u64);
-    let look2: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 2u64);
-    let look3: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 3u64);
+    mutable known_words: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable requiring_words: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable visited_words: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable req_pending: [u64; 32] = zero_value::<[u64; 32]>();
+    require_true(|sfbc|::type_contents_requires_contents_with_scratch(
+        @mutable known_words[..],
+        @mutable requiring_words[..],
+        @mutable visited_words[..],
+        @mutable req_pending[..],
+        @req_decls[..],
+        5u64,
+        @req_fields[..],
+        1u64,
+        512u64
+    ));
+    require_true(!|sfbc|::type_contents_requires_contents_with_scratch(
+        @mutable known_words[..],
+        @mutable requiring_words[..],
+        @mutable visited_words[..],
+        @mutable req_pending[..],
+        @req_decls[..],
+        5u64,
+        @req_fields[..],
+        4u64,
+        512u64
+    ));
+    let look5: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup_slice(@known_words[..], @requiring_words[..], 5u64);
+    let look1: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup_slice(@known_words[..], @requiring_words[..], 1u64);
+    let look2: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup_slice(@known_words[..], @requiring_words[..], 2u64);
+    let look3: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup_slice(@known_words[..], @requiring_words[..], 3u64);
     require_true(look5.known && !look5.required);
     require_true(look1.known && look1.required);
     require_true(!look2.known && !look3.known);
-    require_true(|sfbc|::type_contents_requires_contents(@mutable reqs, @req_decls[..], 5u64, @req_fields[..], 2u64));
-    require_true(|sfbc|::type_contents_requires_contents(@mutable reqs, @req_decls[..], 5u64, @req_fields[..], 3u64));
+    require_true(|sfbc|::type_contents_requires_contents_with_scratch(
+        @mutable known_words[..],
+        @mutable requiring_words[..],
+        @mutable visited_words[..],
+        @mutable req_pending[..],
+        @req_decls[..],
+        5u64,
+        @req_fields[..],
+        2u64,
+        512u64
+    ));
+    require_true(|sfbc|::type_contents_requires_contents_with_scratch(
+        @mutable known_words[..],
+        @mutable requiring_words[..],
+        @mutable visited_words[..],
+        @mutable req_pending[..],
+        @req_decls[..],
+        5u64,
+        @req_fields[..],
+        3u64,
+        512u64
+    ));
 
     // 2. Entry validation across nested Record -> FixedArray(len=2) -> Record with bounded scalar field.
     let val_fields: [|sfbc|::ScalarReqFieldDecl; 3] = [
@@ -3223,9 +3277,7 @@ public machine test_wired_type_contents_bitset_slice_entrypoints()
     mutable known_words: [u64; 3] = zero_value::<[u64; 3]>();
     mutable requiring_words: [u64; 3] = zero_value::<[u64; 3]>();
     mutable visited_words: [u64; 3] = [
-        18446744073709551615u64,
-        18446744073709551615u64,
-        18446744073709551615u64
+        18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64
     ];
 
     // 1. Lookup unknown and out-of-range type IDs returns known=false, required=false.
@@ -3647,9 +3699,32 @@ public machine test_boundary_inputs_hardening_unknown_tags_atomicity_and_scratch
         }
     ];
     let unknown_fields: [|sfbc|::ScalarReqFieldDecl; 1] = [|sfbc|::ScalarReqFieldDecl { field_id: 500u64, field_identity: 1u64, is_erased: false, field_kind: 99u8, child_type_id: 0u64 }];
-    mutable req_cache: |sfbc|::TypeContentsRequirements = |sfbc|::type_contents_requirements_empty();
-    require_true(|sfbc|::type_contents_requires_contents(@mutable req_cache, @unknown_decls[..], 2u64, @unknown_fields[..], 1u64));
-    require_true(|sfbc|::type_contents_requires_contents(@mutable req_cache, @unknown_decls[..], 2u64, @unknown_fields[..], 2u64));
+    mutable unk_known: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable unk_requiring: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable unk_visited: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable unk_pending: [u64; 16] = zero_value::<[u64; 16]>();
+    require_true(|sfbc|::type_contents_requires_contents_with_scratch(
+        @mutable unk_known[..],
+        @mutable unk_requiring[..],
+        @mutable unk_visited[..],
+        @mutable unk_pending[..],
+        @unknown_decls[..],
+        2u64,
+        @unknown_fields[..],
+        1u64,
+        512u64
+    ));
+    require_true(|sfbc|::type_contents_requires_contents_with_scratch(
+        @mutable unk_known[..],
+        @mutable unk_requiring[..],
+        @mutable unk_visited[..],
+        @mutable unk_pending[..],
+        @unknown_decls[..],
+        2u64,
+        @unknown_fields[..],
+        2u64,
+        512u64
+    ));
 
     let unknown_field_params: [|sfbc|::ScalarEntryParameterRoot; 1] = [|sfbc|::ScalarEntryParameterRoot { argument_index: 4u32, root_exists: true, opaque_identity: 10u64, structural_type_id: 2u64, root_path_start: 0u64, root_path_len: 0u64 }];
     let empty_segs: [|sfbc|::ScalarFieldPathSegment; 0] = [];
