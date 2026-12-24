@@ -537,10 +537,10 @@ impl<'a> DefaultRequirements<'a> {
         }) else {
             return Ok(());
         };
-        if self
+        if !self
             .declared
             .row(root)
-            .is_none_or(|row| row.2.projected.is_empty())
+            .is_some_and(|row| !(row.2.projected.is_empty()))
         {
             return Ok(());
         }

@@ -301,9 +301,9 @@ fn joined_incoming_loans(
         .ok_or("joined reference arms borrow from different lenders")?;
     let path = projection.original_descriptor_path().ok_or(UNRESOLVED)?;
     if projection.window.is_some()
-        || projection
+        || !projection
             .enclosing_storage()
-            .is_none_or(|storage| storage.path != path)
+            .is_some_and(|storage| !(storage.path != path))
         || !crate::projection_stays_in_inline_storage(
             analysis.type_index(),
             parameter.structural_type,

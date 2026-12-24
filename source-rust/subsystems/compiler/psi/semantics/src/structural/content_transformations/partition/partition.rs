@@ -57,10 +57,10 @@ pub(crate) fn require_decomposition_laws(
             .filter(|_| {
                 domain.carrier == carrier
                     && domain.byte_predicate.is_none()
-                    && domain
+                    && !domain
                         .access_policy
                         .as_ref()
-                        .is_none_or(|policy| !policy.has_operation_rules())
+                        .is_some_and(|policy| policy.has_operation_rules())
             })
             .ok_or("qualified decomposition has a domain without a conserved content projection")
     };

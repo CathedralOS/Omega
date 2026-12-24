@@ -932,7 +932,7 @@ pub(super) fn canonical_affine_inline_region(
             (
                 StructuralPathSegment::FixedIndex(index),
                 StructuralTypeShape::FixedArray { element, length },
-            ) if length.literal().is_none_or(|length| *index < length) => {
+            ) if !length.literal().is_some_and(|length| !(*index < length)) => {
                 canonical.push(AffineSegment::Static(Segment::FixedIndex(*index)));
                 Position::Declared(*element)
             }

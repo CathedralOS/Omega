@@ -104,8 +104,8 @@ fn declared_entry_contents(
                 if StructuralPathQualification::selected_suffix(qualification, &path) != Some(&[]) {
                     continue;
                 }
-                if crate::runtime_structural_path_tip(types.iter(), formal.structural_type, &path)
-                    .is_none_or(|tip| tip.id != carrier)
+                if !crate::runtime_structural_path_tip(types.iter(), formal.structural_type, &path)
+                    .is_some_and(|tip| !(tip.id != carrier))
                 {
                     return Err("entry content qualification belongs to a different carrier");
                 }
@@ -180,10 +180,10 @@ pub fn publish_declared_entry_contents(
             .binary_search_by_key(&old.claim, |entry| entry.claim)
             .is_ok()
         {
-            if entries[..declared_len]
+            if !entries[..declared_len]
                 .binary_search_by_key(&old.claim, |entry| entry.claim)
                 .ok()
-                .is_none_or(|idx| entries[idx] != *old)
+                .is_some_and(|idx| !(entries[idx] != *old))
             {
                 return Err("retained content conflicts with its structural entry claim");
             }

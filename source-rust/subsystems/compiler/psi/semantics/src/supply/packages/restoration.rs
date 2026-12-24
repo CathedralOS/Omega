@@ -76,10 +76,10 @@ fn field_homes(
             let OperationKind::EstablishRecord { fields } = &operation.kind else {
                 continue;
             };
-            if operation
+            if !operation
                 .result
                 .structural()
-                .is_none_or(|r| r.structural_type != member.record)
+                .is_some_and(|r| !(r.structural_type != member.record))
             {
                 continue;
             }

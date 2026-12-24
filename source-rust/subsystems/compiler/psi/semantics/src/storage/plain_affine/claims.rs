@@ -2340,7 +2340,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             let completion = self.indexed_completion(operation.id, kind, place, region, field)?;
             if kind == Kind::Take {
                 let entry = (place, region.to_vec());
-                if state.windows.last().is_none_or(|last| *last <= entry) {
+                if !state.windows.last().is_some_and(|last| !(*last <= entry)) {
                     state.windows.push(entry);
                 } else {
                     let insert_index = state.windows.partition_point(|existing| *existing < entry);
