@@ -617,16 +617,6 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
     }
 }
 
-// Sorted-span initialized-data relocation envelope verifier (zero full-section mask buffer).
-public machine validate_final_initialized_data_relocation_envelope(
-    encoded: @[u8],
-    final_bytes: @[u8],
-    relocations: @[RelocationRecord]
-) -> u8 {
-    mutable spans: [SpanEntry; 64];
-    validate_final_initialized_data_relocation_envelope_with_scratch(encoded, final_bytes, relocations, @mutable spans[..])
-}
-
 // Sorted-span `.text` relocation envelope verifier over caller-supplied
 // reusable span scratch (fails closed with `REL_ERR_RANGE` if `spans` is too small).
 public machine validate_final_text_relocation_envelope_with_scratch(
@@ -761,16 +751,6 @@ public machine validate_final_text_relocation_envelope_with_scratch(
                 }
         }
     }
-}
-
-// Sorted-span `.text` relocation envelope verifier (zero full-section mask buffer).
-public machine validate_final_text_relocation_envelope(
-    encoded: @[u8],
-    final_bytes: @[u8],
-    relocations: @[RelocationRecord]
-) -> u8 {
-    mutable spans: [SpanEntry; 64];
-    validate_final_text_relocation_envelope_with_scratch(encoded, final_bytes, relocations, @mutable spans[..])
 }
 
 // =========================================================================

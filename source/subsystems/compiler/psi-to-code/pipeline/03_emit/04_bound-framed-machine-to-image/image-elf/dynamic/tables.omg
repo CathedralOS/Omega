@@ -1021,10 +1021,3 @@ public machine require_disjoint_fragments_with_scratch(
         }
     }
 }
-
-public machine require_disjoint_fragments(
-    frags: @[FileFragment]
-) -> bool8 {
-    mutable sorted: [FileFragment; 32];
-    require_disjoint_fragments_with_scratch(frags, @mutable sorted[..])
-}

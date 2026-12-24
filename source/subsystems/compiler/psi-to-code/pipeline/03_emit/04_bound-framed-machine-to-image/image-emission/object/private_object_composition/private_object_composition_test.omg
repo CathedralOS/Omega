@@ -24,28 +24,24 @@ machine require_true(
     }
 }
 
-machine make_root(
-    demand0: u64,
-    demand_len: u64
-) -> |poc|::RootObjectSummary {
-    |poc|::RootObjectSummary {
+machine make_root_hdr(
+) -> |poc|::RootObjectHeader {
+    |poc|::RootObjectHeader {
         target_id: 1u32,
         profile_id: 1u32,
         has_composition_source: false,
         existing_private_count: 0u64,
         has_windows_internet: false,
-        windows_internet_hash: 0u64,
-        demand_len: demand_len,
-        demands: [demand0, 0u64, 0u64, 0u64]
+        windows_internet_hash: 0u64
     }
 }
 
-machine make_private(
+machine make_private_csr(
     identity: u64,
-    demand0: u64,
+    demand_start: u64,
     demand_len: u64
-) -> |poc|::PrivateObjectSummary {
-    |poc|::PrivateObjectSummary {
+) -> |poc|::PrivateObjectHeaderCsr {
+    |poc|::PrivateObjectHeaderCsr {
         identity: identity,
         has_callback_thunk_placement_index: true,
         target_id: 1u32,
@@ -56,93 +52,87 @@ machine make_private(
         existing_private_count: 0u64,
         has_windows_internet: false,
         windows_internet_hash: 0u64,
-        demand_len: demand_len,
-        demands: [demand0, 0u64, 0u64, 0u64]
+        demand_start: demand_start,
+        demand_len: demand_len
     }
 }
 
 public machine test_transitive_demand_closure_and_custody_checks()
     satisfies PrivateObjectCompositionTests::run
     crashes? Trap {
+    mutable scratch: [u64; 16];
+    let root_hdr: |poc|::RootObjectHeader = make_root_hdr();
+    let empty_demands: [u64; 0] = [];
+    let demand_10: [u64; 1] = [10u64];
+    let demand_20: [u64; 1] = [20u64];
+    let empty_privs: [|poc|::PrivateObjectHeaderCsr; 0] = [];
+
     // Empty private list succeeds immediately.
-    let root_none: |poc|::RootObjectSummary = make_root(0u64, 0u64);
-    let empty_privs: [|poc|::PrivateObjectSummary; 0] = [];
-    require_true(|poc|::validate_private_object_composition(@root_none, @empty_privs[..]) == |poc|::COMP_OK);
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @empty_demands[..], @empty_privs[..], @empty_demands[..], @mutable scratch[..]) == |poc|::COMP_OK);
 
     // Transitive demand closure: root -> 10 -> 20.
-    let root_10: |poc|::RootObjectSummary = make_root(10u64, 1u64);
-    let chain_privs: [|poc|::PrivateObjectSummary; 2] = [
-        make_private(10u64, 20u64, 1u64),
-        make_private(20u64, 0u64, 0u64)
+    let chain_privs: [|poc|::PrivateObjectHeaderCsr; 2] = [
+        make_private_csr(10u64, 0u64, 1u64),
+        make_private_csr(20u64, 0u64, 0u64)
     ];
-    require_true(|poc|::validate_private_object_composition(@root_10, @chain_privs[..]) == |poc|::COMP_OK);
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @demand_10[..], @chain_privs[..], @demand_20[..], @mutable scratch[..]) == |poc|::COMP_OK);
 
     // Already-linked root is refused.
-    mutable linked_root: |poc|::RootObjectSummary = make_root(10u64, 1u64);
+    mutable linked_root: |poc|::RootObjectHeader = make_root_hdr();
     linked_root.has_composition_source = true;
-    require_true(|poc|::validate_private_object_composition(@linked_root, @chain_privs[..]) == |poc|::COMP_ERR_NOT_UNLINKED_ROOT);
+    require_true(|poc|::validate_private_object_composition_csr(@linked_root, @demand_10[..], @chain_privs[..], @demand_20[..], @mutable scratch[..]) == |poc|::COMP_ERR_NOT_UNLINKED_ROOT);
 
     // Missing transitive definition (10 demands 20, but only 10 is provided).
-    let missing_privs: [|poc|::PrivateObjectSummary; 1] = [make_private(10u64, 20u64, 1u64)];
-    require_true(|poc|::validate_private_object_composition(@root_10, @missing_privs[..]) == |poc|::COMP_ERR_MISSING_DEFINITION);
+    let missing_privs: [|poc|::PrivateObjectHeaderCsr; 1] = [make_private_csr(10u64, 0u64, 1u64)];
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @demand_10[..], @missing_privs[..], @demand_20[..], @mutable scratch[..]) == |poc|::COMP_ERR_MISSING_DEFINITION);
 
     // Extra undemanded private body is rejected as custody mismatch.
-    let extra_privs: [|poc|::PrivateObjectSummary; 2] = [
-        make_private(10u64, 0u64, 0u64),
-        make_private(99u64, 0u64, 0u64)
+    let extra_privs: [|poc|::PrivateObjectHeaderCsr; 2] = [
+        make_private_csr(10u64, 0u64, 0u64),
+        make_private_csr(99u64, 0u64, 0u64)
     ];
-    require_true(|poc|::validate_private_object_composition(@root_10, @extra_privs[..]) == |poc|::COMP_ERR_CUSTODY_MISMATCH);
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @demand_10[..], @extra_privs[..], @empty_demands[..], @mutable scratch[..]) == |poc|::COMP_ERR_CUSTODY_MISMATCH);
 
     // Duplicate private identity is rejected.
-    let dup_privs: [|poc|::PrivateObjectSummary; 2] = [
-        make_private(10u64, 0u64, 0u64),
-        make_private(10u64, 0u64, 0u64)
+    let dup_privs: [|poc|::PrivateObjectHeaderCsr; 2] = [
+        make_private_csr(10u64, 0u64, 0u64),
+        make_private_csr(10u64, 0u64, 0u64)
     ];
-    require_true(|poc|::validate_private_object_composition(@root_10, @dup_privs[..]) == |poc|::COMP_ERR_CUSTODY_MISMATCH);
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @demand_10[..], @dup_privs[..], @empty_demands[..], @mutable scratch[..]) == |poc|::COMP_ERR_CUSTODY_MISMATCH);
 
     // Target mismatch is rejected.
-    mutable wrong_target: |poc|::PrivateObjectSummary = make_private(10u64, 0u64, 0u64);
+    mutable wrong_target: |poc|::PrivateObjectHeaderCsr = make_private_csr(10u64, 0u64, 0u64);
     wrong_target.target_id = 2u32;
-    let wrong_target_list: [|poc|::PrivateObjectSummary; 1] = [wrong_target];
-    require_true(|poc|::validate_private_object_composition(@root_10, @wrong_target_list[..]) == |poc|::COMP_ERR_CUSTODY_MISMATCH);
+    let wrong_target_list: [|poc|::PrivateObjectHeaderCsr; 1] = [wrong_target];
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @demand_10[..], @wrong_target_list[..], @empty_demands[..], @mutable scratch[..]) == |poc|::COMP_ERR_CUSTODY_MISMATCH);
 
     // Disagreeing Windows helper code across private bodies is rejected.
-    mutable win_a: |poc|::PrivateObjectSummary = make_private(10u64, 20u64, 1u64);
+    mutable win_a: |poc|::PrivateObjectHeaderCsr = make_private_csr(10u64, 0u64, 1u64);
     win_a.has_windows_internet = true;
     win_a.windows_internet_hash = 111u64;
-    mutable win_b: |poc|::PrivateObjectSummary = make_private(20u64, 0u64, 0u64);
+    mutable win_b: |poc|::PrivateObjectHeaderCsr = make_private_csr(20u64, 0u64, 0u64);
     win_b.has_windows_internet = true;
     win_b.windows_internet_hash = 222u64;
-    let win_conflict: [|poc|::PrivateObjectSummary; 2] = [win_a, win_b];
-    require_true(|poc|::validate_private_object_composition(@root_10, @win_conflict[..]) == |poc|::COMP_ERR_WINDOWS_HELPER_DISAGREEMENT);
+    let win_conflict: [|poc|::PrivateObjectHeaderCsr; 2] = [win_a, win_b];
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @demand_10[..], @win_conflict[..], @demand_20[..], @mutable scratch[..]) == |poc|::COMP_ERR_WINDOWS_HELPER_DISAGREEMENT);
 
     win_b.windows_internet_hash = 111u64;
-    let win_agree: [|poc|::PrivateObjectSummary; 2] = [win_a, win_b];
-    require_true(|poc|::validate_private_object_composition(@root_10, @win_agree[..]) == |poc|::COMP_OK);
+    let win_agree: [|poc|::PrivateObjectHeaderCsr; 2] = [win_a, win_b];
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @demand_10[..], @win_agree[..], @demand_20[..], @mutable scratch[..]) == |poc|::COMP_OK);
 
     // Root with an unsatisfied demand and empty private_objects must fail closed with COMP_ERR_MISSING_DEFINITION.
-    require_true(|poc|::validate_private_object_composition(@root_10, @empty_privs[..]) == |poc|::COMP_ERR_MISSING_DEFINITION);
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @demand_10[..], @empty_privs[..], @empty_demands[..], @mutable scratch[..]) == |poc|::COMP_ERR_MISSING_DEFINITION);
 
-    // Root with demand_len > MAX_PRIVATE_REFS_PER_BODY (4) must fail closed with COMP_ERR_CAPACITY.
-    let root_over_demands: |poc|::RootObjectSummary = make_root(10u64, 5u64);
-    require_true(|poc|::validate_private_object_composition(@root_over_demands, @empty_privs[..]) == |poc|::COMP_ERR_CAPACITY);
-
-    // Private object with demand_len > 4 must fail closed with COMP_ERR_CAPACITY.
-    let bad_priv_list: [|poc|::PrivateObjectSummary; 1] = [make_private(10u64, 20u64, 5u64)];
-    require_true(|poc|::validate_private_object_composition(@root_10, @bad_priv_list[..]) == |poc|::COMP_ERR_CAPACITY);
-
-    // Transitive demand chain exceeding MAX_COMPOSITION_DEMANDS (16) fails closed on the fixed-16 wrapper...
-    mutable long_chain: [|poc|::PrivateObjectSummary; 17];
-    fill_chain(@mutable long_chain[..], 0u64);
-    let root_chain: |poc|::RootObjectSummary = make_root(1u64, 1u64);
-    require_true(|poc|::validate_private_object_composition(@root_chain, @long_chain[..]) == |poc|::COMP_ERR_CAPACITY);
-
-    // ...but succeeds when given a 17-entry dirty scratch slice, and fails closed on a 16-entry scratch slice.
+    // Transitive demand chain of length 17 succeeds with a 17-entry dirty scratch slice and fails closed on 16.
+    mutable long_chain: [|poc|::PrivateObjectHeaderCsr; 17];
+    mutable chain_demands: [u64; 16];
+    fill_chain(@mutable long_chain[..], @mutable chain_demands[..], 0u64);
+    let demand_1: [u64; 1] = [1u64];
     mutable wide_demands: [u64; 17];
     poison_demands(@mutable wide_demands[..], 0u64);
-    require_true(|poc|::validate_private_object_composition_with_scratch(@root_chain, @long_chain[..], @mutable wide_demands[..]) == |poc|::COMP_OK);
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @demand_1[..], @long_chain[..], @chain_demands[..], @mutable wide_demands[..]) == |poc|::COMP_OK);
     mutable short_demands: [u64; 16];
-    require_true(|poc|::validate_private_object_composition_with_scratch(@root_chain, @long_chain[..], @mutable short_demands[..]) == |poc|::COMP_ERR_CAPACITY);
+    require_true(|poc|::validate_private_object_composition_csr(@root_hdr, @demand_1[..], @long_chain[..], @chain_demands[..], @mutable short_demands[..]) == |poc|::COMP_ERR_CAPACITY);
 
     machine poison_demands(
         demands: @mutable [u64],
@@ -160,26 +150,28 @@ public machine test_transitive_demand_closure_and_custody_checks()
     }
 
     machine fill_chain(
-        objs: @mutable [|poc|::PrivateObjectSummary],
+        objs: @mutable [|poc|::PrivateObjectHeaderCsr],
+        demands_out: @mutable [u64],
         idx: u64
     )
-        requires idx <= objs.length
+        requires idx <= objs.length && objs.length > 0u64 && objs.length - 1u64 <= demands_out.length
         terminates by objs.length - idx {
         transition idx < objs.length {
             false -> {},
             true -> {
                 let id: u64 = idx + 1u64;
                 let has_next: bool8 = idx + 1u64 < objs.length;
-                let next_id: u64 = match has_next {
-                    true -> id + 1u64,
-                    false -> 0u64
-                };
-                let dlen: u64 = match has_next {
-                    true -> 1u64,
-                    false -> 0u64
-                };
-                objs[idx] = make_private(id, next_id, dlen);
-                fill_chain(objs, idx + 1u64)
+                transition has_next {
+                    true -> {
+                        demands_out[idx] = id + 1u64;
+                        objs[idx] = make_private_csr(id, idx, 1u64);
+                        fill_chain(objs, demands_out, idx + 1u64)
+                    },
+                    false -> {
+                        objs[idx] = make_private_csr(id, 0u64, 0u64);
+                        fill_chain(objs, demands_out, idx + 1u64)
+                    }
+                }
             }
         }
     }
