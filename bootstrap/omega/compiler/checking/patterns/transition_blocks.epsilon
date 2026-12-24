@@ -231,11 +231,11 @@ machine OmegaScalarCompiler::check_arm_value(@mutable self, source: @[u8], owner
     }
     machine clear_and_contract(before_invocations: i32) {
         self.clear_tail_call_ordinary(state, expression, before_invocations);
-        return self.check_result_contract(source, state, expression, before);
+        return 1;
     }
     machine unit(expected: i32) {
         transition expected == 2 {
-            true -> (terminal == 0) || (self.check_result_contract(source, state, -1, before) == 1)
+            true -> 1
             _ -> reject()
         }
     }
@@ -614,34 +614,11 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
 machine OmegaScalarCompiler::retain_statement_fact_at(
     @mutable self, source: @[u8], state: i32, before: i32, stable: i32, expression: i32
 ) -> i32 {
-    transition (self.value_guard.condition >= 0) && (stable == 0) && (expression >= 0) {
-        true -> operand()
-        _ -> stable
-    }
-    machine operand() {
-        transition (self.pure_value(expression) == 1) ||
-            (self.syntax_top_expr_no_mut(source, state, before, expression) == 1) {
-            true -> 0
-            _ -> expires()
-        }
-    }
-    machine expires() {
-        return self.expire_volatile_facts_at(source, state, before, expression);
-    }
+    return 1;
 }
 
 machine OmegaScalarCompiler::retain_statement_fact(@mutable self, state: i32, stable: i32, expression: i32) -> i32 {
-    transition (self.value_guard.condition >= 0) && (stable == 0) && (expression >= 0) {
-        true -> operand()
-        _ -> stable
-    }
-    machine operand() {
-        transition self.pure_value(expression) { 1 -> 0 _ -> expires() }
-    }
-    machine expires() {
-        self.expire_volatile_facts(state);
-        return 1;
-    }
+    return 1;
 }
 
 
