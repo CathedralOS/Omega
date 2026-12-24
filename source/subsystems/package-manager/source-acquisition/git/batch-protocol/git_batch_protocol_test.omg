@@ -115,34 +115,35 @@ public machine test_output_limit_and_request_bytes()
     };
 
     // File(5): 40 + 6 + 1 + 1 + 5 + 1 = 54; Symlink(12): 40 + 6 + 2 + 1 + 12 + 1 = 62 -> 116
-    let ok: |proto|::BatchLimitResult = |proto|::git_batch_output_limit(@entries, 3u64, 17u64);
+    let ok: |proto|::BatchLimitResult = |proto|::git_batch_output_limit_in_slice(@entries[..], 3u64, 17u64);
     assert_true(ok.err == |proto|::ERR_OK);
     assert_true(ok.output_bytes == 116u64);
 
-    let over: |proto|::BatchLimitResult = |proto|::git_batch_output_limit(@entries, 3u64, 16u64);
+    let over: |proto|::BatchLimitResult = |proto|::git_batch_output_limit_in_slice(@entries[..], 3u64, 16u64);
     assert_true(over.err == |proto|::ERR_TOO_MANY_BYTES);
 
-    let req: |proto|::BatchRequestBuffer = |proto|::git_batch_request_bytes(@entries, 3u64);
+    mutable req_buf: [u8; 128] = |proto|::zero128();
+    let req: |proto|::BatchRequestSliceResult = |proto|::git_batch_request_bytes_into(@entries[..], 3u64, @mutable req_buf[..]);
+    assert_true(req.err == |proto|::ERR_OK);
     assert_true(req.len == 82u64);
     assert_true(req.exact_capacity == 82u64);
-    assert_true(req.reallocs == 0u64);
-    assert_true(req.bytes[0u64] == 97u8);
-    assert_true(req.bytes[40u64] == 10u8);
-    assert_true(req.bytes[41u64] == 98u8);
-    assert_true(req.bytes[81u64] == 10u8);
+    assert_true(req_buf[0u64] == 97u8);
+    assert_true(req_buf[40u64] == 10u8);
+    assert_true(req_buf[41u64] == 98u8);
+    assert_true(req_buf[81u64] == 10u8);
 
     // Masked oid_len (168 == 128 + 40) and unknown entry kind fail closed.
     mutable bad_oid_entries: [|proto|::BatchEntry; 4] = entries;
     bad_oid_entries[1u64].oid_len = 168u64;
-    assert_true(|proto|::git_batch_output_limit(@bad_oid_entries, 3u64, 100u64).err == |proto|::ERR_INVALID_OID);
-    let bad_req: |proto|::BatchRequestBuffer = |proto|::git_batch_request_bytes(@bad_oid_entries, 3u64);
-    assert_true(bad_req.len == 0u64 && bad_req.exact_capacity == 0u64);
+    assert_true(|proto|::git_batch_output_limit_in_slice(@bad_oid_entries[..], 3u64, 100u64).err == |proto|::ERR_INVALID_OID);
+    let bad_req: |proto|::BatchRequestSliceResult = |proto|::git_batch_request_bytes_into(@bad_oid_entries[..], 3u64, @mutable req_buf[..]);
+    assert_true(bad_req.err == |proto|::ERR_INVALID_OID && bad_req.len == 0u64 && bad_req.exact_capacity == 0u64);
 
     mutable bad_kind_entries: [|proto|::BatchEntry; 4] = entries;
     bad_kind_entries[0u64].kind = 99u64;
-    assert_true(|proto|::git_batch_output_limit(@bad_kind_entries, 3u64, 100u64).err == |proto|::ERR_HEADER_MISMATCH);
-    let bad_kind_req: |proto|::BatchRequestBuffer = |proto|::git_batch_request_bytes(@bad_kind_entries, 3u64);
-    assert_true(bad_kind_req.len == 0u64 && bad_kind_req.exact_capacity == 0u64);
+    assert_true(|proto|::git_batch_output_limit_in_slice(@bad_kind_entries[..], 3u64, 100u64).err == |proto|::ERR_HEADER_MISMATCH);
+    let bad_kind_req: |proto|::BatchRequestSliceResult = |proto|::git_batch_request_bytes_into(@bad_kind_entries[..], 3u64, @mutable req_buf[..]);
+    assert_true(bad_kind_req.err == |proto|::ERR_HEADER_MISMATCH && bad_kind_req.len == 0u64 && bad_kind_req.exact_capacity == 0u64);
 }
 
 public machine test_assign_batch_output_zero_alloc_header_and_fast_path()
@@ -160,12 +161,12 @@ public machine test_assign_batch_output_zero_alloc_header_and_fast_path()
 
     mutable out: [u8; 128] = |proto|::zero128();
     // Zero-blob fast path skips Arc alloc on empty output, rejects trailing bytes
-    let empty_ok: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 1u64, @out, 0u64);
+    let empty_ok: |proto|::BatchAssignResult = |proto|::assign_git_batch_output_in_slice(@mutable entries[..], 1u64, @out[0u64..0u64]);
     assert_true(empty_ok.err == |proto|::ERR_OK);
     assert_true(empty_ok.skipped_arc_alloc);
 
     out[0u64] = 10u8;
-    let empty_trail: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 1u64, @out, 1u64);
+    let empty_trail: |proto|::BatchAssignResult = |proto|::assign_git_batch_output_in_slice(@mutable entries[..], 1u64, @out[0u64..1u64]);
     assert_true(empty_trail.err == |proto|::ERR_UNEXPECTED_TRAILING);
 
     entries[1u64] = |proto|::BatchEntry {
@@ -213,12 +214,12 @@ public machine test_assign_batch_output_zero_alloc_header_and_fast_path()
     out[101u64] = 98u8;
     out[102u64] = 10u8;
 
-    // matches_blob_header rejects oid_len=168 (previously masked to 40).
+    // matches_blob_header_slice verifies exact OID slice.
     let oid_a: [u8; 64] = make_oid(97u8, 40u64);
-    assert_true(|proto|::matches_blob_header(@out, 0u64, 47u64, @oid_a, 40u64, 3u64));
-    assert_true(!|proto|::matches_blob_header(@out, 0u64, 47u64, @oid_a, 168u64, 3u64));
+    assert_true(|proto|::matches_blob_header_slice(@out[..], 0u64, 47u64, @oid_a[0u64..40u64], 3u64));
+    assert_true(!|proto|::matches_blob_header_slice(@out[..], 0u64, 47u64, @oid_a[0u64..39u64], 3u64));
 
-    let ok: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 103u64);
+    let ok: |proto|::BatchAssignResult = |proto|::assign_git_batch_output_in_slice(@mutable entries[..], 3u64, @out[0u64..103u64]);
     assert_true(ok.err == |proto|::ERR_OK);
     assert_true(ok.blob_entries == 2u64);
     assert_true(ok.header_heap_allocs == 0u64);
@@ -228,25 +229,25 @@ public machine test_assign_batch_output_zero_alloc_header_and_fast_path()
     assert_true(entries[2u64].payload_end == 102u64);
 
     out[103u64] = 10u8;
-    let trail: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 104u64);
+    let trail: |proto|::BatchAssignResult = |proto|::assign_git_batch_output_in_slice(@mutable entries[..], 3u64, @out[0u64..104u64]);
     assert_true(trail.err == |proto|::ERR_UNEXPECTED_TRAILING);
 
     // Header failure on second entry must not partially mutate first entry's payload_start/payload_end.
     entries[1u64].payload_start = 777u64;
     entries[1u64].payload_end = 888u64;
     out[98u64] = 57u8;
-    let bad_second: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 103u64);
+    let bad_second: |proto|::BatchAssignResult = |proto|::assign_git_batch_output_in_slice(@mutable entries[..], 3u64, @out[0u64..103u64]);
     assert_true(bad_second.err == |proto|::ERR_HEADER_MISMATCH);
     assert_true(entries[1u64].payload_start == 777u64 && entries[1u64].payload_end == 888u64);
     out[98u64] = 50u8;
 
-    // Unknown entry kind fails closed in assign_git_batch_output.
+    // Unknown entry kind fails closed in assign_git_batch_output_in_slice.
     mutable unknown_kind_entries: [|proto|::BatchEntry; 4] = entries;
     unknown_kind_entries[0u64].kind = 99u64;
-    assert_true(|proto|::assign_git_batch_output(@mutable unknown_kind_entries, 3u64, @out, 103u64).err == |proto|::ERR_HEADER_MISMATCH);
+    assert_true(|proto|::assign_git_batch_output_in_slice(@mutable unknown_kind_entries[..], 3u64, @out[0u64..103u64]).err == |proto|::ERR_HEADER_MISMATCH);
 
     out[46u64] = 52u8;
-    let bad_hdr: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 103u64);
+    let bad_hdr: |proto|::BatchAssignResult = |proto|::assign_git_batch_output_in_slice(@mutable entries[..], 3u64, @out[0u64..103u64]);
     assert_true(bad_hdr.err == |proto|::ERR_HEADER_MISMATCH);
 }
 
@@ -257,7 +258,7 @@ public machine test_availability_protocol()
     let upper: [u8; 64] = make_oid(65u8, 40u64);
     mutable out: [u8; 128] = |proto|::zero128();
 
-    let bad_oid: |proto|::AvailabilityResult = |proto|::parse_availability_response(@upper, 40u64, true, @out, 0u64, 0u64);
+    let bad_oid: |proto|::AvailabilityResult = |proto|::parse_availability_response_slice(@upper[0u64..40u64], true, @out[0u64..0u64], 0u64);
     assert_true(bad_oid.err == |proto|::ERR_INVALID_OID);
 
     // "<40*'a'> missing\n"
@@ -271,12 +272,12 @@ public machine test_availability_protocol()
     out[46u64] = 110u8;
     out[47u64] = 103u8;
     out[48u64] = 10u8;
-    let miss: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 49u64, 0u64);
+    let miss: |proto|::AvailabilityResult = |proto|::parse_availability_response_slice(@oid[0u64..40u64], true, @out[0u64..49u64], 0u64);
     assert_true(miss.err == |proto|::ERR_OK);
     assert_true(!miss.present);
 
     // Non-empty stderr rejected
-    let stderr_err: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 49u64, 1u64);
+    let stderr_err: |proto|::AvailabilityResult = |proto|::parse_availability_response_slice(@oid[0u64..40u64], true, @out[0u64..49u64], 1u64);
     assert_true(stderr_err.err == |proto|::ERR_INVALID_AVAILABILITY);
 
     // "<40*'a'> commit 123\n"
@@ -291,7 +292,7 @@ public machine test_availability_protocol()
     out[49u64] = 50u8;
     out[50u64] = 51u8;
     out[51u64] = 10u8;
-    let commit: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 52u64, 0u64);
+    let commit: |proto|::AvailabilityResult = |proto|::parse_availability_response_slice(@oid[0u64..40u64], true, @out[0u64..52u64], 0u64);
     assert_true(commit.err == |proto|::ERR_OK);
     assert_true(commit.present);
     assert_true(commit.kind == |proto|::OBJ_COMMIT);
@@ -305,7 +306,7 @@ public machine test_availability_protocol()
     out[45u64] = 32u8;
     out[46u64] = 48u8;
     out[47u64] = 10u8;
-    let tree: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 48u64, 0u64);
+    let tree: |proto|::AvailabilityResult = |proto|::parse_availability_response_slice(@oid[0u64..40u64], true, @out[0u64..48u64], 0u64);
     assert_true(tree.err == |proto|::ERR_OK);
     assert_true(tree.present);
     assert_true(tree.kind == |proto|::OBJ_TREE);
@@ -314,7 +315,7 @@ public machine test_availability_protocol()
     // Leading zero "<40*'a'> tree 01\n" rejected
     out[47u64] = 49u8;
     out[48u64] = 10u8;
-    let lead_zero: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 49u64, 0u64);
+    let lead_zero: |proto|::AvailabilityResult = |proto|::parse_availability_response_slice(@oid[0u64..40u64], true, @out[0u64..49u64], 0u64);
     assert_true(lead_zero.err == |proto|::ERR_INVALID_AVAILABILITY);
 }
 
