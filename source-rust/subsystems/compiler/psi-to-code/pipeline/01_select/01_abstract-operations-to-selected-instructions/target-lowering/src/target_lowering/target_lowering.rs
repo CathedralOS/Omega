@@ -176,7 +176,9 @@ pub(crate) mod optimized {
             NativeCallableBindings::require_target(&lowering_facts, &program).map_err(
                 |reason| {
                     preparation_error(
-                        crate::preparation::TargetOperationAuditError::CallableBindings { reason },
+                        crate::preparation::TargetOperationAuditError::CallableBindings {
+                            reason: reason.into(),
+                        },
                     )
                 },
             )?;

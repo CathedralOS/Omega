@@ -527,7 +527,9 @@ pub fn verify_execution_plan(
     let helpers = lowering.interrupt_helpers();
     let closed_module = lowering.closed_module();
     let callable_bindings = super::NativeCallableBindings::from_target_plan(lowering, target)
-        .map_err(|reason| LegalizationError::CallableBindings { reason })?;
+        .map_err(|reason| LegalizationError::CallableBindings {
+            reason: reason.into(),
+        })?;
     let mismatch = |machine, part| LegalizationError::PublishedPlanMismatch { machine, part };
     let closed_types = crate::preparation::native_geometry::accepted_types(
         closed_module,

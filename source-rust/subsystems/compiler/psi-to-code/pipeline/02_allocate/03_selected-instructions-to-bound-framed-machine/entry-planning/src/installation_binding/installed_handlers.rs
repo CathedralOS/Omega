@@ -1,6 +1,8 @@
 // Support submodule for `installation_binding`: measures a retained installed
 // interrupt handler's finite physical stack demand and verifies software-fault
 // exclusion before arrival composition (image publication re-checks the completed body).
+use std::sync::Arc;
+
 use installation_admission::selected::correlate_native_instruction_sources;
 use installation_conditions::{InstalledBodyFaultPremises, InstalledInterruptStackRequirement};
 use selected_instructions::{MachineEncodedTrapBehavior as Trap, SelectedInstructionKind as Kind};
@@ -12,7 +14,7 @@ pub enum Error {
     InstalledFaultSurface {
         machine: semantic_vocabulary::MachineId,
         instruction: selected_instructions::SelectedInstructionId,
-        detail: String,
+        detail: Arc<str>,
     },
     Memory(installation_admission::ram::Error),
     Selected(installation_admission::selected::Error),
@@ -231,10 +233,10 @@ fn plan_fault_exclusion(
             let fail = |reason: &str| Error::InstalledFaultSurface {
                 machine,
                 instruction: instruction.instruction,
-                detail: format!(
+                detail: Arc::from(format!(
                     "{reason}; selected={:?}, encoded={:?}",
                     source.kind, instruction.alternative.encoded
-                ),
+                )),
             };
             if machine != function.machine {
                 return Err(fail("physical instruction changed its owning machine"));

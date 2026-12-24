@@ -265,7 +265,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
     let mut target_plan = TargetOperationPlan {
         publication: publication.map_err(|reason| LoweringError::Publication {
             machine: plan.entry,
-            reason,
+            reason: reason.into(),
         })?,
         borrowed_storage_layouts: borrowed_layouts.clone(),
         psi: plan.psi,

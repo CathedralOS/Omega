@@ -323,7 +323,8 @@ pub(crate) fn validate_successors(
                                         home.has_claims(),
                                     )),
                                 live.address_joins.contains(binding.argument.place),
-                            ),
+                            )
+                            .into(),
                         });
                     }
                     continue;
@@ -471,7 +472,8 @@ pub(crate) fn validate_successors(
                         machine: function.machine,
                         reason: format!(
                             "binding={binding:?}; parameter={parameter:?}; source_type={source_type:?}; argument_type={argument_type:?}; source_storage_contract={source_storage_contract:?}; crosses_loan_leaf={crosses_loan_leaf}",
-                        ),
+                        )
+                        .into(),
                     });
                 }
             }
