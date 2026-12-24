@@ -1841,8 +1841,6 @@ machine lower_one_machine_to_wasm(
         plan.status != WASM_COMPILE_OK -> LowerFunctionResult { status: plan.status, .. },
         plan.next_locals_cursor > MAX_LOCALS_POOL || plan.next_locals_cursor < locals_start || plan.binding_count > MAX_LOCAL_VALUES ->
             LowerFunctionResult { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
-        entry <= first || entry - first > count || first > program.blocks.length || count > program.blocks.length - first ->
-            LowerFunctionResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
         _ -> {
             let start: u64 = match flow_scratch.flow.header.dispatch {
                 false -> ops_start,
