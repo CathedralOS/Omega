@@ -3335,7 +3335,13 @@ machine eval_wasm(
     locs_out: @mutable [|voc|::ValueLocation]
 ) -> CallPlanSummary
     requires sig_params.length <= params_out.length {
-    let st: SplitState = walk(sig_params, 0u64, 0u32, params_out, locs_out, 0u64);
+    let ptr_bytes: u32 = match policy {
+        |voc|::POLICY_WASM32_CORE -> 4u32,
+        |voc|::POLICY_WASM_CANONICAL_ABI -> 4u32,
+        _ -> 8u32
+    };
+    let ptr_align: u16 = ptr_bytes as u16;
+    let st: SplitState = walk(ptr_bytes, ptr_align, sig_params, 0u64, 0u32, params_out, locs_out, 0u64);
     transition st.error != PLAN_OK {
         true -> fail_summary(st.error, policy),
         false -> {
@@ -3347,6 +3353,8 @@ machine eval_wasm(
     }
 
     machine walk(
+        ptr_bytes: u32,
+        ptr_align: u16,
         sig_params: @[|voc|::ValueShape],
         param_index: u64,
         stack_off: u32,
@@ -3362,11 +3370,11 @@ machine eval_wasm(
                 transition is_zst_by_value(shape) {
                     true -> {
                         params_out[param_index] = empty_placement(shape, loc_len);
-                        walk(sig_params, param_index + 1u64, stack_off, params_out, locs_out, loc_len)
+                        walk(ptr_bytes, ptr_align, sig_params, param_index + 1u64, stack_off, params_out, locs_out, loc_len)
                     },
                     false -> {
                         let align_req: u32 = match borrowed_class(shape.class_kind) {
-                            true -> 8u32,
+                            true -> ptr_bytes,
                             false -> {
                                 shape.alignment as u32
                             }
@@ -3382,7 +3390,7 @@ machine eval_wasm(
                                 },
                             false -> {
                                 let step: u32 = match borrowed_class(shape.class_kind) {
-                                    true -> 8u32,
+                                    true -> ptr_bytes,
                                     false -> shape.byte_size
                                 };
                                 let end_chk: U32Checked = u32_checked_add(al_chk.value, step);
@@ -3397,7 +3405,7 @@ machine eval_wasm(
                                         },
                                     false -> {
                                         let loc: |voc|::ValueLocation = match borrowed_class(shape.class_kind) {
-                                            true -> |voc|::loc_indirect_stack(al_chk.value, 8u16, false, 0u32, shape.byte_size, shape.alignment),
+                                            true -> |voc|::loc_indirect_stack(al_chk.value, ptr_align, false, 0u32, shape.byte_size, shape.alignment),
                                             false -> |voc|::loc_stack(al_chk.value, 0u32, shape.byte_size, u16_min(shape.alignment, 16u16))
                                         };
                                         let ar: LocAppendResult = append_loc(locs_out, loc_len, loc);
@@ -3424,7 +3432,16 @@ machine eval_wasm(
                                                             shape: shape,
                                                             locations: |pi|::SliceRange { start: loc_len, end: ar.next_loc_len }
                                                         };
-                                                        walk(sig_params, param_index + 1u64, end_chk.value, params_out, locs_out, ar.next_loc_len)
+                                                        walk(
+                                                            ptr_bytes,
+                                                            ptr_align,
+                                                            sig_params,
+                                                            param_index + 1u64,
+                                                            end_chk.value,
+                                                            params_out,
+                                                            locs_out,
+                                                            ar.next_loc_len
+                                                        )
                                                     }
                                                 }
                                             }

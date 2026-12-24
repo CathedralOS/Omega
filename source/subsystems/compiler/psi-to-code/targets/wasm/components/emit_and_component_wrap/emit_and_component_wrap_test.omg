@@ -296,3 +296,83 @@ public machine test_toposort_wit_records_csr_exceeds_legacy_caps()
         }
     }
 }
+
+public machine test_canonical_abi_entry_signature_lifting()
+    satisfies BackendWasmEmitAndComponentWrapTests::run
+    crashes? Trap {
+    let i32_spec: |emit_mod|::CanonicalAbiValueSpec = |emit_mod|::CanonicalAbiValueSpec {
+        kind: |emit_mod|::CANON_VALUE_SCALAR_I32,
+        flat_payload_count: 0u32
+    };
+    let str_spec: |emit_mod|::CanonicalAbiValueSpec = |emit_mod|::CanonicalAbiValueSpec {
+        kind: |emit_mod|::CANON_VALUE_STRING,
+        flat_payload_count: 0u32
+    };
+    let list_spec: |emit_mod|::CanonicalAbiValueSpec = |emit_mod|::CanonicalAbiValueSpec {
+        kind: |emit_mod|::CANON_VALUE_LIST_OR_SLICE,
+        flat_payload_count: 0u32
+    };
+    let rec2_spec: |emit_mod|::CanonicalAbiValueSpec = |emit_mod|::CanonicalAbiValueSpec {
+        kind: |emit_mod|::CANON_VALUE_RECORD,
+        flat_payload_count: 2u32
+    };
+    let var1_spec: |emit_mod|::CanonicalAbiValueSpec = |emit_mod|::CanonicalAbiValueSpec {
+        kind: |emit_mod|::CANON_VALUE_VARIANT,
+        flat_payload_count: 1u32
+    };
+    let res_handle: |emit_mod|::CanonicalAbiValueSpec = |emit_mod|::CanonicalAbiValueSpec {
+        kind: |emit_mod|::CANON_VALUE_RESOURCE_HANDLE,
+        flat_payload_count: 0u32
+    };
+    let vec_spec: |emit_mod|::CanonicalAbiValueSpec = |emit_mod|::CanonicalAbiValueSpec {
+        kind: |emit_mod|::CANON_VALUE_VECTOR128,
+        flat_payload_count: 0u32
+    };
+
+    // Positive: string (2) + list (2) + record<2> (2) + variant<1> (2) + handle (1) = 9 flat params; string result spills to retptr -> 10 core params, 0 core results, cabi_realloc required.
+    let params_ok: [|emit_mod|::CanonicalAbiValueSpec; 5] = [str_spec, list_spec, rec2_spec, var1_spec, res_handle];
+    let p_ok: |emit_mod|::CanonicalAbiFlatPlan = |emit_mod|::plan_canonical_abi_entry_signature(
+        |emit_mod|::POLICY_WASM_CANONICAL_ABI_TAG,
+        @params_ok[..],
+        5u64,
+        true,
+        str_spec
+    );
+    require_true(p_ok.status == |emit_mod|::CANON_ABI_OK && p_ok.core_param_count == 10u64 && p_ok.core_result_count == 0u64 && !p_ok.params_indirect_ptr
+        && p_ok.results_indirect_retptr && p_ok.needs_cabi_realloc);
+
+    // Positive: scalar-only params & result stay flat without cabi_realloc.
+    let scalar_params: [|emit_mod|::CanonicalAbiValueSpec; 2] = [i32_spec, res_handle];
+    let p_scalar: |emit_mod|::CanonicalAbiFlatPlan = |emit_mod|::plan_canonical_abi_entry_signature(
+        |emit_mod|::POLICY_WASM_CANONICAL_ABI_TAG,
+        @scalar_params[..],
+        2u64,
+        true,
+        i32_spec
+    );
+    require_true(p_scalar.status == |emit_mod|::CANON_ABI_OK && p_scalar.core_param_count == 2u64 && p_scalar.core_result_count == 1u64 && !p_scalar.needs_cabi_realloc);
+
+    // Positive: >16 flat params spill to a single indirect i32 parameter pointer.
+    let big_rec: |emit_mod|::CanonicalAbiValueSpec = |emit_mod|::CanonicalAbiValueSpec {
+        kind: |emit_mod|::CANON_VALUE_RECORD,
+        flat_payload_count: 17u32
+    };
+    let big_params: [|emit_mod|::CanonicalAbiValueSpec; 1] = [big_rec];
+    let p_spill: |emit_mod|::CanonicalAbiFlatPlan = |emit_mod|::plan_canonical_abi_entry_signature(
+        |emit_mod|::POLICY_WASM_CANONICAL_ABI_TAG,
+        @big_params[..],
+        1u64,
+        false,
+        i32_spec
+    );
+    require_true(p_spill.status == |emit_mod|::CANON_ABI_OK && p_spill.params_indirect_ptr && p_spill.core_param_count == 1u64 && p_spill.core_result_count == 0u64);
+
+    // Negative twins: wrong policy, Vector128, empty record, oversized variant payload.
+    require_true(|emit_mod|::plan_canonical_abi_entry_signature(6u8, @scalar_params[..], 2u64, false, i32_spec).status == |emit_mod|::CANON_ABI_ERR_WRONG_POLICY);
+    let vec_params: [|emit_mod|::CanonicalAbiValueSpec; 1] = [vec_spec];
+    require_true(|emit_mod|::plan_canonical_abi_entry_signature(|emit_mod|::POLICY_WASM_CANONICAL_ABI_TAG, @vec_params[..], 1u64, false, i32_spec).status == |emit_mod|::CANON_ABI_ERR_UNSUPPORTED_VALUE);
+    let empty_rec: [|emit_mod|::CanonicalAbiValueSpec; 1] = [|emit_mod|::CanonicalAbiValueSpec { kind: |emit_mod|::CANON_VALUE_RECORD, flat_payload_count: 0u32 }];
+    require_true(|emit_mod|::plan_canonical_abi_entry_signature(|emit_mod|::POLICY_WASM_CANONICAL_ABI_TAG, @empty_rec[..], 1u64, false, i32_spec).status == |emit_mod|::CANON_ABI_ERR_EMPTY_RECORD);
+    let bad_var: [|emit_mod|::CanonicalAbiValueSpec; 1] = [|emit_mod|::CanonicalAbiValueSpec { kind: |emit_mod|::CANON_VALUE_VARIANT, flat_payload_count: 17u32 }];
+    require_true(|emit_mod|::plan_canonical_abi_entry_signature(|emit_mod|::POLICY_WASM_CANONICAL_ABI_TAG, @bad_var[..], 1u64, false, i32_spec).status == |emit_mod|::CANON_ABI_ERR_BAD_VARIANT_PAYLOAD);
+}

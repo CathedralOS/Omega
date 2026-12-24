@@ -704,7 +704,50 @@ public machine test_call_plan_evaluation_all_policies(
     );
     assert_true(wasm_r.error == |cpe|::PLAN_OK && wasm_r.clobber_count == 0u64);
     assert_true(bufs.locs_out[0u64].kind == |voc|::LOC_STACK && bufs.locs_out[0u64].stack_byte_offset == 0u32);
-    assert_true(bufs.locs_out[1u64].kind == |voc|::LOC_INDIRECT && bufs.locs_out[1u64].stack_byte_offset == 8u32);
+    assert_true(bufs.locs_out[1u64].kind == |voc|::LOC_INDIRECT && bufs.locs_out[1u64].pointer_kind == |voc|::INDIR_PTR_STACK && bufs.locs_out[1u64].stack_byte_offset == 4u32);
+
+    // 5b. Wasm64Core uses 8-byte indirect pointer slots; WasmCanonicalAbi uses 4-byte indirect pointer slots and rejects Vector128.
+    let wasm64_r: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_WASM64_CORE,
+        @wasm_p[..],
+        true,
+        i32_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(wasm64_r.error == |cpe|::PLAN_OK && wasm64_r.clobber_count == 0u64);
+    assert_true(bufs.locs_out[1u64].kind == |voc|::LOC_INDIRECT && bufs.locs_out[1u64].pointer_kind == |voc|::INDIR_PTR_STACK && bufs.locs_out[1u64].stack_byte_offset == 8u32);
+
+    let wasm_cabi_r: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_WASM_CANONICAL_ABI,
+        @wasm_p[..],
+        true,
+        i32_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(wasm_cabi_r.error == |cpe|::PLAN_OK && wasm_cabi_r.clobber_count == 0u64);
+    assert_true(bufs.locs_out[1u64].kind == |voc|::LOC_INDIRECT && bufs.locs_out[1u64].pointer_kind == |voc|::INDIR_PTR_STACK && bufs.locs_out[1u64].stack_byte_offset == 4u32);
+
+    let cabi_vec_p: [|voc|::ValueShape; 1] = [|voc|::shape_vector128(16u16)];
+    let cabi_vec_bad: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_WASM_CANONICAL_ABI,
+        @cabi_vec_p[..],
+        false,
+        i32_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(cabi_vec_bad.error == |cpe|::PLAN_ERR_BAD_VECTOR128);
 
     let bad_bref_res: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
         |voc|::POLICY_WASM32_CORE,
