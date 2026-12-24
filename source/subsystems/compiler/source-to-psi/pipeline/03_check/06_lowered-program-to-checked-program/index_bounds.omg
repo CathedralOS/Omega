@@ -1171,6 +1171,131 @@ machine array_init_element_range(
 // Comparing independent endpoints loses the correlation in i < rows.length.
 // Use only the same immutable bindings on a dominating branch. In the
 // branch table a collection local denotes its length, never an element.
+machine same_case_payload_slice(
+    program: @|lpir|::LoweredProgram,
+    left_val: u32,
+    right_val: u32,
+    depth: u64
+) -> bool8
+    terminates by depth {
+    let a: u64 = left_val as u64;
+    let b: u64 = right_val as u64;
+    transition {
+        depth == 0u64 || a == 0u64 || b == 0u64 || a > program.insts.length || b > program.insts.length -> false,
+        left_val == right_val -> true,
+        _ -> {
+            let x: |lpir|::LoweredInst = program.insts[a - 1u64];
+            let y: |lpir|::LoweredInst = program.insts[b - 1u64];
+            let same_local: bool8 = |branch_bounds|::stable_local(program, left_val) != 0u32 && |branch_bounds|::stable_local(program, left_val) == |branch_bounds|::stable_local(
+                program,
+                right_val
+            );
+            transition {
+                same_local -> true,
+                x.op == |lpir|::OP_FIELD_READ && y.op == |lpir|::OP_FIELD_READ && x.imm_u64 != 0u64 && x.imm_u64 == y.imm_u64 && x.arg_b == y.arg_b && x.type_id == y.type_id ->
+                    same_case_payload_slice(program, x.arg_a, y.arg_a, depth - 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine branch_proves_ssa_slice_below(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block: u64,
+    collection: u32,
+    index: u32,
+    index_op: |branch_bounds|::Operand,
+    width: u64,
+    idx_side: u32,
+    len_side: u32,
+    ord: |branch_bounds|::Order
+) -> bool8
+    requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
+    let len_init: u32 = |branch_bounds|::unique_immutable_init(program, len_side);
+    let len_slot: u64 = (len_init as u64) -| 1u64;
+    let len_ok: bool8 = ord.less && !ord.equal && !ord.greater && len_init != 0u32 && len_slot < program.insts.length && program.insts[len_slot].op == |lpir|::OP_COLLECTION_LENGTH
+        && program.insts[len_slot].type_id == |lowered_types|::TYPE_U64 && (same_collection_source(
+        program,
+        facts,
+        workspace,
+        program.insts[len_slot].arg_a,
+        collection
+    ) || same_case_payload_slice(program, program.insts[len_slot].arg_a, collection, 8u64));
+    transition len_ok {
+        false -> false,
+        true -> {
+            let side_op: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, idx_side);
+            let rel: |branch_bounds|::Order = |branch_bounds|::relative(
+                @workspace.branches[..],
+                @workspace.dominators[block].positive,
+                @workspace.dominators[block].negative,
+                index_op,
+                side_op
+            );
+            (!rel.greater && (rel.less || rel.equal)) || (width == 1u64 && index != 0u32 && index == idx_side)
+        }
+    }
+}
+
+machine guarded_ssa_slice_below_length(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block: u64,
+    collection: u32,
+    index: u32,
+    index_op: |branch_bounds|::Operand,
+    width: u64,
+    slot: u64
+) -> bool8
+    requires block < |check_workspace|::MAX_MACHINE_BLOCKS && slot <= workspace.branches.length
+    terminates by workspace.branches.length - slot {
+    transition slot < workspace.branches.length && (slot < workspace.dominators[block].positive.limit || slot < workspace.dominators[block].negative.limit) {
+        false -> false,
+        true -> {
+            let yes: bool8 = |branch_bounds|::has_block(@workspace.dominators[block].positive, slot);
+            let no: bool8 = |branch_bounds|::has_block(@workspace.dominators[block].negative, slot);
+            let b: |branch_bounds|::Branch = workspace.branches[slot];
+            let ok: bool8 = yes != no && (branch_proves_ssa_slice_below(
+                program,
+                facts,
+                workspace,
+                verdict,
+                block,
+                collection,
+                index,
+                index_op,
+                width,
+                b.left_value,
+                b.right_value,
+                |branch_bounds|::order(b.op, yes, true)
+            ) || branch_proves_ssa_slice_below(
+                program,
+                facts,
+                workspace,
+                verdict,
+                block,
+                collection,
+                index,
+                index_op,
+                width,
+                b.right_value,
+                b.left_value,
+                |branch_bounds|::order(b.op, yes, false)
+            ));
+            transition ok {
+                true -> true,
+                false -> guarded_ssa_slice_below_length(program, facts, workspace, verdict, block, collection, index, index_op, width, slot + 1u64)
+            }
+        }
+    }
+}
+
 machine guarded_index_below_length(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -1222,10 +1347,11 @@ machine guarded_index_below_length(
             transition {
                 width > 0 && capacity.known && capacity.minimum > 0 && capacity.minimum <= 18446744073709551615i128 && (directly_below(@workspace.branches[..], @workspace.dominators[block], index_op, capacity) || |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Constant { maximum: capacity.minimum as u64 }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) || (width == 1u64 && guarded_via_field(program, facts, workspace, verdict, machine_idx, block, index_op, true, capacity.minimum as u64, 0u32)) || (width == 1u64 && |record_index|::bounded_sum(program, facts, machine_idx, sum, |record_index|::Use::FixedIndex { length: capacity.minimum as u64 }, @workspace.branches[..], @workspace.dominators[block]))) ->
                     true,
-                receiver == 0 || width == 0 -> false,
+                width == 0 -> false,
                 |lowered_types|::type_kind(@facts.pool, ty) != |lowered_types|::TY_KIND_REFERENCE || (access != |lowered_types|::REF_ACCESS_SHARED && access != |lowered_types|::REF_ACCESS_MUTABLE) ->
                     false,
                 |lowered_types|::type_kind(@facts.pool, slice) != |lowered_types|::TY_KIND_SLICE -> false,
+                receiver == 0 -> guarded_ssa_slice_below_length(program, facts, workspace, verdict, block, collection, index, index_op, width, 0u64),
                 below_limit(program, facts, workspace, verdict, machine_idx, block, sum, index_op, field_index, receiver, true) -> true,
                 width == 1 && |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Parameter { local: receiver, length: true }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
                     true,
