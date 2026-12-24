@@ -1,13 +1,8 @@
-// 1:1 Omega port of LICM pointer-origin & escape analysis (`build_pointer_origins`),
+// 1:1 Omega port of LICM pointer-origin & escape analysis (`build_pointer_origins_into`),
 // and loop write summary (`analyze_loop_writes`)
 // from `selected_rewrites/vector_promotion/cleanup/licm.rs`.
 
 use licm.omg;
-
-public const MAX_CFG_BLOCKS: u64 = 16u64;
-public const MAX_VREGS: u64 = 32u64;
-public const MAX_INSTS: u64 = 16u64;
-public const MAX_MEM_ACCESSES: u64 = 16u64;
 
 // Pointer root tags (mirroring LicmPtrRoot).
 public const PTR_NONE: u8 = 0u8;
@@ -70,14 +65,6 @@ public data MemoryAccessEntry [copy] {
 }
 
 public data PtrEscapeMasks [copy] {
-    escaped_locals_mask: u64;
-    escaped_incoming_mask: u64;
-    escaped_owned_places_mask: u64;
-    has_untrackable_escape: bool8;
-}
-
-public data PtrOriginSummary [copy] {
-    origins: [PtrOrigin; 32];
     escaped_locals_mask: u64;
     escaped_incoming_mask: u64;
     escaped_owned_places_mask: u64;
@@ -463,20 +450,6 @@ public machine build_pointer_origins_into(
     escapes
 }
 
-public machine build_pointer_origins(
-    initial_origins: @[PtrOrigin],
-    insts: @[PtrAnalysisInst],
-    multi_def_mask: u64
-) -> PtrOriginSummary {
-    mutable summary: PtrOriginSummary;
-    let escapes: PtrEscapeMasks = build_pointer_origins_into(initial_origins, insts, multi_def_mask, @mutable summary.origins[..]);
-    summary.escaped_locals_mask = escapes.escaped_locals_mask;
-    summary.escaped_incoming_mask = escapes.escaped_incoming_mask;
-    summary.escaped_owned_places_mask = escapes.escaped_owned_places_mask;
-    summary.has_untrackable_escape = escapes.has_untrackable_escape;
-    summary
-}
-
 // =========================================================================
 // Loop write summary (`analyze_loop_writes`)
 // =========================================================================
@@ -807,62 +780,6 @@ public machine analyze_loop_writes(
     summary
 }
 
-// Mirrors `licm.rs::hoist_invariants` `memory_accesses.retain` (`#19198`):
-// removes dangling `MemoryAccessEntry` records for CSE-deleted invariant loads
-// while preserving kept and hoisted loads in their original order.
-public machine prune_cse_deleted_memory_accesses_into(
-    accesses: @[MemoryAccessEntry],
-    deleted_inst_ids: @[u32],
-    out_accesses: @mutable [MemoryAccessEntry]
-) -> u64
-    requires out_accesses.length >= accesses.length
-    ensures result <= accesses.length {
-    prune_loop(accesses, deleted_inst_ids, out_accesses, 0u64, 0u64)
-
-    machine contains_inst_id(
-        ids: @[u32],
-        target: u32,
-        index: u64
-    ) -> bool8
-        requires index <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
-            false -> false,
-            true ->
-                match ids[index] == target {
-                    true -> true,
-                    false -> contains_inst_id(ids, target, index + 1u64)
-                }
-        }
-    }
-
-    machine prune_loop(
-        src: @[MemoryAccessEntry],
-        deleted: @[u32],
-        dst: @mutable [MemoryAccessEntry],
-        read_index: u64,
-        write_index: u64
-    ) -> u64
-        requires dst.length >= src.length
-        requires read_index <= src.length && write_index <= read_index
-        ensures result <= src.length
-        terminates by src.length - read_index {
-        transition read_index < src.length {
-            false -> write_index,
-            true -> {
-                let entry: MemoryAccessEntry = src[read_index];
-                match contains_inst_id(deleted, entry.instruction_id, 0u64) {
-                    true -> prune_loop(src, deleted, dst, read_index + 1u64, write_index),
-                    false -> {
-                        dst[write_index] = entry;
-                        prune_loop(src, deleted, dst, read_index + 1u64, write_index + 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
 // =========================================================================
 // #18960 Terminator calls/writes, successor structural-binding local writes,
 // and structural_case.cleanup_actions in LICM write and def analysis.
@@ -967,46 +884,16 @@ public machine loop_has_call_in_body_or_terminators(
     }
 }
 
-// Mirrors `licm.rs::hoist_loop_invariants` `loop_defs` across `block_instructions` (#18960):
-// records destination virtual registers defined by both loop body instructions and
-// loop call/branch terminators.
-public machine collect_loop_def_mask_with_terminators(
-    insts: @[PtrAnalysisInst],
-    terminator_insts: @[PtrAnalysisInst]
-) -> u64 {
-    let body_defs: u64 = scan_defs(insts, 0u64, 0u64);
-    scan_defs(terminator_insts, 0u64, body_defs)
-
-    machine scan_defs(
-        rows: @[PtrAnalysisInst],
-        pos: u64,
-        acc: u64
-    ) -> u64
-        requires pos <= rows.length
-        terminates by rows.length - pos {
-        transition pos < rows.length {
-            false -> acc,
-            true -> {
-                let r: PtrAnalysisInst = rows[pos];
-                let next_acc: u64 = match r.in_loop && r.has_dst {
-                    true -> acc | bit_if_small(r.dst_vreg as u64),
-                    false -> acc
-                };
-                scan_defs(rows, pos + 1u64, next_acc)
-            }
-        }
-    }
-}
-
 public data PruneAccessesResult [copy] {
     kept_count: u64;
     sorted_ok: u64;
 }
 
-// O(N log M) sorted variant of `prune_cse_deleted_memory_accesses_into`:
-// verifies `deleted_inst_ids` is non-decreasing (failing closed with `sorted_ok == 0u64`
-// if unsorted), short-circuits empty deletions to a direct linear copy, and prunes
-// deleted accesses with binary search while preserving original order.
+// O(N log M) sorted memory-access pruning (`#19198`): removes dangling
+// `MemoryAccessEntry` records for CSE-deleted invariant loads, verifies
+// `deleted_inst_ids` is non-decreasing (failing closed with `sorted_ok == 0u64`
+// if unsorted), short-circuits empty deletions to a direct linear copy, and
+// preserves original order.
 public machine prune_cse_deleted_memory_accesses_sorted_into(
     accesses: @[MemoryAccessEntry],
     deleted_inst_ids: @[u32],
