@@ -1,5 +1,5 @@
-use demanded.omg;
-use expression_types.omg;
+use demand/demanded.omg;
+use types/expression_types.omg;
 use reflection.omg;
 
 // Worklist helpers for flattened expression / statement / destructure scanning.

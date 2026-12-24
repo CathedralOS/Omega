@@ -1,9 +1,9 @@
-use data_domains.omg;
-use declaration_lookup.omg;
-use demanded.omg;
-use domain_classification.omg;
+use types/data_domains.omg;
+use scan/declaration_lookup.omg;
+use demand/demanded.omg;
+use types/domain_classification.omg;
 use reflection.omg;
-use type_domains.omg;
+use types/type_domains.omg;
 
 // Mirrors `DomainDemandCollector::scan_expr_type_domains` with explicit depth cap 16 (`terminates by 17u64 - depth`).
 machine scan_matching_locals_loop(

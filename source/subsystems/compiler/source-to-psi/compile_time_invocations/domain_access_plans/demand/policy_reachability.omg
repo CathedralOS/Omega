@@ -1,8 +1,8 @@
-use declaration_lookup.omg;
-use declarations.omg;
-use demanded.omg;
-use live_candidates.omg;
-use policy_roots.omg;
+use scan/declaration_lookup.omg;
+use scan/declarations.omg;
+use demand/demanded.omg;
+use demand/live_candidates.omg;
+use demand/policy_roots.omg;
 use reflection.omg;
 
 machine validate_specializations_loop(

@@ -1,9 +1,9 @@
-use declaration_lookup.omg;
-use demand_storage.omg;
-use demanded.omg;
-use domain_classification.omg;
+use scan/declaration_lookup.omg;
+use demand/demand_storage.omg;
+use demand/demanded.omg;
+use types/domain_classification.omg;
 use reflection.omg;
-use type_domains.omg;
+use types/type_domains.omg;
 
 // Mirrors `DomainDemandCollector::scan_zeroed_type_domains` (cycle-safe DFS over nested fields & variant payloads).
 machine push_data_fields_to_type_stack_loop(

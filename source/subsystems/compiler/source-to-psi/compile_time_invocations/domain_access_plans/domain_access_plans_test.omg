@@ -15,7 +15,7 @@ Positive and negative twin tests for `reflection.omg` and `domain_access_plans.o
 */
 
 use reflection.omg;
-use demanded.omg;
+use demand/demanded.omg;
 use returned_plan.omg;
 use domain_access_plans.omg as access_plans;
 

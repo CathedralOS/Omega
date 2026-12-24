@@ -1,14 +1,14 @@
 // Public policy demand API. See README.md for the scan order and helper files.
-use boundary_bindings.omg;
-use declaration_lookup.omg;
-use demand_storage.omg;
-use domain_classification.omg;
-use live_candidates.omg;
-use policy_reachability.omg;
-use policy_roots.omg;
+use demand/boundary_bindings.omg;
+use scan/declaration_lookup.omg;
+use demand/demand_storage.omg;
+use types/domain_classification.omg;
+use demand/live_candidates.omg;
+use demand/policy_reachability.omg;
+use demand/policy_roots.omg;
 use reflection.omg;
-use signature_contracts.omg;
-use type_domains.omg;
+use demand/signature_contracts.omg;
+use types/type_domains.omg;
 
 public const INVALID_HANDLE: u32 = 4294967295u32;
 
@@ -1061,7 +1061,6 @@ public machine demanded_policy_domains(
         }
     }
 }
-
 
 public data TypeKindTag [copy] {
     case Other;

@@ -1,5 +1,5 @@
-use declaration_lookup.omg;
-use demanded.omg;
+use scan/declaration_lookup.omg;
+use demand/demanded.omg;
 use reflection.omg;
 
 // Mirrors `domain_access_plans.rs::policy_roots`.
