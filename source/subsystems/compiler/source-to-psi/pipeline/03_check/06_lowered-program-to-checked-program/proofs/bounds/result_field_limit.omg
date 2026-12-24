@@ -237,7 +237,26 @@ machine visit(
                         goal.result_peer != 0 -> {
                             transition ordered_fields(program, facts, workspace, verdict, goal, item, inst) {
                                 true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
-                                false -> false
+                                false -> {
+                                    let peer_forwarded: Value = match inst.op == |ir|::OP_CALL {
+                                        true -> {
+                                            let cid: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                                            match cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length
+                                                    && !program.residual_ensures[cid - 1u64] && program.machines[cid - 1u64].return_type == inst.type_id {
+                                                true -> peer_identity_source_value(program, facts, cid - 1u64, id, inst, goal, item, 0u64),
+                                                false -> Value { .. }
+                                            }
+                                        },
+                                        false -> Value { .. }
+                                    };
+                                    transition peer_forwarded.id != 0u32 {
+                                        true -> {
+                                            pending[slot] = peer_forwarded;
+                                            visit(program, facts, workspace, verdict, goal, pending, count, remaining - 1)
+                                        },
+                                        false -> false
+                                    }
+                                }
                             }
                         },
                         inst.op == |ir|::OP_CALL ->
@@ -819,6 +838,77 @@ machine identity_source_value(
             transition resolved.id != 0u32 {
                 true -> resolved,
                 false -> identity_source_value(program, facts, callee, call_id, call, field, item, index + 1u64)
+            }
+        }
+    }
+}
+
+machine peer_identity_source_value(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    callee: u64,
+    call_id: u64,
+    call: |ir|::LoweredInst,
+    goal: |ir|::EnsuresFieldBound,
+    item: Value,
+    index: u64
+) -> Value
+    requires callee < program.machines.length && index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
+    terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+    transition index >= program.result_field_identity_count || index >= program.result_field_identities.length || goal.result_peer == 0u32 {
+        true -> Value { .. },
+        false -> {
+            let row: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+            let matched_left: bool8 = row.owner == callee && row.position == goal.prefix_offsets[0] && !row.result_is_length && row.source_has_field
+                && row.source_position == goal.prefix_offsets[0];
+            let matched_pair: bool8 = matched_left && has_matching_peer_identity(program, callee, row.parameter, goal.result_peer - 1u32, 0u64);
+            let arg: u32 = match matched_pair {
+                true -> |result_fields|::parameter_argument(program, program.machines[callee], call, call_id, row.parameter),
+                false -> 0u32
+            };
+            let resolved: Value = match arg != 0u32 {
+                false -> Value { .. },
+                true -> {
+                    let arg_ty: u32 = |records|::instruction(program, arg).type_id as u32;
+                    match |types|::type_kind(@facts.pool, arg_ty) == |types|::TY_KIND_DATA {
+                        true ->
+                            Value {
+                                effect: 0,
+                                id: arg,
+                                record: arg_ty,
+                                field: goal.prefix_offsets[0],
+                                block_idx: item.block_idx,
+                                block_local: item.block_local
+                            },
+                        false -> Value { .. }
+                    }
+                }
+            };
+            transition resolved.id != 0u32 {
+                true -> resolved,
+                false -> peer_identity_source_value(program, facts, callee, call_id, call, goal, item, index + 1u64)
+            }
+        }
+    }
+
+    machine has_matching_peer_identity(
+        program: @|ir|::LoweredProgram,
+        callee: u64,
+        parameter: u32,
+        peer_field: u32,
+        index: u64
+    ) -> bool8
+        requires index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
+        terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+        transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
+            true -> false,
+            false -> {
+                let row: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+                transition row.owner == callee && row.parameter == parameter && row.position == peer_field && !row.result_is_length && row.source_has_field
+                        && row.source_position == peer_field {
+                    true -> true,
+                    false -> has_matching_peer_identity(program, callee, parameter, peer_field, index + 1u64)
+                }
             }
         }
     }
