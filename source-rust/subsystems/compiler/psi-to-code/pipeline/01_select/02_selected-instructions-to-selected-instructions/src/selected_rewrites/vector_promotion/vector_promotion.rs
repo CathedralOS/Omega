@@ -616,7 +616,7 @@ mod byte_store_fusion;
 mod ccmp;
 #[path = "cleanup/cleanup.rs"]
 pub(crate) mod cleanup;
-#[path = "cleanup/cleanup_passes/mod.rs"]
+#[path = "cleanup/cleanup_passes/cleanup_passes.rs"]
 mod cleanup_passes;
 #[path = "scalar/encoded_scalar_specialization.rs"]
 mod encoded_scalar_specialization;
