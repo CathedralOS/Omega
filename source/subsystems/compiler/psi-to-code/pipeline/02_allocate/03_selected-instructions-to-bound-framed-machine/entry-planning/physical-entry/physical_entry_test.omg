@@ -3,6 +3,7 @@
 use physical_stack_switch.omg as sw;
 use physical_entry_plan.omg as pe;
 use physical_entry.omg as ep;
+use entry_stack_realization.omg as esr;
 
 public trait Stage03PhysicalEntryTests {
     machine run()
@@ -458,4 +459,259 @@ public machine test_physical_entry_entrypoints_wiring()
     ];
     let pe_ok: |pe|::PhysicalEntryPlanResult = |ep|::physical_entry_plan(base_contract(), sw_ok.incoming, @reqs[..], @privs[..], @mutable scopes[..]);
     assert_true(pe_ok.status == |pe|::PLAN_OK);
+}
+
+public machine test_entry_stack_realization_and_callback_preflight()
+    satisfies Stage03PhysicalEntryTests::run
+    crashes? Trap {
+    // 1. Positive: 2 contexts, 2 domains, relative Interrupted resolves to parent domain 1,
+    //    sequential epochs combine by max, simultaneous occupancies add with alignment,
+    //    Body adds WCSU on active domain only, bounded nesting multiplies demand.
+    let occs: [|esr|::DomainOccupancyEntry; 4] = [
+        |esr|::DomainOccupancyEntry { domain_id: 0u32, live_bytes: 24u64, align_bytes: 16u64 },
+        |esr|::DomainOccupancyEntry { domain_id: 0u32, live_bytes: 16u64, align_bytes: 16u64 },
+        |esr|::DomainOccupancyEntry {
+            domain_id: |esr|::DOMAIN_INTERRUPTED_RELATIVE,
+            live_bytes: 64u64,
+            align_bytes: 16u64
+        },
+        |esr|::DomainOccupancyEntry { domain_id: 1u32, live_bytes: 32u64, align_bytes: 16u64 }
+    ];
+    let epochs_ok: [|esr|::StackEpochRow; 3] = [
+        |esr|::StackEpochRow {
+            context_index: 0u32,
+            stage: |esr|::EPOCH_STAGE_ENTER,
+            active_domain: 0u32,
+            nesting_kind: |esr|::NEST_MASKED,
+            nesting_max_depth: 0u32,
+            provenance: |esr|::PROV_ARCHITECTURAL,
+            occupancy_start: 0u32,
+            occupancy_len: 2u32
+        },
+        |esr|::StackEpochRow {
+            context_index: 0u32,
+            stage: |esr|::EPOCH_STAGE_BODY,
+            active_domain: |esr|::DOMAIN_INTERRUPTED_RELATIVE,
+            nesting_kind: |esr|::NEST_BOUNDED,
+            nesting_max_depth: 2u32,
+            provenance: |esr|::PROV_GENERATED,
+            occupancy_start: 2u32,
+            occupancy_len: 1u32
+        },
+        |esr|::StackEpochRow {
+            context_index: 1u32,
+            stage: |esr|::EPOCH_STAGE_BODY,
+            active_domain: 1u32,
+            nesting_kind: |esr|::NEST_MASKED,
+            nesting_max_depth: 0u32,
+            provenance: |esr|::PROV_OPAQUE_ADMITTED,
+            occupancy_start: 3u32,
+            occupancy_len: 1u32
+        }
+    ];
+    mutable body_counts: [u32; 4];
+    mutable ep_sum: [u64; 4];
+    mutable dom_max: [u64; 4];
+    let comp_ok: |esr|::EntryStackCompositionResult = |ep|::physical_entry_compose_stack_realization(
+        2u32,
+        2u32,
+        2u32,
+        1u32,
+        true,
+        128u64,
+        @epochs_ok[..],
+        3u64,
+        @occs[..],
+        @mutable body_counts[..],
+        @mutable ep_sum[..],
+        @mutable dom_max[..]
+    );
+    // Domain 0: align_up(0,16)+24=24, align_up(24,16)+16=48.
+    // Domain 1: ctx0 Body (64 + 128) * 2 = 384; ctx1 Body (32 + 128) * 1 = 160 -> max = 384.
+    assert_true(comp_ok.status == |esr|::REALIZE_OK && comp_ok.saw_opaque_provenance);
+    assert_true(dom_max[0u64] == 48u64 && dom_max[1u64] == 384u64 && comp_ok.max_total_demand == 384u64);
+
+    // Negative twins: incomplete opaque roster, zero nest depth, unbounded nesting, duplicate Body.
+    assert_true(|ep|::physical_entry_compose_stack_realization(
+        2u32,
+        2u32,
+        1u32,
+        1u32,
+        true,
+        128u64,
+        @epochs_ok[..],
+        3u64,
+        @occs[..],
+        @mutable body_counts[..],
+        @mutable ep_sum[..],
+        @mutable dom_max[..]
+    ).status == |esr|::REALIZE_ERR_INCOMPLETE_OPAQUE_ROSTER);
+    let zero_nest: [|esr|::StackEpochRow; 1] = [|esr|::StackEpochRow { context_index: 0u32, stage: |esr|::EPOCH_STAGE_BODY, active_domain: 0u32, nesting_kind: |esr|::NEST_BOUNDED, nesting_max_depth: 0u32, provenance: |esr|::PROV_GENERATED, occupancy_start: 0u32, occupancy_len: 0u32 }];
+    assert_true(|ep|::physical_entry_compose_stack_realization(
+        1u32,
+        1u32,
+        0u32,
+        0u32,
+        false,
+        64u64,
+        @zero_nest[..],
+        1u64,
+        @occs[..],
+        @mutable body_counts[..],
+        @mutable ep_sum[..],
+        @mutable dom_max[..]
+    ).status == |esr|::REALIZE_ERR_ZERO_NEST_DEPTH);
+    let unb_nest: [|esr|::StackEpochRow; 1] = [|esr|::StackEpochRow { context_index: 0u32, stage: |esr|::EPOCH_STAGE_BODY, active_domain: 0u32, nesting_kind: |esr|::NEST_UNBOUNDED, nesting_max_depth: 4u32, provenance: |esr|::PROV_GENERATED, occupancy_start: 0u32, occupancy_len: 0u32 }];
+    assert_true(|ep|::physical_entry_compose_stack_realization(
+        1u32,
+        1u32,
+        0u32,
+        0u32,
+        false,
+        64u64,
+        @unb_nest[..],
+        1u64,
+        @occs[..],
+        @mutable body_counts[..],
+        @mutable ep_sum[..],
+        @mutable dom_max[..]
+    ).status == |esr|::REALIZE_ERR_UNBOUNDED_NESTING);
+    let dup_body: [|esr|::StackEpochRow; 2] = [
+        |esr|::StackEpochRow {
+            context_index: 0u32,
+            stage: |esr|::EPOCH_STAGE_BODY,
+            active_domain: 0u32,
+            nesting_kind: |esr|::NEST_MASKED,
+            nesting_max_depth: 0u32,
+            provenance: |esr|::PROV_GENERATED,
+            occupancy_start: 0u32,
+            occupancy_len: 0u32
+        },
+        |esr|::StackEpochRow {
+            context_index: 0u32,
+            stage: |esr|::EPOCH_STAGE_BODY,
+            active_domain: 0u32,
+            nesting_kind: |esr|::NEST_MASKED,
+            nesting_max_depth: 0u32,
+            provenance: |esr|::PROV_GENERATED,
+            occupancy_start: 0u32,
+            occupancy_len: 0u32
+        }
+    ];
+    assert_true(|ep|::physical_entry_compose_stack_realization(
+        1u32,
+        1u32,
+        0u32,
+        0u32,
+        false,
+        64u64,
+        @dup_body[..],
+        2u64,
+        @occs[..],
+        @mutable body_counts[..],
+        @mutable ep_sum[..],
+        @mutable dom_max[..]
+    ).status == |esr|::REALIZE_ERR_BAD_BODY_COUNT);
+
+    // 2. ProviderSelected per-context resolution + negative twins.
+    let choices_ok: [|esr|::ProviderContextChoice; 2] = [
+        |esr|::ProviderContextChoice {
+            disposition: |esr|::DISPOSITION_PROVIDER_SELECTED,
+            choice_kind: |esr|::CONTEXT_CHOICE_INTERRUPTED,
+            provisioned_domain: 0u32,
+            has_target_arrival_rule: true
+        },
+        |esr|::ProviderContextChoice {
+            disposition: |esr|::DISPOSITION_PROVIDER_SELECTED,
+            choice_kind: |esr|::CONTEXT_CHOICE_PROVISIONED,
+            provisioned_domain: 2u32,
+            has_target_arrival_rule: true
+        }
+    ];
+    mutable resolved_doms: [u32; 4];
+    let pr_ok: |esr|::ProviderResolutionResult = |ep|::physical_entry_resolve_provider_selected(
+        |esr|::DISPOSITION_PROVIDER_SELECTED,
+        1u32,
+        true,
+        3u32,
+        @choices_ok[..],
+        2u64,
+        @mutable resolved_doms[..]
+    );
+    assert_true(pr_ok.status == |esr|::REALIZE_OK && pr_ok.resolved_count == 2u32 && !pr_ok.all_same_domain);
+    assert_true(resolved_doms[0u64] == 1u32 && resolved_doms[1u64] == 2u32);
+    let choices_no_rule: [|esr|::ProviderContextChoice; 2] = [
+        |esr|::ProviderContextChoice {
+            disposition: |esr|::DISPOSITION_PROVIDER_SELECTED,
+            choice_kind: |esr|::CONTEXT_CHOICE_INTERRUPTED,
+            provisioned_domain: 0u32,
+            has_target_arrival_rule: false
+        },
+        |esr|::ProviderContextChoice {
+            disposition: |esr|::DISPOSITION_PROVIDER_SELECTED,
+            choice_kind: |esr|::CONTEXT_CHOICE_PROVISIONED,
+            provisioned_domain: 2u32,
+            has_target_arrival_rule: false
+        }
+    ];
+    assert_true(|ep|::physical_entry_resolve_provider_selected(
+        |esr|::DISPOSITION_PROVIDER_SELECTED,
+        1u32,
+        true,
+        3u32,
+        @choices_no_rule[..],
+        2u64,
+        @mutable resolved_doms[..]
+    ).status == |esr|::REALIZE_ERR_CONDITIONAL_WITHOUT_RULE);
+    assert_true(|ep|::physical_entry_resolve_provider_selected(
+        |esr|::DISPOSITION_DEDICATED,
+        1u32,
+        true,
+        3u32,
+        @choices_ok[..],
+        2u64,
+        @mutable resolved_doms[..]
+    ).status == |esr|::REALIZE_ERR_DISPOSITION_MISMATCH);
+
+    // 3. Foreign callback entry stack preflight & switch decisions.
+    let cb_fit: |esr|::CallbackEntryPreflightResult = |ep|::physical_entry_plan_foreign_callback_stack(
+        |esr|::CALLBACK_MODE_PREFLIGHT,
+        4096u64,
+        512u64,
+        8192u64,
+        0u64
+    );
+    assert_true(cb_fit.status == |esr|::REALIZE_OK && cb_fit.outcome == |esr|::CALLBACK_OUTCOME_FIT && cb_fit.required_bytes == 4608u64 && !cb_fit.adds_source_crash_cause);
+    let cb_unavail: |esr|::CallbackEntryPreflightResult = |ep|::physical_entry_plan_foreign_callback_stack(
+        |esr|::CALLBACK_MODE_PREFLIGHT,
+        4096u64,
+        512u64,
+        4607u64,
+        0u64
+    );
+    assert_true(cb_unavail.status == |esr|::REALIZE_OK && cb_unavail.outcome == |esr|::CALLBACK_OUTCOME_UNAVAILABLE && !cb_unavail.adds_source_crash_cause);
+    let cb_sw_ok: |esr|::CallbackEntryPreflightResult = |ep|::physical_entry_plan_foreign_callback_stack(
+        |esr|::CALLBACK_MODE_SWITCH_OWNED,
+        4096u64,
+        512u64,
+        0u64,
+        8192u64
+    );
+    assert_true(cb_sw_ok.status == |esr|::REALIZE_OK && cb_sw_ok.outcome == |esr|::CALLBACK_OUTCOME_SWITCH_OWNED);
+    let cb_sw_bad: |esr|::CallbackEntryPreflightResult = |ep|::physical_entry_plan_foreign_callback_stack(
+        |esr|::CALLBACK_MODE_SWITCH_OWNED,
+        4096u64,
+        512u64,
+        0u64,
+        4607u64
+    );
+    assert_true(cb_sw_bad.status == |esr|::REALIZE_ERR_INSUFFICIENT_OWNED_STACK);
+    let cb_ovf: |esr|::CallbackEntryPreflightResult = |ep|::physical_entry_plan_foreign_callback_stack(
+        |esr|::CALLBACK_MODE_PREFLIGHT,
+        |esr|::U64_MAX_VALUE,
+        1u64,
+        8192u64,
+        0u64
+    );
+    assert_true(cb_ovf.status == |esr|::REALIZE_ERR_OVERFLOW);
 }
