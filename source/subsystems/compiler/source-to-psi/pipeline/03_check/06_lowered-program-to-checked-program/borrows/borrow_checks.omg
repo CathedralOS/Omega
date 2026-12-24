@@ -1831,6 +1831,15 @@ data PeelCallLoans {
 // With several mutable arguments a callee could store one reference
 // into another referent. Require reference-free value storage (scalars,
 // fixed arrays of value storage, or nested records/sums of value storage).
+machine is_immutable_param_value(
+    program: @|lpir|::LoweredProgram,
+    argument: |lpir|::LoweredInst
+) -> bool8 {
+    let slot: u64 = (argument.arg_a as u64) -| 1u64;
+    argument.op == |lpir|::OP_PARAM || (argument.op == |lpir|::OP_LOAD_LOCAL && argument.arg_a > 0u32 && slot < program.locals.length && slot < (program.local_count as u64)
+        && program.locals[slot].is_param && !program.locals[slot].is_mutable)
+}
+
 machine referent_is_value_storage(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -2415,7 +2424,7 @@ machine finish_call_temporaries(
                             }
                         },
                         !call_arg_type_compatible(@facts.pool, formal, argument.type_id as u32) -> none,
-                        |value_storage|::reference_free(program, facts, formal) || |instruction_shapes|::literal_argument(program, facts, block_idx, id, argument, formal) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
+                        |value_storage|::reference_free(program, facts, formal) || |instruction_shapes|::literal_argument(program, facts, block_idx, id, argument, formal) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) || (|value_storage|::mutable_reference_free(program, facts, formal) && is_immutable_param_value(program, argument)) ->
                             finish_call_temporaries(
                                 program,
                                 facts,
