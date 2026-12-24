@@ -208,8 +208,8 @@ public machine test_boundary_signature_preserves_the_declared_alias_across_files
             check(terminates_guarantee);
             let index: u64 = first as u64;
             check(count == 1 && index < pair.typed.boundary_types.parameters.length);
-            let start: u64 = pair.typed.boundary_types.parameters[index].start;
-            let end: u64 = pair.typed.boundary_types.parameters[index].end;
+            let start: u64 = pair.typed.boundary_types.parameters[index].start as u64;
+            let end: u64 = pair.typed.boundary_types.parameters[index].end as u64;
             check(start <= end && end <= pair.typed.boundary_types.bytes.length);
             check(result.start <= result.end && result.end <= pair.typed.boundary_types.bytes.length);
             check(matches(@pair.typed.boundary_types.bytes[start..end], "Buffer<0x4u64>"));
@@ -418,7 +418,7 @@ public machine test_fixed_array_defaults_keep_the_declared_extent()
     check(work.lowered.arg_count == 0 && zero.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
     check(zero.arg_a == 0 && zero.arg_b == 0 && zero.imm_u64 == 0 && zero.type_id == work.lowered.locals[0].type_id);
     check(work.lowered.insts[1].op == |ir|::OP_STORE_LOCAL && work.lowered.insts[1].arg_b == 1);
-    work.lowered.insts[0].type_id = |types|::TYPE_U64;
+    work.lowered.insts[0].type_id = |types|::TYPE_U64 as u16;
     check(!|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
@@ -501,7 +501,7 @@ public machine test_named_local_call_checks_the_binding_and_scalar_operands()
     work.lowered.insts[4].arg_a = 4;
     refuse(@mutable work);
     work.lowered.insts[4] = call;
-    work.lowered.insts[4].type_id = |types|::TYPE_BOOL;
+    work.lowered.insts[4].type_id = |types|::TYPE_BOOL as u16;
     refuse(@mutable work);
     work.lowered.insts[4] = call;
     work.lowered.args[0] = 3;
@@ -582,7 +582,7 @@ public machine test_stored_machine_has_a_value_and_a_checked_declaration()
     work.lowered.insts[0].arg_b = work.lowered.machines[0].sym_id;
     refuse(@mutable work);
     work.lowered.insts[0] = value;
-    work.lowered.insts[0].type_id = |types|::TYPE_I32;
+    work.lowered.insts[0].type_id = |types|::TYPE_I32 as u16;
     refuse(@mutable work);
     work.lowered.insts[0] = value;
     let start: u32 = work.lowered.machines[1].param_start;
@@ -861,7 +861,7 @@ public machine test_constants_keep_the_selected_nullary_case()
     check(value.op == |ir|::OP_CASE_INIT && value.arg_b == 0);
     let device: u32 = work.resolved.expr_syms[0];
     check(device != 0 && value.imm_u64 == (device as u64));
-    check(|types|::case_matches_subject(@work.typed, device, value.type_id));
+    check(|types|::case_matches_subject(@work.typed, device, value.type_id as u32));
     let affine: @[u8] = "data Target { case Host; case Device; } const first: Target = Target::Device; machine get() -> Target { first }";
     check(|envelope|::parse_through_check_text(affine, @mutable work) in |envelope|::ParseThroughCheckResult::PrepareRefused);
     let invalid: @[u8] = "data Target [copy] { case Device(id: u64); } const broken: Target = Target::Device; machine main() {}";
@@ -899,7 +899,7 @@ public machine test_wide_integer_literals_retain_both_words()
     exercise("machine main() { let x: u128 = 0o2000000000000000000000u128; }", 1u64, 0u64, @mutable work);
 
     // The high word cannot be discarded by changing the result carrier.
-    work.lowered.insts[0].type_id = |types|::TYPE_U64;
+    work.lowered.insts[0].type_id = |types|::TYPE_U64 as u16;
     |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
     check(|envelope|::parse_through_check_text("machine main() { let x: i128 = 170141183460469231731687303715884105728i128; }", @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);

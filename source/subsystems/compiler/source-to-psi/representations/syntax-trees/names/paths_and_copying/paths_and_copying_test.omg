@@ -110,10 +110,11 @@ machine source_site(
     source_id: u64,
     start: u64,
     end: u64
-) -> |relocation|::SyntaxSourceSpan {
+) -> |relocation|::SyntaxSourceSpan
+    requires source_id <= 4294967295u64 && start <= 4294967295u64 && end <= 4294967295u64 {
     |relocation|::SyntaxSourceSpan {
-        source_id: source_id,
-        span: |relocation|::SyntaxSpan { start: start, end: end }
+        source_id: source_id as u32,
+        span: |relocation|::SyntaxSpan { start: start as u32, end: end as u32 }
     }
 }
 
@@ -295,7 +296,8 @@ machine selected_path(
 machine source_name(
     start: u64,
     end: u64
-) -> |identifiers|::Identifier {
+) -> |identifiers|::Identifier
+    requires start <= 4294967295u64 && end <= 4294967295u64 {
     |identifiers|::ident_source_backed(3u32, source_site(17, start, end))
 }
 

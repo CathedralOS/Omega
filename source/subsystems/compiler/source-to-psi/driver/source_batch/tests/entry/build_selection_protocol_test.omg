@@ -556,8 +556,8 @@ machine verify_pages(
                             check(row.names.count > 0 && row.names.start.generation == 1);
                             match row.route.kind != |side|::CALL_PRODUCT {
                                 true -> {
-                                    let at: u64 = row.root.source_span.span.start;
-                                    let end: u64 = row.root.source_span.span.end;
+                                    let at: u64 = row.root.source_span.span.start as u64;
+                                    let end: u64 = row.root.source_span.span.end as u64;
                                     check(at < end && end <= entry.length);
                                     check(|side|::name_equals(@symbols.names, |side|::lookup_name_id(@symbols.names, "bind"), @entry[at..end]));
                                     match row.route.kind == |side|::CALL_ROOT_DESCRIPTION {
@@ -706,8 +706,8 @@ machine check_other_operands(
         true -> {
             check(row.route.kind == |side|::CALL_PRODUCT && row.names.count == 1 && row.values.count == 2 && row.target != 0);
             check(row.operands.provider.name == 0 && row.operands.source_span.source_id == 0);
-            let start: u64 = subject.written.start;
-            let end: u64 = subject.written.end;
+            let start: u64 = subject.written.start as u64;
+            let end: u64 = subject.written.end as u64;
             check(row.operands.source_span.span.end < start && start < end && end <= entry.length);
             match binding {
                 true ->
@@ -749,8 +749,8 @@ machine verify_group_operands(
             let adapter: |types|::ProductOperand = row.operands.provider;
             check(row.operands.source_span.source_id == 0);
             check(|side|::name_equals(@typed.selection_names, requirement.name, "|suite|::Tests::run"));
-            let start: u64 = requirement.written.start;
-            let end: u64 = requirement.written.end;
+            let start: u64 = requirement.written.start as u64;
+            let end: u64 = requirement.written.end as u64;
             check(start < end && end <= entry.length);
             match requirement.applied {
                 true -> check(end - start == "|suite|::Tests<u64>::run".length),

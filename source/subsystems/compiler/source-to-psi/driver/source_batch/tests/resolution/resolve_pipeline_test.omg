@@ -353,7 +353,7 @@ public machine test_case_membership_checks_the_tag_without_constructing_payload(
     |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     require_ok(!workspace.verdict.admitted);
     workspace.lowered.insts[2] = first;
-    workspace.lowered.insts[2].type_id = |envelope|::STAGE03_TYPE_U64;
+    workspace.lowered.insts[2].type_id = |envelope|::STAGE03_TYPE_U64 as u16;
     |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     require_ok(!workspace.verdict.admitted);
 }
