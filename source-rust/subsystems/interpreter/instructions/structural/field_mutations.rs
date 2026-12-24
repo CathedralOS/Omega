@@ -1480,7 +1480,7 @@ impl TerminalExecution<'_> {
         let types = self.structural_types();
         let root = completed.structural_type;
         let length = terminal_semantics::reference_storage_size(types, root).ok_or(malformed())?;
-        let fields = crate::storage::reference::scalar_storage_fragments(
+        let fields = crate::storage::reference::aggregate_views::record_scalar_write_fragments(
             &types,
             root,
             0,
