@@ -1291,7 +1291,6 @@
 68 source/subsystems/compiler/source-to-psi/representations/syntax-trees/types/type_preparation_index.omg
 104 source/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/domains/domain_aliases.omg
 60 source/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/machine_parameter_scope.omg
-120 source/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/pattern_components.omg
 64 source/subsystems/compiler/source-to-psi/representations/typed-trees/proofs/refinement_ceilings.omg
 56 source/subsystems/compiler/source-to-psi/representations/typed-trees/selection/selection_and_scoped_occurrences/declaration_selection.omg
 52 source/subsystems/compiler/source-to-psi/representations/typed-trees/selection/selection_exclusions.omg
