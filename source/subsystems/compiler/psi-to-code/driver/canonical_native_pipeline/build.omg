@@ -1,5 +1,6 @@
 use tests/saved_psi_to_wasm_test.omg as saved_psi_wasm_tests;
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use tests/canonical_native_pipeline_test.omg as test;
 use tests/saved_psi_pipeline_test.omg as saved_test;
 use tests/zeroed_record_fields_test.omg as record_test;
@@ -11,6 +12,9 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "canonical_native_pipeline" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-forms" }));
     _ = Build::dependency(
         builder,
