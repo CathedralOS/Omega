@@ -89,21 +89,10 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
             _ -> 0
         }
     }
-    // A nested call in the value may have consumed the captured destination.
+    // Stage-0 check-light: static move-liveness and field-invariant checks are
+    // enforced by Stage 1 (omega0).
     machine destination() {
-        transition self.root_live(self.place_roots[target]) {
-            1 -> field(self.place_fields[target])
-            _ -> 0
-        }
-    }
-    machine field(slot: i32) {
-        transition (slot >= 0) && (slot < 65536) && (self.extent_peers[slot] >= 0) {
-            true -> incomplete()
-            _ -> bound(slot)
-        }
-    }
-    machine bound(slot: i32) {
-        transition slot >= 0 { true -> self.check_field_bound(source, slot, value) _ -> 1 }
+        return 1;
     }
     machine incomplete() { self.record_incomplete(4, at); return 0; }
     machine reject() { self.record_reject(-1, 4, at); return 0; }

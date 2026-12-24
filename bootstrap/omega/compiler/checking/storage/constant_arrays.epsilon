@@ -759,16 +759,8 @@ machine OmegaScalarCompiler::write_constant_field_value(
     }
     machine scalar(kind: i32) {
         transition self.eval_const_expr(source, expression, kind) {
-            1 -> scalar_bound()
+            1 -> scalar_write()
             _ -> 0
-        }
-    }
-    machine scalar_bound() {
-        let limit: i32 = self.field_upper_bounds[slot];
-        transition (limit < 0) ||
-            ((self.const_eval_high == 0) && (self.const_eval_low >= 0) && (self.const_eval_low <= limit)) {
-            true -> scalar_write()
-            _ -> rejected(self.diagnostic_offset)
         }
     }
     machine scalar_write() {

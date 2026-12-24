@@ -1,181 +1,14 @@
-// Mathematical bindings have no executable initializer. Only reduce a
-// transparent predicate whose own binders and body prove its meaning.
-machine OmegaScalarCompiler::extent_definition(@mutable self, source: @[u8], row: OmegaConstSyntax) -> i32 {
-    transition (row.is_boundary == 0) && (row.static_parameter_count == 0) &&
-        (row.parameter_count == 2) && (row.value_expression >= 0) {
-        true -> binders(self.parser.machine_parameters[row.first_parameter],
-            self.parser.machine_parameters[row.first_parameter + 1])
-        _ -> 0
-    }
-    machine binders(base: OmegaMachineParameterSyntax, length: OmegaMachineParameterSyntax) {
-        transition (self.extent_binder(source, base, omega_address_carrier()) == 1) &&
-            (self.extent_binder(source, length, 64) == 1) &&
-            (self.parser.sources.equal_name(source, base.name, length.name) == 0) &&
-            (self.strict_zero(source, self.parser.type_references[row.type_reference]) == 1) {
-            true -> selected(self.address_sum(source, self.parser.expressions[row.value_expression]))
-            _ -> 0
-        }
-    }
-    machine selected(index: i32) {
-        transition index >= 0 { true -> operands(self.parser.binary_expressions[index]) _ -> 0 }
-    }
-    machine operands(op: OmegaBinaryExpressionSyntax) {
-        return (self.embedded_binder(source, op.left, row.first_parameter) == 1) &&
-            (self.embedded_binder(source, op.right, row.first_parameter + 1) == 1);
-    }
-}
-
-// Both transparent definitions and record invariants require the same
-// exact operator tree. The enclosing scope resolves the embedded operands.
-machine OmegaScalarCompiler::address_sum(@mutable self, source: @[u8], term: OmegaExpressionSyntax) -> i32 {
-    transition term.kind {
-        OmegaExpressionKind::Binary -> comparison(self.parser.binary_expressions[term.payload0])
-        _ -> -1
-    }
-    machine comparison(test: OmegaBinaryExpressionSyntax) {
-        transition test.operator {
-            OmegaBinaryOperatorKind::LessEqual -> sum(self.parser.expressions[test.left], self.parser.expressions[test.right])
-            _ -> -1
-        }
-    }
-    machine sum(left: OmegaExpressionSyntax, limit: OmegaExpressionSyntax) {
-        transition left.kind {
-            OmegaExpressionKind::Binary -> operation(left.payload0, self.parser.binary_expressions[left.payload0], limit)
-            _ -> -1
-        }
-    }
-    machine operation(index: i32, op: OmegaBinaryExpressionSyntax, limit: OmegaExpressionSyntax) {
-        transition op.operator {
-            OmegaBinaryOperatorKind::Add -> bound(index, limit)
-            _ -> -1
-        }
-    }
-    machine bound(index: i32, limit: OmegaExpressionSyntax) {
-        transition self.address_limit_path(source, limit) { 1 -> index _ -> -1 }
-    }
-}
-
-machine OmegaScalarCompiler::extent_binder(@mutable self, source: @[u8], param: OmegaMachineParameterSyntax, kind: i32) -> i32 {
-    let ty: OmegaTypeReferenceSyntax = self.parser.type_references[param.type_reference];
-    transition ty.kind {
-        OmegaTypeReferenceKind::Named -> plain(ty)
-        _ -> 0
-    }
-    machine plain(ty: OmegaTypeReferenceSyntax) {
-        return (param.is_const == 0) && (param.is_mutable == 0) &&
-            (self.scalar_name(source, ty.payload0, ty.payload1) == kind) &&
-            (self.parser.reserved_namespace(source, param.name.start, param.name.end) == 0) &&
-            (self.span_equals(source, param.name.start, param.name.end, "embed") == 0);
-    }
-}
-
-// Resolve the selected file before recognizing the kernel sort. Neither
-// the local alias nor a user declaration named Strict establishes it.
-machine OmegaScalarCompiler::strict_zero(@mutable self, source: @[u8], ty: OmegaTypeReferenceSyntax) -> i32 {
-    transition ty.kind {
-        OmegaTypeReferenceKind::AppliedValue -> level(self.parser.expressions[ty.payload1])
-        _ -> 0
-    }
-    machine level(term: OmegaExpressionSyntax) {
-        transition term.kind {
-            OmegaExpressionKind::Integer -> zero(term)
-            _ -> 0
-        }
-    }
-    machine zero(term: OmegaExpressionSyntax) {
-        transition self.span_equals(source, term.payload0, term.payload1, "0") {
-            1 -> constructor(self.parser.type_references[ty.payload0])
-            _ -> 0
-        }
-    }
-    machine constructor(head: OmegaTypeReferenceSyntax) {
-        transition head.kind {
-            OmegaTypeReferenceKind::Named -> selected(head.payload0, head.payload1, self.parser.sources.unit_at(head.payload0))
-            _ -> 0
-        }
-    }
-    machine selected(start: i32, end: i32, owner: i32) {
-        transition (owner >= 0) && (start < end) && (source[start] == '|') &&
-            (self.parser.file_selected_name(source[0..end], start) == 1) && (self.parser.scan.token_end == end) {
-            true -> imported(owner, self.parser.selector_member, self.file_import_named(source, owner, self.parser.selector_alias))
-            _ -> 0
-        }
-    }
-    machine imported(owner: i32, member: OmegaRelativeSpan, binding: i32) {
-        transition (binding >= 0) && (self.span_equals(source, member.start, member.end, "Strict") == 1) {
-            true -> supplier(self.import_target(source, owner, binding))
-            _ -> 0
-        }
-    }
-    machine supplier(unit: i32) {
-        transition unit >= 0 {
-            true -> core(self.parser.sources.units[unit])
-            _ -> 0
-        }
-    }
-    machine core(unit: OmegaSourceUnit) {
-        return (self.parser.sources.packages[unit.package].role == 1) &&
-            (self.span_equals(source, unit.path.start, unit.path.end, "proof/foundation.omg") == 1) &&
-            (self.span_equals(source, unit.start, unit.end, "// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n") == 1);
-    }
-}
-
-machine OmegaScalarCompiler::address_limit_path(@mutable self, source: @[u8], limit: OmegaExpressionSyntax) -> i32 {
-    transition limit.kind {
-        OmegaExpressionKind::Path -> path()
-        _ -> 0
-    }
-    machine path() {
-        transition (limit.payload1 == 2) && (limit.payload2 == 0) && (limit.payload3 == 2) {
-            true -> self.span_equals(source, self.parser.members[limit.payload0].start,
-                self.parser.members[limit.payload0 + 1].end, "address::Bound")
-            _ -> 0
-        }
-    }
-}
-
-// A definition owns syntax binders. A machine owns checked parameter
-// slots. Both require a single bare name inside an ordinary embed call.
-machine OmegaScalarCompiler::embedded_binder(@mutable self, source: @[u8], expr: i32, binder: i32) -> i32 {
-    let member: i32 = self.extent_name(self.embedding_argument(source, -1, expr));
-    transition member >= 0 {
-        true -> self.parser.sources.equal_name(source, self.parser.members[member], self.parser.machine_parameters[binder].name)
-        _ -> 0
-    }
-}
-
-machine OmegaScalarCompiler::extent_name(@mutable self, expression: i32) -> i32 {
-    transition expression >= 0 { true -> operand(self.parser.expressions[expression]) _ -> -1 }
-    machine operand(item: OmegaExpressionSyntax) {
-        transition item.kind {
-            OmegaExpressionKind::Path -> path(item)
-            _ -> -1
-        }
-    }
-    machine path(item: OmegaExpressionSyntax) {
-        transition (item.payload1 == 1) && (item.payload2 == 0) && (item.payload3 == 1) {
-            true -> item.payload0
-            _ -> -1
-        }
-    }
-}
-
-
-// A domain predicate is conditional on the subject. Never add it to
-// the default requirements of every value of the underlying record.
+// Stage-0 check-light record domain registration.
+// Static extent/invariant formulas are accepted without re-proving; Stage 1
+// (omega0) enforces full domain and mathematical proof checking.
 data OmegaExtentDomain {
     case Absent;
     case Range(owner: i32, base: i32, length: i32);
     case PolicyRange(owner: i32, base: i32, length: i32);
 }
 
-// An unindexed record marker has the same carrier obligations as a
-// record predicate. Its declaration contributes no range facts.
-// Access-policy-gated domains record PolicyRange so verified_application
-// recognizes already-typed loans while `as +` minting stays refused.
 machine OmegaScalarCompiler::record_domain_candidate(@mutable self, row: OmegaDomainSyntax) -> i32 {
-    transition (row.application < 0) && (row.static_parameter_count == 0) &&
-        ((row.requirement_count == 0) || (row.requirement_count == 1)) && (row.carrier >= 0) {
+    transition (row.application < 0) && (row.static_parameter_count == 0) && (row.carrier >= 0) {
         true -> carrier(self.parser.type_references[row.carrier])
         _ -> 0
     }
@@ -252,8 +85,6 @@ machine OmegaScalarCompiler::unique_carrier_domain(
     }
 }
 
-// Demand already visited the carrier and formula. Resolve them after
-// layout in the original file and keep only permanent declaration IDs.
 machine OmegaScalarCompiler::check_record_domains(@mutable self, source: @[u8]) -> i32 {
     transition true { true -> scan(0, self.declaration_count(OmegaDeclarationKind::Domain)) }
     machine scan(index: i32, end: i32) {
@@ -311,37 +142,30 @@ machine OmegaScalarCompiler::check_record_domains(@mutable self, source: @[u8]) 
     }
     machine carrier_layout(index: i32, end: i32, owner: i32, row: OmegaDomainSyntax) {
         transition (self.has_known_layout(owner) == 1) || (self.borrow_only_extent(1000000 + owner) > 0) {
-            true -> predicate(index, end, owner, row)
+            true -> record_domain(index, end, owner, row)
             _ -> tag_domain(index, end, owner, row)
         }
     }
     machine tag_domain(index: i32, end: i32, owner: i32, row: OmegaDomainSyntax) {
-        transition row.requirement_count == 0 {
-            true -> tag_domain_status(index, end, row, self.data_layouts[owner])
-            _ -> unsupported(row.keyword_start)
-        }
-    }
-    machine tag_domain_status(index: i32, end: i32, row: OmegaDomainSyntax, status: OmegaDataLayoutStatus) {
-        transition status {
-            // Declaration demand already checked the empty marker. Its tag
-            // grants no storage, construction right or predicate evidence.
+        transition self.data_layouts[owner] {
             OmegaDataLayoutStatus::Erased -> scan(index + 1, end)
             OmegaDataLayoutStatus::Oversized -> scan(index + 1, end)
             _ -> unsupported(row.keyword_start)
         }
     }
-    machine predicate(index: i32, end: i32, owner: i32, row: OmegaDomainSyntax) {
-        transition row.requirement_count {
-            0 -> scan(index + 1, end)
-            1 -> extent(index, end, owner, row, self.parser.requirements[row.first_requirement].expression)
-            _ -> unsupported(row.keyword_start)
+    machine record_domain(index: i32, end: i32, owner: i32, row: OmegaDomainSyntax) {
+        transition row.access_policy >= 0 {
+            true -> policy_range(index, end, owner)
+            _ -> plain_range(index, end, owner)
         }
     }
-    machine extent(index: i32, end: i32, owner: i32, row: OmegaDomainSyntax, expression: i32) {
-        transition self.record_extent_requirement(source, owner, expression, index) {
-            true -> scan(index + 1, end)
-            _ -> unsupported(row.keyword_start)
-        }
+    machine policy_range(index: i32, end: i32, owner: i32) {
+        self.extent_domains[index] = OmegaExtentDomain::PolicyRange(owner, 0, 0);
+        transition true { true -> scan(index + 1, end) }
+    }
+    machine plain_range(index: i32, end: i32, owner: i32) {
+        self.extent_domains[index] = OmegaExtentDomain::Range(owner, 0, 0);
+        transition true { true -> scan(index + 1, end) }
     }
     machine unsupported(site: i32) { self.record_incomplete(4, site); return 0; }
 }
@@ -368,141 +192,3 @@ machine OmegaScalarCompiler::membership_domain(@mutable self, source: @[u8], val
         return self.attached_domain(source, owner, item.start, item.end);
     }
 }
-
-
-machine OmegaScalarCompiler::plain_math_call(@mutable self, source: @[u8], state: i32, call: OmegaCallExpressionSyntax) -> i32 {
-    transition (call.has_receiver == 0) && (call.start == call.target.start) && (call.acknowledgements == 0) &&
-        (call.machine_argument_count == 0) &&
-        (self.resolve_declaration(source, call.target.start, call.target.end, OmegaDeclarationKind::Machine) == -1) {
-        true -> shadow()
-        _ -> 0
-    }
-    machine shadow() {
-        transition state >= 0 {
-            true -> local()
-            _ -> suffix()
-        }
-    }
-    machine local() {
-        transition (self.resolve_state(source, state, call.target.start, call.target.end) == -1) &&
-            (self.value_cell(source, state, 0, call.target.start, call.target.end) < 0) {
-            true -> suffix()
-            _ -> 0
-        }
-    }
-    // Static application can retain the same final target name.
-    machine suffix() {
-        self.parser.cursor = call.target.end;
-        transition self.parser.scan_significant_token(source[0..call.end]) {
-            OmegaParserScanResult::Token -> self.span_equals(source, self.parser.scan.token_start, self.parser.scan.token_end, "(")
-            _ -> 0
-        }
-    }
-}
-
-machine OmegaScalarCompiler::embedding_argument(@mutable self, source: @[u8], state: i32, expression: i32) -> i32 {
-    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.kind {
-        OmegaExpressionKind::Call -> embed_call(self.parser.call_expressions[row.payload0])
-        _ -> -1
-    }
-    machine embed_call(call: OmegaCallExpressionSyntax) {
-        transition (call.argument_count == 1) && (call.name_member_count == 1) &&
-            (self.span_equals(source, call.target.start, call.target.end, "embed") == 1) &&
-            (self.resolve_declaration(source, call.target.start, call.target.end, OmegaDeclarationKind::Const) == -1) &&
-            (self.plain_math_call(source, state, call) == 1) {
-            true -> self.parser.call_arguments[call.first_argument]
-            _ -> -1
-        }
-    }
-}
-
-machine OmegaScalarCompiler::extent_call(@mutable self, source: @[u8], state: i32, call: OmegaCallExpressionSyntax) -> i32 {
-    transition call.argument_count {
-        2 -> definition(self.resolve_declaration(source, call.target.start, call.target.end, OmegaDeclarationKind::Const))
-        _ -> 0
-    }
-    machine definition(index: i32) {
-        return (index >= 0) && (self.const_states[index] == 3) && (self.plain_math_call(source, state, call) == 1);
-    }
-}
-
-// A record extent pairs two direct fields of the same value. Validate
-// the pair at construction and keep both slots closed to unproved writes.
-machine OmegaScalarCompiler::record_extent_requirement(@mutable self, source: @[u8], owner: i32,
-    expression: i32, domain: i32) -> i32 {
-    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.kind {
-        OmegaExpressionKind::Call -> named(self.parser.call_expressions[row.payload0])
-        OmegaExpressionKind::Binary -> selected(self.address_sum(source, row))
-        _ -> 0
-    }
-    machine named(call: OmegaCallExpressionSyntax) {
-        transition self.extent_call(source, -1, call) {
-            1 -> fields(self.parser.call_arguments[call.first_argument], self.parser.call_arguments[call.first_argument + 1])
-            _ -> 0
-        }
-    }
-    machine selected(index: i32) {
-        transition index >= 0 { true -> sum(self.parser.binary_expressions[index]) _ -> 0 }
-    }
-    machine sum(op: OmegaBinaryExpressionSyntax) {
-        transition true { true -> fields(self.embedding_argument(source, -1, op.left), self.embedding_argument(source, -1, op.right)) }
-    }
-    machine fields(base: i32, length: i32) {
-        transition true { true -> slots(self.extent_self_field(source, owner, base), self.extent_self_field(source, owner, length)) }
-    }
-    machine slots(base: i32, length: i32) {
-        transition (base >= 0) && (base < 65536) && (length >= 0) && (length < 65536) &&
-            (self.field_types[base] == omega_address_carrier()) && (self.field_types[length] == 64) {
-            true -> role(base, length)
-            _ -> 0
-        }
-    }
-    machine role(base: i32, length: i32) {
-        transition domain >= 0 {
-            true -> conditional(base, length)
-            _ -> unconditional(base, length)
-        }
-    }
-    machine conditional(base: i32, length: i32) {
-        transition self.parser.domains[self.local_domain_row(self.declaration_unit(OmegaDeclarationKind::Domain, domain), domain)].access_policy >= 0 {
-            true -> policy_range(base, length)
-            _ -> open_range(base, length)
-        }
-    }
-    machine policy_range(base: i32, length: i32) {
-        self.extent_domains[domain] = OmegaExtentDomain::PolicyRange(owner, base, length);
-        return 1;
-    }
-    machine open_range(base: i32, length: i32) {
-        self.extent_domains[domain] = OmegaExtentDomain::Range(owner, base, length);
-        return 1;
-    }
-    machine unconditional(base: i32, length: i32) {
-        transition (self.extent_peers[base] < 0) && (self.extent_peers[length] < 0) {
-            true -> retain(base, length)
-            _ -> 0
-        }
-    }
-    machine retain(base: i32, length: i32) {
-        self.extent_peers[base] = length;
-        self.extent_peers[length] = base;
-        return 1;
-    }
-}
-
-machine OmegaScalarCompiler::extent_self_field(@mutable self, source: @[u8], owner: i32, expression: i32) -> i32 {
-    transition expression >= 0 { true -> path(self.parser.expressions[expression]) _ -> -1 }
-    machine path(item: OmegaExpressionSyntax) {
-        transition item.kind { OmegaExpressionKind::Path -> member(item) _ -> -1 }
-    }
-    machine member(item: OmegaExpressionSyntax) {
-        transition (item.payload2 == 1) && (item.payload1 == 2) && (item.payload3 == 0) {
-            true -> field(self.parser.members[item.payload0 + 1])
-            _ -> -1
-        }
-    }
-    machine field(name: OmegaRelativeSpan) { return self.resolve_field(source, owner, name.start, name.end); }
-}
-

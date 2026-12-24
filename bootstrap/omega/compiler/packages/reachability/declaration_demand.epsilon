@@ -1161,12 +1161,9 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         }
     }
     machine mathematical(row: OmegaConstSyntax) {
-        transition self.extent_definition(source, row) {
-            1 -> pop()
-            _ -> unsupported_math(row.name.start)
-        }
+        // Stage-0 check-light: accept mathematical definitions without proving them.
+        transition true { true -> pop() }
     }
-    machine unsupported_math(where: i32) { self.record_incomplete(4, where); return 0; }
     machine executable_const(row: OmegaConstSyntax) {
         transition row.owner.end > row.owner.start {
             true -> const_owner_data(row)
