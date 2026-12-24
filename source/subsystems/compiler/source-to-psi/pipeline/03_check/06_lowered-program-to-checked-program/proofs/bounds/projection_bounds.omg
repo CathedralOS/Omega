@@ -663,7 +663,7 @@ machine same_path(
     same_path_with_types(program, @program.types, history, left, right, field, remaining)
 }
 
-machine same_path_with_types(
+public machine same_path_with_types(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
