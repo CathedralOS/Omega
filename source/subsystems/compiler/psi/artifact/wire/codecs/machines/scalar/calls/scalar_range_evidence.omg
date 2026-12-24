@@ -448,7 +448,8 @@ public machine guarded_range(
             fact.value == 0 || index >= ops.length -> range,
             _ -> {
                 let op: |scalar|::ScalarOperation = ops[index];
-                let left: bool8 = op.left == id;
+                let left: bool8 = same_value_or_field(ops, index, op.left, id);
+                let right: bool8 = !left && same_value_or_field(ops, index, op.right, id);
                 let other: u64 = match left {
                     true -> op.right,
                     false -> op.left
@@ -457,10 +458,11 @@ public machine guarded_range(
                 let relation: u8 = edge_relation(op.kind, fact.expected);
                 let negated_equal: bool8 = op.kind == |scalar|::INTEGER_EQUAL && !fact.expected;
                 transition {
-                    (relation == 0 && !negated_equal) || (!left && op.right != id) || literal >= index -> range,
-                    ops[literal].kind != |scalar|::INTEGER_CONSTANT || !|scalar|::same_type(ops[literal].result.scalar_type, range.ty) -> range,
+                    (relation == 0 && !negated_equal) || (!left && !right) || literal >= index -> range,
+                    ops[literal].kind != |scalar|::INTEGER_CONSTANT || !|scalar|::fixed_integer(ops[literal].result.scalar_type) || !|scalar|::fixed_integer(range.ty) ->
+                        range,
                     negated_equal -> {
-                        let excluded: i128 = integer_literal(ops[literal].constant, range.ty.signed);
+                        let excluded: i128 = integer_literal(ops[literal].constant, ops[literal].result.scalar_type.signed);
                         transition {
                             !range.valid || range.lo >= range.hi -> range,
                             excluded == range.lo -> |ranges|::constrain(range, |proposition|::LESS, false, excluded),
@@ -468,7 +470,56 @@ public machine guarded_range(
                             _ -> range
                         }
                     },
-                    _ -> |ranges|::constrain(range, relation, left == fact.expected, integer_literal(ops[literal].constant, range.ty.signed))
+                    _ ->
+                        |ranges|::constrain(
+                            range,
+                            relation,
+                            left == fact.expected,
+                            integer_literal(ops[literal].constant, ops[literal].result.scalar_type.signed)
+                        )
+                }
+            }
+        }
+    }
+
+    machine same_value_or_field(
+        ops: @[|scalar|::ScalarOperation],
+        end: u64,
+        candidate: u64,
+        id: u64
+    ) -> bool8 {
+        transition candidate == id {
+            true -> true,
+            false -> {
+                let first: u64 = |crash_guards|::producer(ops, end, candidate);
+                let second: u64 = |crash_guards|::producer(ops, ops.length, id);
+                transition {
+                    first >= ops.length || second >= ops.length || second <= first -> false,
+                    ops[first].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || ops[second].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD -> false,
+                    ops[first].left == 0 || ops[first].left != ops[second].left || ops[first].constant != ops[second].constant -> false,
+                    _ -> unchanged_between(ops, first + 1, second)
+                }
+            }
+        }
+    }
+
+    machine unchanged_between(
+        ops: @[|scalar|::ScalarOperation],
+        at: u64,
+        end: u64
+    ) -> bool8
+        requires at <= end
+        terminates by end - at {
+        transition {
+            at == end -> true,
+            at >= ops.length -> false,
+            _ -> {
+                let kind: u8 = ops[at].kind;
+                let pure_read: bool8 = (kind >= |scalar|::INTEGER_CONSTANT && kind <= |scalar|::INTEGER_WIDEN) || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
+                    || kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
+                transition pure_read {
+                    true -> unchanged_between(ops, at + 1, end),
+                    false -> false
                 }
             }
         }

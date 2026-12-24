@@ -94,7 +94,7 @@ machine emit_projection(
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_WRITE_ONLY)) && !|place_uses|::writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
-                aggregate || (write && !bytes && |place_updates|::path_has_fixed_index(@path, 0u64)) ->
+                aggregate || (write && !bytes && path.segments[0].tag == |declaration|::SEG_FIXED_INDEX) ->
                     |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace),
                 !write && !membership && !bytes && |place_updates|::path_has_fixed_index(@path, 0u64) -> {
                     let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar };
