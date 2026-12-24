@@ -238,10 +238,10 @@ impl<'a> FileImport<'a> {
                 .ok_or_else(|| self.error("file import has no admitted package owner".into()))?;
             return self.standalone(Some(root), None, filesystem);
         };
-        match self.package_owner(inputs, requester, purpose)? {
-            Some(owner) => self.package(inputs, owner, self.root.is_some()),
-            None => Ok(FileSelection::Unbound),
-        }
+        let Some(owner) = self.package_owner(inputs, requester, purpose)? else {
+            return Ok(FileSelection::Unbound);
+        };
+        self.package(inputs, owner, self.root.is_some())
     }
 
     fn package_owner(

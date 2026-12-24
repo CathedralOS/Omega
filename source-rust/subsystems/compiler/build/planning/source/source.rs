@@ -1054,13 +1054,11 @@ impl PlanningSource {
         inputs: Option<&PackageCompilationInputs>,
     ) -> Result<PlannedProduct, CompileFailure> {
         let product = self.open_unchecked(evaluated, inputs, false, true)?;
-        match BuildRecheck::owed_by(&product) {
-            None => Ok(product),
-            Some((recheck, owed)) => {
-                let checked = recheck.run();
-                product.settle_recheck(Some(owed), Some(checked))
-            }
-        }
+        let Some((recheck, owed)) = BuildRecheck::owed_by(&product) else {
+            return Ok(product);
+        };
+        let checked = recheck.run();
+        product.settle_recheck(Some(owed), Some(checked))
     }
 
     /// Open the Product and start checking its returned Build again on the
