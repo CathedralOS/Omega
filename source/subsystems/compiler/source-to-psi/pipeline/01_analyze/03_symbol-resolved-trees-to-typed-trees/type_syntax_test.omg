@@ -1302,6 +1302,7 @@ public machine test_mixed_policy_comparison_requires_the_declared_operand_order(
         right: true,
         ..
     };
+    |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_POLICY_OPERATORS, 10u64);
     |fixtures|::prepare(@mutable tables.spellings, "compare a <= 200");
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, owner, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH && typed.call_targets[2] == 0);
@@ -1314,6 +1315,7 @@ public machine test_mixed_policy_comparison_requires_the_declared_operand_order(
         right: false,
         ..
     };
+    |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_POLICY_OPERATORS, 11u64);
     |fixtures|::prepare(@mutable tables.spellings, "compare a <= 200");
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, owner, @mutable typed);
     require_ok(|tside|::is_ok(@typed) && typed.call_targets[2] == 12 && typed.expr_types[2] == |tside|::TYPE_BOOL);
@@ -1433,6 +1435,7 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
                 match parameters.items[0].type_reference.arena_index == 3 && a <= typed.binding_domains.length {
                     true -> {
                         typed.binding_domains[a - 1] = 1;
+                        |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_BINDING_DOMAINS, a - 1);
                     },
                     false -> {}
                 };

@@ -275,7 +275,7 @@ public machine local_type_table_reset(
     table: @mutable LocalTypeTable,
     slots: @mutable [LocalTypeSlot]
 ) {
-    match !table.spilled && table.row_count == 0u64 {
+    match !table.spilled && table.row_count == 0u64 && table.index.slot_count == slots.length && table.index.epoch != 0u32 {
         true -> {},
         false -> {
             table.row_count = 0u64;

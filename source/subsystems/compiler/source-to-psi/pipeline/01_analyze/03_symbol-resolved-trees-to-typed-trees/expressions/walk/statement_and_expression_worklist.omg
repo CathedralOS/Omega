@@ -227,12 +227,36 @@ machine plain_int_binary_result(
                     },
                 |exprs|::BinaryOperator::ShiftLeft -> lhs,
                 |exprs|::BinaryOperator::ShiftRight -> lhs,
-                |exprs|::BinaryOperator::Equal -> |tside|::TYPE_BOOL,
-                |exprs|::BinaryOperator::NotEqual -> |tside|::TYPE_BOOL,
-                |exprs|::BinaryOperator::Less -> |tside|::TYPE_BOOL,
-                |exprs|::BinaryOperator::LessOrEqual -> |tside|::TYPE_BOOL,
-                |exprs|::BinaryOperator::Greater -> |tside|::TYPE_BOOL,
-                |exprs|::BinaryOperator::GreaterOrEqual -> |tside|::TYPE_BOOL,
+                |exprs|::BinaryOperator::Equal ->
+                    match lhs == rhs || lhs == |tside|::TYPE_UNTYPED_INT || rhs == |tside|::TYPE_UNTYPED_INT {
+                        true -> |tside|::TYPE_BOOL,
+                        false -> |tside|::TYPE_NONE
+                    },
+                |exprs|::BinaryOperator::NotEqual ->
+                    match lhs == rhs || lhs == |tside|::TYPE_UNTYPED_INT || rhs == |tside|::TYPE_UNTYPED_INT {
+                        true -> |tside|::TYPE_BOOL,
+                        false -> |tside|::TYPE_NONE
+                    },
+                |exprs|::BinaryOperator::Less ->
+                    match lhs == rhs || lhs == |tside|::TYPE_UNTYPED_INT || rhs == |tside|::TYPE_UNTYPED_INT {
+                        true -> |tside|::TYPE_BOOL,
+                        false -> |tside|::TYPE_NONE
+                    },
+                |exprs|::BinaryOperator::LessOrEqual ->
+                    match lhs == rhs || lhs == |tside|::TYPE_UNTYPED_INT || rhs == |tside|::TYPE_UNTYPED_INT {
+                        true -> |tside|::TYPE_BOOL,
+                        false -> |tside|::TYPE_NONE
+                    },
+                |exprs|::BinaryOperator::Greater ->
+                    match lhs == rhs || lhs == |tside|::TYPE_UNTYPED_INT || rhs == |tside|::TYPE_UNTYPED_INT {
+                        true -> |tside|::TYPE_BOOL,
+                        false -> |tside|::TYPE_NONE
+                    },
+                |exprs|::BinaryOperator::GreaterOrEqual ->
+                    match lhs == rhs || lhs == |tside|::TYPE_UNTYPED_INT || rhs == |tside|::TYPE_UNTYPED_INT {
+                        true -> |tside|::TYPE_BOOL,
+                        false -> |tside|::TYPE_NONE
+                    },
                 _ -> |tside|::TYPE_NONE
             }
     }
