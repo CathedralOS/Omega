@@ -11,13 +11,13 @@ use super::*;
 use selected_instructions::{SelectI64Condition, SelectedInstructionKind as Kind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Range {
+pub(in crate::auto_vectorize) enum Range {
     SignedHalfword,
     UnsignedByte,
 }
 
 impl Range {
-    pub(super) fn bytes(self) -> u8 {
+    pub(in crate::auto_vectorize) fn bytes(self) -> u8 {
         match self {
             Self::SignedHalfword => 2,
             Self::UnsignedByte => 1,
@@ -26,17 +26,17 @@ impl Range {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Scale {
-    pub(super) bias: u32, // Constant offset added before sign-extending and arithmetic right-shifting.
-    pub(super) shift: u8, // Arithmetic right-shift count in `1..=31`.
-    pub(super) when: Option<(VirtualRegisterId, bool)>, // Optional `(mode_vreg, apply_when_nonzero)` guard from a recognized `Diamond`.
+pub(in crate::auto_vectorize) struct Scale {
+    pub(in crate::auto_vectorize) bias: u32, // Constant offset added before sign-extending and arithmetic right-shifting.
+    pub(in crate::auto_vectorize) shift: u8, // Arithmetic right-shift count in `1..=31`.
+    pub(in crate::auto_vectorize) when: Option<(VirtualRegisterId, bool)>, // Optional `(mode_vreg, apply_when_nonzero)` guard from a recognized `Diamond`.
 }
 
 impl Scale {
     // Selection represents addition of a small constant by AddressOffset.
     // The sign extension between addition and ASR is essential: the addition
     // wraps at word width even for inputs close to i32::MAX.
-    pub(super) fn parse(
+    pub(in crate::auto_vectorize) fn parse(
         input: VirtualRegisterId,
         add: &SelectedInstruction,
         extend: &SelectedInstruction,
@@ -74,7 +74,7 @@ impl Scale {
         ))
     }
 
-    pub(super) fn supported(self, constraints: &SelectedConstraintKeys) -> bool {
+    pub(in crate::auto_vectorize) fn supported(self, constraints: &SelectedConstraintKeys) -> bool {
         let keys = constraints;
         keys.packed_broadcast_gpr.is_some()
             && keys.packed_add_u32x4_reg.is_some()
@@ -84,12 +84,12 @@ impl Scale {
     }
 }
 
-pub(super) struct Diamond {
-    pub(super) raw: SelectedBlockId, // Arm that copies the loaded signed word unchanged.
-    pub(super) adjusted: SelectedBlockId, // Arm that applies `scale` before copying into `result`.
-    pub(super) join: SelectedBlockId, // Common successor block where both arms converge.
-    pub(super) result: VirtualRegisterId, // Joined register defined by the final `CopyI64` of both arms.
-    pub(super) scale: Scale, // Parsed scaling parameters with `when` populated from the branch condition.
+pub(in crate::auto_vectorize) struct Diamond {
+    pub(in crate::auto_vectorize) raw: SelectedBlockId, // Arm that copies the loaded signed word unchanged.
+    pub(in crate::auto_vectorize) adjusted: SelectedBlockId, // Arm that applies `scale` before copying into `result`.
+    pub(in crate::auto_vectorize) join: SelectedBlockId, // Common successor block where both arms converge.
+    pub(in crate::auto_vectorize) result: VirtualRegisterId, // Joined register defined by the final `CopyI64` of both arms.
+    pub(in crate::auto_vectorize) scale: Scale, // Parsed scaling parameters with `when` populated from the branch condition.
 }
 
 fn plain(edge: &SelectedSuccessor) -> bool {
@@ -100,7 +100,7 @@ fn plain(edge: &SelectedSuccessor) -> bool {
 }
 
 impl Diamond {
-    pub(super) fn recognize(
+    pub(in crate::auto_vectorize) fn recognize(
         function: &SelectedFunction,
         cfg: &LoopCfgIndex,
         branch: &SelectedBlock,
@@ -227,7 +227,10 @@ fn bits(value: IntegerValue) -> Option<i64> {
 
 // Walk backward through the unique entry, taking the reaching definition
 // at each copy. An older assignment to a copied register cannot replace it.
-pub(super) fn constant(entry: &SelectedBlock, mut register: VirtualRegisterId) -> Option<i64> {
+pub(in crate::auto_vectorize) fn constant(
+    entry: &SelectedBlock,
+    mut register: VirtualRegisterId,
+) -> Option<i64> {
     if terminator_instruction(&entry.terminator)
         .vreg_defs()
         .any(|defined| defined == register)
@@ -320,7 +323,7 @@ fn bound(
     Some((lower, endpoint, result.virtual_register))
 }
 
-pub(super) fn clamp(
+pub(in crate::auto_vectorize) fn clamp(
     word: VirtualRegisterId,
     first: &SelectedInstruction,
     rest: &mut std::slice::Iter<'_, SelectedInstruction>,

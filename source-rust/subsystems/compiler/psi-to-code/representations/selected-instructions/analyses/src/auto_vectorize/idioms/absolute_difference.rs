@@ -17,10 +17,10 @@ use selected_instructions::{
 mod expression;
 use expression::{Difference, Extension, Value};
 mod accumulate;
-pub(super) use accumulate::{BYTE_BATCH, byte_cutoff};
+pub(in crate::auto_vectorize) use accumulate::{BYTE_BATCH, byte_cutoff};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Operation {
+pub(in crate::auto_vectorize) enum Operation {
     Ordered(PackedDifferenceOp),
     SignedHalfwords,
     WrappedHalfwords,
@@ -42,7 +42,7 @@ impl Operation {
         })
     }
 
-    pub(super) fn binary(
+    pub(in crate::auto_vectorize) fn binary(
         self,
         constraints: &SelectedConstraintKeys,
     ) -> Option<(Kind, RegisterConstraintKey)> {
@@ -58,7 +58,7 @@ impl Operation {
         })
     }
 
-    pub(super) fn absolute(
+    pub(in crate::auto_vectorize) fn absolute(
         self,
         constraints: &SelectedConstraintKeys,
     ) -> Option<(Kind, RegisterConstraintKey)> {
@@ -310,7 +310,7 @@ impl Body<'_> {
     }
 }
 
-pub(super) fn recognize(
+pub(in crate::auto_vectorize) fn recognize(
     function: &SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     header: &SelectedBlock,

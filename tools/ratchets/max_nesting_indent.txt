@@ -509,7 +509,6 @@
 64 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/idioms/reduction.omg
 64 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/idioms/widening.omg
 64 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/legality/disjointness.omg
-56 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/model.omg
 60 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/liveness_flow.omg
 52 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/machine_effects.omg
 68 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/reachability.omg

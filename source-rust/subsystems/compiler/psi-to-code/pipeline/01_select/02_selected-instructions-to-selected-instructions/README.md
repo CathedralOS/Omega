@@ -38,7 +38,7 @@ integer operations. A doubleword multiply also requires SSE4.1.
 The scalar loop handles the tail and any case without that proof.
 
 After if-conversion, the
-[absolute difference matcher](../../../representations/selected-instructions/analyses/src/auto_vectorize/absolute_difference.rs)
+[absolute difference matcher](../../../representations/selected-instructions/analyses/src/auto_vectorize/idioms/absolute_difference.rs)
 checks both arms of the select against the comparison. Ordering the inputs
 allows NEON `UABD` or `SABD`. Testing the sign of a wrapped subtraction
 requires `SUB` followed by `ABS` at the original width. A map needs an
@@ -62,7 +62,7 @@ uses CL for variable shifts. The matcher follows copies of the masked
 count into that fixed register, and PSLLW reads the unsigned count
 from the low quadword of one XMM register.
 
-On AArch64, for signed word loads, the [saturation matcher](../../../representations/selected-instructions/analyses/src/auto_vectorize/saturating.rs)
+On AArch64, for signed word loads, the [saturation matcher](../../../representations/selected-instructions/analyses/src/auto_vectorize/idioms/saturating.rs)
 checks both signed comparisons and both selected endpoints. A clamp to
 [-32768, 32767] narrows four words to four signed halfwords. A clamp to
 [0, 255] can use the same first step because every byte value survives

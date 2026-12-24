@@ -4,7 +4,7 @@
 
 use super::*;
 
-pub(super) fn row(
+pub(in crate::auto_vectorize) fn row(
     catalog: &PreparedRegisterConstraintCatalog,
     key: RegisterConstraintKey,
 ) -> Result<&register_model::RegisterInstructionConstraint, VectorizationError> {
@@ -14,19 +14,19 @@ pub(super) fn row(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BlockPredecessor {
+pub(in crate::auto_vectorize) enum BlockPredecessor {
     None,
     Single(SelectedBlockId),
     Multiple,
 }
 
-pub(super) struct LoopCfgIndex {
-    pub(super) predecessors: Vec<BlockPredecessor>, // Indexed by `SelectedBlockId.0`; distinguishes single-pred linear chains from merges.
-    pub(super) block_index_by_id: Vec<usize>, // Maps `SelectedBlockId.0` to its position in `function.blocks` (`usize::MAX` if absent).
+pub(in crate::auto_vectorize) struct LoopCfgIndex {
+    pub(in crate::auto_vectorize) predecessors: Vec<BlockPredecessor>, // Indexed by `SelectedBlockId.0`; distinguishes single-pred linear chains from merges.
+    pub(in crate::auto_vectorize) block_index_by_id: Vec<usize>, // Maps `SelectedBlockId.0` to its position in `function.blocks` (`usize::MAX` if absent).
 }
 
 impl LoopCfgIndex {
-    pub(super) fn build(function: &SelectedFunction) -> Self {
+    pub(in crate::auto_vectorize) fn build(function: &SelectedFunction) -> Self {
         let table_len = function
             .blocks
             .iter()
@@ -57,7 +57,7 @@ impl LoopCfgIndex {
         }
     }
 
-    pub(super) fn block<'a>(
+    pub(in crate::auto_vectorize) fn block<'a>(
         &self,
         function: &'a SelectedFunction,
         id: SelectedBlockId,
@@ -76,7 +76,7 @@ impl LoopCfgIndex {
 /// scalar copy or field projection with a single definition, regardless
 /// of how many helper calls separate the access from the parameter.
 #[derive(Clone, Copy)]
-pub(super) enum PointerOrigin {
+pub(in crate::auto_vectorize) enum PointerOrigin {
     Undefined,
     Parameter(PlaceId),
     Projection(VirtualRegisterId, u32),
@@ -84,7 +84,7 @@ pub(super) enum PointerOrigin {
 }
 
 impl PointerOrigin {
-    pub(super) fn index(function: &SelectedFunction) -> Vec<Self> {
+    pub(in crate::auto_vectorize) fn index(function: &SelectedFunction) -> Vec<Self> {
         use selected_instructions::{SelectedCasePayloadTransport, SelectedValueTransport};
         let mut origins = vec![Self::Undefined; vreg_table_len(function)];
         for register in &function.virtual_registers {
@@ -155,16 +155,16 @@ enum CopyOrLoad0Def {
     Ambiguous,
 }
 
-pub(super) struct MemoryPlaceIndex {
-    pub(super) pointer_origins: std::cell::OnceCell<Vec<PointerOrigin>>, // Populated lazily only when parameter-projection proofs are needed.
+pub(in crate::auto_vectorize) struct MemoryPlaceIndex {
+    pub(in crate::auto_vectorize) pointer_origins: std::cell::OnceCell<Vec<PointerOrigin>>, // Populated lazily only when parameter-projection proofs are needed.
     // Memory rows are appended during emission, so their dense indices
     // remain stable while the function's access table grows.
-    pub(super) access_by_inst: Vec<u32>, // Maps `SelectedInstructionId.0` to index in `function.memory_accesses` (`u32::MAX` if none).
+    pub(in crate::auto_vectorize) access_by_inst: Vec<u32>, // Maps `SelectedInstructionId.0` to index in `function.memory_accesses` (`u32::MAX` if none).
     copy_or_load0_def_by_vreg: std::cell::OnceCell<Vec<CopyOrLoad0Def>>, // Lazily indexes unique `CopyI64` / `Load64 { byte_offset: 0 }` def per vreg.
 }
 
 impl MemoryPlaceIndex {
-    pub(super) fn build(function: &SelectedFunction) -> Self {
+    pub(in crate::auto_vectorize) fn build(function: &SelectedFunction) -> Self {
         let max_inst_id = function
             .memory_accesses
             .iter()
@@ -185,7 +185,7 @@ impl MemoryPlaceIndex {
         }
     }
 
-    pub(super) fn copy_or_load0_def(
+    pub(in crate::auto_vectorize) fn copy_or_load0_def(
         &self,
         function: &SelectedFunction,
         register: VirtualRegisterId,
@@ -257,7 +257,7 @@ impl MemoryPlaceIndex {
         }
     }
 
-    pub(super) fn projected_parameter(
+    pub(in crate::auto_vectorize) fn projected_parameter(
         &self,
         function: &SelectedFunction,
         mut register: VirtualRegisterId,
@@ -280,7 +280,7 @@ impl MemoryPlaceIndex {
         None
     }
 
-    pub(super) fn mixed_width_parameter(
+    pub(in crate::auto_vectorize) fn mixed_width_parameter(
         &self,
         function: &SelectedFunction,
         entry: &SelectedBlock,
@@ -316,7 +316,7 @@ impl MemoryPlaceIndex {
         self.view_data_parameter(function, structural, descriptor.virtual_register)
     }
 
-    pub(super) fn view_data_parameter(
+    pub(in crate::auto_vectorize) fn view_data_parameter(
         &self,
         function: &SelectedFunction,
         structural: &target_vocabulary::LegalizedStructuralContract,
@@ -341,7 +341,7 @@ impl MemoryPlaceIndex {
         .then_some(place)
     }
 
-    pub(super) fn access<'a>(
+    pub(in crate::auto_vectorize) fn access<'a>(
         &self,
         function: &'a SelectedFunction,
         instruction: SelectedInstructionId,
@@ -355,28 +355,28 @@ impl MemoryPlaceIndex {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum VectorWidth {
+pub(in crate::auto_vectorize) enum VectorWidth {
     Bits128,
     Bits256,
     Bits512,
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct VectorMemory {
-    pub(super) profile: &'static crate::simd_cost::SimdProfile,
-    pub(super) load: RegisterConstraintKey,
-    pub(super) store: RegisterConstraintKey,
-    pub(super) indexed: bool,
-    pub(super) x86: bool,
-    pub(super) width: VectorWidth,
+pub(in crate::auto_vectorize) struct VectorMemory {
+    pub(in crate::auto_vectorize) profile: &'static crate::simd_cost::SimdProfile,
+    pub(in crate::auto_vectorize) load: RegisterConstraintKey,
+    pub(in crate::auto_vectorize) store: RegisterConstraintKey,
+    pub(in crate::auto_vectorize) indexed: bool,
+    pub(in crate::auto_vectorize) x86: bool,
+    pub(in crate::auto_vectorize) width: VectorWidth,
 }
 
 impl VectorMemory {
-    pub(super) fn wide(self) -> bool {
+    pub(in crate::auto_vectorize) fn wide(self) -> bool {
         self.width != VectorWidth::Bits128
     }
 
-    pub(super) fn sign_extension(
+    pub(in crate::auto_vectorize) fn sign_extension(
         self,
         count: u8,
         constraints: &SelectedConstraintKeys,
@@ -418,8 +418,8 @@ impl VectorMemory {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{TestLoopKind, build_loop_fixture};
     use super::*;
+    use crate::auto_vectorize::tests::{TestLoopKind, build_loop_fixture};
     use target::NativeTarget;
 
     #[test]

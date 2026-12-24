@@ -11,7 +11,7 @@ use selected_instructions::SelectI64Condition;
 
 // Maximum byte elements processed in one `UADALP` batch before folding into
 // 32-bit accumulators: `floor(65535 / (2 * 255)) * 16 = 128 * 16 = 2048`.
-pub(in super::super) const BYTE_BATCH: u64 = (u16::MAX as u64 / (2 * u8::MAX as u64)) * 16;
+pub(in crate::auto_vectorize) const BYTE_BATCH: u64 = (u16::MAX as u64 / (2 * u8::MAX as u64)) * 16;
 
 pub(super) fn plan(
     accumulator: VirtualRegisterId,
@@ -56,7 +56,7 @@ pub(super) fn plan(
 
 /// The entry guards prove remaining >= 16. Clamp the distance before adding
 /// the start so neither a large nonzero start nor a small limit can wrap.
-pub(in super::super) fn byte_cutoff(
+pub(in crate::auto_vectorize) fn byte_cutoff(
     emit: &mut unroll::Emitter<'_>,
     instructions: &mut Vec<SelectedInstruction>,
     index: VirtualRegisterId,

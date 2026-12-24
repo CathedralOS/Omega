@@ -5,7 +5,7 @@ use super::*;
 
 /// Normalize the branch to an unsigned index < exclusive limit test. A
 /// greater-than branch reverses the two registers, never an immediate.
-pub(super) fn match_header_branch(
+pub(in crate::auto_vectorize) fn match_header_branch(
     block: &SelectedBlock,
     reloads: usize,
 ) -> Option<(VirtualRegisterId, LoopLimit, &SelectedSuccessor)> {
@@ -70,7 +70,7 @@ pub use crate::loop_optimization::dependence::{
 
 /// Resolve the `PlaceId` associated with a memory instruction or its descriptor vreg
 /// (following `CopyI64` / `Load64 { byte_offset: 0 }` forwarding chains in O(1) per hop).
-pub(super) fn resolve_memory_place(
+pub(in crate::auto_vectorize) fn resolve_memory_place(
     function: &SelectedFunction,
     place_index: &MemoryPlaceIndex,
     inst_id: SelectedInstructionId,
@@ -112,11 +112,14 @@ pub(super) fn resolve_memory_place(
 }
 
 /// Maximum constant byte offset admitted for a multi-tap load `slice[i + k]`.
-pub(super) const MAX_TAP_BYTES: u32 = 4096;
+pub(in crate::auto_vectorize) const MAX_TAP_BYTES: u32 = 4096;
 
 /// The selected memory opcode determines the bytes fetched. The arithmetic
 /// width can differ after the load, including when selection folded a cast.
-pub(super) fn unit_stride_load_bytes(kind: SelectedInstructionKind, _promoted: bool) -> Option<u8> {
+pub(in crate::auto_vectorize) fn unit_stride_load_bytes(
+    kind: SelectedInstructionKind,
+    _promoted: bool,
+) -> Option<u8> {
     use SelectedInstructionKind as Kind;
     // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for unit-stride loads.
     #[allow(clippy::wildcard_enum_match_arm)]
@@ -147,13 +150,13 @@ pub(super) fn unit_stride_load_bytes(kind: SelectedInstructionKind, _promoted: b
     }
 }
 
-pub(super) fn is_narrow_store(kind: SelectedInstructionKind) -> bool {
+pub(in crate::auto_vectorize) fn is_narrow_store(kind: SelectedInstructionKind) -> bool {
     matches!(kind, SelectedInstructionKind::StoreIndexed {
             byte_offset: 0, byte_size, scale
         } if matches!(byte_size, 1 | 2) && byte_size == scale)
 }
 
-pub(super) fn signed_lane_width(kind: SelectedInstructionKind) -> Option<u8> {
+pub(in crate::auto_vectorize) fn signed_lane_width(kind: SelectedInstructionKind) -> Option<u8> {
     // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for sign-extend lane widths.
     #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
@@ -172,7 +175,7 @@ pub(super) fn signed_lane_width(kind: SelectedInstructionKind) -> Option<u8> {
 /// projected pointer, or carry the displacement on the final store. Only
 /// accept a projection defined on the sole incoming path, with the root
 /// unchanged between that definition and the loop.
-pub(super) fn field_root(
+pub(in crate::auto_vectorize) fn field_root(
     base: BasePointerSource,
     byte_offset: u32,
     entry: &SelectedBlock,
@@ -214,7 +217,7 @@ pub(super) fn field_root(
 /// Distinct fields can share the same exclusive parameter. Require both
 /// indexed access contracts to cover the entire fixed trip range, even
 /// when the incoming index happens to skip a prefix.
-pub(super) fn disjoint_array_fields(
+pub(in crate::auto_vectorize) fn disjoint_array_fields(
     entry: &SelectedBlock,
     limit: LoopLimit,
     width: u8,

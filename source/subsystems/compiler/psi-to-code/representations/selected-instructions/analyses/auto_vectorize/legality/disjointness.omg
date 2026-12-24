@@ -1,6 +1,6 @@
 // Auto-vectorization Stage-03 non-aliasing, load/store lane-width classification,
 // and disjoint array-field range analysis over selected instructions.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/disjointness.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/legality/disjointness.rs` 1:1.
 // StructuralAccess tags.
 public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 0u8;
 public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 1u8;

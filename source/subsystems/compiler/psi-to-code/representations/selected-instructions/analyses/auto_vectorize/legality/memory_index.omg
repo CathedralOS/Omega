@@ -1,7 +1,7 @@
 // Loop CFG predecessor indexing, pointer-origin projection chasing, dense
 // instruction-to-access indexing, and mixed-width view-parameter resolution
 // for selected-instruction auto-vectorization.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/memory_index.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/legality/memory_index.rs` 1:1.
 
 use auto_vectorize/legality/disjointness.omg as avd;
 

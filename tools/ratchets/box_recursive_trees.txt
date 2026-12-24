@@ -64,7 +64,7 @@
 1 source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/structural_stores.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/src/instructions.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/admission/allocator_availability/views.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/containers.rs
+1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/legality/containers.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_segment_homes/domains.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/compute/partition.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/compute/topology.rs

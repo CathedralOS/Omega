@@ -1,6 +1,6 @@
 // Reduction loop forwarded-base parsing, carried scalar recurrence recognition,
 // and terminal MLA reduction DAG validation for selected-instruction auto-vectorization.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/reduction.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/idioms/reduction.rs` 1:1.
 // Normalization instruction tags.
 public const NORM_SIGN_EXTEND_I32: u8 = 1u8;
 public const NORM_ZERO_EXTEND_U32: u8 = 2u8;
