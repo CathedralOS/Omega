@@ -1484,18 +1484,51 @@ machine drain_worklist(
                                     false -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
                                     true -> {
                                         let head_ident: |ids|::Identifier = tables.expressions.path_members[start_slot];
-                                        let head_name: u32 = |primitives|::intern_identifier(source, @tables.expressions.path_text, head_ident, resolved);
-                                        match head_name == 0u32 || !|primitives|::is_ok(resolved) {
-                                            true -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
+                                        let fast_target: u32 = match head_ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                                            true ->
+                                                |rside|::resolve_source_value_fast(
+                                                    source,
+                                                    scope_symbol,
+                                                    head_ident.source_span.span.start as u64,
+                                                    head_ident.source_span.span.end as u64,
+                                                    resolved
+                                                ),
+                                            false -> SYMBOL_NONE
+                                        };
+                                        match fast_target != SYMBOL_NONE {
+                                            true -> {
+                                                resolved.expr_syms[slot] = fast_target;
+                                                match |rside|::uses_body_demand(resolved) || ((fast_target as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(fast_target - 1u32) as u64] == |rside|::KIND_STATE) {
+                                                    true -> |primitives|::request_body(resolved, fast_target, false, |primitives|::BodyDemand::Reference),
+                                                    false -> {}
+                                                };
+                                            },
                                             false -> {
-                                                let target: u32 = |calls|::candidate(resolved, scope_symbol, head_ident.source_span.source_id as u64, head_name).symbol;
-                                                match target == SYMBOL_NONE || |rside|::overloaded(resolved, target) {
+                                                let head_name: u32 = |primitives|::intern_identifier(
+                                                    source,
+                                                    @tables.expressions.path_text,
+                                                    head_ident,
+                                                    resolved
+                                                );
+                                                match head_name == 0u32 || !|primitives|::is_ok(resolved) {
                                                     true -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
                                                     false -> {
-                                                        resolved.expr_syms[slot] = target;
-                                                        match |rside|::uses_body_demand(resolved) || ((target as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(target -1u32) as u64] == |rside|::KIND_STATE) {
-                                                            true -> |primitives|::request_body(resolved, target, false, |primitives|::BodyDemand::Reference),
-                                                            false -> {}
+                                                        let target: u32 = |calls|::candidate(
+                                                            resolved,
+                                                            scope_symbol,
+                                                            head_ident.source_span.source_id as u64,
+                                                            head_name
+                                                        ).symbol;
+                                                        match target == SYMBOL_NONE || |rside|::overloaded(resolved, target) {
+                                                            true -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
+                                                            false -> {
+                                                                resolved.expr_syms[slot] = target;
+                                                                match |rside|::uses_body_demand(resolved) || ((target as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(target -1u32) as u64] == |rside|::KIND_STATE) {
+                                                                    true ->
+                                                                        |primitives|::request_body(resolved, target, false, |primitives|::BodyDemand::Reference),
+                                                                    false -> {}
+                                                                };
+                                                            }
                                                         };
                                                     }
                                                 };
@@ -1585,21 +1618,39 @@ machine drain_worklist(
                                     subject -> owner,
                                     !imported -> {
                                         let include_last: bool8 = |exprs|::has_application(application) || application.member.arena_index != 0u32;
-                                        match members.count > 1u32 || (members.count == 1u32 && include_last) {
-                                            true -> |spelled_integers|::ensure_expression_name(source, @tables.expressions, members, include_last, resolved),
-                                            false -> {}
+                                        let fast_sym: u32 = match members.count == 1u32 && !include_last && !stack.lexicographic && name.kind == |ids|::IDENT_KIND_SOURCE_BACKED
+                                                && (scope_symbol == 0u32 || (scope_symbol as u64) > MAX_SYMBOLS || resolved.symbol_kind[(scope_symbol - 1u32) as u64] != |lookup|::KIND_DATA) {
+                                            true ->
+                                                |rside|::resolve_source_value_fast(
+                                                    source,
+                                                    scope_symbol,
+                                                    name.source_span.span.start as u64,
+                                                    name.source_span.span.end as u64,
+                                                    resolved
+                                                ),
+                                            false -> SYMBOL_NONE
                                         };
-                                        resolve_name_expression(
-                                            source,
-                                            tables,
-                                            name,
-                                            members,
-                                            application,
-                                            handle.generation,
-                                            scope_symbol,
-                                            stack.lexicographic,
-                                            resolved
-                                        )
+                                        match fast_sym != SYMBOL_NONE {
+                                            true -> fast_sym,
+                                            false -> {
+                                                match members.count > 1u32 || (members.count == 1u32 && include_last) {
+                                                    true ->
+                                                        |spelled_integers|::ensure_expression_name(source, @tables.expressions, members, include_last, resolved),
+                                                    false -> {}
+                                                };
+                                                resolve_name_expression(
+                                                    source,
+                                                    tables,
+                                                    name,
+                                                    members,
+                                                    application,
+                                                    handle.generation,
+                                                    scope_symbol,
+                                                    stack.lexicographic,
+                                                    resolved
+                                                )
+                                            }
+                                        }
                                     },
                                     _ -> {
                                         let id: u32 = |primitives|::intern_identifier(source, @tables.expressions.path_text, name, resolved);
@@ -1872,7 +1923,7 @@ machine drain_worklist(
                                 let value: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, lit_slot);
                                 |enqueue|::enqueue_struct_fields(tables, value.fields, scope_symbol, stack, resolved);
                                 match value.application_type.arena_index != 0u32 {
-                                    true -> |primitives|::push_work(stack, |primitives|::WORK_TYPE, value.application_type, scope_symbol, resolved),
+                                    true -> |enqueue|::push_type_fast(source, tables, value.application_type, scope_symbol, stack, resolved),
                                     false -> {}
                                 };
                                 let name_id: u32 = |primitives|::intern_identifier(source, @tables.expressions.path_text, value.constructor_name, resolved);
@@ -1969,7 +2020,7 @@ machine drain_worklist(
                                 // LIFO order: bind local AFTER initializer and type resolve (non-recursive let).
                                 |primitives|::push_work(stack, |primitives|::WORK_BIND_LOCAL, stmt_handle, scope_symbol, resolved);
                                 push_expr_fast(source, tables, value.initial_value, scope_symbol, stack, resolved);
-                                |primitives|::push_work(stack, |primitives|::WORK_TYPE, value.type_reference, scope_symbol, resolved);
+                                |enqueue|::push_type_fast(source, tables, value.type_reference, scope_symbol, stack, resolved);
                             },
                             |flow|::StatementNode::Assignment { slot as assign_slot } if (assign_slot as u64) < tables.statements.assignments.length -> {
                                 let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
@@ -2076,8 +2127,11 @@ machine resolve_type_reference_with_stack(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     |primitives|::reset_work_stack(stack);
-    |primitives|::push_work(stack, |primitives|::WORK_TYPE, handle, scope_symbol, resolved);
-    drain_worklist(source, tables, signatures, parameters, stack, resolved);
+    |enqueue|::push_type_fast(source, tables, handle, scope_symbol, stack, resolved);
+    match stack.len != 0u64 {
+        true -> drain_worklist(source, tables, signatures, parameters, stack, resolved),
+        false -> {}
+    };
     transition handle.arena_index > 0u32 && |primitives|::is_ok(resolved) {
         true -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
