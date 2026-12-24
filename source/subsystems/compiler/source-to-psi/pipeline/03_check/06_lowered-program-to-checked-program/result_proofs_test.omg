@@ -10264,3 +10264,166 @@ public machine test_slice_elem_mutation_preserves_length_twins()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+// Nested window `@bytes[first..end]` on `bytes = @pool[start..start + len]`
+// (as in `project_build.omg::report_entry_shape`):
+//   mode 0 (positive): `start <= pool.length && len <= pool.length - start && first <= end && end <= len` -> ADMITS
+//   mode 1 (negative): guards `end <= other` instead of `end <= len` -> REFUSES INDEX_OUT_OF_BOUNDS
+//   mode 2 (negative): parent window uses `other..start + len` where `other <= start` doesn't match addend -> REFUSES INDEX_OUT_OF_BOUNDS
+//   mode 3 (positive): `end` is an immutable local initialized via `OP_CAST` (`u32 as u64`) -> ADMITS
+machine build_subwindow_add_length_bounds_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let ref_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8_ty, |types|::REF_ACCESS_SHARED, 0u32);
+
+    let p_pool: u32 = |ir|::append_local(program, 50u32, ref_slice_ty, true, false);
+    let p_start: u32 = |ir|::append_local(program, 51u32, |types|::TYPE_U64, true, false);
+    let p_len: u32 = |ir|::append_local(program, 52u32, |types|::TYPE_U64, true, false);
+    let p_first: u32 = |ir|::append_local(program, 53u32, |types|::TYPE_U64, true, false);
+    let p_end_ty: u32 = match mode == 3u8 {
+        true -> |types|::TYPE_U32,
+        false -> |types|::TYPE_U64
+    };
+    let p_end_raw: u32 = |ir|::append_local(program, 54u32, p_end_ty, true, false);
+    let p_other: u32 = |ir|::append_local(program, 55u32, |types|::TYPE_U64, true, false);
+    let l_bytes: u32 = |ir|::append_local(program, 56u32, ref_slice_ty, false, false);
+    let l_end: u32 = |ir|::append_local(program, 57u32, |types|::TYPE_U64, false, false);
+    let p_end: u32 = match mode == 3u8 {
+        true -> l_end,
+        false -> p_end_raw
+    };
+
+    let b0: u32 = |ir|::append_block(program);
+    let b1: u32 = |ir|::append_block(program);
+    let b2: u32 = |ir|::append_block(program);
+    let b3: u32 = |ir|::append_block(program);
+    let b_ok: u32 = |ir|::append_block(program);
+    let b_fail: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, ref_slice_ty, p_pool, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_start, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_len, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_first, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, p_end_ty, p_end_raw, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_other, 0u32, 0u64);
+    match mode == 3u8 {
+        true -> {
+            let v_raw_e: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U32, p_end_raw, 0u32, 0u64);
+            let v_cast_e: u32 = |ir|::append_inst(program, b0, |ir|::OP_CAST, |types|::TYPE_U64, v_raw_e, 0u32, 0u64);
+            _ = |ir|::append_inst(program, b0, |ir|::OP_STORE_LOCAL, |types|::TYPE_U64, l_end, v_cast_e, 0u64);
+        },
+        false -> {
+            let v_z_e: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+            _ = |ir|::append_inst(program, b0, |ir|::OP_STORE_LOCAL, |types|::TYPE_U64, l_end, v_z_e, 0u64);
+        }
+    };
+    let v_pool0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, ref_slice_ty, p_pool, 0u32, 0u64);
+    let v_plen0: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_pool0, 0u32, 0u64);
+    let v_st0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_start, 0u32, 0u64);
+    let v_c0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LE, |types|::TYPE_BOOL, v_st0, v_plen0, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, v_c0, 0u32, b1, b_fail);
+
+    |ir|::begin_block_insts(program, b1);
+    let v_pool1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, ref_slice_ty, p_pool, 0u32, 0u64);
+    let v_plen1: u32 = |ir|::append_inst(program, b1, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_pool1, 0u32, 0u64);
+    let v_st1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_start, 0u32, 0u64);
+    let v_rem: u32 = |ir|::append_inst(program, b1, |ir|::OP_SUB, |types|::TYPE_U64, v_plen1, v_st1, 0u64);
+    let v_ln1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_len, 0u32, 0u64);
+    let v_c1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LE, |types|::TYPE_BOOL, v_ln1, v_rem, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_BRANCH, v_c1, 0u32, b2, b_fail);
+
+    |ir|::begin_block_insts(program, b2);
+    let v_f2: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_first, 0u32, 0u64);
+    let v_e2: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_end, 0u32, 0u64);
+    let v_c2: u32 = |ir|::append_inst(program, b2, |ir|::OP_LE, |types|::TYPE_BOOL, v_f2, v_e2, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_BRANCH, v_c2, 0u32, b3, b_fail);
+
+    |ir|::begin_block_insts(program, b3);
+    let v_e3: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_end, 0u32, 0u64);
+    let bound_local: u32 = match mode == 1u8 {
+        true -> p_other,
+        false -> p_len
+    };
+    let v_lim: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, bound_local, 0u32, 0u64);
+    let v_c3: u32 = |ir|::append_inst(program, b3, |ir|::OP_LE, |types|::TYPE_BOOL, v_e3, v_lim, 0u64);
+    let v_c3_final: u32 = match mode == 2u8 {
+        true -> {
+            let v_st3: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_start, 0u32, 0u64);
+            let v_o3: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_other, 0u32, 0u64);
+            let v_o_le_st: u32 = |ir|::append_inst(program, b3, |ir|::OP_LE, |types|::TYPE_BOOL, v_st3, v_o3, 0u64);
+            let v_ln3: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_len, 0u32, 0u64);
+            let v_sum3: u32 = |ir|::append_inst(program, b3, |ir|::OP_ADD, |types|::TYPE_U64, v_st3, v_ln3, 0u64);
+            let v_o_le_sum: u32 = |ir|::append_inst(program, b3, |ir|::OP_LE, |types|::TYPE_BOOL, v_o3, v_sum3, 0u64);
+            let v_and1: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOG_AND, |types|::TYPE_BOOL, v_c3, v_o_le_st, 0u64);
+            |ir|::append_inst(program, b3, |ir|::OP_LOG_AND, |types|::TYPE_BOOL, v_and1, v_o_le_sum, 0u64)
+        },
+        false -> v_c3
+    };
+    |ir|::set_block_terminator(program, b3, |ir|::TERM_BRANCH, v_c3_final, 0u32, b_ok, b_fail);
+
+    |ir|::begin_block_insts(program, b_ok);
+    let v_pool4: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, ref_slice_ty, p_pool, 0u32, 0u64);
+    let v_st4: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_start, 0u32, 0u64);
+    let v_ln4: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_len, 0u32, 0u64);
+    let v_stop4: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_ADD, |types|::TYPE_U64, v_st4, v_ln4, 0u64);
+    let win_start: u32 = match mode == 2u8 {
+        true -> |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_other, 0u32, 0u64),
+        false -> v_st4
+    };
+    let v_bytes: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_COLLECTION_WINDOW, ref_slice_ty, v_pool4, win_start, v_stop4 as u64);
+    _ = |ir|::append_inst(program, b_ok, |ir|::OP_STORE_LOCAL, ref_slice_ty, l_bytes, v_bytes, 0u64);
+    let v_b_ld: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, ref_slice_ty, l_bytes, 0u32, 0u64);
+    let v_f4: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_first, 0u32, 0u64);
+    let v_e4: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_end, 0u32, 0u64);
+    let v_sub: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_COLLECTION_WINDOW, ref_slice_ty, v_b_ld, v_f4, v_e4 as u64);
+    let v_res: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_sub, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_ok, |ir|::TERM_RETURN, v_res, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_fail);
+    let v_z: u32 = |ir|::append_inst(program, b_fail, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_fail, |ir|::TERM_RETURN, v_z, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 6u32,
+        local_start: 0u32,
+        local_count: 8u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 6u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_subwindow_add_length_bounds_twins()
+    satisfies CaseEnsuresAndCfgTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+
+    build_subwindow_add_length_bounds_program(@mutable program, 0u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    build_subwindow_add_length_bounds_program(@mutable program, 1u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    build_subwindow_add_length_bounds_program(@mutable program, 2u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    build_subwindow_add_length_bounds_program(@mutable program, 3u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
