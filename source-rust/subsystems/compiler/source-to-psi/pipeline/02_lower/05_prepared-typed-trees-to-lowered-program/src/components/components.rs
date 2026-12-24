@@ -838,10 +838,13 @@ fn forwarding_receiver(
     let caller_inputs = unchanged_inputs(body, signature);
     if !internal.clone().all(|site| {
         site.callee == receiver
-            && site.arguments.iter().all(|argument| match &argument.kind {
-                ExpressionKind::Borrow { place, .. } => static_field_slot(place)
-                    .is_some_and(|slot| caller_inputs.get(slot) == Some(&true)),
-                _ => true,
+            && site.arguments.iter().all(|argument| {
+                if let ExpressionKind::Borrow { place, .. } = &argument.kind {
+                    static_field_slot(place)
+                        .is_some_and(|slot| caller_inputs.get(slot) == Some(&true))
+                } else {
+                    true
+                }
             })
     }) {
         return Ok(None);

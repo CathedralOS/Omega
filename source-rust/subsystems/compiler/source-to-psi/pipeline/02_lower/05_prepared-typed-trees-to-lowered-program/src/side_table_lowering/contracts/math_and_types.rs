@@ -1064,16 +1064,20 @@ pub(super) fn try_lower_boolean_equality_proposition(
         )
         .map(Some);
     }
-    let (bool_val, other_expr) = match (left_bool, right_bool) {
-        (Some(val), None) if is_proposition_like_expr(context, right) => (val, right),
-        (None, Some(val)) if is_proposition_like_expr(context, left) => (val, left),
-        _ => return Ok(None),
+    let Some((bool_val, other_expr)) = (match (left_bool, right_bool) {
+        (Some(val), None) if is_proposition_like_expr(context, right) => Some((val, right)),
+        (None, Some(val)) if is_proposition_like_expr(context, left) => Some((val, left)),
+        _ => None,
+    }) else {
+        return Ok(None);
     };
     let prop = lower_proposition(context, scope, other_expr)?;
-    let keep_positive = match operator {
-        BinaryOperator::Equal => bool_val,
-        BinaryOperator::NotEqual => !bool_val,
-        _ => return Ok(None),
+    let Some(keep_positive) = (match operator {
+        BinaryOperator::Equal => Some(bool_val),
+        BinaryOperator::NotEqual => Some(!bool_val),
+        _ => None,
+    }) else {
+        return Ok(None);
     };
     Ok(Some(if keep_positive {
         prop
@@ -1177,12 +1181,12 @@ pub(super) fn try_lower_indexed_read(
     let mut projections = Vec::new();
     let (root, prefix, owner) = loop {
         let projection = context.syntax.expressions.expression(receiver);
-        receiver = match projection {
-            ExpressionNode::Member(member_handle) => {
-                context.syntax.expressions.member(*member_handle).receiver
-            }
-            ExpressionNode::Indexed(indexed) => indexed.collection,
-            _ => return Ok(None),
+        receiver = if let ExpressionNode::Member(member_handle) = projection {
+            context.syntax.expressions.member(*member_handle).receiver
+        } else if let ExpressionNode::Indexed(indexed) = projection {
+            indexed.collection
+        } else {
+            return Ok(None);
         };
         projections.push(projection);
         if let Some((version, root, path, owner)) =
@@ -1202,36 +1206,34 @@ pub(super) fn try_lower_indexed_read(
         let ValueType::Record(record, ..) = selected else {
             return Ok(None);
         };
-        selected = match projection {
-            ExpressionNode::Indexed(indexed) => {
-                let Some(element) = context
-                    .records
-                    .get(record)
-                    .and_then(|row| collection_element_type(context, &row.shape))
-                else {
-                    return Ok(None);
-                };
-                let u64_type =
-                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
-                let (index, _) = lower_scalar_term(context, scope, indexed.index, Some(u64_type))?;
-                path.push(ScalarReadProjection::Index(Box::new(index)));
-                element
-            }
-            ExpressionNode::Member(member_handle) => {
-                let member = context.syntax.expressions.member(*member_handle);
-                let Some(field) = project_member(
-                    context,
-                    scope,
-                    member.receiver,
-                    &member.member,
-                    record,
-                    &mut path,
-                ) else {
-                    return Ok(None);
-                };
-                field
-            }
-            _ => return Ok(None),
+        selected = if let ExpressionNode::Indexed(indexed) = projection {
+            let Some(element) = context
+                .records
+                .get(record)
+                .and_then(|row| collection_element_type(context, &row.shape))
+            else {
+                return Ok(None);
+            };
+            let u64_type =
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
+            let (index, _) = lower_scalar_term(context, scope, indexed.index, Some(u64_type))?;
+            path.push(ScalarReadProjection::Index(Box::new(index)));
+            element
+        } else if let ExpressionNode::Member(member_handle) = projection {
+            let member = context.syntax.expressions.member(*member_handle);
+            let Some(field) = project_member(
+                context,
+                scope,
+                member.receiver,
+                &member.member,
+                record,
+                &mut path,
+            ) else {
+                return Ok(None);
+            };
+            field
+        } else {
+            return Ok(None);
         };
     }
     let Some(scalar_type) = selected.scalar() else {
@@ -1915,10 +1917,12 @@ pub(super) fn try_lower_callback_contract_call(
     else {
         return Ok(None);
     };
-    let parameter = match route.kind {
-        CallRouteKind::Requires | CallRouteKind::Ensures => selected,
-        CallRouteKind::ParameterMember(parameter) => parameter,
-        _ => return Ok(None),
+    let Some(parameter) = (match route.kind {
+        CallRouteKind::Requires | CallRouteKind::Ensures => Some(selected),
+        CallRouteKind::ParameterMember(parameter) => Some(parameter),
+        _ => None,
+    }) else {
+        return Ok(None);
     };
     if route.kind == CallRouteKind::Ensures
         && let Some((_, _, req_sig)) = context

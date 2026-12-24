@@ -398,10 +398,10 @@ impl<'b> Walk<'b> {
                 }
             }
         }
-        match refusal {
-            Some((_, error)) => Err(error),
-            None => Ok(()),
+        if let Some((_, error)) = refusal {
+            return Err(error);
         }
+        Ok(())
     }
 
     /// Walks `machine`'s body against the table as it stands; true when its
@@ -772,9 +772,10 @@ impl<'b> Walk<'b> {
                 if !self.statements(machine, statements, true)? {
                     return Ok(false);
                 }
-                match value {
-                    Some(value) => self.expression(machine, value),
-                    None => Ok(true),
+                if let Some(value) = value {
+                    self.expression(machine, value)
+                } else {
+                    Ok(true)
                 }
             }
             // One arm runs: the match completes when its subject does and

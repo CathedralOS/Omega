@@ -659,21 +659,23 @@ impl BodyLowerer<'_, '_> {
         expected: ReferenceAccess,
     ) -> Checked<Box<Expression>> {
         let operand = self.lower_expression(handle)?;
-        match &operand.kind {
-            ExpressionKind::Borrow { access, .. } if *access == expected => Ok(Box::new(operand)),
-            ExpressionKind::Borrow { .. } => Err(self.invalid_core_argument()),
-            _ => Ok(Box::new(Expression {
-                source: operand.source,
-                result: operand.result,
-                call_context: None,
-                kind: ExpressionKind::Borrow {
-                    place: Box::new(operand),
-                    access: expected,
-                    home: None,
-                    window: None,
-                },
-            })),
+        if let ExpressionKind::Borrow { access, .. } = &operand.kind {
+            if *access == expected {
+                return Ok(Box::new(operand));
+            }
+            return Err(self.invalid_core_argument());
         }
+        Ok(Box::new(Expression {
+            source: operand.source,
+            result: operand.result,
+            call_context: None,
+            kind: ExpressionKind::Borrow {
+                place: Box::new(operand),
+                access: expected,
+                home: None,
+                window: None,
+            },
+        }))
     }
 
     fn unsigned_type(&self, bits: u16) -> Checked<ValueType> {

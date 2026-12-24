@@ -1164,20 +1164,22 @@ fn lower_contract_layout_type_reference(
             let concrete_length: u64 = match length {
                 syntax_trees::types::FixedArrayLength::Literal(n) => n as u64,
                 syntax_trees::types::FixedArrayLength::Expression(type_ref) => {
-                    match context.syntax.type_references.type_reference(type_ref) {
-                        syntax_trees::types::TypeReferenceNode::ConstExpression(expr) => {
-                            match context.syntax.expressions.expression(*expr) {
-                                ExpressionNode::Integer(lit) => match lit.value_u64() {
-                                    Some(n) => n,
-                                    None => return Ok(None),
-                                },
-                                _ => return Ok(None),
-                            }
-                        }
-                        _ => return Ok(None),
-                    }
+                    let syntax_trees::types::TypeReferenceNode::ConstExpression(expr) =
+                        context.syntax.type_references.type_reference(type_ref)
+                    else {
+                        return Ok(None);
+                    };
+                    let ExpressionNode::Integer(lit) = context.syntax.expressions.expression(*expr)
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(n) = lit.value_u64() else {
+                        return Ok(None);
+                    };
+                    n
                 }
-                _ => return Ok(None),
+                syntax_trees::types::FixedArrayLength::ConstParameter(_)
+                | syntax_trees::types::FixedArrayLength::ConstCall(_) => return Ok(None),
             };
             let (elem_record, elem_mult) = match lowered_elem {
                 ValueType::Record(record_id, _, _) => {
@@ -1203,7 +1205,15 @@ fn lower_contract_layout_type_reference(
             );
             Ok(Some(Some(ValueType::record(array_record))))
         }
-        _ => Ok(None),
+        syntax_trees::types::TypeReferenceNode::Reference { .. }
+        | syntax_trees::types::TypeReferenceNode::Slice { .. }
+        | syntax_trees::types::TypeReferenceNode::Generic { .. }
+        | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+        | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+        | syntax_trees::types::TypeReferenceNode::Callable { .. }
+        | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+        | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+        | syntax_trees::types::TypeReferenceNode::Unit => Ok(None),
     }
 }
 

@@ -1887,9 +1887,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Some(ctor_count) => (0..ctor_count).all(|ctor| {
                                 let specialized: Vec<Vec<Option<usize>>> = rows
                                     .iter()
-                                    .filter(|row| match row.first().copied().flatten() {
-                                        None => true,
-                                        Some(tag) => tag == ctor,
+                                    .filter(|row| {
+                                        !row.first()
+                                            .copied()
+                                            .flatten()
+                                            .is_some_and(|tag| tag != ctor)
                                     })
                                     .map(|row| row[1..].to_vec())
                                     .collect();

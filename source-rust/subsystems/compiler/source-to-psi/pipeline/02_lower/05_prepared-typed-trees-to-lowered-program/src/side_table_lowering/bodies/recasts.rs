@@ -96,12 +96,15 @@ impl BodyLowerer<'_, '_> {
         else {
             return Ok(None);
         };
-        match shape(destination) {
-            Some(StorageShape::FixedArray {
-                element: selected, ..
-            }) if selected != element => {}
-            Some(StorageShape::Record(_) | StorageShape::Sum(_)) => {}
-            _ => return Ok(None),
+        let valid_destination = matches!(
+            shape(destination),
+            Some(StorageShape::FixedArray { element: selected, .. }) if selected != element
+        ) || matches!(
+            shape(destination),
+            Some(StorageShape::Record(_) | StorageShape::Sum(_))
+        );
+        if !valid_destination {
+            return Ok(None);
         }
         let expressions = &self.context.syntax.expressions;
         let ExpressionNode::Borrow(borrow) = expressions.expression(operand) else {

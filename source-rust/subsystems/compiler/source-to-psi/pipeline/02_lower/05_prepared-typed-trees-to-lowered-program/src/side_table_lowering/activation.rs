@@ -1554,7 +1554,7 @@ pub(super) fn publish(
                         ],
                         [scalar],
                         [_],
-                    ) => Ok(Some(Err(*scalar))),
+                    ) => Some(Err(*scalar)),
                     (
                         [
                             BoundaryParameterKind::Structural,
@@ -1562,9 +1562,9 @@ pub(super) fn publish(
                         ],
                         [],
                         [_, reply_param],
-                    ) => Ok(Some(Ok(reply_param.structural_type))),
-                    _ => Ok(None),
-                }?;
+                    ) => Some(Ok(reply_param.structural_type)),
+                    _ => None,
+                };
                 let payload =
                     identity_from_type_arg(context, module, &mut identities, *payload_arg)?;
                 let reply = match reply_kind {
