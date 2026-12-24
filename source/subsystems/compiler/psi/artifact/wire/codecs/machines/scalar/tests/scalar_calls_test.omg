@@ -17,6 +17,8 @@ use codecs/layout/native_record_places.omg as homes;
 use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/machines/scalar/tests/scalar_machine_body_test.omg as fixtures;
 use codecs/machines/scalar/calls/scalar_call_linking.omg as call_linking;
+use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 
 public trait ScalarCallsTests {
     machine run()
@@ -1011,4 +1013,102 @@ public machine test_flattened_fields_are_independent_of_place_count()
     locals.total = 512;
     locals.count = 257;
     |fixtures|::require_true(!|field_layout|::field_layout(@locals, @mutable layout));
+}
+
+public machine test_guarded_comparison_proves_only_matching_relation_and_type()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    let signed_word: |body|::ScalarType = |body|::signed_type(64);
+    let flag: |body|::ScalarType = |body|::boolean_type();
+    let params: [|body|::ScalarValue; 2] = [
+        |body|::ScalarValue { id: 1, scalar_type: word },
+        |body|::ScalarValue { id: 2, scalar_type: word }
+    ];
+    let args: [u64; 0] = [];
+    mutable rows: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable rows);
+    rows.count = 3;
+    rows.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 1,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 3,
+            when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
+            when_false: |body|::ScalarSuccessor { edge: 2, target: 3, .. }
+        },
+        ..
+    };
+    rows.rows[1] = |body|::ScalarBlock {
+        id: 2,
+        first_op: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 3 },
+        ..
+    };
+    rows.rows[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 4 },
+        ..
+    };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        parameter_count: 2,
+        block_count: 3,
+        operation_count: 1,
+        ..
+    };
+    mutable ops: [|body|::ScalarOperation; 1];
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_LESS_THAN,
+        left: 1,
+        right: 2,
+        result: |body|::ScalarValue { id: 3, scalar_type: flag },
+        ..
+    };
+    let lt_goal: |conditions|::Comparison = |conditions|::Comparison {
+        left: |conditions|::Term::Value { id: 1 },
+        right: |conditions|::Term::Value { id: 2 },
+        ty: word,
+        relation: |proposition|::LESS
+    };
+    let le_goal: |conditions|::Comparison = |conditions|::Comparison {
+        left: |conditions|::Term::Value { id: 1 },
+        right: |conditions|::Term::Value { id: 2 },
+        ty: word,
+        relation: |proposition|::LESS_OR_EQUAL
+    };
+    let rev_le_goal: |conditions|::Comparison = |conditions|::Comparison {
+        left: |conditions|::Term::Value { id: 2 },
+        right: |conditions|::Term::Value { id: 1 },
+        ty: word,
+        relation: |proposition|::LESS_OR_EQUAL
+    };
+    let rev_lt_goal: |conditions|::Comparison = |conditions|::Comparison {
+        left: |conditions|::Term::Value { id: 2 },
+        right: |conditions|::Term::Value { id: 1 },
+        ty: word,
+        relation: |proposition|::LESS
+    };
+    let signed_goal: |conditions|::Comparison = |conditions|::Comparison {
+        left: |conditions|::Term::Value { id: 1 },
+        right: |conditions|::Term::Value { id: 2 },
+        ty: signed_word,
+        relation: |proposition|::LESS
+    };
+
+    // Positive twins on true branch (block slot 1): v1 < v2 proves v1 < v2 and v1 <= v2.
+    |fixtures|::require_true(|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 1, lt_goal));
+    |fixtures|::require_true(|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 1, le_goal));
+    |fixtures|::require_true(|call_linking|::satisfies_range(@rows, @caller, 1, @args[..], @params[..], @ops[..], lt_goal));
+
+    // Negative twins on true branch: wrong direction and wrong signedness are refused.
+    |fixtures|::require_true(!|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 1, rev_le_goal));
+    |fixtures|::require_true(!|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 1, signed_goal));
+
+    // False branch (block slot 2): !(v1 < v2) proves v2 <= v1, and refuses v1 < v2 and v2 < v1.
+    |fixtures|::require_true(|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 2, rev_le_goal));
+    |fixtures|::require_true(!|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 2, lt_goal));
+    |fixtures|::require_true(!|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 2, rev_lt_goal));
 }

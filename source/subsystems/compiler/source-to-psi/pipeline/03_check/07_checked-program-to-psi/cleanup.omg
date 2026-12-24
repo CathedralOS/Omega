@@ -462,7 +462,7 @@ machine collect(
     }
 }
 
-machine discard_result(
+public machine discard_result(
     input: @mutable |codec|::CanonicalPublishInput,
     index: u64,
     returned: u64
@@ -483,7 +483,8 @@ machine discard_result(
                     transition {
                         home.multiplicity != |tags|::MULTIPLICITY_AFFINE && home.multiplicity != |tags|::MULTIPLICITY_LINEAR -> true,
                         id == 0 || id > input.structural_type_count || id > input.structural_types.length || home.place_id == 0 -> false,
-                        returned == home.place_id || transferred(input, home.place_id, 0, input.struct_arg_count) -> true,
+                        returned == home.place_id || transferred(input, home.place_id, 0, input.struct_arg_count) || consumed_by_structural_array(input, home.place_id, index + 1, input.struct_op_count) ->
+                            true,
                         _ -> discard_root(input, home.place_id, id, home.multiplicity)
                     }
                 }
@@ -674,7 +675,7 @@ machine discard_root(
             let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
             transition {
                 ty.id != id -> false,
-                ty.shape_tag != |types|::TAG_RECORD_PACKED && ty.shape_tag != |types|::TAG_SUM -> true,
+                ty.shape_tag != |types|::TAG_RECORD_PACKED && ty.shape_tag != |types|::TAG_SUM && ty.shape_tag != |types|::TAG_FIXED_ARRAY -> true,
                 ty.owns_linear_claim || !ty.no_code_affine_cleanup || !ty.descriptor_cleanup || at >= input.cleanup_actions.length -> false,
                 _ -> {
                     input.cleanup_actions[at] = |codec|::PublishedCleanupAction { tag: 1, place_id: place, .. };
@@ -682,6 +683,58 @@ machine discard_root(
                     true
                 }
             }
+        }
+    }
+}
+
+// `OP_ESTABLISH_STRUCTURAL_ARRAY` consumes owned element places recorded in
+// `input.struct_ids[first_a .. first_a + count_a]` rather than `struct_args`.
+// Only non-unrestricted array constructions transfer affine/linear elements.
+machine consumed_by_structural_array(
+    input: @|codec|::CanonicalPublishInput,
+    place: u64,
+    first_struct_op: u64,
+    count: u64
+) -> bool8
+    terminates by count {
+    transition {
+        count <= first_struct_op || count > input.struct_ops.length -> false,
+        _ -> {
+            let row: |codec|::PublishedStructOp = input.struct_ops[count - 1];
+            transition row.op_tag == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY && row.result_kind == |block_wire|::TAG_OP_RESULT_STRUCTURAL
+                    && transfers_array_elements(input, row.result_idx as u64) && contains_place_id(input, place, row.first_a as u64, row.count_a as u64) {
+                true -> true,
+                false -> consumed_by_structural_array(input, place, first_struct_op, count - 1)
+            }
+        }
+    }
+
+    machine transfers_array_elements(
+        input: @|codec|::CanonicalPublishInput,
+        result_index: u64
+    ) -> bool8 {
+        transition result_index >= input.struct_op_result_count || result_index >= input.struct_op_results.length {
+            true -> false,
+            false -> {
+                let array_multiplicity: u8 = input.struct_op_results[result_index].multiplicity;
+                array_multiplicity == |tags|::MULTIPLICITY_AFFINE || array_multiplicity == |tags|::MULTIPLICITY_LINEAR
+            }
+        }
+    }
+
+    machine contains_place_id(
+        input: @|codec|::CanonicalPublishInput,
+        place: u64,
+        first: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let slot: u64 = (first +| remaining) -| 1;
+        transition {
+            remaining == 0 -> false,
+            slot >= input.struct_id_count || slot >= input.struct_ids.length -> false,
+            input.struct_ids[slot] == place -> true,
+            _ -> contains_place_id(input, place, first, remaining - 1)
         }
     }
 }

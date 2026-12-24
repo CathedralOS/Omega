@@ -32,6 +32,21 @@ machine plain_storage(
     declaration && h.shape.shape_tag == tag && h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && plain_local(row)
 }
 
+// Fixed arrays of plain affine records inherit affine multiplicity while
+// retaining passive, no-code cleanup guarantees via `plain_local`.
+machine plain_fixed_array(
+    row: @|catalog|::StructuralRow,
+    anonymous: bool8
+) -> bool8 {
+    let h: |types|::DeclarationHeader = row.header;
+    let declaration: bool8 = match anonymous {
+        true -> h.declaration_identity == 0,
+        false -> h.identity != 0 && h.identity == h.declaration_identity
+    };
+    declaration && h.shape.shape_tag == |types|::TAG_FIXED_ARRAY && (h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || h.multiplicity == |tags|::MULTIPLICITY_AFFINE)
+        && plain_local(row)
+}
+
 // A byte sequence can own storage or describe a borrow. Only the latter
 // has this calling convention. The access belongs to the type as well
 // as the parameter, so check both before reserving native inputs.
@@ -89,12 +104,14 @@ machine shared_record_view(
         false -> h.identity != 0 && h.identity == h.declaration_identity
     };
     let mutable_view: bool8 = row.target_access == |fields|::TAG_ACCESS_MUTABLE_BORROW;
-    let multiplicity_ok: bool8 = match mutable_view {
+    // Unwrapped `slice(Record)` parameter types (`target_access == 0`) inherit the element's affine
+    // multiplicity; explicit shared view references (`TAG_ACCESS_SHARED_BORROW`) remain unrestricted.
+    let multiplicity_ok: bool8 = match mutable_view || row.target_access == 0 {
         true -> h.multiplicity == |tags|::MULTIPLICITY_AFFINE || h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
         false -> h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
     };
     let access_ok: bool8 = row.target_access == 0 || row.target_access == |fields|::TAG_ACCESS_SHARED_BORROW || mutable_view;
-    let element: u64 = record_index(records, row.target_type, false);
+    let element: u64 = record_index(records, row.target_type, true);
     transition {
         !declaration || h.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !multiplicity_ok || !plain_local(row) -> records.length,
         !access_ok || element >= limit || element >= records.length -> records.length,
@@ -152,8 +169,7 @@ machine array_extent(
     let invalid: ArrayExtent = ArrayExtent { .. };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
     transition {
-        !plain_storage(row, |types|::TAG_FIXED_ARRAY, anonymous) || row.target_type == 0 || row.payload_end > bytes.length || reader.offset >= row.payload_end ->
-            invalid,
+        !plain_fixed_array(row, anonymous) || row.target_type == 0 || row.payload_end > bytes.length || reader.offset >= row.payload_end -> invalid,
         _ -> {
             let input: @[u8] = @bytes[..row.payload_end];
             let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, input);
@@ -232,7 +248,7 @@ machine inventory_rows(
                 !extent.ok || element >= index -> false,
                 records[element].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR || (extent.length > 0 && records[element].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY) ->
                     inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-                extent.length == 0 || record_index(records, row.target_type, false) != element -> false,
+                extent.length == 0 || record_index(records, row.target_type, true) != element -> false,
                 _ -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1)
             }
         },
@@ -1061,8 +1077,14 @@ machine read_parameter_layout(
             }
         },
         sum_storage(@records[row]) ->
-            (parameter.access == |tags|::ACCESS_OWNED || (parameter.access == |tags|::ACCESS_MUTABLE_BORROW && plain_sum(@records[row]) && records[row].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED))
-                && read_storage(bytes, records, home, locals, row),
+            (parameter.access == |tags|::ACCESS_OWNED || parameter.access == |tags|::ACCESS_SHARED_BORROW || (parameter.access == |tags|::ACCESS_MUTABLE_BORROW
+                && plain_sum(@records[row]) && records[row].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)) && read_storage(
+                bytes,
+                records,
+                home,
+                locals,
+                row
+            ),
         records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY ->
             fixed_array_parameter_access(parameter.access, parameter.multiplicity) && read_storage(bytes, records, home, locals, row) && home.element.tag != 0
                 && home.extent != 0,
@@ -1395,9 +1417,8 @@ public machine result_matches(
     multiplicity: u8
 ) -> bool8 {
     let row: u64 = storage_index(records, storage, 0);
-    row < records.length && (local_reference(records, row, false) || packed_record(@records[row]) || sum_storage(@records[row]) || plain_storage(
+    row < records.length && (local_reference(records, row, false) || packed_record(@records[row]) || sum_storage(@records[row]) || plain_fixed_array(
         @records[row],
-        |types|::TAG_FIXED_ARRAY,
         records[row].header.declaration_identity == 0
     )) && declared != 0 && records[row].header.identity == declared && records[row].header.multiplicity == multiplicity
 }
@@ -1470,11 +1491,12 @@ machine read_storage(
             }
         },
         records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
+            place.multiplicity = records[index].header.multiplicity;
             let element: u64 = records[index].target_type;
             let anonymous: bool8 = records[index].header.declaration_identity == 0;
             let extent: ArrayExtent = array_extent(bytes, @records[index], anonymous);
             place.extent = extent.length;
-            let target: u64 = record_index(records, element, false);
+            let target: u64 = record_index(records, element, true);
             let row: u64 = storage_index(records, element, 0);
             transition {
                 !extent.ok || (target < records.length && place.extent == 0) -> false,
@@ -2464,7 +2486,9 @@ machine activate(
     match owned_move_multiplicity(row.multiplicity) {
         true -> {
             locals.roots = |sets|::set(locals.roots, id, true);
-            match row.count != 0 && row.extent == 0 && row.case_count == 0 {
+            // Affine fixed arrays of plain records share the same passive,
+            // no-code DiscardRoot cleanup across branches as plain records.
+            match row.count != 0 && (row.extent == 0 || (row.record_element != 0 && row.rank <= 1)) && row.case_count == 0 {
                 true -> {
                     locals.plain = |sets|::set(locals.plain, id, true);
                 },
@@ -2648,7 +2672,7 @@ machine element_offset(
 public machine read_record_elements(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
-    locals: @Locals,
+    locals: @mutable Locals,
     home: Place,
     sources: @mutable [u16],
     element: u64
@@ -2661,12 +2685,24 @@ public machine read_record_elements(
         element == home.extent -> true,
         slot >= sources.length || read_argument(locals, reader, bytes, @mutable source) != |codec|::CODEC_OK -> false,
         source.access != |tags|::ACCESS_OWNED || source.path.len != 0 -> false,
-        !stable_record(locals, source.place) && !(home.rank > 1 && live_array(locals, source.place)) -> false,
         source.place == 0 || borrowed_parameter(locals, source.place) || source.place > locals.slots.length || locals.slots[source.place - 1].storage != home.record_element ->
             false,
         _ -> {
-            sources[slot] = source.place as u16;
-            read_record_elements(bytes, reader, locals, home, sources, element + 1)
+            let source_row: Place = locals.slots[source.place - 1];
+            let affine_element: bool8 = !is_write_only(locals, source.place) && source_row.live && !source_row.byte_literal && source_row.multiplicity == |tags|::MULTIPLICITY_AFFINE
+                && home.multiplicity == |tags|::MULTIPLICITY_AFFINE && source_row.case_count == 0 && source_row.extent == 0 && source_row.count > 0
+                && owns_root(locals, source.place);
+            transition !affine_element && !stable_record(locals, source.place) && !(home.rank > 1 && live_array(locals, source.place)) {
+                true -> false,
+                false -> {
+                    match affine_element {
+                        true -> consume(locals, source.place),
+                        false -> {}
+                    };
+                    sources[slot] = source.place as u16;
+                    read_record_elements(bytes, reader, locals, home, sources, element + 1)
+                }
+            }
         }
     }
 }
@@ -3237,7 +3273,9 @@ public machine pass_record(
                 home.element.tag != 0 && loan -> pass_array(locals, place, access),
                 home.element.tag == 0 && (home.count == 0 || (home.extent != 0 && home.rank == 0)) -> false,
                 home.case_count != 0 && !live_sum(locals, place) -> false,
-                home.case_count != 0 && loan -> {
+                // Shared borrows cannot mutate the discriminant or payload; let them flow through the
+                // ordinary borrowed-parameter / copyable / root-ownership checks below without forgetting the case.
+                home.case_count != 0 && loan && access != |tags|::ACCESS_SHARED_BORROW -> {
                     transition {
                         access != |tags|::ACCESS_MUTABLE_BORROW || home.requirements.end != 0 || home.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
                         borrowed_parameter(locals, place) && !permits_loan(locals, place, access) -> false,

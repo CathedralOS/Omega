@@ -396,6 +396,200 @@ public machine edge_relation(
 // Trace only unambiguous incoming edges. A Boolean block parameter can
 // select between two transfers to the same successor when the other
 // transfer contradicts the branch taken at the use.
+machine incoming_edge(
+    table: @|scalar|::ScalarBlocks,
+    arguments: @[u64],
+    row: |scalar|::ScalarBlock,
+    wanted: |scalar|::BooleanGuard,
+    condition: u64,
+    yes: |scalar|::ScalarSuccessor,
+    no: |scalar|::ScalarSuccessor
+) -> EdgeEvidence {
+    let taken: bool8 = wanted.expected;
+    let rejected: |scalar|::ScalarSuccessor = match taken {
+        true -> no,
+        false -> yes
+    };
+    let selected: |scalar|::ScalarSuccessor = match taken {
+        true -> yes,
+        false -> no
+    };
+    transition {
+        yes.target != no.target -> EdgeEvidence {
+                branch: |scalar|::BooleanGuard { value: condition, expected: yes.target == row.id },
+                ..
+            },
+        wanted.value == 0 || row.param_count != 1 || row.first_param >= table.params.length || row.first_param >= table.param_count -> EdgeEvidence { .. },
+        table.params[row.first_param].id != wanted.value || !|scalar|::is_boolean(table.params[row.first_param].scalar_type) -> EdgeEvidence { .. },
+        rejected.argument_count != 1 || selected.argument_count != 1 || rejected.argument_start >= arguments.length || selected.argument_start >= arguments.length ->
+            EdgeEvidence { .. },
+        arguments[rejected.argument_start] != condition -> EdgeEvidence { .. },
+        _ ->
+            EdgeEvidence {
+                branch: |scalar|::BooleanGuard { value: condition, expected: taken },
+                supplied: |scalar|::BooleanGuard { value: arguments[selected.argument_start], expected: taken }
+            }
+    }
+}
+
+machine same_value_or_field(
+    ops: @[|scalar|::ScalarOperation],
+    end: u64,
+    candidate: u64,
+    id: u64
+) -> bool8 {
+    transition candidate == id {
+        true -> true,
+        false -> {
+            let first: u64 = |crash_guards|::producer(ops, end, candidate);
+            let second: u64 = |crash_guards|::producer(ops, ops.length, id);
+            transition {
+                first >= ops.length || second >= ops.length || second <= first -> false,
+                ops[first].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || ops[second].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD -> false,
+                ops[first].left == 0 || ops[first].left != ops[second].left || ops[first].constant != ops[second].constant -> false,
+                _ -> unchanged_between(ops, first + 1, second)
+            }
+        }
+    }
+
+    machine unchanged_between(
+        ops: @[|scalar|::ScalarOperation],
+        at: u64,
+        end: u64
+    ) -> bool8
+        requires at <= end
+        terminates by end - at {
+        transition {
+            at == end -> true,
+            at >= ops.length -> false,
+            _ -> {
+                let kind: u8 = ops[at].kind;
+                let pure_read: bool8 = (kind >= |scalar|::INTEGER_CONSTANT && kind <= |scalar|::INTEGER_WIDEN) || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
+                    || kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
+                transition pure_read {
+                    true -> unchanged_between(ops, at + 1, end),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+public machine guarded_comparison(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    prior: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    block: u64,
+    goal: |conditions|::Comparison
+) -> bool8 {
+    let goal_left: u64 = |conditions|::value_id(goal.left);
+    let goal_right: u64 = |conditions|::value_id(goal.right);
+    transition {
+        goal.relation == 0 || goal_left == 0 || goal_right == 0 -> false,
+        !(goal.left in |conditions|::Term::Value) || !(goal.right in |conditions|::Term::Value) -> false,
+        _ -> walk(table, body, prior, arguments, params, block, goal, goal_left, goal_right, |scalar|::BooleanGuard { .. }, body.block_count)
+    }
+
+    machine walk(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        prior: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        block: u64,
+        goal: |conditions|::Comparison,
+        goal_left: u64,
+        goal_right: u64,
+        wanted: |scalar|::BooleanGuard,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 || block >= |scalar|::MAX_BLOCKS || table.rows[block].id == body.entry_block -> false,
+            _ -> {
+                let row: |scalar|::ScalarBlock = table.rows[block];
+                let from: u64 = |crash_guards|::unique_predecessor(table, body, row.id);
+                transition from < |scalar|::MAX_BLOCKS {
+                    false -> false,
+                    true -> {
+                        let predecessor: |scalar|::ScalarBlock = table.rows[from];
+                        let edge: EdgeEvidence = match predecessor.exit {
+                            |scalar|::ScalarExit::Conditional { condition, when_true, when_false } ->
+                                incoming_edge(table, arguments, row, wanted, condition, when_true, when_false),
+                            _ -> EdgeEvidence { .. }
+                        };
+                        let branch: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(prior, prior.length, edge.branch);
+                        let supplied: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(prior, prior.length, edge.supplied);
+                        transition matches_fact(table, body, prior, arguments, params, goal, goal_left, goal_right, branch) || matches_fact(
+                                table,
+                                body,
+                                prior,
+                                arguments,
+                                params,
+                                goal,
+                                goal_left,
+                                goal_right,
+                                supplied
+                            ) {
+                            true -> true,
+                            false -> {
+                                let next: |scalar|::BooleanGuard = match {
+                                    branch.value != 0 -> branch,
+                                    supplied.value != 0 -> supplied,
+                                    _ -> wanted
+                                };
+                                walk(table, body, prior, arguments, params, from, goal, goal_left, goal_right, next, remaining - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine matches_fact(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        goal: |conditions|::Comparison,
+        goal_left: u64,
+        goal_right: u64,
+        fact: |scalar|::BooleanGuard
+    ) -> bool8 {
+        let index: u64 = |crash_guards|::producer(ops, ops.length, fact.value);
+        transition {
+            fact.value == 0 || index >= ops.length -> false,
+            _ -> {
+                let op: |scalar|::ScalarOperation = ops[index];
+                let relation: u8 = edge_relation(op.kind, fact.expected);
+                let fact_left: u64 = match fact.expected {
+                    true -> op.left,
+                    false -> op.right
+                };
+                let fact_right: u64 = match fact.expected {
+                    true -> op.right,
+                    false -> op.left
+                };
+                let left_range: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, ops, op.left);
+                let right_range: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, ops, op.right);
+                let ordered: bool8 = same_value_or_field(ops, index, fact_left, goal_left) && same_value_or_field(ops, index, fact_right, goal_right);
+                let reversed: bool8 = relation == |proposition|::EQUAL && same_value_or_field(ops, index, fact_left, goal_right) && same_value_or_field(
+                    ops,
+                    index,
+                    fact_right,
+                    goal_left
+                );
+                relation != 0 && |scalar|::same_type(left_range.ty, goal.ty) && |scalar|::same_type(right_range.ty, goal.ty) && (relation == goal.relation
+                    || goal.relation == |proposition|::LESS_OR_EQUAL) && (ordered || reversed)
+            }
+        }
+    }
+}
+
 public machine guarded_range(
     table: @|scalar|::ScalarBlocks,
     body: @|scalar|::ScalarBodyResult,
@@ -433,7 +627,7 @@ public machine guarded_range(
                         let predecessor: |scalar|::ScalarBlock = table.rows[from];
                         let edge: EdgeEvidence = match predecessor.exit {
                             |scalar|::ScalarExit::Conditional { condition, when_true, when_false } ->
-                                incoming(table, arguments, row, wanted, condition, when_true, when_false),
+                                incoming_edge(table, arguments, row, wanted, condition, when_true, when_false),
                             _ -> EdgeEvidence { .. }
                         };
                         let branch: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(prior, prior.length, edge.branch);
@@ -448,42 +642,6 @@ public machine guarded_range(
                     }
                 }
             }
-        }
-    }
-
-    machine incoming(
-        table: @|scalar|::ScalarBlocks,
-        arguments: @[u64],
-        row: |scalar|::ScalarBlock,
-        wanted: |scalar|::BooleanGuard,
-        condition: u64,
-        yes: |scalar|::ScalarSuccessor,
-        no: |scalar|::ScalarSuccessor
-    ) -> EdgeEvidence {
-        let taken: bool8 = wanted.expected;
-        let rejected: |scalar|::ScalarSuccessor = match taken {
-            true -> no,
-            false -> yes
-        };
-        let selected: |scalar|::ScalarSuccessor = match taken {
-            true -> yes,
-            false -> no
-        };
-        transition {
-            yes.target != no.target -> EdgeEvidence {
-                    branch: |scalar|::BooleanGuard { value: condition, expected: yes.target == row.id },
-                    ..
-                },
-            wanted.value == 0 || row.param_count != 1 || row.first_param >= table.params.length || row.first_param >= table.param_count -> EdgeEvidence { .. },
-            table.params[row.first_param].id != wanted.value || !|scalar|::is_boolean(table.params[row.first_param].scalar_type) -> EdgeEvidence { .. },
-            rejected.argument_count != 1 || selected.argument_count != 1 || rejected.argument_start >= arguments.length || selected.argument_start >= arguments.length ->
-                EdgeEvidence { .. },
-            arguments[rejected.argument_start] != condition -> EdgeEvidence { .. },
-            _ ->
-                EdgeEvidence {
-                    branch: |scalar|::BooleanGuard { value: condition, expected: taken },
-                    supplied: |scalar|::BooleanGuard { value: arguments[selected.argument_start], expected: taken }
-                }
         }
     }
 
@@ -527,49 +685,6 @@ public machine guarded_range(
                             left == fact.expected,
                             integer_literal(ops[literal].constant, ops[literal].result.scalar_type.signed)
                         )
-                }
-            }
-        }
-    }
-
-    machine same_value_or_field(
-        ops: @[|scalar|::ScalarOperation],
-        end: u64,
-        candidate: u64,
-        id: u64
-    ) -> bool8 {
-        transition candidate == id {
-            true -> true,
-            false -> {
-                let first: u64 = |crash_guards|::producer(ops, end, candidate);
-                let second: u64 = |crash_guards|::producer(ops, ops.length, id);
-                transition {
-                    first >= ops.length || second >= ops.length || second <= first -> false,
-                    ops[first].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || ops[second].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD -> false,
-                    ops[first].left == 0 || ops[first].left != ops[second].left || ops[first].constant != ops[second].constant -> false,
-                    _ -> unchanged_between(ops, first + 1, second)
-                }
-            }
-        }
-    }
-
-    machine unchanged_between(
-        ops: @[|scalar|::ScalarOperation],
-        at: u64,
-        end: u64
-    ) -> bool8
-        requires at <= end
-        terminates by end - at {
-        transition {
-            at == end -> true,
-            at >= ops.length -> false,
-            _ -> {
-                let kind: u8 = ops[at].kind;
-                let pure_read: bool8 = (kind >= |scalar|::INTEGER_CONSTANT && kind <= |scalar|::INTEGER_WIDEN) || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
-                    || kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
-                transition pure_read {
-                    true -> unchanged_between(ops, at + 1, end),
-                    false -> false
                 }
             }
         }
