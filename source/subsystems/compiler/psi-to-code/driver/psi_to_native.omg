@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Compile saved or verified Psi through the canonical native driver.
 // The image verifier checks just the published prefix of caller storage.
 
@@ -22,7 +23,8 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 public machine plan_and_verify_native_target_abi(
     workspace: @mutable |target_abi|::TargetAbiDriverWorkspace,
     request: |target_abi|::TargetAbiDriverRequest
-) -> |target_abi|::TargetAbiDriverReport {
+) -> |target_abi|::TargetAbiDriverReport
+    reaches |vm|::OsPageMemory {
     |target_abi|::plan_and_verify_target_abi(workspace, request)
 }
 

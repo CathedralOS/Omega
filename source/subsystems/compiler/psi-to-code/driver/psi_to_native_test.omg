@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use driver/psi_to_native.omg as ptn;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -40,7 +41,7 @@ public data SavedPsiDriverTestBuffers {
     image_output: [u8; 131072];
 }
 
-public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) crashes? Trap;
+public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_saved_psi_driver_bufs<const Test: SavedPsiDriverTestFn>()
     crashes? Trap {
@@ -216,7 +217,7 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
     require_true(bad_bytes.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
 }
 
-public data TargetAbiDriverTestFn = machine(workspace: @mutable |target_abi|::TargetAbiDriverWorkspace) crashes? Trap;
+public data TargetAbiDriverTestFn = machine(workspace: @mutable |target_abi|::TargetAbiDriverWorkspace) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_target_abi_driver_bufs<const Test: TargetAbiDriverTestFn>()
     crashes? Trap {
@@ -228,6 +229,7 @@ public trait PsiToNativeTargetAbiTests {
     machine run(
         workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -235,6 +237,7 @@ public machine test_psi_to_native_wired_six_target_abi_driver(
     workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
 )
     satisfies PsiToNativeTargetAbiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Positive: full 6-hosted-target ABI matrix passes with distinct sealed register environments.
     let matrix: |target_abi|::SixTargetMatrixReport = |ptn|::verify_six_hosted_target_abi_matrix(workspace);

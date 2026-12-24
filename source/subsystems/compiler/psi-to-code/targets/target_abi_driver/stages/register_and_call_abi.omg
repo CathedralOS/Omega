@@ -26,19 +26,10 @@ use {backend_target_aarch64}/model/preservation_storage.omg as aarch64_preservat
 use refusals.omg;
 
 public data RegisterScratch {
-    digest_scratch: [u8; 16384];
-    flags_scratch: [bool8; 128];
-    covered_scratch: [bool8; 128];
-    units: [|register_vocabulary|::RegisterUnit; 128];
-    views: [|register_vocabulary|::RegisterView; 176];
     classes: [|register_vocabulary|::RegisterClass; 16];
     conventions: [|register_model|::PreservationConvention; 4];
     reservations: [|register_model|::RegisterReservationOverlay; 8];
-    name_pool: [u8; 4096];
-    unit_pool: [u16; 1536];
-    view_pool: [u16; 256];
     pres_groups: [|preservation_storage|::PreservationStorageGroup; 20];
-    pres_names: [u8; 256];
     pres_units: [u16; 64];
     active_overlays: [|register_vocabulary|::SliceRange; 8];
     reserved_units: [u16; 64];
@@ -172,18 +163,36 @@ public data RegisterEnvironmentRow {
 public machine assemble_register_environments(
     encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable RegisterScratch,
+    digest_scratch: @mutable [u8],
+    flags_scratch: @mutable [bool8],
+    covered_scratch: @mutable [bool8],
+    units: @mutable [|register_vocabulary|::RegisterUnit],
+    views: @mutable [|register_vocabulary|::RegisterView],
+    name_pool: @mutable [u8],
+    unit_pool: @mutable [u16],
+    view_pool: @mutable [u16],
+    pres_names: @mutable [u8],
     targets: @[|target_profile|::NativeTarget],
     force_overlay: @[bool8],
     rows: @mutable [RegisterEnvironmentRow]
 )
-    requires targets.length == rows.length && targets.length == force_overlay.length {
+    requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 && targets.length == rows.length && targets.length == force_overlay.length {
     mutable x86_model: ValidatedModel;
     mutable arm_model: ValidatedModel;
-    assemble(encoder, scratch, targets, force_overlay, rows, @mutable x86_model, @mutable arm_model, 0)
+    assemble(encoder, scratch, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, targets, force_overlay, rows, @mutable x86_model, @mutable arm_model, 0)
 
     machine assemble(
         encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         scratch: @mutable RegisterScratch,
+    digest_scratch: @mutable [u8],
+    flags_scratch: @mutable [bool8],
+    covered_scratch: @mutable [bool8],
+    units: @mutable [|register_vocabulary|::RegisterUnit],
+    views: @mutable [|register_vocabulary|::RegisterView],
+    name_pool: @mutable [u8],
+    unit_pool: @mutable [u16],
+    view_pool: @mutable [u16],
+    pres_names: @mutable [u8],
         targets: @[|target_profile|::NativeTarget],
         force_overlay: @[bool8],
         rows: @mutable [RegisterEnvironmentRow],
@@ -191,21 +200,21 @@ public machine assemble_register_environments(
         arm_model: @mutable ValidatedModel,
         index: u64
     )
-        requires targets.length == rows.length && targets.length == force_overlay.length && index <= targets.length
+        requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 && targets.length == rows.length && targets.length == force_overlay.length && index <= targets.length
         terminates by targets.length - index {
         transition index < targets.length {
             true -> {
                 let target: |target_profile|::NativeTarget = targets[index];
                 let plan: RegisterEnvironmentPlan = match target.architecture {
-                    |target_profile|::ARCH_X86_64 -> assemble_x86_64_environment(encoder, scratch, x86_model, target),
-                    |target_profile|::ARCH_AARCH64 -> assemble_aarch64_environment(encoder, scratch, arm_model, target, force_overlay[index]),
+                    |target_profile|::ARCH_X86_64 -> assemble_x86_64_environment(encoder, scratch, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, x86_model, target),
+                    |target_profile|::ARCH_AARCH64 -> assemble_aarch64_environment(encoder, scratch, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, arm_model, target, force_overlay[index]),
                     _ -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, target.architecture)
                 };
                 rows[index].target = target;
                 rows[index].force_overlay = force_overlay[index];
                 rows[index].plan = plan;
                 rows[index].reserved_units = scratch.reserved_units;
-                assemble(encoder, scratch, targets, force_overlay, rows, x86_model, arm_model, index + 1)
+                assemble(encoder, scratch, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, targets, force_overlay, rows, x86_model, arm_model, index + 1)
             },
             false -> {}
         }
@@ -246,33 +255,53 @@ public machine check_register_request(
 public machine assemble_and_verify_register_environment(
     encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable RegisterScratch,
+    digest_scratch: @mutable [u8],
+    flags_scratch: @mutable [bool8],
+    covered_scratch: @mutable [bool8],
+    units: @mutable [|register_vocabulary|::RegisterUnit],
+    views: @mutable [|register_vocabulary|::RegisterView],
+    name_pool: @mutable [u8],
+    unit_pool: @mutable [u16],
+    view_pool: @mutable [u16],
+    pres_names: @mutable [u8],
     native_target: |target_profile|::NativeTarget,
     force_darwin_platform_overlay: bool8,
     check_allocatable_unit: bool8,
     requested_unit_id: u16
-) -> RegisterEnvironmentPlan {
+) -> RegisterEnvironmentPlan
+    requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 {
     let targets: [|target_profile|::NativeTarget; 1] = [native_target];
     let overlays: [bool8; 1] = [force_darwin_platform_overlay];
     mutable rows: [RegisterEnvironmentRow; 1];
-    assemble_register_environments(encoder, scratch, @targets[..], @overlays[..], @mutable rows[..]);
+    assemble_register_environments(encoder, scratch, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, @targets[..], @overlays[..], @mutable rows[..]);
     check_register_request(@rows[0], check_allocatable_unit, requested_unit_id)
 }
 
 machine assemble_x86_64_environment(
     encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable RegisterScratch,
+    digest_scratch: @mutable [u8],
+    flags_scratch: @mutable [bool8],
+    covered_scratch: @mutable [bool8],
+    units: @mutable [|register_vocabulary|::RegisterUnit],
+    views: @mutable [|register_vocabulary|::RegisterView],
+    name_pool: @mutable [u8],
+    unit_pool: @mutable [u16],
+    view_pool: @mutable [u16],
+    pres_names: @mutable [u8],
     model: @mutable ValidatedModel,
     native_target: |target_profile|::NativeTarget
-) -> RegisterEnvironmentPlan {
+) -> RegisterEnvironmentPlan
+    requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 {
     let layout: |x86_physical_model|::X86PhysicalModelLayout = |x86_physical_model|::build_x86_64_physical_register_model(
-        @mutable scratch.units[0u64..116u64],
-        @mutable scratch.views[0u64..121u64],
+        @mutable units[0u64..116u64],
+        @mutable views[0u64..121u64],
         @mutable scratch.classes[0u64..11u64],
         @mutable scratch.conventions[0u64..2u64],
         @mutable scratch.reservations[0u64..6u64],
-        @mutable scratch.name_pool[..],
-        @mutable scratch.unit_pool[..],
-        @mutable scratch.view_pool[..]
+        name_pool,
+        unit_pool,
+        view_pool
     );
     transition !layout.ok || layout.unit_count != 116u64 || layout.view_count != 121u64 || layout.class_count != 11u64 || layout.convention_count != 2u64
             || layout.reservation_count != 6u64 {
@@ -282,16 +311,16 @@ machine assemble_x86_64_environment(
                 false -> {
                     model.result = |x86_physical_model|::validate_x86_64_physical_register_model(
                         encoder,
-                        @mutable scratch.digest_scratch[..],
-                        @mutable scratch.flags_scratch[..],
-                        @scratch.units[0u64..116u64],
-                        @scratch.views[0u64..121u64],
+                        digest_scratch,
+                        flags_scratch,
+                        @units[0u64..116u64],
+                        @views[0u64..121u64],
                         @scratch.classes[0u64..11u64],
                         @scratch.conventions[0u64..2u64],
                         @scratch.reservations[0u64..6u64],
-                        @scratch.name_pool[0u64..layout.name_pool_len],
-                        @scratch.unit_pool[0u64..layout.unit_pool_len],
-                        @scratch.view_pool[0u64..layout.view_pool_len]
+                        @name_pool[0u64..layout.name_pool_len],
+                        @unit_pool[0u64..layout.unit_pool_len],
+                        @view_pool[0u64..layout.view_pool_len]
                     );
                     model.ready = true;
                 },
@@ -307,18 +336,18 @@ machine assemble_x86_64_environment(
                         false -> {
                             let preservation: |x86_preservation_storage|::X86PreservationCatalogResult = |x86_preservation_storage|::x86_64_preservation_storage_catalog(
                                 encoder,
-                                @mutable scratch.digest_scratch[..],
-                                @mutable scratch.covered_scratch[..],
+                                digest_scratch,
+                                covered_scratch,
                                 @validation.identity,
                                 @validation.identity,
                                 native_target,
                                 layout.unit_count,
-                                @scratch.views[0u64..121u64],
+                                @views[0u64..121u64],
                                 @scratch.conventions[0u64..2u64],
-                                @scratch.name_pool[0u64..layout.name_pool_len],
-                                @scratch.unit_pool[0u64..layout.unit_pool_len],
+                                @name_pool[0u64..layout.name_pool_len],
+                                @unit_pool[0u64..layout.unit_pool_len],
                                 @mutable scratch.pres_groups[0u64..18u64],
-                                @mutable scratch.pres_names[..],
+                                pres_names,
                                 @mutable scratch.pres_units[..]
                             );
                             transition preservation.error != |x86_preservation_storage|::X86_PRES_OK {
@@ -327,7 +356,7 @@ machine assemble_x86_64_environment(
                                     let selected_overlays: |register_catalog|::OverlaySelectionResult = |register_catalog|::build_conservative_baseline_reservation_overlays(
                                         native_target,
                                         @scratch.reservations[0u64..6u64],
-                                        @scratch.name_pool[0u64..layout.name_pool_len],
+                                        @name_pool[0u64..layout.name_pool_len],
                                         @mutable scratch.active_overlays[..]
                                     );
                                     transition !selected_overlays.ok || selected_overlays.count > 8u64 {
@@ -340,7 +369,7 @@ machine assemble_x86_64_environment(
                                                     let selected_keys: [u32; 2] = [1u32, 2u32];
                                                     let assembled: |register_environment|::EnvironmentAssemblyResult = |register_environment|::assemble_target_register_environment(
                                                         encoder,
-                                                        @mutable scratch.digest_scratch[..],
+                                                        digest_scratch,
                                                         @mutable scratch.reserved_units[..],
                                                         native_target,
                                                         |target_profile|::ARCH_X86_64,
@@ -350,10 +379,10 @@ machine assemble_x86_64_environment(
                                                         @preservation.identity,
                                                         |register_catalog|::conservative_baseline_profile_name(),
                                                         @scratch.active_overlays[0u64..selected_overlays.count],
-                                                        @scratch.name_pool[0u64..layout.name_pool_len],
+                                                        @name_pool[0u64..layout.name_pool_len],
                                                         @scratch.reservations[0u64..6u64],
-                                                        @scratch.name_pool[0u64..layout.name_pool_len],
-                                                        @scratch.unit_pool[0u64..layout.unit_pool_len],
+                                                        @name_pool[0u64..layout.name_pool_len],
+                                                        @unit_pool[0u64..layout.unit_pool_len],
                                                         @selected_keys[..]
                                                     );
                                                     transition assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count > 64u64 {
@@ -415,19 +444,29 @@ machine assemble_x86_64_environment(
 machine assemble_aarch64_environment(
     encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable RegisterScratch,
+    digest_scratch: @mutable [u8],
+    flags_scratch: @mutable [bool8],
+    covered_scratch: @mutable [bool8],
+    units: @mutable [|register_vocabulary|::RegisterUnit],
+    views: @mutable [|register_vocabulary|::RegisterView],
+    name_pool: @mutable [u8],
+    unit_pool: @mutable [u16],
+    view_pool: @mutable [u16],
+    pres_names: @mutable [u8],
     model: @mutable ValidatedModel,
     native_target: |target_profile|::NativeTarget,
     force_darwin_platform_overlay: bool8
-) -> RegisterEnvironmentPlan {
+) -> RegisterEnvironmentPlan
+    requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 {
     let layout: |aarch64_physical_model|::A64PhysicalModelLayout = |aarch64_physical_model|::build_aarch64_physical_register_model(
-        @mutable scratch.units[0u64..101u64],
-        @mutable scratch.views[0u64..166u64],
+        @mutable units[0u64..101u64],
+        @mutable views[0u64..166u64],
         @mutable scratch.classes[0u64..11u64],
         @mutable scratch.conventions[0u64..2u64],
         @mutable scratch.reservations[0u64..7u64],
-        @mutable scratch.name_pool[..],
-        @mutable scratch.unit_pool[..],
-        @mutable scratch.view_pool[..]
+        name_pool,
+        unit_pool,
+        view_pool
     );
     transition !layout.ok || layout.unit_count != 101u64 || layout.view_count != 166u64 || layout.class_count != 11u64 || layout.convention_count != 2u64
             || layout.reservation_count != 7u64 {
@@ -437,16 +476,16 @@ machine assemble_aarch64_environment(
                 false -> {
                     model.result = |aarch64_physical_model|::validate_aarch64_physical_register_model(
                         encoder,
-                        @mutable scratch.digest_scratch[..],
-                        @mutable scratch.flags_scratch[..],
-                        @scratch.units[0u64..101u64],
-                        @scratch.views[0u64..166u64],
+                        digest_scratch,
+                        flags_scratch,
+                        @units[0u64..101u64],
+                        @views[0u64..166u64],
                         @scratch.classes[0u64..11u64],
                         @scratch.conventions[0u64..2u64],
                         @scratch.reservations[0u64..7u64],
-                        @scratch.name_pool[0u64..layout.name_pool_len],
-                        @scratch.unit_pool[0u64..layout.unit_pool_len],
-                        @scratch.view_pool[0u64..layout.view_pool_len]
+                        @name_pool[0u64..layout.name_pool_len],
+                        @unit_pool[0u64..layout.unit_pool_len],
+                        @view_pool[0u64..layout.view_pool_len]
                     );
                     model.ready = true;
                 },
@@ -462,18 +501,18 @@ machine assemble_aarch64_environment(
                         false -> {
                             let preservation: |aarch64_preservation_storage|::A64PreservationCatalogResult = |aarch64_preservation_storage|::aarch64_preservation_storage_catalog(
                                 encoder,
-                                @mutable scratch.digest_scratch[..],
-                                @mutable scratch.covered_scratch[..],
+                                digest_scratch,
+                                covered_scratch,
                                 @validation.identity,
                                 @validation.identity,
                                 native_target,
                                 layout.unit_count,
-                                @scratch.views[0u64..166u64],
+                                @views[0u64..166u64],
                                 @scratch.conventions[0u64..2u64],
-                                @scratch.name_pool[0u64..layout.name_pool_len],
-                                @scratch.unit_pool[0u64..layout.unit_pool_len],
+                                @name_pool[0u64..layout.name_pool_len],
+                                @unit_pool[0u64..layout.unit_pool_len],
                                 @mutable scratch.pres_groups[0u64..19u64],
-                                @mutable scratch.pres_names[..],
+                                pres_names,
                                 @mutable scratch.pres_units[..]
                             );
                             transition preservation.error != |aarch64_preservation_storage|::A64_PRES_OK {
@@ -482,7 +521,7 @@ machine assemble_aarch64_environment(
                                     let selected_overlays: |register_catalog|::OverlaySelectionResult = |register_catalog|::build_conservative_baseline_reservation_overlays(
                                         native_target,
                                         @scratch.reservations[0u64..7u64],
-                                        @scratch.name_pool[0u64..layout.name_pool_len],
+                                        @name_pool[0u64..layout.name_pool_len],
                                         @mutable scratch.active_overlays[..]
                                     );
                                     transition !selected_overlays.ok || selected_overlays.count > 7u64 {
@@ -492,7 +531,7 @@ machine assemble_aarch64_environment(
                                                 true -> {
                                                     let platform_range: |register_vocabulary|::SliceRange = find_reservation_overlay_name(
                                                         @scratch.reservations[0u64..7u64],
-                                                        @scratch.name_pool[0u64..layout.name_pool_len],
+                                                        @name_pool[0u64..layout.name_pool_len],
                                                         |register_catalog|::aarch64_platform_reservation_overlay()
                                                     );
                                                     scratch.active_overlays[0u64] = platform_range;
@@ -507,7 +546,7 @@ machine assemble_aarch64_environment(
                                                     let selected_keys: [u32; 2] = [1u32, 2u32];
                                                     let assembled: |register_environment|::EnvironmentAssemblyResult = |register_environment|::assemble_target_register_environment(
                                                         encoder,
-                                                        @mutable scratch.digest_scratch[..],
+                                                        digest_scratch,
                                                         @mutable scratch.reserved_units[..],
                                                         native_target,
                                                         |target_profile|::ARCH_AARCH64,
@@ -517,10 +556,10 @@ machine assemble_aarch64_environment(
                                                         @preservation.identity,
                                                         |register_catalog|::conservative_baseline_profile_name(),
                                                         @scratch.active_overlays[0u64..overlay_count],
-                                                        @scratch.name_pool[0u64..layout.name_pool_len],
+                                                        @name_pool[0u64..layout.name_pool_len],
                                                         @scratch.reservations[0u64..7u64],
-                                                        @scratch.name_pool[0u64..layout.name_pool_len],
-                                                        @scratch.unit_pool[0u64..layout.unit_pool_len],
+                                                        @name_pool[0u64..layout.name_pool_len],
+                                                        @unit_pool[0u64..layout.unit_pool_len],
                                                         @selected_keys[..]
                                                     );
                                                     transition assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count > 64u64 {
