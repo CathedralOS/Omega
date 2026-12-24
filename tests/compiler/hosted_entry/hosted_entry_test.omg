@@ -6,6 +6,7 @@ use {physical_recipes}/frame_and_imports.omg as physical;
 use {backend_target}/target_profile.omg as tp;
 use {entry_planning_hosted}/hosted_entry.omg as plan;
 use {physical_recipes}/hosted_entry.omg as recipe;
+use {machine_code_core}/encoding/encoding_records.omg as mc;
 use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
 
 public data Trap {}
@@ -41,7 +42,7 @@ public machine test_windows_loader_fixups()
     let data_pool: [u8; 0] = [];
     mutable ops: [|recipe|::HostedEntryOperation; 4];
     mutable out: [u8; 20];
-    mutable fixups: [|enc|::EntryFixup; 2];
+    mutable fixups: [|mc|::EntryFixup; 2];
     mutable failures: [u64; 0];
     let win: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(
         |tp|::PROFILE_WINDOWS_X64,
@@ -61,8 +62,13 @@ public machine test_windows_loader_fixups()
     check(x.status == |enc|::HOSTED_ENCODE_OK && x.bytes_written == 16 && x.fixup_count == 2);
     check(out[0] == 0x48 && out[1] == 0x83 && out[2] == 0xec && out[3] == 40 && out[4] == 0xe8);
     check(out[9] == 0x31 && out[10] == 0xc9 && out[11] == 0xe8);
-    check(fixups[0].destination.kind == |recipe|::SYM_BODY && fixups[0].offset == 5);
-    check(fixups[1].destination.kind == |recipe|::SYM_IMPORT && fixups[1].destination.index == 0 && fixups[1].offset == 12);
+    check(fixups[0].destination in |recipe|::EntrySymbol::Body && fixups[0].offset == 5);
+    check(
+        match fixups[1].destination {
+            |recipe|::EntrySymbol::Import { index } -> index == 0,
+            _ -> false
+        } && fixups[1].offset == 12
+    );
     let wrong: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
         |tp|::ARCH_AARCH64,
         @ops[..],
@@ -89,8 +95,13 @@ public machine test_windows_loader_fixups()
     );
     check(a.status == |enc|::HOSTED_ENCODE_OK && a.bytes_written == 20 && a.fixup_count == 2);
     check(out[0] == 0xfd && out[3] == 0xa9 && out[11] == 0x94 && out[15] == 0x52 && out[19] == 0x94);
-    check(fixups[0].destination.kind == |recipe|::SYM_BODY && fixups[0].offset == 8);
-    check(fixups[1].destination.kind == |recipe|::SYM_IMPORT && fixups[1].destination.index == 0 && fixups[1].offset == 16);
+    check(fixups[0].destination in |recipe|::EntrySymbol::Body && fixups[0].offset == 8);
+    check(
+        match fixups[1].destination {
+            |recipe|::EntrySymbol::Import { index } -> index == 0,
+            _ -> false
+        } && fixups[1].offset == 16
+    );
 }
 
 public machine test_receiver_initialization_spans()
@@ -100,7 +111,7 @@ public machine test_receiver_initialization_spans()
     let pool: [u8; 4] = [0, 0x21, 0x42, 0x43];
     mutable ops: [|recipe|::HostedEntryOperation; 64];
     mutable out: [u8; 512];
-    mutable fixups: [|enc|::EntryFixup; 32];
+    mutable fixups: [|mc|::EntryFixup; 32];
     mutable failures: [u64; 8];
     let job: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(
         |tp|::PROFILE_LINUX_X64,
@@ -123,7 +134,12 @@ public machine test_receiver_initialization_spans()
                 @mutable failures[..]
             );
             check(encoded.status == |enc|::HOSTED_ENCODE_OK && encoded.fixup_count >= 6);
-            check(fixups[2].destination.kind == |recipe|::SYM_PRIVATE_RAM && fixups[2].destination.index == 0);
+            check(
+                match fixups[2].destination {
+                    |recipe|::EntrySymbol::PrivateRam { index } -> index == 0,
+                    _ -> false
+                }
+            );
             check(out[20] == 0x42 && out[27] == 0x43);
             let short: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
                 job.architecture,
@@ -149,7 +165,7 @@ machine check_linux_arguments(
     let data_pool: [u8; 0] = [];
     mutable ops: [|recipe|::HostedEntryOperation; 4];
     mutable out: [u8; 256];
-    mutable fixups: [|enc|::EntryFixup; 1];
+    mutable fixups: [|mc|::EntryFixup; 1];
     mutable failures: [u64; 0];
     // The large case needs 16 MiB after adapter and loader headroom.
     let frame: u64 = match mapping == 0 {
@@ -188,7 +204,7 @@ machine check_linux_arguments(
         measured: measured,
         demand_terminal: terminal,
         selection: |hp|::EntrySelection::Receiver {
-            receipt: |hp|::ReceiverReceipt {
+            receipt: |recipe|::ReceiverReceipt {
                 terminal: terminal,
                 entry_machine: 1,
                 source_slot: slot,
@@ -200,7 +216,7 @@ machine check_linux_arguments(
         |hp|::Plan::Planned { program } -> {
             check(
                 match program.backing {
-                    |hp|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } -> mapping_bytes == mapping,
+                    |recipe|::HostedStackBacking::LinuxArguments { receipt, mapping_bytes } -> mapping_bytes == mapping,
                     _ -> false
                 }
             );
@@ -230,7 +246,7 @@ machine check_linux_arguments(
                         @mutable failures[..]
                     );
                     check(encoded.status == |enc|::HOSTED_ENCODE_OK && encoded.fixup_count == 1);
-                    check(fixups[0].offset == expected_fixup && fixups[0].destination.kind == |recipe|::SYM_BODY);
+                    check(fixups[0].offset == expected_fixup && fixups[0].destination in |recipe|::EntrySymbol::Body);
                 }
             };
         },
