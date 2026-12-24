@@ -325,13 +325,7 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
     assert_true(bounded.maximum_record_bytes == |scb|::ABSOLUTE_RECORD_BYTE_LIMIT);
     assert_true(bounded.maximum_packages == |scb|::ABSOLUTE_PACKAGE_LIMIT);
 
-    let p0: |scb|::ResolvedPackageEntry = |scb|::ResolvedPackageEntry {
-        package_key_id: 0u64,
-        nav_kind: |req|::NAV_ROOT,
-        dep_projection_count: 0u64,
-        custody_tag: 0u64
-    };
-    mutable pkgs: [|scb|::ResolvedPackageEntry; 16] = [
+    mutable pkgs: [|scb|::ResolvedPackageEntry; 3] = [
         |scb|::ResolvedPackageEntry {
             package_key_id: 30u64,
             nav_kind: |req|::NAV_MEMBER,
@@ -349,29 +343,10 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
             nav_kind: |req|::NAV_ROOT,
             dep_projection_count: 0u64,
             custody_tag: 2u64
-        },
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0
+        }
     ];
 
-    let d0: |scb|::ResolvedDepRequestEntry = |scb|::ResolvedDepRequestEntry {
-        requester_key_id: 0u64,
-        purpose: 0u64,
-        dependency_index: 0u64,
-        selected_key_id: 0u64
-    };
-    mutable deps: [|scb|::ResolvedDepRequestEntry; 16] = [
+    mutable deps: [|scb|::ResolvedDepRequestEntry; 3] = [
         |scb|::ResolvedDepRequestEntry {
             requester_key_id: 20u64,
             purpose: 1u64,
@@ -389,66 +364,19 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
             purpose: 0u64,
             dependency_index: 0u64,
             selected_key_id: 30u64
-        },
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0
+        }
     ];
 
-    mutable navs: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable projs: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
+    mutable navs: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable projs: [u64; 3] = [0u64, 0u64, 0u64];
 
-    let summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
-        @mutable pkgs,
+    let summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+        @mutable pkgs[..],
         3u64,
-        @mutable deps,
+        @mutable deps[..],
         3u64,
-        @mutable navs,
-        @mutable projs,
+        @mutable navs[..],
+        @mutable projs[..],
         2u64,
         128u64,
         bounded
@@ -475,50 +403,28 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
     assert_true(|scb|::validate_recovery_limits(summary.canonical_bytes_len, 3u64, 3u64, 2u64, tight) == |scb|::ERR_RECORD_BYTES_LIMIT);
     assert_true(|scb|::validate_recovery_limits(64u64, 0u64, 0u64, 0u64, bounded) == |scb|::ERR_PACKAGE_LIMIT);
 
-    mutable single_pkgs: [|scb|::ResolvedPackageEntry; 16] = [
-        |scb|::ResolvedPackageEntry {
-            package_key_id: 7u64,
-            nav_kind: |req|::NAV_ROOT,
-            dep_projection_count: 0u64,
-            custody_tag: 7u64
-        },
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0
-    ];
-    mutable single_deps: [|scb|::ResolvedDepRequestEntry; 16] = [d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0];
-    let empty_summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
-        @mutable single_pkgs,
+    mutable single_pkgs: [|scb|::ResolvedPackageEntry; 1] = [|scb|::ResolvedPackageEntry { package_key_id: 7u64, nav_kind: |req|::NAV_ROOT, dep_projection_count: 0u64, custody_tag: 7u64 }];
+    mutable single_deps: [|scb|::ResolvedDepRequestEntry; 1] = [|scb|::ResolvedDepRequestEntry { requester_key_id: 0u64, purpose: 0u64, dependency_index: 0u64, selected_key_id: 0u64 }];
+    let empty_summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+        @mutable single_pkgs[..],
         0u64,
-        @mutable single_deps,
+        @mutable single_deps[..],
         0u64,
-        @mutable navs,
-        @mutable projs,
+        @mutable navs[..],
+        @mutable projs[..],
         0u64,
         0u64,
         bounded
     );
     assert_true(empty_summary.status == |scb|::ERR_PACKAGE_LIMIT);
 
-    let single_summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
-        @mutable single_pkgs,
+    let single_summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+        @mutable single_pkgs[..],
         1u64,
-        @mutable single_deps,
+        @mutable single_deps[..],
         0u64,
-        @mutable navs,
-        @mutable projs,
+        @mutable navs[..],
+        @mutable projs[..],
         0u64,
         0u64,
         bounded
@@ -530,7 +436,7 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
 
     // Negative twins: unknown nav_kind, unknown dep purpose, duplicate package, and byte-limit error
     // fail closed without mutating pkgs, deps, navs, or projs.
-    mutable atomic_pkgs: [|scb|::ResolvedPackageEntry; 16] = [
+    mutable atomic_pkgs: [|scb|::ResolvedPackageEntry; 2] = [
         |scb|::ResolvedPackageEntry {
             package_key_id: 30u64,
             nav_kind: |req|::NAV_ROOT,
@@ -542,54 +448,18 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
             nav_kind: 99u64,
             dep_projection_count: 2u64,
             custody_tag: 2u64
-        },
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0
+        }
     ];
-    mutable atomic_deps: [|scb|::ResolvedDepRequestEntry; 16] = [
-        |scb|::ResolvedDepRequestEntry {
-            requester_key_id: 30u64,
-            purpose: 0u64,
-            dependency_index: 0u64,
-            selected_key_id: 10u64
-        },
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0,
-        d0
-    ];
+    mutable atomic_deps: [|scb|::ResolvedDepRequestEntry; 1] = [|scb|::ResolvedDepRequestEntry { requester_key_id: 30u64, purpose: 0u64, dependency_index: 0u64, selected_key_id: 10u64 }];
     navs[0] = 777u64;
     projs[0] = 888u64;
-    let bad_nav_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
-        @mutable atomic_pkgs,
+    let bad_nav_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+        @mutable atomic_pkgs[..],
         2u64,
-        @mutable atomic_deps,
+        @mutable atomic_deps[..],
         1u64,
-        @mutable navs,
-        @mutable projs,
+        @mutable navs[..],
+        @mutable projs[..],
         0u64,
         0u64,
         bounded
@@ -599,13 +469,13 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
 
     atomic_pkgs[1].nav_kind = |req|::NAV_ROOT;
     atomic_deps[0].purpose = 9u64;
-    let bad_purp_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
-        @mutable atomic_pkgs,
+    let bad_purp_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+        @mutable atomic_pkgs[..],
         2u64,
-        @mutable atomic_deps,
+        @mutable atomic_deps[..],
         1u64,
-        @mutable navs,
-        @mutable projs,
+        @mutable navs[..],
+        @mutable projs[..],
         0u64,
         0u64,
         bounded
@@ -614,13 +484,13 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
     assert_true(atomic_pkgs[0].package_key_id == 30u64 && navs[0] == 777u64 && projs[0] == 888u64);
 
     atomic_deps[0].purpose = 0u64;
-    let tight_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
-        @mutable atomic_pkgs,
+    let tight_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject_in_slice(
+        @mutable atomic_pkgs[..],
         2u64,
-        @mutable atomic_deps,
+        @mutable atomic_deps[..],
         1u64,
-        @mutable navs,
-        @mutable projs,
+        @mutable navs[..],
+        @mutable projs[..],
         0u64,
         0u64,
         tight

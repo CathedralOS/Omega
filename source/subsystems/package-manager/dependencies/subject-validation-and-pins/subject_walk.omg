@@ -4,7 +4,6 @@
 //   - source-rust/subsystems/package-manager/dependencies/graph/subject/validation/walk.rs
 //   - source-rust/subsystems/package-manager/dependencies/graph/subject/validation/validation.rs
 
-public const MAX_WALK_PACKAGES: u64 = 16u64;
 public const MAX_UNBOUNDED_WALK_PACKAGES: u64 = 4294967295u64;
 
 public const WALK_OK: u8 = 0u8;
@@ -250,25 +249,6 @@ public machine validate_subject_csr_walk_with_scratch(
                     }
                 }
             }
-        }
-    }
-}
-
-// Fixed-capacity (`MAX_WALK_PACKAGES = 16`) compatibility wrapper delegating directly
-// to unbounded `validate_subject_csr_walk_with_scratch`.
-public machine validate_subject_csr_walk(
-    package_count: u64,
-    root_index: u64,
-    edge_ranges: @[PackageEdgeRange],
-    edge_targets: @[u64]
-) -> u8
-    reaches none {
-    match package_count > MAX_WALK_PACKAGES {
-        true -> WALK_ERR_INVALID_GRAPH,
-        false -> {
-            mutable states: [u8; 16];
-            mutable stack: [WalkFrame; 16];
-            validate_subject_csr_walk_with_scratch(package_count, root_index, edge_ranges, edge_targets, @mutable states[..], @mutable stack[..])
         }
     }
 }

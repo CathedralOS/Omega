@@ -246,17 +246,18 @@ public machine test_subject_selection_and_envelope_encoding()
     assert_true(|sse|::encode_dependency_request(@mutable enc2, dep_req, limits) == |fs|::ENC_OK);
     assert_true(enc2.buf[0] == |sse|::TAG_DEP_PATH && enc2.buf[1] == 1u8 && enc2.buf[2] == 3u8);
 
-    let svc_lens: [u64; 8] = [3u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let svc_lens: [u64; 2] = [3u64, 5u64];
     assert_true(enc2.len == 19u64);
-    assert_true(|sse|::encode_reach(@mutable enc2, @svc_lens, 0u64, 64u64) == |fs|::ENC_OK);
+    assert_true(|sse|::encode_reach_slice(@mutable enc2, @svc_lens[0u64..0u64], 64u64) == |fs|::ENC_OK);
     assert_true(enc2.len == 23u64);
 
-    assert_true(|sse|::encode_reach(@mutable enc2, @svc_lens, 2u64, 64u64) == |fs|::ENC_OK);
+    assert_true(|sse|::encode_reach_slice(@mutable enc2, @svc_lens[..], 64u64) == |fs|::ENC_OK);
     // 23 + 4 (count) + (4 + 3) + (4 + 5) = 43 bytes
     assert_true(enc2.len == 43u64);
 
-    // Reach service_count > 8 fails closed without writing a mismatched header count.
-    assert_true(|sse|::encode_reach(@mutable enc2, @svc_lens, 9u64, 64u64) == |fs|::ENC_ERR_COUNT_RANGE);
+    // Service length exceeding max_id fails closed without mutating encoder length.
+    let bad_svc: [u64; 1] = [65u64];
+    assert_true(|sse|::encode_reach_slice(@mutable enc2, @bad_svc[..], 64u64) == |fs|::ENC_ERR_FIELD_LIMIT);
     assert_true(enc2.len == 43u64);
 
     // Unknown dependency tag, root request tag, and role tag fail closed.

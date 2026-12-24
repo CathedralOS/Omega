@@ -33,28 +33,53 @@ machine assert_true(
 public machine test_compilation_scope_reachability_and_roles()
     satisfies CompilerInputAndBuildResolutionTests::run
     crashes? Trap {
-    let blank: |cibr|::ScopeEdge = |cibr|::ScopeEdge { requester: 0u64, target: 0u64, is_product: false };
     // Graph:
     //   0 --(Build)--> 1
     //   0 --(Product)--> 2
     //   1 --(Build)--> 3   (invisible when 0 is root!)
     //   1 --(Product)--> 4 (visible when 0 is root!)
     //   2 --(Product)--> 5
-    let edges: [|cibr|::ScopeEdge; 8] = [
+    let edges: [|cibr|::ScopeEdge; 5] = [
         |cibr|::ScopeEdge { requester: 0u64, target: 1u64, is_product: false },
         |cibr|::ScopeEdge { requester: 0u64, target: 2u64, is_product: true },
         |cibr|::ScopeEdge { requester: 1u64, target: 3u64, is_product: false },
         |cibr|::ScopeEdge { requester: 1u64, target: 4u64, is_product: true },
-        |cibr|::ScopeEdge { requester: 2u64, target: 5u64, is_product: true },
-        blank,
-        blank,
-        blank
+        |cibr|::ScopeEdge { requester: 2u64, target: 5u64, is_product: true }
     ];
+    mutable visited: [bool8; 6] = [false, false, false, false, false, false];
+    mutable queue: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable head: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable next: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    // Rooted at 0: reaches {0, 1, 2, 4, 5}, excludes 3 (1's build dep) -> bitmask 1+2+4+16+32 = 55
-    assert_eq_u64(|cibr|::compute_reachable_scope(@edges, 5u64, 0u64), 55u64);
-    // Re-rooted at 1: reaches {1, 3, 4} (now 1's build dep 3 IS visible!) -> bitmask 2+8+16 = 26
-    assert_eq_u64(|cibr|::compute_reachable_scope(@edges, 5u64, 1u64), 26u64);
+    // Rooted at 0: reaches {0, 1, 2, 4, 5}, excludes 3 (1's build dep).
+    let r0: |cibr|::ScopeReachResult = |cibr|::compute_reachable_scope_with_scratch(
+        @edges[..],
+        5u64,
+        6u64,
+        0u64,
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable head[..],
+        @mutable next[..]
+    );
+    assert_eq_u64(r0.status, |cibr|::SCOPE_OK);
+    assert_eq_u64(r0.reachable_count, 5u64);
+    assert_true(visited[0u64] && visited[1u64] && visited[2u64] && !visited[3u64] && visited[4u64] && visited[5u64]);
+
+    // Re-rooted at 1: reaches {1, 3, 4} (now 1's build dep 3 IS visible!).
+    let r1: |cibr|::ScopeReachResult = |cibr|::compute_reachable_scope_with_scratch(
+        @edges[..],
+        5u64,
+        6u64,
+        1u64,
+        @mutable visited[..],
+        @mutable queue[..],
+        @mutable head[..],
+        @mutable next[..]
+    );
+    assert_eq_u64(r1.status, |cibr|::SCOPE_OK);
+    assert_eq_u64(r1.reachable_count, 3u64);
+    assert_true(!visited[0u64] && visited[1u64] && !visited[2u64] && visited[3u64] && visited[4u64] && !visited[5u64]);
 
     // Root role: graph root keeps ROLE_PRODUCT, re-rooted dep becomes ROLE_PACKAGE
     assert_eq_u64(|cibr|::resolve_scope_root_role(0u64, 0u64, |cibr|::ROLE_PRODUCT), |cibr|::ROLE_PRODUCT);
@@ -123,31 +148,52 @@ public machine test_host_semantic_role_monotonic_uniqueness()
 public machine test_fail_closed_scope_bounds_and_roles()
     satisfies CompilerInputAndBuildResolutionTests::run
     crashes? Trap {
-    let blank: |cibr|::ScopeEdge = |cibr|::ScopeEdge { requester: 0u64, target: 0u64, is_product: false };
-    let valid_edges: [|cibr|::ScopeEdge; 8] = [
-        |cibr|::ScopeEdge { requester: 0u64, target: 1u64, is_product: true },
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank
-    ];
-    let oob_edges: [|cibr|::ScopeEdge; 8] = [
-        |cibr|::ScopeEdge { requester: 0u64, target: 8u64, is_product: true },
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank,
-        blank
-    ];
-    // Over-capacity edge count, out-of-range root ID, and out-of-range edge endpoint fail closed with 0.
-    assert_eq_u64(|cibr|::compute_reachable_scope(@valid_edges, 9u64, 0u64), 0u64);
-    assert_eq_u64(|cibr|::compute_reachable_scope(@valid_edges, 1u64, 8u64), 0u64);
-    assert_eq_u64(|cibr|::compute_reachable_scope(@oob_edges, 1u64, 0u64), 0u64);
+    let valid_edges: [|cibr|::ScopeEdge; 1] = [|cibr|::ScopeEdge { requester: 0u64, target: 1u64, is_product: true }];
+    let oob_edges: [|cibr|::ScopeEdge; 1] = [|cibr|::ScopeEdge { requester: 0u64, target: 8u64, is_product: true }];
+    mutable visited: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable head: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable next: [u64; 2] = [0u64, 0u64];
+    // Over-capacity edge count, out-of-range root ID, and out-of-range edge endpoint fail closed.
+    assert_eq_u64(
+        |cibr|::compute_reachable_scope_with_scratch(
+            @valid_edges[..],
+            2u64,
+            8u64,
+            0u64,
+            @mutable visited[..],
+            @mutable queue[..],
+            @mutable head[..],
+            @mutable next[..]
+        ).status,
+        |cibr|::SCOPE_ERR_BOUNDS
+    );
+    assert_eq_u64(
+        |cibr|::compute_reachable_scope_with_scratch(
+            @valid_edges[..],
+            1u64,
+            8u64,
+            8u64,
+            @mutable visited[..],
+            @mutable queue[..],
+            @mutable head[..],
+            @mutable next[..]
+        ).status,
+        |cibr|::SCOPE_ERR_BOUNDS
+    );
+    assert_eq_u64(
+        |cibr|::compute_reachable_scope_with_scratch(
+            @oob_edges[..],
+            1u64,
+            8u64,
+            0u64,
+            @mutable visited[..],
+            @mutable queue[..],
+            @mutable head[..],
+            @mutable next[..]
+        ).status,
+        |cibr|::SCOPE_ERR_BOUNDS
+    );
 
     // Unknown graph_root_role fails closed with ROLE_INVALID.
     assert_eq_u64(|cibr|::resolve_scope_root_role(0u64, 0u64, 99u64), |cibr|::ROLE_INVALID);
@@ -157,156 +203,19 @@ public machine test_fail_closed_scope_bounds_and_roles()
 machine zero_bool_72(
 ) -> [bool8; 72] {
     [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false, false, false, false, false, false
     ]
 }
 
 machine zero_u64_72(
 ) -> [u64; 72] {
     [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ]
 }
 

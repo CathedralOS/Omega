@@ -538,11 +538,20 @@ public machine verify_all_package_manager_submodules_wired(
     let ok_sval: bool8 = |pm_w_sval|::validate_dependency_selection_kind(sel_spec) == 0u64;
     let walk_ranges: [|pm_w_swlk|::PackageEdgeRange; 1] = [|pm_w_swlk|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 }];
     let walk_targets: [u64; 0] = [];
+    mutable walk_states: [u8; 1] = [0u8];
+    mutable walk_stack: [|pm_w_swlk|::WalkFrame; 1] = zero_value::<[|pm_w_swlk|::WalkFrame; 1]>();
     let walk_root: u64 = match enable_valid_walk {
         true -> 0u64,
         false -> 5u64
     };
-    let ok_swlk: bool8 = |pm_w_swlk|::validate_subject_csr_walk(1u64, walk_root, @walk_ranges[..], @walk_targets[..]) == 0u8;
+    let ok_swlk: bool8 = |pm_w_swlk|::validate_subject_csr_walk_with_scratch(
+        1u64,
+        walk_root,
+        @walk_ranges[..],
+        @walk_targets[..],
+        @mutable walk_states[..],
+        @mutable walk_stack[..]
+    ) == 0u8;
 
     // 6. facade/graph_subject_facade & source_acquisition_facade.
     let ok_gsf: bool8 = |pm_w_gsf|::source_closure_subject_magic().length > 0u64;

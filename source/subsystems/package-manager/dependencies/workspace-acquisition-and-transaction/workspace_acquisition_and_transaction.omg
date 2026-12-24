@@ -202,27 +202,6 @@ public machine project_workspace_member_single_pass_slice(
     }
 }
 
-public machine project_workspace_member_single_pass(
-    entries: @[CapturedTreeRow; 8],
-    raw_count: u64,
-    member_dir_id: u64,
-    prev_entries: u64,
-    prev_bytes: u64,
-    max_entries: u64,
-    max_bytes: u64
-) -> MemberProjectionResult {
-    transition (raw_count > 8u64) {
-        true -> MemberProjectionResult {
-                status: PROJ_ERR_INVALID_INPUT,
-                projected_count: 0u64,
-                total_entries: 0u64,
-                total_bytes: 0u64,
-                tree_scans: 0u64
-            },
-        false -> project_workspace_member_single_pass_slice(@entries[0u64..raw_count], member_dir_id, prev_entries, prev_bytes, max_entries, max_bytes)
-    }
-}
-
 public machine validate_workspace_roster_alignment(
     member_count: u64,
     decl_count: u64,
