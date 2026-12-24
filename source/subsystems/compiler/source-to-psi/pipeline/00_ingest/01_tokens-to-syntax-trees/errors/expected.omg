@@ -1533,6 +1533,8 @@ machine clause_message(
         |clauses|::Issue::StackOnRequirement -> |src|::append_bytes(out, 0, "`stack N bytes` requires a bodyless foreign boundary requirement"),
         |clauses|::Issue::StackOnOrdinary ->
             |src|::append_bytes(out, 0, "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement"),
+        |clauses|::Issue::InvalidCallbackDelegation ->
+            |src|::append_bytes(out, 0, "`from <Callback>` delegation is allowed only on relaxed `?` clauses of bodyless `boundary machine` or `boundary trait` declarations"),
         |clauses|::Issue::SignatureRank ->
             |src|::append_bytes(
                 out,

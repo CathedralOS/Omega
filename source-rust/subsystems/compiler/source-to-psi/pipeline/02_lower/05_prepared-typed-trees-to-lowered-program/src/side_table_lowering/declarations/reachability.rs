@@ -1370,6 +1370,11 @@ pub(super) fn restrict_conformance_member_crash_ceiling(
                     syntax_trees::item::CapabilityContractKind::Crashes {
                         cause: syntax_trees::item::CrashCause::Abort,
                         ..
+                    } | syntax_trees::item::CapabilityContractKind::CallbackDelegation {
+                        axis: syntax_trees::item::BoundaryDelegatedAxis::Crashes(
+                            syntax_trees::item::CrashCause::Abort,
+                        ),
+                        ..
                     }
                 )
             });

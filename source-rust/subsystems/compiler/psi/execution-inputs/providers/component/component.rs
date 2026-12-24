@@ -455,6 +455,7 @@ mod tests {
                     service_declaration: [1; 32],
                     execution: CheckedBoundaryExecution::Provider,
                     method_arguments: Vec::new(),
+                    operational_dependencies: None,
                     source: CheckedMachineDeclaration {
                         crypto_round: None,
                         machine: nominal_owner.clone(),

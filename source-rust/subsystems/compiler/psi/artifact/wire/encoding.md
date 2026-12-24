@@ -75,8 +75,11 @@ Marker 328 extends `NominalCleanup` on `StructuralTypeDeclaration` with an
 optional `cleanup_machine` and a counted list of `authorized_consumers`
 (`MachineId`s), and adds `consumers` (`List<List<DomainCaller>>`) and
 `auto_cleanup` (`Optional<DomainCaller>`) to `DomainAccess` for unified
-`AccessPlan` consumer and automatic-cleanup authorization. Earlier markers
-reject before reading the payload.
+`AccessPlan` consumer and automatic-cleanup authorization. Marker 329 adds
+optional `operational_dependencies` (`[ContractDependency<bool, Vec<u32>>; 5]`)
+to `CheckedBoundaryCallable` and `forwarded_boundary_calls` to
+`ClosedReachApplication` for explicit boundary static-callback delegation.
+Earlier markers reject before reading the payload.
 
 Marker 327 gives each domain observation family its own payload. Stable
 has four independent flags. External uses a single read mode and a write
@@ -3933,7 +3936,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 328 | yes |
+| semantic module | `PSITERM\0` | 329 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
 | operation evidence | `PSIOEVD\0` | 1 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

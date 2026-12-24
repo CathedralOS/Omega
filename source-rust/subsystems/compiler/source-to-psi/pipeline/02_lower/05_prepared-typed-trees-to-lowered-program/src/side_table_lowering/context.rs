@@ -1167,6 +1167,8 @@ pub(crate) struct SideTableContext<'a> {
     call_site_to_boundary: FlatFnvMap<BoundaryCallSite, BoundaryMachineId>,
     /// Concrete specializations of generic `boundary trait` methods registered in Pass 3e.
     pub(super) activation_applications: Vec<(BoundaryMachineId, Vec<u32>)>,
+    pub(super) delegated_boundaries: Vec<super::contracts::DelegatedBoundaryRecord>,
+    pub(super) last_boundary_delegation: Option<super::contracts::BoundaryDelegationEvaluation>,
     pub(super) disambiguated_boundaries: Vec<(BoundaryMachineId, String)>,
     pub(crate) specialized_boundary_methods: Vec<SpecializedBoundaryMethod>,
     pub(crate) deferred_boundary_refusal: Option<terminal_check_tables::Refusal>,
@@ -1498,6 +1500,8 @@ impl<'a> SideTableContext<'a> {
             collection_contracts: Vec::new(),
             call_site_to_boundary: FlatFnvMap::new(),
             activation_applications: Vec::new(),
+            delegated_boundaries: Vec::new(),
+            last_boundary_delegation: None,
             disambiguated_boundaries: Vec::new(),
             specialized_boundary_methods: Vec::new(),
             deferred_boundary_refusal: None,

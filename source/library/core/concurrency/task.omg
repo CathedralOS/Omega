@@ -124,7 +124,7 @@ public boundary trait TaskRuntime {
         reaches none
         blocks?
         crashes? Trap
-        crashes? Abort;
+        crashes? Abort from Target;
 
     machine try_start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(
         authority: TaskRuntimeAuthority in Authorized,
@@ -134,5 +134,5 @@ public boundary trait TaskRuntime {
         reaches none
         blocks?
         crashes? Trap
-        crashes? Abort;
+        crashes? Abort from Target;
 }

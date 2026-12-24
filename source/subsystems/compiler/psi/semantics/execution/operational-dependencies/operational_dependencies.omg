@@ -98,6 +98,13 @@ public data BoundaryCallRow [copy] {
     flags: AxisFlags;
 }
 
+public data ForwardedBoundaryCallRow [copy] {
+    boundary_index: u64;
+    binding_start: u64;
+    binding_len: u64;
+    dep_base: u64;
+}
+
 public data PublishedMachineEffects [copy] {
     has_declared_crashes: bool8;
     declared_trap: bool8;
@@ -596,11 +603,89 @@ machine direct_calls_axis_loop(
     }
 }
 
+machine find_forwarded_boundary_loop(
+    forwarded: @[ForwardedBoundaryCallRow],
+    boundary_index: u64,
+    idx: u64
+) -> LookupU64
+    requires idx <= forwarded.length
+    terminates by forwarded.length - idx {
+    match idx >= forwarded.length {
+        true -> LookupU64 { found: false, value: 0u64 },
+        false ->
+            match forwarded[idx].boundary_index == boundary_index {
+                true -> LookupU64 { found: true, value: idx },
+                false -> find_forwarded_boundary_loop(forwarded, boundary_index, idx + 1u64)
+            }
+    }
+}
+
+machine forwarded_boundary_params_loop(
+    boundary_dep_params: @[u64],
+    bindings: @[ForwardedBindingRow],
+    caller_binders: @[BinderRow],
+    axis: u64,
+    fallback_flag: bool8,
+    pos: u64,
+    end: u64,
+    dependency: @mutable AxisDependency,
+    output: @mutable [u64]
+) -> u64
+    requires pos <= end && end <= boundary_dep_params.length
+    terminates by end - pos {
+    transition pos >= end {
+        true -> STATUS_OK,
+        false -> {
+            let boundary_arg: u64 = boundary_dep_params[pos];
+            let mapped: LookupU64 = find_forwarded_binding(bindings, boundary_arg, 0u64);
+            let step_status: u64 = match mapped.found {
+                true -> {
+                    let caller: LookupU64 = find_binder(caller_binders, mapped.value, 0u64);
+                    transition {
+                        !caller.found || caller.value >= caller_binders.length || !caller_binders[caller.value].is_machine ->
+                            STATUS_ERR_MISSING_CALLER_BINDER,
+                        axis_flag(caller_binders[caller.value].upper, axis) -> {
+                            record_binder(dependency, output, mapped.value);
+                            STATUS_OK
+                        },
+                        _ -> STATUS_OK
+                    }
+                },
+                false -> {
+                    dependency.concrete = dependency.concrete || fallback_flag;
+                    STATUS_OK
+                }
+            };
+            transition step_status == STATUS_OK {
+                false -> step_status,
+                true ->
+                    forwarded_boundary_params_loop(
+                        boundary_dep_params,
+                        bindings,
+                        caller_binders,
+                        axis,
+                        fallback_flag,
+                        pos + 1u64,
+                        end,
+                        dependency,
+                        output
+                    )
+            }
+        }
+    }
+}
+
 machine boundary_calls_axis_loop(
     boundaries: @[BoundaryCallRow],
+    forwarded_boundaries: @[ForwardedBoundaryCallRow],
+    boundary_bindings: @[ForwardedBindingRow],
+    boundary_deps: @[ContractDepSlice],
+    boundary_dep_params: @[u64],
+    caller_binders: @[BinderRow],
     axis: u64,
     position: u64,
-    dependency: @mutable AxisDependency
+    dependency: @mutable AxisDependency,
+    output: @mutable [u64]
 ) -> u64
     requires position <= boundaries.length
     terminates by boundaries.length - position {
@@ -612,8 +697,68 @@ machine boundary_calls_axis_loop(
                 true -> STATUS_ERR_MISSING_BOUNDARY_CONTRACT,
                 false -> {
                     let applies: bool8 = boundary.has_envelope || (axis != AXIS_SUSPENSION && axis != AXIS_BLOCKING);
-                    dependency.concrete = dependency.concrete || (applies && axis_flag(boundary.flags, axis));
-                    boundary_calls_axis_loop(boundaries, axis, position + 1u64, dependency)
+                    let fallback_flag: bool8 = applies && axis_flag(boundary.flags, axis);
+                    let forwarded: LookupU64 = find_forwarded_boundary_loop(forwarded_boundaries, position, 0u64);
+                    let status: u64 = match forwarded.found && forwarded.value < forwarded_boundaries.length {
+                        false -> {
+                            dependency.concrete = dependency.concrete || fallback_flag;
+                            STATUS_OK
+                        },
+                        true -> {
+                            let row: ForwardedBoundaryCallRow = forwarded_boundaries[forwarded.value];
+                            transition {
+                                row.dep_base > boundary_deps.length || axis >= boundary_deps.length - row.dep_base ->
+                                    STATUS_ERR_MISSING_FORWARDED_APP,
+                                row.binding_start > boundary_bindings.length -> STATUS_ERR_MISSING_FORWARDED_APP,
+                                _ -> {
+                                    let dep: ContractDepSlice = boundary_deps[row.dep_base + axis];
+                                    let remaining_bindings: @[ForwardedBindingRow] = @boundary_bindings[row.binding_start..];
+                                    transition {
+                                        dep.concrete -> {
+                                            dependency.concrete = true;
+                                            STATUS_OK
+                                        },
+                                        row.binding_len > remaining_bindings.length -> STATUS_ERR_MISSING_FORWARDED_APP,
+                                        dep.start > boundary_dep_params.length -> STATUS_ERR_MISSING_FORWARDED_APP,
+                                        _ -> {
+                                            let remaining_params: @[u64] = @boundary_dep_params[dep.start..];
+                                            transition dep.len > remaining_params.length {
+                                                true -> STATUS_ERR_MISSING_FORWARDED_APP,
+                                                false ->
+                                                    forwarded_boundary_params_loop(
+                                                        @remaining_params[..dep.len],
+                                                        @remaining_bindings[..row.binding_len],
+                                                        caller_binders,
+                                                        axis,
+                                                        fallback_flag,
+                                                        0u64,
+                                                        dep.len,
+                                                        dependency,
+                                                        output
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    transition status == STATUS_OK {
+                        false -> status,
+                        true ->
+                            boundary_calls_axis_loop(
+                                boundaries,
+                                forwarded_boundaries,
+                                boundary_bindings,
+                                boundary_deps,
+                                boundary_dep_params,
+                                caller_binders,
+                                axis,
+                                position + 1u64,
+                                dependency,
+                                output
+                            )
+                    }
                 }
             }
         }
@@ -664,6 +809,54 @@ public machine compute_axis_dependency(
     out_params: @mutable [u64],
     out_len: @mutable [u64]
 ) -> u64 {
+    let empty_fb: [ForwardedBoundaryCallRow; 0] = [];
+    let empty_bind: [ForwardedBindingRow; 0] = [];
+    let empty_deps: [ContractDepSlice; 0] = [];
+    let empty_params: [u64; 0] = [];
+    compute_axis_dependency_with_forwarded_boundaries(
+        calls,
+        boundaries,
+        @empty_fb[..],
+        @empty_bind[..],
+        @empty_deps[..],
+        @empty_params[..],
+        callables,
+        forwarded,
+        bindings,
+        callee_apps,
+        callee_deps,
+        callee_dep_params,
+        caller_binders,
+        callee_binders,
+        effects,
+        axis,
+        out_concrete,
+        out_params,
+        out_len
+    )
+}
+
+public machine compute_axis_dependency_with_forwarded_boundaries(
+    calls: @[DirectCallRow],
+    boundaries: @[BoundaryCallRow],
+    forwarded_boundaries: @[ForwardedBoundaryCallRow],
+    boundary_bindings: @[ForwardedBindingRow],
+    boundary_deps: @[ContractDepSlice],
+    boundary_dep_params: @[u64],
+    callables: @[AxisFlags],
+    forwarded: @[ForwardedCallRow],
+    bindings: @[ForwardedBindingRow],
+    callee_apps: @[CalleeAppRow],
+    callee_deps: @[ContractDepSlice],
+    callee_dep_params: @[u64],
+    caller_binders: @[BinderRow],
+    callee_binders: @[BinderRow],
+    effects: PublishedMachineEffects,
+    axis: u64,
+    out_concrete: @mutable [bool8],
+    out_params: @mutable [u64],
+    out_len: @mutable [u64]
+) -> u64 {
     transition axis > AXIS_TERMINATION || out_concrete.length == 0u64 || out_len.length == 0u64 {
         true -> STATUS_ERR_CAPACITY,
         false -> {
@@ -688,7 +881,18 @@ public machine compute_axis_dependency(
             transition direct_status == STATUS_OK {
                 false -> direct_status,
                 true -> {
-                    let boundary_status: u64 = boundary_calls_axis_loop(boundaries, axis, 0u64, @mutable dependency);
+                    let boundary_status: u64 = boundary_calls_axis_loop(
+                        boundaries,
+                        forwarded_boundaries,
+                        boundary_bindings,
+                        boundary_deps,
+                        boundary_dep_params,
+                        caller_binders,
+                        axis,
+                        0u64,
+                        @mutable dependency,
+                        out_params
+                    );
                     let suppressed: bool8 = effects.has_declared_crashes && ((axis == AXIS_TRAP && !effects.declared_trap) || (axis == AXIS_ABORT
                         && !effects.declared_abort));
                     transition {

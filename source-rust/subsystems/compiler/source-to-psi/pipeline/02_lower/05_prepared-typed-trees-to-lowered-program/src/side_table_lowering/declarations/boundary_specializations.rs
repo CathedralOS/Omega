@@ -944,6 +944,7 @@ fn resolve_pinned_field_mut_field(
 
 pub(super) fn register_specialized_generic_boundary_machines(
     context: &mut SideTableContext<'_>,
+    signatures: &arena::IdTable<MachineId, Signature>,
     bootstrap_machine: MachineId,
     root_items: &[ItemHandle],
     boundary_items: &[(u32, ItemHandle)],
@@ -1661,8 +1662,10 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 );
                 let first_state =
                     first_state_handle.map(|handle| context.syntax.items.state(handle).clone());
-                let signature_result = lower_machine_signature_with_type_args(
+                context.last_boundary_delegation = None;
+                let signature_result = lower_machine_signature_with_type_args_and_signatures(
                     context,
+                    Some(signatures),
                     bootstrap_machine,
                     None,
                     symbol_id,
@@ -1858,13 +1861,21 @@ pub(super) fn register_specialized_generic_boundary_machines(
                             .push((boundary_id, type_args.clone()));
                     }
                 }
-                if machine_decl.terminates_guarantee
-                    && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
+                if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
+                    && matches!(boundary.signature.termination, Termination::Promised)
                 {
                     boundary.envelope.termination =
                         terminal_psi::TerminalCallableTermination::Terminates {
                             premises: Vec::new(),
                         };
+                }
+                if let Some(evaluation) = context.last_boundary_delegation.take() {
+                    context.delegated_boundaries.push(
+                        super::super::contracts::DelegatedBoundaryRecord {
+                            boundary_id,
+                            evaluation,
+                        },
+                    );
                 }
                 // Keep the template owner and entry for access checks. Only the callable
                 // distinguishes closed applications, in deterministic call-site order.
@@ -1915,6 +1926,7 @@ pub(in super::super) fn resolve_callback_bound_signature_handle(
     {
         syntax_trees::types::TypeReferenceNode::Callable { signature } => Some(*signature),
         syntax_trees::types::TypeReferenceNode::Named(_)
+        | syntax_trees::types::TypeReferenceNode::Generic { .. }
         | syntax_trees::types::TypeReferenceNode::StaticSelection(_) => {
             let symbol = context
                 .resolved

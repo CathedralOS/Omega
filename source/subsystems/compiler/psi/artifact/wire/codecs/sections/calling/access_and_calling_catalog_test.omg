@@ -988,6 +988,8 @@ machine check_boundary_machines(
         },
         false -> {}
     };
+    // Marker 329 operational_dependencies: None
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
 
     // numeric_intrinsic: Some(Negation(F64)) -> [3, 1, 0, 0, 0*20]
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
@@ -1838,3 +1840,106 @@ public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     );
     require_true(s_short == |codec|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64);
 }
+
+public machine test_boundary_operational_dependencies_wire_decode()
+    satisfies AccessAndCallingCatalogTests::run
+    crashes? Trap {
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    let nonzero_digest: [u8; 32] = "1234567890abcdef1234567890abcdef";
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 10u64));
+    // declaration: Some(CheckedBoundaryCallable with operational_dependencies = Some([...]))
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @nonzero_digest[..]));
+    // CheckedMachineDeclaration (no specialization, no capture, crypto_round = 0)
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @nonzero_digest[..]));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    // method_arguments: 1 Machine argument
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 9u32));
+    require_ok(|wire|::write_bytes(@mutable writer, @mutable buffer[..], @nonzero_digest[..]));
+    // execution: Provider (tag 0)
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
+    // Marker 329 operational_dependencies: Some([false/[], false/[0], true/[], false/[0], false/[]])
+    let dep_flag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    // Axis 0: concrete=false, params=[]
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // Axis 1: concrete=false, params=[0]
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // Axis 2: concrete=true, params=[]
+    let dep_concrete_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // Axis 3: concrete=false, params=[0]
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // Axis 4: concrete=false, params=[]
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // Rest of minimal boundary row
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false)); // numeric_intrinsic: None
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 10u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 11u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BOUNDARY_ROLE_CALLABLE));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BOUNDARY_REQUIREMENT_TRAIT));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |catalog|::BOUNDARY_COMPLETION_NORMAL_RETURN));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], false, 0u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // parameter_order
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // scalar_parameters
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // crash_routes
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // structural_parameters
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::CALL_RESULT_UNIT));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // result_reference_regions
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false)); // result_lifetimes
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // requires
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // normal_qualifications
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // membership_requires
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // membership_ensures
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // scalar_domain_requirements
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // scalar_requires
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // scalar_ensures
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // reference_outputs
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // program_local_root_introductions
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // content_guarantees
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // fixed_service_reach
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false)); // service_reach_is_installation_bound
+    require_ok(|wire|::write_optional_id(@mutable writer, @mutable buffer[..], false, 0u64)); // owning_service
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // published_service_ceiling
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32)); // published_synchronous_entries
+    let total_bytes: u64 = writer.offset;
+    require_true(total_bytes >= 1u64 && total_bytes <= 512u64);
+
+    mutable rows: [|catalog|::BoundaryMachineRow; 1];
+    let ok_res: |catalog|::SectionCatalogResult = |catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]);
+    require_true(ok_res.status == |codec|::CODEC_OK && ok_res.row_count == 1u64 && ok_res.next == total_bytes);
+    require_true(rows[0].boundary_id == 10u64 && rows[0].has_declaration);
+
+    // Invalid boolean on operational_dependencies presence flag fails closed.
+    let saved_flag: u8 = read_byte_checked(@buffer[..], dep_flag_offset);
+    write_byte_checked(@mutable buffer[..], dep_flag_offset, 2u8);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    write_byte_checked(@mutable buffer[..], dep_flag_offset, saved_flag);
+
+    // Invalid boolean on concrete flag inside operational_dependencies fails closed.
+    let saved_conc: u8 = read_byte_checked(@buffer[..], dep_concrete_offset);
+    write_byte_checked(@mutable buffer[..], dep_concrete_offset, 2u8);
+    require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    write_byte_checked(@mutable buffer[..], dep_concrete_offset, saved_conc);
+}
+

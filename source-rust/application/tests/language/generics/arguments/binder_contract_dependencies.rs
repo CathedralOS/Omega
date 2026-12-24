@@ -1743,3 +1743,458 @@ machine main() reaches none {}
         "{report}"
     );
 }
+
+#[test]
+fn boundary_callback_delegation_specializes_mapped_crashes_wrappers_and_providers() {
+    let target = target::TargetProfile::host().target_name();
+    let make_build = |provider: &str| {
+        format!(
+            r#"
+use main.omg as app;
+
+public machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "boundary_delegation" }};
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::Runner, |app|::{provider}>(builder, {target});
+}}
+"#
+        )
+    };
+
+    let shared_decls = r#"
+public data Worker = machine(x: u64) -> u64 suspends? blocks? crashes? Trap crashes? Abort terminates?;
+
+public boundary trait Runner {
+    machine run<const F: Worker>(x: u64) -> u64
+        reaches none
+        blocks? from F
+        crashes? Abort from F(x);
+}
+
+public HonestRunner satisfies Runner {
+    machine run<const F: Worker>(x: u64) -> u64
+        reaches none
+        blocks?
+        crashes? Abort {
+        blocks? F(x)
+    }
+}
+
+machine pure_worker(x: u64) -> u64 reaches none {
+    x +% 1u64
+}
+
+machine guarded_abort(n: u64) -> u64
+reaches none
+crashes? Abort n == 0u64 {
+    transition n == 0u64 {
+        true -> fail(),
+        false -> ok(n +% 10u64)
+    }
+    machine fail() -> u64 reaches none crashes Abort { crash Abort; }
+    machine ok(v: u64) -> u64 reaches none { v }
+}
+
+machine waiter(x: u64) -> u64
+reaches none
+blocks? {
+    x +% 2u64
+}
+
+machine wrap<const F: Worker>(x: u64) -> u64
+reaches Runner
+invokes Runner
+blocks?
+crashes? Abort {
+    blocks? Runner::run::<F>(x)
+}
+"#;
+
+    // 1. Pure worker + guarded_abort(10u64) through checked wrapper and HonestRunner:
+    // caller declares NEITHER `blocks?` NOR `crashes? Abort`, and runs on both Psi and native!
+    let main_ok = format!(
+        r#"{shared_decls}
+public machine main()
+reaches Runner
+invokes Runner
+crashes? Trap {{
+    let a: u64 = wrap::<pure_worker>(20u64);
+    let b: u64 = wrap::<guarded_abort>(10u64);
+    transition a == 21u64 && b == 20u64 {{
+        true -> ok(),
+        false -> wrong()
+    }}
+    machine ok() {{}}
+    machine wrong() crashes? Trap {{ crash Trap; }}
+}}
+"#
+    );
+    let project_ok = program::project::stage(
+        "boundary-delegation-ok",
+        &[
+            ("build.omg", &make_build("HonestRunner")),
+            ("main.omg", &main_ok),
+        ],
+    );
+    let psi_ok = program::project::observe(
+        project_ok.path(),
+        &[
+            "run",
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    assert_eq!(
+        psi_ok.status.code(),
+        Some(0),
+        "Psi failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&psi_ok.stdout),
+        String::from_utf8_lossy(&psi_ok.stderr)
+    );
+    let native_ok = program::project::build_and_run(
+        project_ok.path(),
+        &[
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    assert_eq!(
+        native_ok.status.code(),
+        Some(0),
+        "Native failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&native_ok.stdout),
+        String::from_utf8_lossy(&native_ok.stderr)
+    );
+
+    // Emit Psi and verify `operational_dependencies` on Runner::run and `forwarded_boundary_calls`
+    // on `wrap`, plus tamper rejection when `forwarded_boundary_calls` is cleared.
+    let psi_path = project_ok.path().join("out.psi");
+    let emit = program::project::observe(
+        project_ok.path(),
+        &[
+            "--emit-psi",
+            psi_path.to_str().unwrap(),
+            "--target",
+            target,
+            "main.omg",
+        ],
+    );
+    assert!(
+        emit.status.success(),
+        "emit-psi failed:\n{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let saved =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(&psi_path).unwrap())
+            .unwrap();
+    let module = saved.semantic_module();
+    let delegated_boundaries: Vec<_> = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .filter(|boundary| {
+            boundary
+                .declaration
+                .as_ref()
+                .is_some_and(|checked| checked.operational_dependencies.is_some())
+        })
+        .collect();
+    assert!(
+        !delegated_boundaries.is_empty(),
+        "specialized Runner::run boundary must publish operational_dependencies"
+    );
+    let forwarded_wrappers: Vec<_> = module
+        .machines
+        .iter()
+        .filter(|machine| {
+            machine
+                .closed_reach_application
+                .as_ref()
+                .is_some_and(|app| !app.forwarded_boundary_calls.is_empty())
+        })
+        .collect();
+    assert!(
+        !forwarded_wrappers.is_empty(),
+        "checked wrapper `wrap` must publish forwarded_boundary_calls"
+    );
+    // Tamper 1: clearing `forwarded_boundary_calls` on the abort-carrying specialization
+    // (`wrap<guarded_abort>`) turns `Runner::run`'s `Abort` into a concrete effect that
+    // exceeds `wrap`'s parameter-only `crash_dependencies[Abort]` and must be refused.
+    let abort_wrapper_id = forwarded_wrappers
+        .iter()
+        .find(|m| {
+            m.crash_routes
+                .iter()
+                .any(|bucket| bucket.cause == semantic_vocabulary::CrashCause::Abort)
+        })
+        .expect("wrap<guarded_abort> must appear in forwarded_wrappers")
+        .id;
+    let mut tampered = module.clone();
+    tampered
+        .machines
+        .iter_mut()
+        .find(|m| m.id == abort_wrapper_id)
+        .unwrap()
+        .closed_reach_application
+        .as_mut()
+        .unwrap()
+        .forwarded_boundary_calls
+        .clear();
+    assert_eq!(
+        terminal_semantics::closed_reach::validate_closed_reach_applications(&tampered),
+        Err("closed callback dependency omits an operational effect of its body"),
+    );
+
+    // Tamper 2: dropping `blocking_dependency.parameters` on `wrap` while `forwarded_boundary_calls`
+    // is present must be refused because the delegated boundary requires binder 0.
+    let mut dropped_dep = module.clone();
+    let owner = dropped_dep
+        .machines
+        .iter_mut()
+        .find(|m| m.id == forwarded_wrappers[0].id)
+        .unwrap();
+    let owner_contract = owner.contract.clone();
+    let application = owner.closed_reach_application.as_mut().unwrap();
+    application.blocking_dependency.parameters.clear();
+    application.template_commitment = terminal_psi::closed_reach_template_commitment(
+        application.template_base_commitment,
+        application.parameters(),
+        &application.suspension_dependency,
+        &application.blocking_dependency,
+        &application.crash_dependencies,
+        &application.termination_dependency,
+        &application.write_frame_dependency,
+        |service| {
+            module
+                .interfaces
+                .services
+                .iter()
+                .find(|row| row.id == service)
+                .and_then(|row| module.identities.text(row.identity))
+        },
+        |formal, fields| {
+            terminal_semantics::borrowed_storage::portable_write_path(
+                module,
+                &owner_contract,
+                formal,
+                fields,
+            )
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        terminal_semantics::closed_reach::validate_closed_reach_applications(&dropped_dep),
+        Err("closed callback dependency omits an operational effect of its body"),
+    );
+
+    // 2. Guarded zero input triggers Abort: refused when caller omits `crashes? Abort`.
+    let main_abort_missing = format!(
+        r#"{shared_decls}
+public machine main()
+reaches Runner
+invokes Runner {{
+    let _b: u64 = wrap::<guarded_abort>(0u64);
+}}
+"#
+    );
+    let project_abort_missing = program::project::stage(
+        "boundary-delegation-abort-missing",
+        &[
+            ("build.omg", &make_build("HonestRunner")),
+            ("main.omg", &main_abort_missing),
+        ],
+    );
+    let check_abort_missing = program::project::observe(
+        project_abort_missing.path(),
+        &[
+            "run",
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    let abort_missing_stderr = String::from_utf8_lossy(&check_abort_missing.stderr);
+    assert!(
+        !check_abort_missing.status.success()
+            && abort_missing_stderr.contains("uncovered Abort crash route"),
+        "wrap::<guarded_abort>(0u64) must fail with uncovered Abort crash route:\n{abort_missing_stderr}"
+    );
+
+    // 3. Blocking worker requires `blocks?`: refused when caller omits `blocks?`.
+    let main_block_missing = format!(
+        r#"{shared_decls}
+public machine main()
+reaches Runner
+invokes Runner {{
+    let _w: u64 = wrap::<waiter>(5u64);
+}}
+"#
+    );
+    let project_block_missing = program::project::stage(
+        "boundary-delegation-block-missing",
+        &[
+            ("build.omg", &make_build("HonestRunner")),
+            ("main.omg", &main_block_missing),
+        ],
+    );
+    let check_block_missing = program::project::observe(
+        project_block_missing.path(),
+        &[
+            "run",
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    let block_missing_stderr = String::from_utf8_lossy(&check_block_missing.stderr);
+    assert!(
+        !check_block_missing.status.success() && block_missing_stderr.contains("call may block"),
+        "wrap::<waiter>(5u64) must fail with missing blocking ceiling:\n{block_missing_stderr}"
+    );
+
+    // 4. Dishonest provider shifting mapped argument `F(x +% 1u64)` against `crashes? Abort from F(x)`
+    // must be rejected during conformance checking!
+    let main_shift = format!(
+        r#"{main_ok}
+public DishonestShiftRunner satisfies Runner {{
+    machine run<const F: Worker>(x: u64) -> u64
+        reaches none
+        blocks?
+        crashes? Abort {{
+        blocks? F(x +% 1u64)
+    }}
+}}
+"#
+    );
+    let project_shift = program::project::stage(
+        "boundary-delegation-dishonest-shift",
+        &[
+            ("build.omg", &make_build("DishonestShiftRunner")),
+            ("main.omg", &main_shift),
+        ],
+    );
+    let check_shift = program::project::observe(
+        project_shift.path(),
+        &[
+            "run",
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    let shift_stderr = String::from_utf8_lossy(&check_shift.stderr);
+    assert!(
+        !check_shift.status.success() && shift_stderr.contains("DishonestShiftRunner::run"),
+        "DishonestShiftRunner violating mapped argument fidelity `F(x)` must be rejected:\n{shift_stderr}"
+    );
+
+    // 5. Dishonest provider aborting unconditionally when `F` is `pure_worker` must be rejected!
+    let main_pure_only = format!(
+        r#"{shared_decls}
+public DishonestAbortRunner satisfies Runner {{
+    machine run<const F: Worker>(x: u64) -> u64
+        reaches none
+        crashes? Abort {{
+        crash Abort;
+    }}
+}}
+public machine main()
+reaches Runner
+invokes Runner {{
+    let _a: u64 = Runner::run::<pure_worker>(20u64);
+}}
+"#
+    );
+    let project_dishonest_abort = program::project::stage(
+        "boundary-delegation-dishonest-abort",
+        &[
+            ("build.omg", &make_build("DishonestAbortRunner")),
+            ("main.omg", &main_pure_only),
+        ],
+    );
+    let check_dishonest_abort = program::project::observe(
+        project_dishonest_abort.path(),
+        &[
+            "run",
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    let abort_stderr = String::from_utf8_lossy(&check_dishonest_abort.stderr);
+    assert!(
+        !check_dishonest_abort.status.success()
+            && abort_stderr.contains("DishonestAbortRunner::run"),
+        "DishonestAbortRunner adding unattributed Abort for pure_worker must be rejected:\n{abort_stderr}"
+    );
+}
+
+#[test]
+fn boundary_callback_delegation_stage03_rejects_invalid_binders_and_mapped_arguments() {
+    let cases = [
+        (
+            r#"
+            data W = machine(x: u64) -> u64 crashes? Abort;
+            boundary machine bad<const F: W>(x: u64) -> u64 suspends? from Missing;
+            machine main() reaches none {}
+            "#,
+            "Missing",
+        ),
+        (
+            r#"
+            boundary machine bad<T>(x: u64) -> u64 blocks? from T;
+            machine main() reaches none {}
+            "#,
+            "static callback",
+        ),
+        (
+            r#"
+            data W = machine(x: u64) -> u64 crashes? Abort;
+            boundary machine bad<const F: W>(x: u64) -> u64 crashes? Abort from F(x, x);
+            machine main() reaches none {}
+            "#,
+            "argument",
+        ),
+        (
+            r#"
+            data W = machine(x: u64) -> u64 crashes? Abort;
+            boundary machine bad<const F: W>(x: u64) -> u64 crashes? Abort from F(true);
+            machine main() reaches none {}
+            "#,
+            "does not match",
+        ),
+    ];
+    for (source, expected) in cases {
+        let (output, report) = program::invoke(source, &["--check"]);
+        assert!(
+            !output.status.success() && report.contains(expected),
+            "expected Stage 03 diagnostic containing `{expected}`:\n{report}"
+        );
+    }
+}

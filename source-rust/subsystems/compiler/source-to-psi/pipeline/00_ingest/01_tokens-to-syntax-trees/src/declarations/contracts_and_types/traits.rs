@@ -224,6 +224,16 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                 "`reaches <= Bound` is permitted only on a bodyless boundary-trait requirement",
             ));
         }
+        if (!is_boundary || is_default)
+            && let Some(span) =
+                crate::contracts::effects::callback_delegation_span(syntax_trees, clauses.contracts)
+        {
+            return Err(crate::errors::parse_error::ParseError::with_kind(
+                diagnostics::ParseRefusalKind::InvalidClause,
+                "`from <Callback>` operational delegation is permitted only on a bodyless `boundary trait` requirement",
+                span,
+            ));
+        }
         signature.service_reach_is_installation_bound = clauses.service_reach_is_installation_bound;
         signature.service_reach_keyword_source_spans = clauses.service_reach_keyword_source_spans;
         signature.service_reaches = clauses.service_reaches;

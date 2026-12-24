@@ -439,6 +439,7 @@ impl BoundaryNamespace {
                 source: declaration,
                 execution,
                 method_arguments: Vec::new(),
+                operational_dependencies: None,
             };
             let reference_outputs = if matches!(
                 execution,

@@ -395,7 +395,9 @@ fn shared_declarations_mention_entry(module: &TerminalModule) -> bool {
         named(boundary.identity)
             || named(boundary.owner.identity())
             || boundary.declaration.as_ref().is_some_and(|checked| {
-                !checked.method_arguments.is_empty() || callable_named(&checked.source)
+                !checked.method_arguments.is_empty()
+                    || checked.operational_dependencies.is_some()
+                    || callable_named(&checked.source)
             })
     });
     let catalog = &module.layouts.native_layouts;

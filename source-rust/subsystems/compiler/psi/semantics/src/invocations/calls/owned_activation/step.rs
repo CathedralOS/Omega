@@ -111,8 +111,7 @@ pub fn step_shape(
         || source.callable != boundary.identity
         || checked.service_declaration != source.contract
         || source.published_may_suspend
-        || !source.published_may_block
-        || boundary.unconditional_termination != requires_progress
+        || (requires_progress && !boundary.unconditional_termination)
     {
         return Err("step differs from its sealed core declaration");
     }
@@ -170,6 +169,15 @@ pub fn step_shape(
     let body = worker
         .checked_body(module, selected.entry_machine)
         .ok_or("step selected a different worker body")?;
+    if body.contract.published_may_block && !source.published_may_block {
+        return Err("step does not cover the worker's blocking effect");
+    }
+    if !requires_progress
+        && boundary.unconditional_termination
+        && body.contract.termination != semantic_vocabulary::Termination::Terminates
+    {
+        return Err("step cannot promise termination for a worker that may diverge");
+    }
     if !effects_covered(boundary, &body.contract) {
         return Err("step does not cover the worker's published effects");
     }

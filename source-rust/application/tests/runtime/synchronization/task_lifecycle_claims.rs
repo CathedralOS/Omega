@@ -956,3 +956,249 @@ suspends? blocks? crashes? Trap crashes? Abort {
         "ranked terminating worker should be admitted:\n{report}"
     );
 }
+
+#[test]
+fn task_runtime_start_and_activation_step_fixed_delegate_effects_from_worker() {
+    let target = host_target_name();
+    let build = task_runtime_build_file(true);
+
+    // 1. Pure worker on `TaskRuntime::start`: caller omits `crashes? Abort` and runs on Psi + native.
+    let pure_start_main = r#"
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/concurrency/task.omg;
+
+machine pure_worker(x: u32) -> u32 reaches none {
+    x *% 2u32 +% 1u32
+}
+
+public machine main()
+reaches |process_exit|::ProcessExit + |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap {
+    let auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 41u64);
+    let task: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, u32, pure_worker, |task|::ActivationStorage::Fixed>(auth, 20u32);
+    let outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
+    let code: i32 = match outcome {
+        |task|::TaskOutcome::Returned { value } -> match value == 41u32 {
+            true -> 41i32,
+            false -> 1i32
+        },
+        _ -> 2i32
+    };
+    |process_exit|::ProcessExit::exit_process(code);
+}
+"#;
+    let project_pure = project::stage(
+        "task-start-pure-no-abort",
+        &[("build.omg", &build), ("main.omg", pure_start_main)],
+    );
+    let psi_pure = project::observe(
+        project_pure.path(),
+        &[
+            "run",
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    assert_eq!(
+        psi_pure.status.code(),
+        Some(41),
+        "Psi failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&psi_pure.stdout),
+        String::from_utf8_lossy(&psi_pure.stderr)
+    );
+    let native_pure = project::build_and_run(
+        project_pure.path(),
+        &[
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    assert_eq!(
+        native_pure.status.code(),
+        Some(41),
+        "Native failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&native_pure.stdout),
+        String::from_utf8_lossy(&native_pure.stderr)
+    );
+
+    // 2. Aborting worker on `TaskRuntime::start`: caller omitting `crashes? Abort` is refused.
+    let abort_start_missing = r#"
+use {omega}/language/core/concurrency/task.omg;
+
+machine aborting_worker(x: u32) -> u32 reaches none crashes? Abort {
+    crash Abort;
+}
+
+public machine main()
+reaches |task|::TaskRuntimeAuthorityIssuer + |task|::TaskRuntime + |task|::TaskLifecycle
+invokes |task|::TaskRuntimeAuthorityIssuer
+invokes |task|::TaskRuntime
+invokes |task|::TaskLifecycle
+suspends? blocks? crashes? Trap {
+    let auth: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized =
+        |task|::TaskRuntimeAuthorityIssuer::authorize(1u64, 41u64);
+    let task: |task|::Task<u32> in |task|::Task::Live<u32> =
+        blocks? |task|::TaskRuntime::start::<u32, u32, aborting_worker, |task|::ActivationStorage::Fixed>(auth, 20u32);
+    let _outcome: |task|::TaskOutcome<u32> =
+        suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
+}
+"#;
+    let project_abort_missing = project::stage(
+        "task-start-abort-missing",
+        &[("build.omg", &build), ("main.omg", abort_start_missing)],
+    );
+    let check_abort_missing = project::observe(
+        project_abort_missing.path(),
+        &[
+            "run",
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    let abort_missing_stderr = String::from_utf8_lossy(&check_abort_missing.stderr);
+    assert!(
+        !check_abort_missing.status.success() && abort_missing_stderr.contains("Abort"),
+        "TaskRuntime::start with aborting_worker must be refused when caller omits `crashes? Abort`:\n{abort_missing_stderr}"
+    );
+
+    // 3. Pure worker on `activation::step_fixed`: caller omits `blocks?`,
+    // `crashes? Abort`, and `terminates?` — runs cleanly on Psi + native!
+    let step_fixed_pure = r#"
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/task.omg;
+
+machine pure_worker(x: u32) -> u32 reaches none {
+    x +% 19u32
+}
+
+machine fail_step() -> |never|::Never
+reaches none
+crashes? Trap {
+    crash Trap;
+}
+
+machine run_step<'back>(
+    stack: @'back mutable [u8]
+) -> u32
+reaches none
+crashes? Trap {
+    let ready: |activation|::ReadyActivation<'back, u32, u32, pure_worker, |task|::ActivationStorage::Fixed> = match |activation|::prepare::<u32, u32, pure_worker, |task|::ActivationStorage::Fixed>(22u32, stack) {
+        |activation|::ActivationPreparation::Ready { owner } -> move owner,
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail_step()
+    };
+    match |activation|::step_fixed::<u32, u32, pure_worker>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> value,
+        |activation|::ActivationStep::Parked { .. } -> fail_step()
+    }
+}
+
+public machine main()
+reaches |process_exit|::ProcessExit
+crashes? Trap {
+    mutable stack: [u8; 65536];
+    let value: u32 = run_step(@mutable stack[..]);
+    let code: i32 = match value == 41u32 {
+        true -> 41i32,
+        false -> 1i32
+    };
+    |process_exit|::ProcessExit::exit_process(code);
+}
+"#;
+    let project_step_pure = project::stage(
+        "step-fixed-pure-delegation",
+        &[("build.omg", &build), ("main.omg", step_fixed_pure)],
+    );
+    let psi_step = project::observe(
+        project_step_pure.path(),
+        &[
+            "run",
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    assert_eq!(
+        psi_step.status.code(),
+        Some(41),
+        "step_fixed pure Psi failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&psi_step.stdout),
+        String::from_utf8_lossy(&psi_step.stderr)
+    );
+    let native_step = project::build_and_run(
+        project_step_pure.path(),
+        &[
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    assert_eq!(
+        native_step.status.code(),
+        Some(41),
+        "step_fixed pure Native failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&native_step.stdout),
+        String::from_utf8_lossy(&native_step.stderr)
+    );
+
+    // 4. Aborting worker on `activation::step_fixed`: caller omitting `crashes? Abort` is refused.
+    let step_fixed_abort_missing = step_fixed_pure.replace(
+        "machine pure_worker(x: u32) -> u32 reaches none {\n    x +% 19u32\n}",
+        "machine pure_worker(x: u32) -> u32 reaches none crashes? Abort {\n    crash Abort;\n}",
+    );
+    let project_step_abort = project::stage(
+        "step-fixed-abort-missing",
+        &[
+            ("build.omg", &build),
+            ("main.omg", &step_fixed_abort_missing),
+        ],
+    );
+    let check_step_abort = project::observe(
+        project_step_abort.path(),
+        &[
+            "run",
+            "--target",
+            target,
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    let step_abort_stderr = String::from_utf8_lossy(&check_step_abort.stderr);
+    assert!(
+        !check_step_abort.status.success() && step_abort_stderr.contains("Abort"),
+        "activation::step_fixed with aborting worker must be refused when caller omits `crashes? Abort`:\n{step_abort_stderr}"
+    );
+}

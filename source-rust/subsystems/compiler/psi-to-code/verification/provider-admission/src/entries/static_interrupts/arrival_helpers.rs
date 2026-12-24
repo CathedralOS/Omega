@@ -1333,6 +1333,7 @@ mod tests {
                     },
                     execution: CheckedBoundaryExecution::StaticInterruptArrivalFrame,
                     method_arguments: Vec::new(),
+                    operational_dependencies: None,
                 }),
                 numeric_intrinsic: None,
                 role: BoundaryDeclarationRole::Callable,

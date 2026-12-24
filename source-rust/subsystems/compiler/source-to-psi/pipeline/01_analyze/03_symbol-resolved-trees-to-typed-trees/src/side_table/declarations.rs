@@ -122,6 +122,7 @@ impl<'input> SideTableTyper<'input> {
                                 param_symbol: Some(param_symbol),
                                 is_const: false,
                                 is_value_param: false,
+                                is_machine: false,
                                 public_index: Some(param_index),
                                 const_type: None,
                             });
@@ -1338,6 +1339,7 @@ impl<'input> SideTableTyper<'input> {
                                 param_name: field_name.to_owned(),
                                 is_const: false,
                                 is_value_param: false,
+                                is_machine: false,
                                 public_index: Some(witness_index),
                                 const_type: None,
                             });
@@ -1347,6 +1349,7 @@ impl<'input> SideTableTyper<'input> {
                                 param_index: witness_index,
                                 param_name: field_name.to_owned(),
                                 is_const: false,
+                                is_machine: false,
                                 const_type: None,
                             });
                         } else if self
@@ -1364,6 +1367,7 @@ impl<'input> SideTableTyper<'input> {
                                 param_index: 2000 + field_index,
                                 param_name: field_name.to_owned(),
                                 is_const: true,
+                                is_machine: false,
                                 const_type: Some(field_type),
                             });
                         }

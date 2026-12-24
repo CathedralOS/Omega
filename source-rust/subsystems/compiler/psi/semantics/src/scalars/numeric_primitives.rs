@@ -959,6 +959,7 @@ pub fn populate_canonical_boundary(
         },
         service_declaration: contract,
         method_arguments: Vec::new(),
+        operational_dependencies: None,
     });
     Ok(())
 }

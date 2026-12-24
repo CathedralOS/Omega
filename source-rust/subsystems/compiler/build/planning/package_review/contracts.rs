@@ -428,6 +428,9 @@ fn reviewed_clauses_with_owner_args<'a>(
                 }
                 continue;
             }
+            CapabilityContractKind::CallbackDelegation { .. } => {
+                continue;
+            }
             CapabilityContractKind::EnsuresForResultCase { result_case } => {
                 let incomplete = || unavailable("the outcome-specific contract");
                 if !state.return_type.is_valid() {

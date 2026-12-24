@@ -104,7 +104,10 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // at the FloatMeaning carrier and retires proposition tag 19.
 // Marker 295 retires byte-sequence equality proposition tag 12, which only
 // an uncalled producer wrote.
-pub(crate) const FORMAT_MARKER: u16 = 328;
+// Marker 329 adds optional `operational_dependencies` on `CheckedBoundaryCallable`
+// and `forwarded_boundary_calls` on `ClosedReachApplication` for explicit
+// boundary static-callback delegation.
+pub(crate) const FORMAT_MARKER: u16 = 329;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 

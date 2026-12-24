@@ -814,6 +814,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
                     service_declaration: [2; 32],
                     execution: CheckedBoundaryExecution::Provider,
                     method_arguments: Vec::new(),
+                    operational_dependencies: None,
                 }),
                 numeric_intrinsic: None,
                 role: BoundaryDeclarationRole::Callable,

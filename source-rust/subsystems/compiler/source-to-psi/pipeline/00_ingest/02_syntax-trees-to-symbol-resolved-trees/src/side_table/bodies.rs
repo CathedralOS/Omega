@@ -1843,50 +1843,55 @@ fn resolve_contracts(
             contract.kind,
             CapabilityContractKind::Ensures | CapabilityContractKind::EnsuresForResultCase { .. }
         );
-        let contract_scope = if contract.binding.is_some() || is_ensures {
-            let block_scope = symbols.insert_symbol(
-                SideTableSymbolKind::BlockScope,
-                Some(scope),
-                0,
-                source_id,
-                false,
-                None,
-            );
-            if let Some(binding) = &contract.binding {
-                let name_id = symbols.intern_identifier(ast, binding);
-                symbols.insert_symbol(
-                    SideTableSymbolKind::Local,
-                    Some(block_scope),
-                    name_id,
+        let is_callback_delegation = matches!(
+            contract.kind,
+            CapabilityContractKind::CallbackDelegation { .. }
+        );
+        let contract_scope =
+            if (!is_callback_delegation && contract.binding.is_some()) || is_ensures {
+                let block_scope = symbols.insert_symbol(
+                    SideTableSymbolKind::BlockScope,
+                    Some(scope),
+                    0,
                     source_id,
                     false,
                     None,
                 );
-            }
-            if is_ensures {
-                let result_name = symbols.names.intern("result");
-                if symbols
-                    .find_direct_child_by_name_and_kind(
-                        block_scope,
-                        result_name,
-                        SideTableSymbolKind::Local,
-                    )
-                    .is_none()
-                {
+                if let Some(binding) = &contract.binding {
+                    let name_id = symbols.intern_identifier(ast, binding);
                     symbols.insert_symbol(
                         SideTableSymbolKind::Local,
                         Some(block_scope),
-                        result_name,
+                        name_id,
                         source_id,
                         false,
                         None,
                     );
                 }
-            }
-            block_scope
-        } else {
-            scope
-        };
+                if is_ensures {
+                    let result_name = symbols.names.intern("result");
+                    if symbols
+                        .find_direct_child_by_name_and_kind(
+                            block_scope,
+                            result_name,
+                            SideTableSymbolKind::Local,
+                        )
+                        .is_none()
+                    {
+                        symbols.insert_symbol(
+                            SideTableSymbolKind::Local,
+                            Some(block_scope),
+                            result_name,
+                            source_id,
+                            false,
+                            None,
+                        );
+                    }
+                }
+                block_scope
+            } else {
+                scope
+            };
         resolve_proof_facts(
             ast,
             sink,

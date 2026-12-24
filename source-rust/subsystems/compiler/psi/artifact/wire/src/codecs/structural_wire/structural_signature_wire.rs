@@ -81,6 +81,7 @@ wire_record! {
         source: MachineDeclaration,
         method_arguments: List<ReachArgument>,
         execution: Execution,
+        operational_dependencies: BoundaryOperationalDependencies,
     }
     DomainRequirement: StructuralDomainRequirement {
         argument_index: U32,
@@ -123,6 +124,28 @@ wire_record! {
         retained_semantic_domain: Id,
         source_projection: BorrowProjection,
         result_projection: BorrowProjection,
+    }
+}
+
+struct BoundaryOperationalDependencies;
+impl Field<Option<Box<[terminal_psi::ContractDependency<bool, Vec<u32>>; 5]>>>
+    for BoundaryOperationalDependencies
+{
+    fn write(
+        writer: &mut Writer,
+        value: &Option<Box<[terminal_psi::ContractDependency<bool, Vec<u32>>; 5]>>,
+    ) -> Result<(), CodecError> {
+        psi_callable_encoding::reach::encode_boundary_operational_dependencies(
+            writer,
+            value.as_deref(),
+        )
+    }
+
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<Option<Box<[terminal_psi::ContractDependency<bool, Vec<u32>>; 5]>>, CodecError>
+    {
+        psi_callable_encoding::reach::decode_boundary_operational_dependencies(reader)
     }
 }
 

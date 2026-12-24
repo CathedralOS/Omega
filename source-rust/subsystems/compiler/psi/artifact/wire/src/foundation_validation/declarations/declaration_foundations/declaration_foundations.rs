@@ -223,6 +223,50 @@ pub(crate) fn validate_boundary_machine(
     }
     require_known_services(module, &boundary.published_synchronous_entries)?;
     validate_boundary_scalar_rows(boundary)?;
+    if let Some(checked) = &boundary.declaration
+        && let Some(deps) = checked.operational_dependencies.as_deref()
+    {
+        let crashes = terminal_semantics::static_reach::crash_flags(&boundary.crash_routes);
+        let published = [
+            checked.source.published_may_suspend,
+            checked.source.published_may_block,
+            crashes[0],
+            crashes[1],
+            !boundary.unconditional_termination,
+        ];
+        for (axis, dep) in deps.iter().enumerate() {
+            if dep.concrete && !dep.parameters.is_empty() {
+                return malformed(
+                    "boundary operational dependency cannot combine concrete true with delegated binders",
+                );
+            }
+            if dep.parameters.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return malformed(
+                    "boundary operational dependency binder indices are not strictly ordered",
+                );
+            }
+            for &arg_index in &dep.parameters {
+                if !matches!(
+                    checked.method_arguments.get(arg_index as usize),
+                    Some(terminal_psi::ClosedReachArgument::Machine { .. })
+                ) {
+                    return malformed(
+                        "boundary operational dependency references a non-machine method argument",
+                    );
+                }
+            }
+            if dep.concrete && !published[axis] {
+                return malformed(
+                    "boundary operational dependency concrete effect is missing from published boundary contract",
+                );
+            }
+            if !dep.concrete && dep.parameters.is_empty() && published[axis] {
+                return malformed(
+                    "boundary publishes an operational effect without fixed or delegated source",
+                );
+            }
+        }
+    }
     if let Some(owner) = boundary.owning_service {
         if boundary.kind != terminal_psi::BoundaryRequirementKind::Trait {
             return malformed("non-trait boundary names an owning service");

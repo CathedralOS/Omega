@@ -1,10 +1,11 @@
 // Separates a specialized machine's own operational effects (suspension, blocking, crashes, divergence) from those of its static and forwarded callbacks.
 
 use crate::static_reach::{crash_flags, direct_machine_crashes};
-use semantic_vocabulary::{InvocationSite, MachineId, Termination};
+use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId, Termination};
 use terminal_psi::{
-    CallSite, ClosedForwardedCall, ClosedReachApplication, ClosedReachParameter,
-    ContractDependency, TerminalCallableTermination, TerminalMachine, TerminalModule,
+    CallSite, ClosedForwardedBoundaryCall, ClosedForwardedCall, ClosedReachApplication,
+    ClosedReachParameter, ContractDependency, TerminalCallableTermination, TerminalMachine,
+    TerminalModule,
 };
 
 /// A static callback's declared permissions bound the generic body. Only a
@@ -36,6 +37,25 @@ pub fn callback_crash_route(
     machine: &TerminalMachine,
     authored: &terminal_psi::CrashRouteBucket,
 ) -> Option<terminal_psi::CrashRouteBucket> {
+    callback_crash_route_with_module(None, machine, authored)
+}
+
+/// Module-aware counterpart of [`callback_crash_route`] that also projects
+/// substituted crash routes from delegated boundary calls forwarded through
+/// `forwarded_boundary_calls`.
+pub fn callback_crash_route_in_module(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    authored: &terminal_psi::CrashRouteBucket,
+) -> Option<terminal_psi::CrashRouteBucket> {
+    callback_crash_route_with_module(Some(module), machine, authored)
+}
+
+fn callback_crash_route_with_module(
+    module: Option<&TerminalModule>,
+    machine: &TerminalMachine,
+    authored: &terminal_psi::CrashRouteBucket,
+) -> Option<terminal_psi::CrashRouteBucket> {
     use terminal_psi::{CrashRouteBucket, CrashRouteGuard};
     let application = machine.closed_reach_application.as_ref()?;
     let axis = match authored.cause {
@@ -64,6 +84,47 @@ pub fn callback_crash_route(
                 return None;
             }
             alternatives.extend_from_slice(&bucket.alternatives);
+        }
+    }
+    if let Some(module) = module {
+        for call in machine.boundary_invocations() {
+            let Some(boundary) = module.boundary_machine(call.boundary) else {
+                continue;
+            };
+            let Some(bucket) = boundary
+                .crash_routes
+                .iter()
+                .find(|bucket| bucket.cause == authored.cause)
+            else {
+                continue;
+            };
+            let mut pairs = Vec::with_capacity(call.arguments.len());
+            for (index, &actual) in call.arguments.iter().enumerate() {
+                let formal = semantic_vocabulary::ValueId::new((index + 1) as u64)?;
+                let scalar_type = *boundary.scalar_parameters.get(index)?;
+                pairs.push((
+                    formal,
+                    semantic_vocabulary::ScalarTerm::Value {
+                        id: actual,
+                        scalar_type,
+                    },
+                ));
+            }
+            for guard in &bucket.alternatives {
+                match guard {
+                    CrashRouteGuard::Truth => return None,
+                    CrashRouteGuard::Predicate(term) => {
+                        let substituted = crate::substitution::substitute_proposition_values(
+                            term.proposition(),
+                            &pairs[..],
+                        )
+                        .ok()?;
+                        alternatives.push(CrashRouteGuard::Predicate(
+                            terminal_psi::CrashPredicateTerm::new(substituted),
+                        ));
+                    }
+                }
+            }
         }
     }
     if alternatives.is_empty() {
@@ -99,6 +160,22 @@ pub fn declared_crash_routes_match(
     contract: &terminal_psi::MachineContract,
     owner: Option<&TerminalMachine>,
 ) -> bool {
+    declared_crash_routes_match_with_module(None, contract, owner)
+}
+
+pub fn declared_crash_routes_match_in_module(
+    module: &TerminalModule,
+    contract: &terminal_psi::MachineContract,
+    owner: Option<&TerminalMachine>,
+) -> bool {
+    declared_crash_routes_match_with_module(Some(module), contract, owner)
+}
+
+fn declared_crash_routes_match_with_module(
+    module: Option<&TerminalModule>,
+    contract: &terminal_psi::MachineContract,
+    owner: Option<&TerminalMachine>,
+) -> bool {
     let Some(declared) = contract.declared_crash_routes.as_ref() else {
         return true;
     };
@@ -122,7 +199,7 @@ pub fn declared_crash_routes_match(
         match (authored, published) {
             (Some(_), None) => !application.crash_dependencies[axis].parameters.is_empty(),
             (Some(bound), Some(actual)) if bound != actual => {
-                callback_crash_route(machine, bound).as_ref() == Some(actual)
+                callback_crash_route_with_module(module, machine, bound).as_ref() == Some(actual)
             }
             (authored, published) => authored == published,
         }
@@ -148,6 +225,18 @@ fn forwarded_at(
         .ok()
         .map(|position| &forwarded_calls[position])
         .filter(|call| call.callee == callee)
+}
+
+fn forwarded_boundary_at(
+    forwarded_boundary_calls: &[ClosedForwardedBoundaryCall],
+    site: CallSite,
+    boundary: BoundaryMachineId,
+) -> Option<&ClosedForwardedBoundaryCall> {
+    forwarded_boundary_calls
+        .binary_search_by_key(&site, |call| call.site)
+        .ok()
+        .map(|position| &forwarded_boundary_calls[position])
+        .filter(|call| call.boundary == boundary)
 }
 
 fn axis_term(
@@ -239,6 +328,7 @@ pub fn direct_with_forwarded<'a>(
     module: &TerminalModule,
     machine: &TerminalMachine,
     forwarded_calls: &[ClosedForwardedCall],
+    forwarded_boundary_calls: &[ClosedForwardedBoundaryCall],
     parameter: impl Fn(u32) -> Option<&'a ClosedReachParameter>,
 ) -> Result<[ContractDependency<bool, Vec<u32>>; 5], &'static str> {
     let binder_bounds = |position| {
@@ -355,28 +445,64 @@ pub fn direct_with_forwarded<'a>(
             .boundary_machine(call.boundary)
             .ok_or("boundary call has no public contract")?;
         let crashes = crash_flags(&boundary.crash_routes);
-        if let Some(header) = module.execution.callables.boundary_envelope(call.boundary) {
-            let may_diverge = !matches!(
-                header.termination,
-                TerminalCallableTermination::Terminates { .. }
-            );
-            include([
-                header.suspends,
-                header.blocks,
-                crashes[0],
-                crashes[1],
-                may_diverge,
-            ]);
-        } else if crate::static_reach::is_generated_accessor_boundary(module, call.boundary) {
-            include([
-                false,
-                false,
-                crashes[0],
-                crashes[1],
-                !boundary.unconditional_termination,
-            ]);
+        let boundary_flags =
+            if let Some(header) = module.execution.callables.boundary_envelope(call.boundary) {
+                let may_diverge = !matches!(
+                    header.termination,
+                    TerminalCallableTermination::Terminates { .. }
+                );
+                [
+                    header.suspends,
+                    header.blocks,
+                    crashes[0],
+                    crashes[1],
+                    may_diverge,
+                ]
+            } else if crate::static_reach::is_generated_accessor_boundary(module, call.boundary) {
+                [
+                    false,
+                    false,
+                    crashes[0],
+                    crashes[1],
+                    !boundary.unconditional_termination,
+                ]
+            } else {
+                return Err("boundary call has no public operational contract");
+            };
+        if let Some(forwarded) = forwarded_boundary_at(
+            forwarded_boundary_calls,
+            call_site(call.site),
+            call.boundary,
+        ) && let Some(deps) = boundary
+            .declaration
+            .as_ref()
+            .and_then(|decl| decl.operational_dependencies.as_deref())
+        {
+            let mut delegated_fixed = [false; 5];
+            for (axis, (term, dep)) in terms.iter_mut().zip(deps.iter()).enumerate() {
+                if dep.concrete {
+                    delegated_fixed[axis] = true;
+                    continue;
+                }
+                for &boundary_arg in &dep.parameters {
+                    if let Ok(position) = forwarded
+                        .bindings
+                        .binary_search_by_key(&boundary_arg, |&(source, _)| source)
+                    {
+                        let caller_binder = forwarded.bindings[position].1;
+                        let bound = binder_bounds(caller_binder)
+                            .ok_or("forwarded boundary callback lost its caller machine binder")?;
+                        if bound[axis] {
+                            term.insert_parameter(caller_binder);
+                        }
+                    } else if boundary_flags[axis] {
+                        delegated_fixed[axis] = true;
+                    }
+                }
+            }
+            include(delegated_fixed);
         } else {
-            return Err("boundary call has no public operational contract");
+            include(boundary_flags);
         }
     }
     for call in machine.callable_invocations() {
@@ -432,10 +558,13 @@ pub(super) fn validate_body(
     machine: &TerminalMachine,
     application: &ClosedReachApplication,
 ) -> Result<(), &'static str> {
-    let required =
-        direct_with_forwarded(module, machine, &application.forwarded_calls, |position| {
-            application.parameter(position)
-        })?;
+    let required = direct_with_forwarded(
+        module,
+        machine,
+        &application.forwarded_calls,
+        &application.forwarded_boundary_calls,
+        |position| application.parameter(position),
+    )?;
     for (published, required) in [
         &application.suspension_dependency,
         &application.blocking_dependency,
@@ -505,6 +634,7 @@ fn forwarded_operational_binders_share_the_direct_row() {
         reach_dependency: Default::default(),
         calls: Vec::new(),
         forwarded_calls: Vec::new(),
+        forwarded_boundary_calls: Vec::new(),
     };
     let bindings = [(0, 2), (1, 0), (2, 2)];
     let bounds = |_| Some([true; 5]);

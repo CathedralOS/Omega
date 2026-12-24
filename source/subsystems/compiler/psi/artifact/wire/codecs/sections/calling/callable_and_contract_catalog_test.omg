@@ -408,6 +408,14 @@ machine write_full_machine_contract(
     check_write(|wire|::write_u32(writer, buffer, 1u32));
     check_write(|wire|::write_u32(writer, buffer, 0u32));
     check_write(|wire|::write_u32(writer, buffer, 1u32));
+    // Marker 329 forwarded_boundary_calls: 1 call (Operation(101), boundary=78, bindings=[(0, 1)])
+    check_write(|wire|::write_u32(writer, buffer, 1u32));
+    check_write(|wire|::write_u8(writer, buffer, 0u8));
+    check_write(|wire|::write_id(writer, buffer, 101u64));
+    check_write(|wire|::write_id(writer, buffer, 78u64));
+    check_write(|wire|::write_u32(writer, buffer, 1u32));
+    check_write(|wire|::write_u32(writer, buffer, 0u32));
+    check_write(|wire|::write_u32(writer, buffer, 1u32));
 
     // 21. published_service_ceiling: [2, 5, 9]
     check_write(|wire|::write_u32(writer, buffer, 3u32));

@@ -154,6 +154,7 @@ pub struct ClosedReachApplication {
     pub reach_dependency: crate::effect_contracts::ContractDependency<Vec<ServiceId>, Vec<u32>>,
     pub calls: Vec<ClosedReachCall>,
     pub forwarded_calls: Vec<ClosedForwardedCall>,
+    pub forwarded_boundary_calls: Vec<ClosedForwardedBoundaryCall>,
 }
 
 /// A call to another specialized generic machine that forwards one or more of
@@ -163,6 +164,16 @@ pub struct ClosedForwardedCall {
     pub site: crate::CallSite,
     pub callee: MachineId,
     /// Strictly increasing by callee binder position: `(callee_binder, caller_binder)`.
+    pub bindings: Vec<(u32, u32)>,
+}
+
+/// A boundary call that forwards one or more of this machine's static machine
+/// binders into a delegated boundary's `CheckedBoundaryCallable::method_arguments`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosedForwardedBoundaryCall {
+    pub site: crate::CallSite,
+    pub boundary: semantic_vocabulary::BoundaryMachineId,
+    /// Strictly increasing by boundary `method_arguments` index: `(boundary_arg, caller_binder)`.
     pub bindings: Vec<(u32, u32)>,
 }
 

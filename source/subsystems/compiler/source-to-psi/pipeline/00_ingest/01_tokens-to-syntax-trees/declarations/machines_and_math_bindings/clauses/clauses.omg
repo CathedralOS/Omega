@@ -75,6 +75,7 @@ public data Issue [copy] {
     case ExpectedFactSeparator;
     case DuplicateSelector(name: |tokens|::TokenSpan);
     case MissingBody(found: u8);
+    case InvalidCallbackDelegation;
 }
 
 public data Result [copy] {
@@ -89,6 +90,7 @@ public data Result [copy] {
 
 data Step [copy] {
     case Taken(kind: |syntax|::ClauseKind, rest: |input|::ParserCursor);
+    case Delegated(axis: u8, mapped: bool8, rest: |input|::ParserCursor, next_index: u32);
     case NeedsServices;
     case Invalid(issue: Issue, at: |input|::ParserCursor);
     case Expected(site: |input|::ParserCursor, code: u8);
@@ -105,7 +107,9 @@ data ClauseContext [copy] {
     owner: Owner;
     saw_blocks: bool8;
     saw_suspends: bool8;
+    saw_delegation: bool8;
     stack_site: |input|::ParserCursor;
+    delegation_site: |input|::ParserCursor;
 }
 
 // Both scanners carry the same signature state across a service clause.
@@ -126,6 +130,25 @@ machine after_clause(
         },
         |syntax|::ClauseKind::Stack -> {
             following.stack_site = cursor;
+            following
+        },
+        |syntax|::ClauseKind::CallbackDelegation { axis,.. } -> {
+            match !following.saw_delegation {
+                true -> {
+                    following.saw_delegation = true;
+                    following.delegation_site = cursor;
+                },
+                false -> {}
+            };
+            match {
+                axis == |syntax|::DELEGATED_AXIS_BLOCKS -> {
+                    following.saw_blocks = true;
+                },
+                axis == |syntax|::DELEGATED_AXIS_SUSPENDS -> {
+                    following.saw_suspends = true;
+                },
+                _ -> {}
+            };
             following
         },
         |syntax|::ClauseKind::TerminatesQuestion -> context,
@@ -174,7 +197,13 @@ machine parse_machine_clauses_with_pending(
     stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap {
-    let context: ClauseContext = ClauseContext { first: page.used, owner: owner, stack_site: cursor, .. };
+    let context: ClauseContext = ClauseContext {
+        first: page.used,
+        owner: owner,
+        stack_site: cursor,
+        delegation_site: cursor,
+        ..
+    };
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
         (owner in Owner::Refinement) || !|keywords|::lexeme_equals(word, "satisfies") ->
@@ -307,6 +336,8 @@ machine scan_without_services(
         first > index || (index as u64) > page.items.length -> Result::Incomplete,
         refinement && code != |input|::PUNCT_SEMICOLON && (end || cursor.pos == cursor.end || code == |input|::PUNCT_RIGHT_BRACE) ->
             Result::Expected { site: cursor, code: |input|::PUNCT_SEMICOLON },
+        end && context.saw_delegation && (!declaration.boundary || assembly || refinement || declaration.satisfies_clause.arena_index != 0 || graph || code == |input|::PUNCT_LEFT_BRACE) ->
+            invalid(stream, context.delegation_site, Issue::InvalidCallbackDelegation),
         end && declaration.admitted_same_stack_bytes != 0 && (context.owner in Owner::Signature) && declaration.bodyless ->
             invalid(stream, cursor, Issue::StackOnRequirement),
         ((context.owner in Owner::Machine) || assembly) && declaration.admitted_same_stack_bytes != 0 && (graph || code == |input|::PUNCT_LEFT_BRACE) ->
@@ -338,7 +369,7 @@ machine scan_without_services(
         (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
         _ -> {
             mutable item: |syntax|::Machine = declaration;
-            let step: Step = take_non_service_clause(source, stream, cursor, @mutable item, table, stack, index == first, context);
+            let step: Step = take_non_service_clause(source, stream, cursor, @mutable item, page, table, stack, index == first, context, index);
             transition step {
                 Step::NeedsServices -> continue_with_services(source, stream, cursor, declaration, page, table, stack, context, index, 0u8),
                 Step::Incomplete -> Result::Incomplete,
@@ -350,6 +381,19 @@ machine scan_without_services(
                         issue: issue,
                         site: |input|::expected_one_of_here(stream, at, 0u8).source_span
                     },
+                Step::Delegated { axis, mapped, rest, next_index } -> {
+                    transition rest.pos > cursor.pos && next_index > index && next_index < 4294967295u32 {
+                        false -> Result::Incomplete,
+                        true -> {
+                            let following: ClauseContext = after_clause(
+                                context,
+                                |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: mapped },
+                                cursor
+                            );
+                            scan_without_services(source, stream, rest, item, page, table, stack, following, next_index)
+                        }
+                    }
+                },
                 Step::Taken { kind, rest } -> {
                     transition rest.pos > cursor.pos && index < 4294967295u32 {
                         false -> Result::Incomplete,
@@ -470,6 +514,8 @@ machine scan(
         // stack, callbacks and reach together once the signature is complete.
         refinement && code != |input|::PUNCT_SEMICOLON && (end || cursor.pos == cursor.end || code == |input|::PUNCT_RIGHT_BRACE) ->
             Result::Expected { site: cursor, code: |input|::PUNCT_SEMICOLON },
+        end && context.saw_delegation && (!declaration.boundary || assembly || refinement || declaration.satisfies_clause.arena_index != 0 || graph || code == |input|::PUNCT_LEFT_BRACE) ->
+            invalid(stream, context.delegation_site, Issue::InvalidCallbackDelegation),
         end && declaration.admitted_same_stack_bytes != 0 && (context.owner in Owner::Signature) && declaration.bodyless ->
             invalid(stream, cursor, Issue::StackOnRequirement),
         ((context.owner in Owner::Machine) || assembly) && declaration.admitted_same_stack_bytes != 0 && (graph || code == |input|::PUNCT_LEFT_BRACE) ->
@@ -501,7 +547,7 @@ machine scan(
         (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
         _ -> {
             mutable item: |syntax|::Machine = declaration;
-            let step: Step = take_clause(source, stream, cursor, @mutable item, table, stack, handles, state, index == first, context);
+            let step: Step = take_clause(source, stream, cursor, @mutable item, page, table, stack, handles, state, index == first, context, index);
             transition step {
                 Step::NeedsServices -> Result::Incomplete,
                 Step::Incomplete -> Result::Incomplete,
@@ -513,6 +559,19 @@ machine scan(
                         issue: issue,
                         site: |input|::expected_one_of_here(stream, at, 0u8).source_span
                     },
+                Step::Delegated { axis, mapped, rest, next_index } -> {
+                    transition rest.pos > cursor.pos && next_index > index && next_index < 4294967295u32 {
+                        false -> Result::Incomplete,
+                        true -> {
+                            let following: ClauseContext = after_clause(
+                                context,
+                                |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: mapped },
+                                cursor
+                            );
+                            scan(source, stream, rest, item, page, table, stack, following, next_index, handles, state)
+                        }
+                    }
+                },
                 Step::Taken { kind, rest } -> {
                     transition rest.pos > cursor.pos && index < 4294967295u32 {
                         false -> Result::Incomplete,
@@ -631,10 +690,12 @@ machine take_non_service_clause(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     item: @mutable |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack,
     first: bool8,
-    context: ClauseContext
+    context: ClauseContext,
+    index: u32
 ) -> Step
     crashes? Trap {
     let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
@@ -683,7 +744,18 @@ machine take_non_service_clause(
                 question && item.ranking_subjects.count != 0 -> Step::Invalid { issue: Issue::ConflictingOptOut, at: after },
                 question -> {
                     item.terminates_guarantee = false;
-                    Step::Taken { kind: |syntax|::ClauseKind::TerminatesQuestion, rest: rest }
+                    parse_optional_delegation(
+                        source,
+                        stream,
+                        cursor,
+                        rest,
+                        |syntax|::DELEGATED_AXIS_TERMINATES,
+                        |syntax|::ClauseKind::TerminatesQuestion,
+                        |semantics|::MODALITY_MAY,
+                        item.path.start.generation,
+                        page,
+                        index
+                    )
                 },
                 signature && |keywords|::lexeme_equals(next, "by") -> Step::Invalid { issue: Issue::SignatureRank, at: after },
                 signature -> Step::Invalid { issue: Issue::SignatureTermination, at: after },
@@ -715,7 +787,18 @@ machine take_non_service_clause(
                 false -> Step::Invalid { issue: Issue::DuplicateSuspend, at: cursor },
                 true -> {
                     item.suspend_modality = mode;
-                    Step::Taken { kind: |syntax|::ClauseKind::Suspends, rest: rest }
+                    parse_optional_delegation(
+                        source,
+                        stream,
+                        cursor,
+                        rest,
+                        |syntax|::DELEGATED_AXIS_SUSPENDS,
+                        |syntax|::ClauseKind::Suspends,
+                        mode,
+                        item.path.start.generation,
+                        page,
+                        index
+                    )
                 }
             }
         },
@@ -724,7 +807,18 @@ machine take_non_service_clause(
                 false -> Step::Invalid { issue: Issue::DuplicateBlock, at: cursor },
                 true -> {
                     item.block_modality = mode;
-                    Step::Taken { kind: |syntax|::ClauseKind::Blocks, rest: rest }
+                    parse_optional_delegation(
+                        source,
+                        stream,
+                        cursor,
+                        rest,
+                        |syntax|::DELEGATED_AXIS_BLOCKS,
+                        |syntax|::ClauseKind::Blocks,
+                        mode,
+                        item.path.start.generation,
+                        page,
+                        index
+                    )
                 }
             }
         },
@@ -738,7 +832,7 @@ machine take_non_service_clause(
         word == |effects|::CLAUSE_WORD_ENSURES -> Step::Taken { kind: |syntax|::ClauseKind::Ensures, rest: after },
         word == |effects|::CLAUSE_WORD_CRASHES -> {
             item.declares_no_crash_route = false;
-            take_crash(source, stream, rest, mode, item.path.start.generation)
+            take_crash(source, stream, cursor, rest, mode, item.path.start.generation, page, table, stack, index)
         },
         _ -> Step::Incomplete
     }
@@ -749,15 +843,17 @@ machine take_clause(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     item: @mutable |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack,
     handles: @mutable [|spans|::PageHandle],
     state: @mutable |services|::ServiceState,
     first: bool8,
-    context: ClauseContext
+    context: ClauseContext,
+    index: u32
 ) -> Step
     crashes? Trap {
-    transition take_non_service_clause(source, stream, cursor, item, table, stack, first, context) {
+    transition take_non_service_clause(source, stream, cursor, item, page, table, stack, first, context, index) {
         Step::NeedsServices -> {
             let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
             let refinement: bool8 = context.owner in Owner::Refinement;
@@ -844,13 +940,147 @@ machine retired_ranking_block(
     }
 }
 
-machine take_crash(
+machine at_contextual_from(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool8 {
+    cursor.pos < cursor.end && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) && |keywords|::lexeme_equals(
+        |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)),
+        "from"
+    )
+}
+
+machine parse_optional_delegation(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    keyword_cursor: |input|::ParserCursor,
+    rest: |input|::ParserCursor,
+    axis: u8,
+    fallback_kind: |syntax|::ClauseKind,
+    mode: u8,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    index: u32
+) -> Step
+    crashes? Trap {
+    transition {
+        !at_contextual_from(source, stream, rest) -> Step::Taken { kind: fallback_kind, rest: rest },
+        mode != |semantics|::MODALITY_MAY -> Step::Invalid { issue: Issue::InvalidCallbackDelegation, at: rest },
+        _ -> {
+            let after_from: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+            parse_delegated_binders(source, stream, keyword_cursor, after_from, axis, generation, page, index)
+        }
+    }
+}
+
+machine parse_delegated_binders(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    keyword_cursor: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
+    axis: u8,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    index: u32
+) -> Step
+    terminates by 4294967295u32 - index
+    crashes? Trap {
+    transition (index as u64) >= page.items.length || index == 4294967295u32 {
+        true -> Step::Incomplete,
+        false -> {
+            transition |input|::take_identifier(stream, cursor, generation) {
+                |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword_cursor.pos);
+                    page.items[index as u64] = |syntax|::OperationalClause {
+                        kind: |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: false },
+                        binding: member,
+                        facts: |spans|::PageHandleSpan { .. },
+                        keyword: |spans|::SyntaxSourceSpan {
+                            source_id: keyword_cursor.source_id as u64,
+                            span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                        }
+                    };
+                    let next_index: u32 = index + 1u32;
+                    page.used = next_index;
+                    transition |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS {
+                        true ->
+                            parse_delegated_binders(source, stream, keyword_cursor, |input|::cursor_advance(stream, rest), axis, generation, page, next_index),
+                        false -> Step::Delegated {
+                                axis: axis,
+                                mapped: false,
+                                rest: rest,
+                                next_index: next_index
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_delegation_args(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    remaining: u64
+) -> |facts|::Result
+    terminates by remaining
+    crashes? Trap {
+    transition {
+        remaining == 0 -> |facts|::Result::Incomplete,
+        |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN ->
+            |facts|::Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
+        (page.fact_count as u64) >= page.facts.length || page.fact_count == 4294967295u32 -> |facts|::Result::Incomplete,
+        _ -> {
+            transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expressions|::Goal::Expression, table, stack) {
+                |expressions|::ExpressionResult::Incomplete -> |facts|::Result::Incomplete,
+                |expressions|::ExpressionResult::Expected { code, site } -> |facts|::Result::Expected { code: code, site: site },
+                |expressions|::ExpressionResult::Refused { error, site } -> |facts|::Result::Expression { error: error, site: site },
+                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                    let slot: u64 = page.fact_count as u64;
+                    let start_tok: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                    page.facts[slot] = |syntax|::ProofFact::Expression { value: handle };
+                    page.fact_spans[slot] = |spans|::SyntaxSourceSpan {
+                        source_id: cursor.source_id as u64,
+                        span: |spans|::SyntaxSpan { start: start_tok.start as u64, end: start_tok.end as u64 }
+                    };
+                    page.fact_count = page.fact_count + 1u32;
+                    let next_code: u8 = |input|::cursor_code(stream, rest);
+                    transition {
+                        next_code == |input|::PUNCT_COMMA ->
+                            parse_delegation_args(source, stream, |input|::cursor_advance(stream, rest), generation, page, table, stack, remaining - 1u64),
+                        next_code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN ->
+                            |facts|::Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
+                        _ -> |facts|::Result::Expected {
+                                site: rest,
+                                code: |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine take_crash(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    keyword_cursor: |input|::ParserCursor,
+    cursor: |input|::ParserCursor,
     mode: u8,
-    generation: u32
-) -> Step {
+    generation: u32,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    index: u32
+) -> Step
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
         |input|::IdentifierResult::Taken { rest,.. } -> {
@@ -860,10 +1090,85 @@ machine take_crash(
             transition {
                 |keywords|::lexeme_equals(spelling, "none") -> Step::Invalid { issue: Issue::RetiredCrashNone, at: cursor },
                 cause == |effects|::CRASH_CAUSE_UNKNOWN -> Step::Invalid { issue: Issue::UnknownCause { name: name }, at: rest },
-                _ -> Step::Taken {
-                        kind: |syntax|::ClauseKind::Crashes { cause: cause, modality: mode },
-                        rest: rest
+                _ -> {
+                    let after_from: |input|::ParserCursor = match at_contextual_from(source, stream, rest) {
+                        true -> |input|::cursor_advance(stream, rest),
+                        false -> rest
+                    };
+                    let is_delegation: bool8 = at_contextual_from(source, stream, rest) && after_from.pos < after_from.end && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(
+                        stream,
+                        after_from
+                    ));
+                    transition {
+                        !is_delegation -> Step::Taken {
+                                kind: |syntax|::ClauseKind::Crashes { cause: cause, modality: mode },
+                                rest: rest
+                            },
+                        mode != |semantics|::MODALITY_MAY -> Step::Invalid { issue: Issue::InvalidCallbackDelegation, at: rest },
+                        (index as u64) >= page.items.length || index == 4294967295u32 -> Step::Incomplete,
+                        _ -> {
+                            let axis: u8 = match cause == |effects|::CRASH_CAUSE_TRAP {
+                                true -> |syntax|::DELEGATED_AXIS_CRASH_TRAP,
+                                false -> |syntax|::DELEGATED_AXIS_CRASH_ABORT
+                            };
+                            transition |input|::take_identifier(stream, after_from, generation) {
+                                |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
+                                |input|::IdentifierResult::Taken { member, rest as after_binder } -> {
+                                    let base: u32 = page.fact_count;
+                                    let has_parens: bool8 = |input|::cursor_code(stream, after_binder) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
+                                    let args_res: |facts|::Result = match has_parens {
+                                        false -> |facts|::Result::Parsed { rest: after_binder },
+                                        true ->
+                                            parse_delegation_args(
+                                                source,
+                                                stream,
+                                                |input|::cursor_advance(stream, after_binder),
+                                                generation,
+                                                page,
+                                                table,
+                                                stack,
+                                                page.facts.length
+                                            )
+                                    };
+                                    transition args_res {
+                                        |facts|::Result::Incomplete -> Step::Incomplete,
+                                        |facts|::Result::Expected { site, code } -> Step::Expected { site: site, code: code },
+                                        |facts|::Result::Expression { site, error } -> Step::Expression { site: site, error: error },
+                                        |facts|::Result::Parsed { rest as next } -> {
+                                            let rows: |spans|::PageHandleSpan = match page.fact_count > base && base < 4294967295u32 {
+                                                true ->
+                                                    |spans|::PageHandleSpan {
+                                                        start: |spans|::PageHandle { arena_index: base + 1u32, generation: generation },
+                                                        count: page.fact_count - base
+                                                    },
+                                                false -> |spans|::PageHandleSpan { .. }
+                                            };
+                                            let kw_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword_cursor.pos);
+                                            page.items[index as u64] = |syntax|::OperationalClause {
+                                                kind: |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: has_parens },
+                                                binding: member,
+                                                facts: rows,
+                                                keyword: |spans|::SyntaxSourceSpan {
+                                                    source_id: keyword_cursor.source_id as u64,
+                                                    span: |spans|::SyntaxSpan { start: kw_span.start as u64, end: kw_span.end as u64 }
+                                                }
+                                            };
+                                            let next_index: u32 = index + 1u32;
+                                            page.used = next_index;
+                                            Step::Delegated {
+                                                axis: axis,
+                                                mapped: has_parens,
+                                                rest: next,
+                                                next_index: next_index
+                                            }
+                                        },
+                                        _ -> Step::Incomplete
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
             }
         }
     }

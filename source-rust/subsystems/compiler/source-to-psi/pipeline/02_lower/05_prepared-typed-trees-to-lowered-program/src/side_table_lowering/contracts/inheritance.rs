@@ -228,6 +228,7 @@ pub(super) fn inherit_satisfies_trait_contracts(
                         ensures_clauses,
                     )?;
                 }
+                CapabilityContractKind::CallbackDelegation { .. } => {}
             }
         }
     }
@@ -830,6 +831,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                     &mut ensures_clauses,
                                 )?;
                             }
+                            CapabilityContractKind::CallbackDelegation { .. } => {}
                         }
                     }
                     if added_crash_route && !authored_crash_routes.is_empty() {
@@ -1241,6 +1243,7 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
                     ensures_clauses,
                 )?;
             }
+            CapabilityContractKind::CallbackDelegation { .. } => {}
         }
     }
     Ok(())

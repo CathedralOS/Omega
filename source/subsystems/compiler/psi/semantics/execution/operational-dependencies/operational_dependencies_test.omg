@@ -795,3 +795,163 @@ public machine test_aggregate_proof_matches_unbounded_scratch_past_64_cap()
         512u64
     ));
 }
+
+public machine test_forwarded_boundary_calls_delegate_operational_axes()
+    satisfies OperationalDependenciesTests::run
+    crashes? Trap {
+    let no_flags: |od|::AxisFlags = |od|::AxisFlags {
+        suspension: false,
+        blocking: false,
+        trap: false,
+        abort: false,
+        termination: false
+    };
+    let all_flags: |od|::AxisFlags = |od|::AxisFlags {
+        suspension: true,
+        blocking: true,
+        trap: true,
+        abort: true,
+        termination: true
+    };
+    let trap_only: |od|::AxisFlags = |od|::AxisFlags {
+        suspension: false,
+        blocking: false,
+        trap: true,
+        abort: false,
+        termination: false
+    };
+    let empty_calls: [|od|::DirectCallRow; 0] = [];
+    let empty_forwarded: [|od|::ForwardedCallRow; 0] = [];
+    let empty_bindings: [|od|::ForwardedBindingRow; 0] = [];
+    let empty_apps: [|od|::CalleeAppRow; 0] = [];
+    let empty_deps: [|od|::ContractDepSlice; 0] = [];
+    let empty_params: [u64; 0] = [];
+    let empty_callables: [|od|::AxisFlags; 0] = [];
+
+    let caller_binders: [|od|::BinderRow; 1] = [
+        |od|::BinderRow {
+            position: 2u64,
+            is_machine: true,
+            upper: all_flags,
+            selected: no_flags
+        }
+    ];
+    let boundaries: [|od|::BoundaryCallRow; 1] = [
+        |od|::BoundaryCallRow {
+            has_envelope: true,
+            is_generated_accessor: false,
+            flags: trap_only
+        }
+    ];
+    let forwarded_boundaries: [|od|::ForwardedBoundaryCallRow; 1] = [
+        |od|::ForwardedBoundaryCallRow {
+            boundary_index: 0u64,
+            binding_start: 0u64,
+            binding_len: 1u64,
+            dep_base: 0u64
+        }
+    ];
+    let boundary_bindings: [|od|::ForwardedBindingRow; 1] = [
+        |od|::ForwardedBindingRow {
+            callee_binder: 0u64,
+            caller_binder: 2u64
+        }
+    ];
+    // Delegated boundary deps: axis 1 (blocking) -> [0], axis 2 (trap) -> concrete, axis 3 (abort) -> [0].
+    let boundary_deps: [|od|::ContractDepSlice; 5] = [
+        |od|::ContractDepSlice { concrete: false, start: 0u64, len: 0u64 },
+        |od|::ContractDepSlice { concrete: false, start: 0u64, len: 1u64 },
+        |od|::ContractDepSlice { concrete: true, start: 0u64, len: 0u64 },
+        |od|::ContractDepSlice { concrete: false, start: 0u64, len: 1u64 },
+        |od|::ContractDepSlice { concrete: false, start: 0u64, len: 0u64 }
+    ];
+    let boundary_dep_params: [u64; 1] = [0u64];
+    let effects: |od|::PublishedMachineEffects = |od|::PublishedMachineEffects {
+        has_declared_crashes: false,
+        declared_trap: false,
+        declared_abort: false,
+        own_trap: false,
+        own_abort: false,
+        published_suspend: false,
+        published_block: false,
+        published_trap: true,
+        published_abort: false
+    };
+
+    mutable out_conc: [bool8; 1] = [false];
+    mutable out_params: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable out_len: [u64; 1] = [0u64];
+
+    // Axis 3 (abort) substitutes boundary slot 0 -> caller binder 2.
+    let st_abort: u64 = |od|::compute_axis_dependency_with_forwarded_boundaries(
+        @empty_calls[..],
+        @boundaries[..],
+        @forwarded_boundaries[..],
+        @boundary_bindings[..],
+        @boundary_deps[..],
+        @boundary_dep_params[..],
+        @empty_callables[..],
+        @empty_forwarded[..],
+        @empty_bindings[..],
+        @empty_apps[..],
+        @empty_deps[..],
+        @empty_params[..],
+        @caller_binders[..],
+        @caller_binders[..],
+        effects,
+        |od|::AXIS_ABORT,
+        @mutable out_conc[..],
+        @mutable out_params[..],
+        @mutable out_len[..]
+    );
+    require_true(st_abort == |od|::STATUS_OK && !out_conc[0u64] && out_len[0u64] == 1u64 && out_params[0u64] == 2u64);
+
+    // Axis 2 (trap) is concrete on the delegated boundary.
+    let st_trap: u64 = |od|::compute_axis_dependency_with_forwarded_boundaries(
+        @empty_calls[..],
+        @boundaries[..],
+        @forwarded_boundaries[..],
+        @boundary_bindings[..],
+        @boundary_deps[..],
+        @boundary_dep_params[..],
+        @empty_callables[..],
+        @empty_forwarded[..],
+        @empty_bindings[..],
+        @empty_apps[..],
+        @empty_deps[..],
+        @empty_params[..],
+        @caller_binders[..],
+        @caller_binders[..],
+        effects,
+        |od|::AXIS_TRAP,
+        @mutable out_conc[..],
+        @mutable out_params[..],
+        @mutable out_len[..]
+    );
+    require_true(st_trap == |od|::STATUS_OK && out_conc[0u64] && out_len[0u64] == 0u64);
+
+    // Axis 0 (suspension) is absent from both boundary and caller.
+    let st_susp: u64 = |od|::compute_axis_dependency_with_forwarded_boundaries(
+        @empty_calls[..],
+        @boundaries[..],
+        @forwarded_boundaries[..],
+        @boundary_bindings[..],
+        @boundary_deps[..],
+        @boundary_dep_params[..],
+        @empty_callables[..],
+        @empty_forwarded[..],
+        @empty_bindings[..],
+        @empty_apps[..],
+        @empty_deps[..],
+        @empty_params[..],
+        @caller_binders[..],
+        @caller_binders[..],
+        effects,
+        |od|::AXIS_SUSPENSION,
+        @mutable out_conc[..],
+        @mutable out_params[..],
+        @mutable out_len[..]
+    );
+    require_true(st_susp == |od|::STATUS_OK && !out_conc[0u64] && out_len[0u64] == 0u64);
+}
+

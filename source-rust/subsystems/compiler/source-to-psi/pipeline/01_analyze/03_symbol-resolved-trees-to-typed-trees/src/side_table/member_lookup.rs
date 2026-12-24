@@ -726,6 +726,7 @@ impl<'input> SideTableTyper<'input> {
                     param_symbol: self.resolved.parameter_symbol(parameter.name.source_span()),
                     is_const: false,
                     is_value_param: false,
+                    is_machine: matches!(parameter.kind, TypeParameterKind::Machine { .. }),
                     public_index,
                     const_type: None,
                 });
@@ -736,6 +737,7 @@ impl<'input> SideTableTyper<'input> {
                 param_index,
                 param_name,
                 is_const: false,
+                is_machine: matches!(parameter.kind, TypeParameterKind::Machine { .. }),
                 const_type: None,
             });
         }
@@ -774,6 +776,7 @@ impl<'input> SideTableTyper<'input> {
                     param_symbol: self.resolved.parameter_symbol(parameter.name.source_span()),
                     is_const: true,
                     is_value_param: matches!(parameter.kind, TypeParameterKind::Value { .. }),
+                    is_machine: false,
                     public_index,
                     const_type,
                 });
@@ -784,6 +787,7 @@ impl<'input> SideTableTyper<'input> {
                 param_index,
                 param_name,
                 is_const: true,
+                is_machine: false,
                 const_type,
             });
         }
@@ -801,6 +805,7 @@ impl<'input> SideTableTyper<'input> {
                     param_index: entry.param_index,
                     param_name: entry.param_name.clone(),
                     is_const: entry.is_const,
+                    is_machine: entry.is_machine,
                     const_type: entry.const_type,
                 });
         self.active_generic_params.extend(existing);

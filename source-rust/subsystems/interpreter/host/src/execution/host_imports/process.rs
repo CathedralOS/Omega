@@ -1511,6 +1511,7 @@ mod tests {
             },
             execution: CheckedBoundaryExecution::Provider,
             method_arguments: Vec::new(),
+            operational_dependencies: None,
         });
     }
 

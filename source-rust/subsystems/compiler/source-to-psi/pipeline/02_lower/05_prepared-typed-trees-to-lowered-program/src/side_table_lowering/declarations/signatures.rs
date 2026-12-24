@@ -508,6 +508,29 @@ pub(super) fn lower_machine_signature_with_type_args(
     state: Option<&State>,
     explicit_type_args: Option<&[u32]>,
 ) -> Checked<Signature> {
+    lower_machine_signature_with_type_args_and_signatures(
+        context,
+        None,
+        machine_id,
+        plan,
+        declaration_symbol_id,
+        machine_decl,
+        state,
+        explicit_type_args,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_machine_signature_with_type_args_and_signatures(
+    context: &mut SideTableContext<'_>,
+    signatures: Option<&arena::IdTable<MachineId, Signature>>,
+    machine_id: MachineId,
+    plan: Option<LoweredMachinePlan>,
+    declaration_symbol_id: u32,
+    machine_decl: &Machine,
+    state: Option<&State>,
+    explicit_type_args: Option<&[u32]>,
+) -> Checked<Signature> {
     let prev_active_tparams = context.active_type_parameters;
     let prev_active_arg_refs = if explicit_type_args.is_none() {
         let next_arg_refs = context.plan_type_arg_refs(plan);
@@ -525,8 +548,9 @@ pub(super) fn lower_machine_signature_with_type_args(
     context.active_type_parameters =
         Some(context.effective_machine_type_parameters(source, machine_decl));
     context.active_machine_type_parameters = context.active_type_parameters;
-    let result = lower_machine_signature_inner(
+    let result = lower_machine_signature_inner_with_signatures(
         context,
+        signatures,
         machine_id,
         machine_decl,
         declaration_symbol_id,
@@ -542,8 +566,10 @@ pub(super) fn lower_machine_signature_with_type_args(
     result
 }
 
-pub(super) fn lower_machine_signature_inner(
+#[allow(clippy::too_many_arguments)]
+fn lower_machine_signature_inner_with_signatures(
     context: &mut SideTableContext<'_>,
+    signatures: Option<&arena::IdTable<MachineId, Signature>>,
     machine_id: MachineId,
     machine_decl: &Machine,
     declaration_symbol_id: u32,
@@ -566,8 +592,9 @@ pub(super) fn lower_machine_signature_inner(
     } else {
         Vec::new()
     };
-    lower_machine_signature_with_args(
+    lower_machine_signature_with_args_and_signatures(
         context,
+        signatures,
         machine_id,
         machine_decl,
         declaration_symbol_id,
@@ -578,6 +605,7 @@ pub(super) fn lower_machine_signature_inner(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_machine_signature_with_args(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
@@ -586,6 +614,31 @@ pub(super) fn lower_machine_signature_with_args(
     state: Option<&State>,
     plan: Option<LoweredMachinePlan>,
     spec_id: Option<SpecId>,
+    spec_type_args: Vec<u32>,
+) -> Checked<Signature> {
+    lower_machine_signature_with_args_and_signatures(
+        context,
+        None,
+        machine_id,
+        machine_decl,
+        declaration_symbol_id,
+        state,
+        plan,
+        spec_id,
+        spec_type_args,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_machine_signature_with_args_and_signatures(
+    context: &mut SideTableContext<'_>,
+    signatures: Option<&arena::IdTable<MachineId, Signature>>,
+    machine_id: MachineId,
+    machine_decl: &Machine,
+    declaration_symbol_id: u32,
+    state: Option<&State>,
+    plan: Option<LoweredMachinePlan>,
+    _spec_id: Option<SpecId>,
     spec_type_args: Vec<u32>,
 ) -> Checked<Signature> {
     let mut parameters = Vec::new();
@@ -838,15 +891,13 @@ pub(super) fn lower_machine_signature_with_args(
 
     check_static_callback_reach_bounds(context, machine_id, machine_decl, &spec_type_args);
 
-    let dependencies = context
-        .callback_dependencies
-        .for_specialization(context.prepared, spec_id);
+    let dependencies = context.callback_dependencies.for_plan(context, plan);
     let base_terminates = machine_decl.terminates_guarantee
         || !machine_decl.ranking_subjects.is_empty()
         || dependencies.terminates_premise;
     let has_unmet_callback_term_premise = context
         .callback_dependencies
-        .has_unmet_termination_premise(context, spec_id);
+        .has_unmet_termination_premise_for_plan(context, plan);
     let termination = if base_terminates && !has_unmet_callback_term_premise {
         Termination::Promised
     } else {
@@ -936,8 +987,9 @@ pub(super) fn lower_machine_signature_with_args(
         termination,
         ranking: None,
     };
-    lower_machine_contracts(
+    lower_machine_contracts_with_signatures(
         context,
+        signatures,
         machine_id,
         plan.and_then(|plan| plan.source.conformance()),
         &spec_type_args,

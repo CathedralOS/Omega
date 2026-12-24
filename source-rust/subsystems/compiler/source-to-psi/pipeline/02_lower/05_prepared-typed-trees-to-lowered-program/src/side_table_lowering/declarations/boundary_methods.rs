@@ -12,8 +12,9 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
     request: Option<(SymbolId, BuildRequestOperation)>,
     description: Option<language_core::build_operations::BuildOperation>,
 ) -> Option<semantic_vocabulary::BoundaryMachineId> {
-    register_boundary_trait_method_with_owner(
+    register_boundary_trait_method_with_owner_and_signatures(
         context,
+        None,
         bootstrap_machine,
         trait_name,
         method_name,
@@ -28,6 +29,37 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
 #[allow(clippy::too_many_arguments)]
 pub(in crate::side_table_lowering) fn register_boundary_trait_method_with_owner(
     context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    trait_name: &str,
+    method_name: &str,
+    sig_handle: syntax_trees::item::StateSignatureHandle,
+    type_args: &[u32],
+    request: Option<(SymbolId, BuildRequestOperation)>,
+    description: Option<language_core::build_operations::BuildOperation>,
+    owner_trait: Option<(
+        syntax_trees::item::ItemHandle,
+        bool,
+        Option<Option<terminal_check_tables::program::BuildProtocolOperation>>,
+    )>,
+) -> Option<semantic_vocabulary::BoundaryMachineId> {
+    register_boundary_trait_method_with_owner_and_signatures(
+        context,
+        None,
+        bootstrap_machine,
+        trait_name,
+        method_name,
+        sig_handle,
+        type_args,
+        request,
+        description,
+        owner_trait,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn register_boundary_trait_method_with_owner_and_signatures(
+    context: &mut SideTableContext<'_>,
+    signatures: Option<&arena::IdTable<MachineId, Signature>>,
     bootstrap_machine: MachineId,
     trait_name: &str,
     method_name: &str,
@@ -279,9 +311,12 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method_with_owner(
         },
         ranking: None,
     };
+    context.last_boundary_delegation = None;
     let mut requires_text = (Vec::new(), Vec::new());
-    if let Err(refusal) = super::super::contracts::lower_state_signature_contracts(
+    if let Err(refusal) = super::super::contracts::lower_state_signature_contracts_with_signatures(
         context,
+        signatures,
+        &param_names,
         bootstrap_machine,
         type_args,
         sig_handle,
@@ -501,11 +536,19 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method_with_owner(
                     .set_declared_types(parameters, result.unwrap_or_else(|| "unit".to_owned()));
             }
         }
-        if terminates_guarantee {
+        if matches!(boundary.signature.termination, Termination::Promised) {
             boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
                 premises: Vec::new(),
             };
         }
+    }
+    if let Some(evaluation) = context.last_boundary_delegation.take() {
+        context
+            .delegated_boundaries
+            .push(super::super::contracts::DelegatedBoundaryRecord {
+                boundary_id,
+                evaluation,
+            });
     }
     Some(boundary_id)
 }
@@ -803,6 +846,7 @@ pub(super) fn substitute_caller_generic_param(
 
 pub(super) fn register_specialized_generic_boundary_methods(
     context: &mut SideTableContext<'_>,
+    signatures: &arena::IdTable<MachineId, Signature>,
     bootstrap_machine: MachineId,
     root_items: &[ItemHandle],
     in_scope: impl Fn(source_text::SourceId) -> bool,
@@ -1643,13 +1687,15 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     type_arg_refs.clone(),
                 );
                 context.boundary_method = Some(sig_handle);
-                let lowered = register_boundary_trait_method(
+                let lowered = register_boundary_trait_method_with_owner_and_signatures(
                     context,
+                    Some(signatures),
                     bootstrap_machine,
                     trait_name,
                     method_name,
                     sig_handle,
                     &type_args,
+                    None,
                     None,
                     None,
                 );
