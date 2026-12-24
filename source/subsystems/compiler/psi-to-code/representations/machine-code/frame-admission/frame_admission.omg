@@ -454,12 +454,6 @@ public machine fa_target_linux_x64(
 }
 
 // 4. local_lifetimes.omg
-public machine fa_local_lifetime_init(
-    lifetime: @mutable |ll|::LocalLifetime
-) {
-    |ll|::local_lifetime_init(lifetime);
-}
-
 public machine fa_solve_local_lifetime_csr(
     accesses: @mutable [|ll|::LocalAccess],
     access_count: u64,
@@ -563,11 +557,6 @@ public machine fa_color_local_storage_overlays_csr(
 }
 
 // 5. local_lifetimes_address_uses.omg
-public machine fa_empty_address_operand(
-) -> |llau|::AddressOperandFootprint {
-    |llau|::empty_address_operand()
-}
-
 public machine fa_analyze_confined_address_reads_csr(
     blocks: @[|llau|::CsrAddressBlock],
     insts: @[|llau|::CsrAddressInstruction],
@@ -582,28 +571,4 @@ public machine fa_analyze_confined_address_reads_csr(
 ) -> |llau|::CsrConfinedReadsResult
     ensures result.read_count <= out_reads.length {
     |llau|::analyze_confined_address_reads_csr(blocks, insts, operands, edges, origin_block, origin_point, step_budget, out_reads, visited, pending)
-}
-
-public machine fa_analyze_confined_address_reads_with_scratch(
-    blocks: @[|llau|::AddressBlockSummary],
-    block_count: u64,
-    origin_block: u64,
-    origin_point: u64,
-    step_budget: u64,
-    pending_blocks: @mutable [u64],
-    pending_starts: @mutable [u64],
-    visited: @mutable [bool8],
-    out_result: @mutable |llau|::ConfinedReadsResult
-) {
-    |llau|::analyze_confined_address_reads_with_scratch(
-        blocks,
-        block_count,
-        origin_block,
-        origin_point,
-        step_budget,
-        pending_blocks,
-        pending_starts,
-        visited,
-        out_result
-    );
 }
