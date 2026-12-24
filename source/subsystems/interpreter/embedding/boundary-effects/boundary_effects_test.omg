@@ -926,12 +926,13 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         f32_eq_nan,
         f32_mismatched_fmt
     ];
-    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 3u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_FALSE);
-    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 4u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_FALSE);
-    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 5u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_TRUE);
-    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 6u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_TRUE);
-    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 7u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_FALSE);
-    require_true(|bp|::evaluate_closed_proposition(@prop_dag[..], 8u64, 8u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    mutable truth_scratch: [u8; 9];
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@prop_dag[..], 3u64, 8u64, @mutable truth_scratch[..], @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_FALSE);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@prop_dag[..], 4u64, 8u64, @mutable truth_scratch[..], @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_FALSE);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@prop_dag[..], 5u64, 8u64, @mutable truth_scratch[..], @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_TRUE);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@prop_dag[..], 6u64, 8u64, @mutable truth_scratch[..], @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_TRUE);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@prop_dag[..], 7u64, 8u64, @mutable truth_scratch[..], @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_FALSE);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@prop_dag[..], 8u64, 8u64, @mutable truth_scratch[..], @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_UNKNOWN);
 
     // 3. Mirrors `undetermined_nan_closes_meaning_and_ieee_boundary_promises`.
     let nan_f32: |bp|::ScalarArgumentSummary = |bp|::ScalarArgumentSummary {
@@ -1030,7 +1031,7 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
             raw_bits: 0u64
         }
     ];
-    require_true(|bp|::validate_output_guarantees(
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @nan_ok_roots[..],
         2u64,
         true,
@@ -1044,9 +1045,10 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         nan_f32,
         no_agg,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @nan_nodes[..]
     ) == |bp|::PRED_STATUS_OK);
-    require_true(|bp|::validate_output_guarantees(
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @nan_eq_roots[..],
         1u64,
         true,
@@ -1060,6 +1062,7 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         nan_f32,
         no_agg,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @nan_nodes[..]
     ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_FALSE);
 
@@ -1090,7 +1093,7 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         has_selected_case: false,
         selected_case_id: 0u64
     };
-    require_true(|bp|::validate_output_guarantees(
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @case_roots[..],
         1u64,
         true,
@@ -1104,9 +1107,10 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         nan_f32,
         agg_match,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @case_nodes[..]
     ) == |bp|::PRED_STATUS_OK);
-    require_true(|bp|::validate_output_guarantees(
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @case_roots[..],
         1u64,
         true,
@@ -1120,9 +1124,10 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         nan_f32,
         agg_wrong_case,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @case_nodes[..]
     ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_FALSE);
-    require_true(|bp|::validate_output_guarantees(
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @case_roots[..],
         1u64,
         true,
@@ -1136,6 +1141,7 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         nan_f32,
         agg_no_case,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @case_nodes[..]
     ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_UNKNOWN);
 
@@ -1198,7 +1204,7 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
     let root_eq: [u64; 1] = [0u64];
     let root_unk: [u64; 1] = [1u64];
     let root_foreign: [u64; 1] = [2u64];
-    require_true(|bp|::validate_output_guarantees(
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @root_eq[..],
         1u64,
         true,
@@ -1212,9 +1218,10 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         ret_17,
         no_agg,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @scalar_eq_nodes[..]
     ) == |bp|::PRED_STATUS_OK);
-    require_true(|bp|::validate_output_guarantees(
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @root_eq[..],
         1u64,
         true,
@@ -1228,9 +1235,10 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         ret_18,
         no_agg,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @scalar_eq_nodes[..]
     ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_FALSE);
-    require_true(|bp|::validate_output_guarantees(
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @root_unk[..],
         1u64,
         true,
@@ -1244,9 +1252,10 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         ret_17,
         no_agg,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @scalar_eq_nodes[..]
     ) == |bp|::PRED_ERR_OUTPUT_GUARANTEE_UNKNOWN);
-    require_true(|bp|::validate_output_guarantees(
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @root_foreign[..],
         1u64,
         true,
@@ -1260,11 +1269,12 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         ret_17,
         no_agg,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @scalar_eq_nodes[..]
     ) == |bp|::PRED_ERR_MALFORMED);
 
     // Input requirements check resource limits, false, unknown, and empty fast path.
-    require_true(|bp|::validate_input_requirements(
+    require_true(|bp|::validate_input_requirements_with_scratch(
         @root_unk[..],
         0u64,
         false,
@@ -1273,9 +1283,10 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         @arg_17[..],
         1u64,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @scalar_eq_nodes[..]
     ) == |bp|::PRED_STATUS_OK);
-    require_true(|bp|::validate_input_requirements(
+    require_true(|bp|::validate_input_requirements_with_scratch(
         @root_unk[..],
         1u64,
         false,
@@ -1284,9 +1295,10 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         @arg_17[..],
         1u64,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @scalar_eq_nodes[..]
     ) == |bp|::PRED_ERR_RESOURCE_LIMIT);
-    require_true(|bp|::validate_input_requirements(
+    require_true(|bp|::validate_input_requirements_with_scratch(
         @root_unk[..],
         1u64,
         true,
@@ -1295,6 +1307,7 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         @arg_17[..],
         1u64,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @scalar_eq_nodes[..]
     ) == |bp|::PRED_ERR_INPUT_REQUIREMENT_UNKNOWN);
 }
@@ -2255,8 +2268,7 @@ public machine test_boundary_effects_unbounded_predicates_80_and_processor_state
     let empty_bound: [|bp|::BoundScalarEntry; 0] = [];
     let no_agg: |bp|::ReturnedAggregateObservation = zero_value::<|bp|::ReturnedAggregateObservation>();
 
-    // Legacy 64-node wrapper returns UNKNOWN on 80-node DAG; scratch variant proves TRUE.
-    require_true(|bp|::evaluate_closed_proposition(@nodes80[..], 79u64, 80u64, @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    // Scratch variant proves TRUE on an 80-node DAG.
     require_true(|bee|::be_evaluate_closed_proposition_with_scratch(@nodes80[..], 79u64, 80u64, @mutable truth80[..], @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_TRUE);
     // Negative twin: undersized truth scratch returns TRUTH_UNKNOWN
     require_true(|bee|::be_evaluate_closed_proposition_with_scratch(@nodes80[..], 79u64, 80u64, @mutable truth80[0u64..64u64], @empty_bound[..], 0u64, no_agg) == |bp|::TRUTH_UNKNOWN);
@@ -2398,13 +2410,14 @@ public machine test_boundary_predicates_atomicity_nan_and_enum_hardening()
     require_true(bind_fail.status == |bp|::PRED_ERR_MALFORMED && bind_fail.bound_count == 0u64);
     require_true(bound_slots[0u64].type_tag == 777u64 && bound_slots[0u64].raw_bits == 888u64);
 
-    // Atomic validate_output_guarantees preserves bound_scratch when returned_kind is unknown or limit fails.
+    // Atomic validate_output_guarantees_with_scratch preserves bound_scratch when returned_kind is unknown or limit fails.
     let truth_nodes: [|bp|::PropositionNode; 1] = [sample_prop_node(|bp|::PROP_TRUTH)];
     let one_root: [u64; 1] = [0u64];
     let one_tag: [u64; 1] = [64u64];
     let one_arg: [|bp|::ScalarArgumentSummary; 1] = [good_arg];
     let no_agg: |bp|::ReturnedAggregateObservation = zero_value::<|bp|::ReturnedAggregateObservation>();
-    require_true(|bp|::validate_output_guarantees(
+    mutable truth_scratch: [u8; 8];
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @one_root[..],
         1u64,
         true,
@@ -2418,6 +2431,7 @@ public machine test_boundary_predicates_atomicity_nan_and_enum_hardening()
         good_arg,
         no_agg,
         @mutable bound_slots[..],
+        @mutable truth_scratch[..],
         @truth_nodes[..]
     ) == |bp|::PRED_ERR_MALFORMED);
     require_true(bound_slots[0u64].type_tag == 777u64 && bound_slots[0u64].raw_bits == 888u64);
@@ -2555,11 +2569,11 @@ public machine test_boundary_predicates_atomicity_nan_and_enum_hardening()
         fcmp_bad_op,
         fcmp_wrong_format_nan
     ];
-    require_true(|bp|::evaluate_closed_proposition(@hardened_nodes[..], 0u64, 4u64, @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
-    require_true(|bp|::evaluate_closed_proposition(@hardened_nodes[..], 1u64, 4u64, @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
-    require_true(|bp|::evaluate_closed_proposition(@hardened_nodes[..], 2u64, 4u64, @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
-    require_true(|bp|::evaluate_closed_proposition(@hardened_nodes[..], 3u64, 4u64, @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
-    require_true(|bp|::evaluate_closed_proposition(@hardened_nodes[..], 4u64, 4u64, @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@hardened_nodes[..], 0u64, 4u64, @mutable truth_scratch[..], @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@hardened_nodes[..], 1u64, 4u64, @mutable truth_scratch[..], @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@hardened_nodes[..], 2u64, 4u64, @mutable truth_scratch[..], @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@hardened_nodes[..], 3u64, 4u64, @mutable truth_scratch[..], @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@hardened_nodes[..], 4u64, 4u64, @mutable truth_scratch[..], @mixed_bound[..], 3u64, no_agg) == |bp|::TRUTH_UNKNOWN);
 }
 
 public machine test_boundary_results_buffers_loans_storage_and_processor_hardening()
@@ -2910,9 +2924,10 @@ public machine test_predicate_subgraph_float_operands_custody_and_processor_targ
         byte_predicate_holds: false
     };
     let cmp_nodes: [|bp|::PropositionNode; 3] = [nan_vs_bad_fmt, nan_vs_oob_id, nan_vs_valid_f32];
-    require_true(|bp|::evaluate_closed_proposition(@cmp_nodes[..], 0u64, 4u64, @bound_nan[..], 1u64, no_agg) == |bp|::TRUTH_UNKNOWN);
-    require_true(|bp|::evaluate_closed_proposition(@cmp_nodes[..], 1u64, 4u64, @bound_nan[..], 1u64, no_agg) == |bp|::TRUTH_UNKNOWN);
-    require_true(|bp|::evaluate_closed_proposition(@cmp_nodes[..], 2u64, 4u64, @bound_nan[..], 1u64, no_agg) == |bp|::TRUTH_TRUE);
+    mutable cmp_truth: [u8; 3];
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@cmp_nodes[..], 0u64, 4u64, @mutable cmp_truth[..], @bound_nan[..], 1u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@cmp_nodes[..], 1u64, 4u64, @mutable cmp_truth[..], @bound_nan[..], 1u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition_with_scratch(@cmp_nodes[..], 2u64, 4u64, @mutable cmp_truth[..], @bound_nan[..], 1u64, no_agg) == |bp|::TRUTH_TRUE);
 
     // 2. Subgraph validation rejects invalid_in_context and dangling child nodes even under DISJUNCTION(TRUE, bad).
     mutable truth_node: |bp|::PropositionNode = zero_value::<|bp|::PropositionNode>();
@@ -2946,39 +2961,6 @@ public machine test_predicate_subgraph_float_operands_custody_and_processor_targ
     let root_bad_child: [u64; 1] = [2u64];
     let root_dangling: [u64; 1] = [3u64];
     let root_valid: [u64; 1] = [4u64];
-    require_true(|bp|::validate_input_requirements(
-        @root_bad_child[..],
-        1u64,
-        true,
-        @empty_tags[..],
-        0u64,
-        @empty_args[..],
-        0u64,
-        @mutable bound_scratch[..],
-        @sub_nodes[..]
-    ) == |bp|::PRED_ERR_MALFORMED);
-    require_true(|bp|::validate_input_requirements(
-        @root_dangling[..],
-        1u64,
-        true,
-        @empty_tags[..],
-        0u64,
-        @empty_args[..],
-        0u64,
-        @mutable bound_scratch[..],
-        @sub_nodes[..]
-    ) == |bp|::PRED_ERR_MALFORMED);
-    require_true(|bp|::validate_input_requirements(
-        @root_valid[..],
-        1u64,
-        true,
-        @empty_tags[..],
-        0u64,
-        @empty_args[..],
-        0u64,
-        @mutable bound_scratch[..],
-        @sub_nodes[..]
-    ) == |bp|::PRED_STATUS_OK);
     require_true(|bp|::validate_input_requirements_with_scratch(
         @root_bad_child[..],
         1u64,
@@ -2991,8 +2973,32 @@ public machine test_predicate_subgraph_float_operands_custody_and_processor_targ
         @mutable truth_scratch[..],
         @sub_nodes[..]
     ) == |bp|::PRED_ERR_MALFORMED);
+    require_true(|bp|::validate_input_requirements_with_scratch(
+        @root_dangling[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
+        @sub_nodes[..]
+    ) == |bp|::PRED_ERR_MALFORMED);
+    require_true(|bp|::validate_input_requirements_with_scratch(
+        @root_valid[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
+        @sub_nodes[..]
+    ) == |bp|::PRED_STATUS_OK);
     let dummy_scalar: |bp|::ScalarArgumentSummary = zero_value::<|bp|::ScalarArgumentSummary>();
-    require_true(|bp|::validate_output_guarantees(
+    require_true(|bp|::validate_output_guarantees_with_scratch(
         @root_bad_child[..],
         1u64,
         true,
@@ -3006,6 +3012,7 @@ public machine test_predicate_subgraph_float_operands_custody_and_processor_targ
         dummy_scalar,
         no_agg,
         @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
         @sub_nodes[..]
     ) == |bp|::PRED_ERR_MALFORMED);
     require_true(|bp|::validate_output_guarantees_with_scratch(
