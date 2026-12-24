@@ -214,6 +214,29 @@ public machine test_constant_retry_preserves_overflow()
     }
 }
 
+public machine test_i128_const_accepts_u64_range_positive_values_twins()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap {
+    let ok_bytes: @[u8] = "const BIAS: i128 = 9223372036854775808i128; const UMAX: i128 = 18446744073709551615i128;machine main() {}";
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    let ok_result: |prepare|::ModuleResult = prepare_constant_pair(ok_bytes, 88, @mutable bindings[..], @mutable prepared, @mutable facts[..]);
+    check(ok_result in |prepare|::ModuleResult::Complete);
+    check(|prep|::get_sym_const(@prepared, bindings[0].root_syms[0]).u64_val == 9223372036854775808u64);
+    check(|prep|::get_sym_const(@prepared, bindings[0].root_syms[1]).u64_val == 18446744073709551615u64);
+
+    // Negative twin: 2^63 still overflows an i64 constant.
+    let bad_bytes: @[u8] = "const BAD: i64 = 9223372036854775808i64;machine main() {}";
+    let bad_result: |prepare|::ModuleResult = prepare_constant_pair(bad_bytes, 40, @mutable bindings[..], @mutable prepared, @mutable facts[..]);
+    match bad_result {
+        |prepare|::ModuleResult::Refused { source_id, refusal } -> check(source_id == 0 && refusal.kind == |prep|::PREP_REFUSAL_CONST_OVERFLOW),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_prepare_calls_across_pages()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
