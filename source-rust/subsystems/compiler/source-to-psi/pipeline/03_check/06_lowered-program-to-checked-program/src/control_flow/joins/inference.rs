@@ -2481,6 +2481,7 @@ fn argument_bounds(
                 let computed = prover.literal_bounds(argument);
                 seen.insert(argument, computed);
             }
+            prover.recycle_scratch();
         }
     }
     for (parameter, argument) in join.parameters.iter().zip(arguments) {
@@ -2514,6 +2515,7 @@ fn argument_bounds(
                 activity,
             );
             let computed = prover.literal_bounds(*argument);
+            prover.recycle_scratch();
             seen.insert(*argument, computed);
             computed
         };

@@ -54,6 +54,8 @@ pub(super) fn machine(
     allow_nested_parallel: bool,
     proof_hints: Option<super::MachineProofHints<'_>>,
     body_storage: Option<super::PassOneBodyStorageFlow<'_>>,
+    precomputed_conditions: Option<super::PrecomputedMachineConditions>,
+    reuse_loans: bool,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
@@ -93,6 +95,8 @@ pub(super) fn machine(
                 retention,
                 allow_nested_parallel,
                 proof_hints,
+                precomputed_conditions,
+                reuse_loans,
                 activity,
                 monitor,
             )
@@ -122,6 +126,8 @@ fn check_prepared_machine(
     retention: DischargeRetention,
     allow_nested_parallel: bool,
     proof_hints: Option<super::MachineProofHints<'_>>,
+    precomputed_conditions: Option<super::PrecomputedMachineConditions>,
+    reuse_loans: bool,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
@@ -307,29 +313,56 @@ fn check_prepared_machine(
         || lowered
             .boundary_invocations()
             .any(|call| !call.requirement_obligations.is_empty());
-    let mut layout_conditions = if has_call_requirements {
-        terminal_semantics::layout_call_conditions_in(analyses, lowered).map_err(|detail| {
-            refusal(
-                RefusalReason::ForeignIdentity,
-                id,
-                Construct::Machine,
-                detail,
-            )
-        })?
+    let (layout_calls_vec, return_conditions, content_returns) = if let Some(precomputed) =
+        precomputed_conditions
+    {
+        (
+            if has_call_requirements {
+                precomputed.layout_calls
+            } else {
+                Vec::new()
+            },
+            precomputed.layout_returns,
+            precomputed.content_returns,
+        )
     } else {
-        Vec::new()
-    }
-    .into_iter()
-    .peekable();
-    let return_conditions = terminal_semantics::layout_return_conditions_in(analyses, lowered)
-        .map_err(|detail| {
-            refusal(
-                RefusalReason::ForeignIdentity,
-                id,
-                Construct::Machine,
-                detail,
+        let layout_calls_vec = if has_call_requirements {
+            terminal_semantics::layout_call_conditions_in(analyses, lowered).map_err(|detail| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    detail,
+                )
+            })?
+        } else {
+            Vec::new()
+        };
+        let return_conditions = terminal_semantics::layout_return_conditions_in(analyses, lowered)
+            .map_err(|detail| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    detail,
+                )
+            })?;
+        let content_returns =
+            terminal_semantics::content_transformations::forwarding::checked_returns_in(
+                analyses, lowered,
             )
-        })?;
+            .map_err(|failure| match failure.unproved {
+                Some(obligation) => unproved_conservation(id, obligation, failure.detail),
+                None => refusal(
+                    RefusalReason::Unestablished,
+                    id,
+                    Construct::Machine,
+                    failure.detail,
+                ),
+            })?;
+        (layout_calls_vec, return_conditions, content_returns)
+    };
+    let mut layout_conditions = layout_calls_vec.into_iter().peekable();
     let mut target_ranges = terminal_semantics::target_scalar_ranges_in(analyses, lowered, types)
         .map_err(|detail| {
             refusal(
@@ -341,44 +374,42 @@ fn check_prepared_machine(
         })?
         .into_iter()
         .peekable();
-    let content_returns =
-        terminal_semantics::content_transformations::forwarding::checked_returns_in(
-            analyses, lowered,
-        )
-        .map_err(|failure| match failure.unproved {
-            Some(obligation) => unproved_conservation(id, obligation, failure.detail),
-            None => refusal(
-                RefusalReason::Unestablished,
-                id,
-                Construct::Machine,
-                failure.detail,
-            ),
-        })?;
     let mut knowledge =
         super::knowledge_index::PooledKnowledgeGuard::new(match reusable_knowledge {
             Some(index) => index,
             None => KnowledgeIndex::checkout_pooled(graph, tables)?,
         });
     // Loan checking can use index proofs here; lifetime, access, and backing stay structural.
-    let (lent, conflicts) = storage.loans_with_index_proof(
-        references,
-        analyses,
-        tables,
-        borrow_ends,
-        &mut super::goals::StorageIndexOracle::new(
-            super::goals::DecisionContext {
-                context,
-                graph,
-                tables,
-                knowledge: &mut knowledge,
-                id,
-                activity,
-                proof_hints: None,
-                verified_goals: Some(&verified_goals),
-            },
-            Construct::Machine,
-        ),
-    )?;
+    let (lent, conflicts) = if reuse_loans {
+        let lent = tables
+            .obligations
+            .iter()
+            .filter_map(|(obligation, row)| {
+                matches!(row.kind, ObligationKind::Loan { .. }).then_some((obligation, Ok(())))
+            })
+            .collect();
+        (lent, Vec::new())
+    } else {
+        storage.loans_with_index_proof(
+            references,
+            analyses,
+            tables,
+            borrow_ends,
+            &mut super::goals::StorageIndexOracle::new(
+                super::goals::DecisionContext {
+                    context,
+                    graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity,
+                    proof_hints: None,
+                    verified_goals: Some(&verified_goals),
+                },
+                Construct::Machine,
+            ),
+        )?
+    };
     for (obligation, verdict) in lent {
         let slot = decided
             .get_mut(usize::try_from(obligation.get() - 1).unwrap_or(usize::MAX))

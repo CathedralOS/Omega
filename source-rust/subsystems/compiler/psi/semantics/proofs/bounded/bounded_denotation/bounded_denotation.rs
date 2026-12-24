@@ -888,16 +888,18 @@ fn required_integer_theory_tier(
         }
     }
 
-    let mut scalar_work = Vec::<&ScalarTerm>::new();
+    let mut scalar_work = Vec::<&ScalarTerm>::with_capacity(16);
     let mut math_work = Vec::<&IntegerMathTerm>::new();
-    let mut prop_work = Vec::<&Proposition>::new();
+    let mut prop_work =
+        Vec::<&Proposition>::with_capacity(1 + assumptions.len() + semantic_axioms.len());
 
     prop_work.push(goal);
     prop_work.extend(assumptions.iter());
     prop_work.extend(semantic_axioms.iter());
     scan_props(&mut prop_work, &mut scalar_work, &mut math_work, &mut needs);
 
-    let mut nodes = vec![proof];
+    let mut nodes = Vec::with_capacity(16);
+    nodes.push(proof);
     let mut visited = FlatU64Set::new();
     while let Some(node) = nodes.pop() {
         if !visited.insert(std::ptr::from_ref(node) as usize as u64) {
