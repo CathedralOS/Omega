@@ -1,0 +1,828 @@
+// CleanupAction, SelectedEvidence, and content transformation/conservation decoders for machine_body_catalog.
+
+use {psi_declaration_encoding}/wire.omg;
+use codecs/values/semantic_prefix.omg as prefix;
+use verification/operation_evidence.omg as evidence;
+use {psi_declaration_encoding}/error.omg as codec;
+use codecs/sections/structure/machine_body/leaf_primitives.omg as mb_leaf;
+use codecs/sections/structure/machine_body/body_fields.omg as mb_fields;
+
+// ============================================================================
+// CleanupAction and SelectedEvidence
+// ============================================================================
+
+public machine skip_cleanup_actions(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let action_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
+    match action_count.status != |codec|::CODEC_OK {
+        true -> action_count.status,
+        false -> skip_cleanup_action_rows(reader, bytes, keys, sites, action_count.value)
+    }
+}
+
+machine skip_cleanup_action_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    remaining_actions: u64
+) -> u8
+    terminates by remaining_actions {
+    match remaining_actions == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let action_status: u8 = skip_single_cleanup_action(reader, bytes, keys, sites);
+            match action_status != |codec|::CODEC_OK {
+                true -> action_status,
+                false -> skip_cleanup_action_rows(reader, bytes, keys, sites, remaining_actions - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_single_cleanup_action(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let action_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        action_tag.status != |codec|::CODEC_OK -> action_tag.status,
+        action_tag.value == 1u8 || action_tag.value == 4u8 -> |wire|::read_id(reader, bytes).status,
+        action_tag.value == 2u8 -> {
+            let place_status: u8 = |wire|::read_id(reader, bytes).status;
+            let path_status: u8 = match place_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_structural_path(reader, bytes, keys, sites),
+                false -> place_status
+            };
+            match path_status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> path_status
+            }
+        },
+        action_tag.value == 6u8 -> {
+            let subject_status: u8 = |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites);
+            let ids_status: u8 = match subject_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64),
+                false -> subject_status
+            };
+            let transfers_status: u8 = match ids_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_claim_transfers(reader, bytes, keys, sites),
+                false -> ids_status
+            };
+            match transfers_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+                false -> transfers_status
+            }
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine skip_selected_evidence(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let evidence_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 64u64);
+    match evidence_count.status != |codec|::CODEC_OK {
+        true -> evidence_count.status,
+        false -> skip_selected_evidence_rows(reader, bytes, keys, sites, evidence_count.value)
+    }
+}
+
+machine skip_selected_evidence_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    remaining_rows: u64
+) -> u8
+    terminates by remaining_rows {
+    match remaining_rows == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let row_status: u8 = skip_single_selected_evidence(reader, bytes, keys, sites);
+            match row_status != |codec|::CODEC_OK {
+                true -> row_status,
+                false -> skip_selected_evidence_rows(reader, bytes, keys, sites, remaining_rows - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_single_selected_evidence(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    // guard (result_type, result_case), position, callee_obligation, callee_term
+    let guard_status: u8 = |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64);
+    let position_status: u8 = match guard_status == |codec|::CODEC_OK {
+        true -> |wire|::read_u32(reader, bytes).status,
+        false -> guard_status
+    };
+    let callee_ids_status: u8 = match position_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64),
+        false -> position_status
+    };
+    let field_name_status: u8 = match callee_ids_status == |codec|::CODEC_OK {
+        true -> |wire|::read_string_span(reader, bytes).status,
+        false -> callee_ids_status
+    };
+    let prop_ids_status: u8 = match field_name_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_fixed_ids(reader, bytes, 3u64),
+        false -> field_name_status
+    };
+    let result_sub_status: u8 = match prop_ids_status == |codec|::CODEC_OK {
+        true -> skip_optional_result_substitution(reader, bytes),
+        false -> prop_ids_status
+    };
+    let arg_subs_status: u8 = match result_sub_status == |codec|::CODEC_OK {
+        true -> skip_argument_substitutions(reader, bytes, keys, sites),
+        false -> result_sub_status
+    };
+    let validity_status: u8 = match arg_subs_status == |codec|::CODEC_OK {
+        true -> skip_evidence_validity(reader, bytes),
+        false -> arg_subs_status
+    };
+    let expected_uses_status: u8 = match validity_status == |codec|::CODEC_OK {
+        true -> |wire|::read_u32(reader, bytes).status,
+        false -> validity_status
+    };
+    match expected_uses_status == |codec|::CODEC_OK {
+        true -> skip_evidence_uses(reader, bytes),
+        false -> expected_uses_status
+    }
+}
+
+machine skip_optional_result_substitution(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+    transition {
+        present.status != |codec|::CODEC_OK -> present.status,
+        !present.value -> |codec|::CODEC_OK,
+        _ -> {
+            let position_status: u8 = |wire|::read_u32(reader, bytes).status;
+            match position_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64),
+                false -> position_status
+            }
+        }
+    }
+}
+
+machine skip_argument_substitutions(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let substitution_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
+    match substitution_count.status != |codec|::CODEC_OK {
+        true -> substitution_count.status,
+        false -> skip_argument_substitution_rows(reader, bytes, keys, sites, substitution_count.value)
+    }
+}
+
+machine skip_argument_substitution_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    remaining_substitutions: u64
+) -> u8
+    terminates by remaining_substitutions {
+    match remaining_substitutions == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let positions_status: u8 = |mb_leaf|::skip_fixed_bytes(reader, bytes, 8u64);
+            match positions_status != |codec|::CODEC_OK {
+                true -> positions_status,
+                false -> {
+                    let has_path: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                    let path_status: u8 = match {
+                        has_path.status != |codec|::CODEC_OK -> has_path.status,
+                        _ ->
+                            match has_path.value {
+                                true -> |mb_leaf|::skip_structural_path(reader, bytes, keys, sites),
+                                false -> |codec|::CODEC_OK
+                            }
+                    };
+                    match path_status != |codec|::CODEC_OK {
+                        true -> path_status,
+                        false -> skip_argument_substitution_rows(reader, bytes, keys, sites, remaining_substitutions - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_evidence_validity(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let result_status: u8 = |wire|::read_id(reader, bytes).status;
+    let prop_deps_status: u8 = match result_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+        false -> result_status
+    };
+    let interface_status: u8 = match prop_deps_status == |codec|::CODEC_OK {
+        true -> skip_evidence_interface(reader, bytes),
+        false -> prop_deps_status
+    };
+    match interface_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+        false -> interface_status
+    }
+}
+
+machine skip_evidence_interface(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let trait_status: u8 = |wire|::read_u32(reader, bytes).status;
+    let arguments_status: u8 = match trait_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_text_list(reader, bytes),
+        false -> trait_status
+    };
+    match arguments_status != |codec|::CODEC_OK {
+        true -> arguments_status,
+        false -> {
+            let requirement_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
+            match requirement_count.status != |codec|::CODEC_OK {
+                true -> requirement_count.status,
+                false -> skip_evidence_requirements(reader, bytes, requirement_count.value)
+            }
+        }
+    }
+}
+
+machine skip_evidence_requirements(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_requirements: u64
+) -> u8
+    terminates by remaining_requirements {
+    match remaining_requirements == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let declaring_status: u8 = |wire|::read_u32(reader, bytes).status;
+            let arguments_status: u8 = match declaring_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_text_list(reader, bytes),
+                false -> declaring_status
+            };
+            let requirement_status: u8 = match arguments_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(reader, bytes).status,
+                false -> arguments_status
+            };
+            match requirement_status != |codec|::CODEC_OK {
+                true -> requirement_status,
+                false -> skip_evidence_requirements(reader, bytes, remaining_requirements - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_evidence_uses(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let use_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 60u64);
+    match use_count.status != |codec|::CODEC_OK {
+        true -> use_count.status,
+        false -> skip_evidence_use_rows(reader, bytes, use_count.value)
+    }
+}
+
+machine skip_evidence_use_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_uses: u64
+) -> u8
+    terminates by remaining_uses {
+    match remaining_uses == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let target_status: u8 = |wire|::read_id(reader, bytes).status;
+            let position_status: u8 = match target_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(reader, bytes).status,
+                false -> target_status
+            };
+            let tail_status: u8 = match position_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_fixed_ids(reader, bytes, 6u64),
+                false -> position_status
+            };
+            match tail_status != |codec|::CODEC_OK {
+                true -> tail_status,
+                false -> skip_evidence_use_rows(reader, bytes, remaining_uses - 1u64)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Content transformations and conservation (`declaration-encoding/terms/content.rs`)
+// ============================================================================
+
+public machine skip_content_place(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let version_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        version_tag.status != |codec|::CODEC_OK -> version_tag.status,
+        version_tag.value != 1u8 && version_tag.value != 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            let root_status: u8 = |wire|::read_id(reader, bytes).status;
+            match root_status != |codec|::CODEC_OK {
+                true -> root_status,
+                false -> {
+                    let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 5u64);
+                    match segment_count.status != |codec|::CODEC_OK {
+                        true -> segment_count.status,
+                        false -> skip_content_place_segments(reader, bytes, segment_count.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_content_place_segments(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_segments: u64
+) -> u8
+    terminates by remaining_segments {
+    match remaining_segments == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let segment_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let segment_status: u8 = match {
+                segment_tag.status != |codec|::CODEC_OK -> segment_tag.status,
+                segment_tag.value == 1u8 || segment_tag.value == 3u8 -> |wire|::read_string_span(reader, bytes).status,
+                segment_tag.value == 2u8 -> |wire|::read_u64(reader, bytes).status,
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            };
+            match segment_status != |codec|::CODEC_OK {
+                true -> segment_status,
+                false -> skip_content_place_segments(reader, bytes, remaining_segments - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_content_algebra(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let kind_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        kind_tag.status != |codec|::CODEC_OK -> kind_tag.status,
+        kind_tag.value != 1u8 && kind_tag.value != 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> |wire|::read_string_span(reader, bytes).status
+    }
+}
+
+public machine skip_claim_content_projections(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let projection_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 21u64);
+    match projection_count.status != |codec|::CODEC_OK {
+        true -> projection_count.status,
+        false -> skip_claim_content_projection_rows(reader, bytes, projection_count.value)
+    }
+}
+
+machine skip_claim_content_projection_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_projections: u64
+) -> u8
+    terminates by remaining_projections {
+    match remaining_projections == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let domain_status: u8 = |wire|::read_id(reader, bytes).status;
+            let fingerprint_status: u8 = match domain_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, bytes).status,
+                false -> domain_status
+            };
+            let algebra_status: u8 = match fingerprint_status == |codec|::CODEC_OK {
+                true -> skip_content_algebra(reader, bytes),
+                false -> fingerprint_status
+            };
+            match algebra_status != |codec|::CODEC_OK {
+                true -> algebra_status,
+                false -> skip_claim_content_projection_rows(reader, bytes, remaining_projections - 1u64)
+            }
+        }
+    }
+}
+
+public machine skip_content_place_declarations(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let place_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
+    match place_count.status != |codec|::CODEC_OK {
+        true -> place_count.status,
+        false -> |mb_fields|::skip_structural_place_entries(reader, bytes, place_count.value, false)
+    }
+}
+
+public machine skip_content_place_substitutions(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let substitution_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 26u64);
+    match substitution_count.status != |codec|::CODEC_OK {
+        true -> substitution_count.status,
+        false -> skip_content_place_substitution_rows(reader, bytes, substitution_count.value)
+    }
+}
+
+machine skip_content_place_substitution_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_substitutions: u64
+) -> u8
+    terminates by remaining_substitutions {
+    match remaining_substitutions == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let source_status: u8 = skip_content_place(reader, bytes);
+            let target_status: u8 = match source_status == |codec|::CODEC_OK {
+                true -> skip_content_place(reader, bytes),
+                false -> source_status
+            };
+            match target_status != |codec|::CODEC_OK {
+                true -> target_status,
+                false -> skip_content_place_substitution_rows(reader, bytes, remaining_substitutions - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_content_projection_body(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let domain_status: u8 = |wire|::read_id(reader, bytes).status;
+    let fingerprint_status: u8 = match domain_status == |codec|::CODEC_OK {
+        true -> |wire|::read_u64(reader, bytes).status,
+        false -> domain_status
+    };
+    match fingerprint_status == |codec|::CODEC_OK {
+        true -> skip_content_place(reader, bytes),
+        false -> fingerprint_status
+    }
+}
+
+machine skip_content_term(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let term_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        term_tag.status != |codec|::CODEC_OK -> term_tag.status,
+        term_tag.value == 1u8 -> skip_content_projection_body(reader, bytes),
+        term_tag.value == 2u8 -> {
+            let member_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 30u64);
+            match member_count.status != |codec|::CODEC_OK {
+                true -> member_count.status,
+                false -> {
+                    let members_status: u8 = skip_separated_content_members(reader, bytes, member_count.value);
+                    transition {
+                        members_status != |codec|::CODEC_OK -> members_status,
+                        _ -> {
+                            transition member_count.value < 2u64 {
+                                true -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                                false -> |codec|::CODEC_OK
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine skip_separated_content_members(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_members: u64
+) -> u8
+    terminates by remaining_members {
+    match remaining_members == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let member_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                member_tag.status != |codec|::CODEC_OK -> member_tag.status,
+                member_tag.value == 1u8 -> {
+                    let body_status: u8 = skip_content_projection_body(reader, bytes);
+                    match body_status != |codec|::CODEC_OK {
+                        true -> body_status,
+                        false -> skip_separated_content_members(reader, bytes, remaining_members - 1u64)
+                    }
+                },
+                member_tag.value == 2u8 -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        }
+    }
+}
+
+public machine skip_content_conservation(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let algebra_status: u8 = skip_content_algebra(reader, bytes);
+    let left_status: u8 = match algebra_status == |codec|::CODEC_OK {
+        true -> skip_content_term(reader, bytes),
+        false -> algebra_status
+    };
+    match left_status == |codec|::CODEC_OK {
+        true -> skip_content_term(reader, bytes),
+        false -> left_status
+    }
+}
+
+public machine skip_content_derivations(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let derivation_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 20u64);
+    match derivation_count.status != |codec|::CODEC_OK {
+        true -> derivation_count.status,
+        false -> skip_content_derivation_rows(reader, bytes, derivation_count.value)
+    }
+}
+
+machine skip_content_derivation_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_derivations: u64
+) -> u8
+    terminates by remaining_derivations {
+    match remaining_derivations == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let conservation_status: u8 = skip_content_conservation(reader, bytes);
+            let roots_status: u8 = match conservation_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+                false -> conservation_status
+            };
+            let ancestry_status: u8 = match roots_status == |codec|::CODEC_OK {
+                true -> skip_content_lineage_steps(reader, bytes),
+                false -> roots_status
+            };
+            let inputs_status: u8 = match ancestry_status == |codec|::CODEC_OK {
+                true -> skip_content_claim_subjects(reader, bytes),
+                false -> ancestry_status
+            };
+            let outputs_status: u8 = match inputs_status == |codec|::CODEC_OK {
+                true -> skip_content_claim_subjects(reader, bytes),
+                false -> inputs_status
+            };
+            let custody_status: u8 = match outputs_status == |codec|::CODEC_OK {
+                true -> skip_content_custody(reader, bytes),
+                false -> outputs_status
+            };
+            match custody_status != |codec|::CODEC_OK {
+                true -> custody_status,
+                false -> skip_content_derivation_rows(reader, bytes, remaining_derivations - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_content_lineage_steps(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let step_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 16u64);
+    match step_count.status != |codec|::CODEC_OK {
+        true -> step_count.status,
+        false -> skip_content_lineage_step_rows(reader, bytes, step_count.value)
+    }
+}
+
+machine skip_content_lineage_step_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_steps: u64
+) -> u8
+    terminates by remaining_steps {
+    match remaining_steps == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let producer_status: u8 = |wire|::read_id(reader, bytes).status;
+            let inputs_status: u8 = match producer_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+                false -> producer_status
+            };
+            let outputs_status: u8 = match inputs_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+                false -> inputs_status
+            };
+            match outputs_status != |codec|::CODEC_OK {
+                true -> outputs_status,
+                false -> skip_content_lineage_step_rows(reader, bytes, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_content_claim_subjects(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let subject_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 37u64);
+    match subject_count.status != |codec|::CODEC_OK {
+        true -> subject_count.status,
+        false -> skip_content_claim_subject_rows(reader, bytes, subject_count.value)
+    }
+}
+
+machine skip_content_claim_subject_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_subjects: u64
+) -> u8
+    terminates by remaining_subjects {
+    match remaining_subjects == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let claim_status: u8 = |wire|::read_id(reader, bytes).status;
+            let domain_status: u8 = match claim_status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> claim_status
+            };
+            let fingerprint_status: u8 = match domain_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, bytes).status,
+                false -> domain_status
+            };
+            let subject_status: u8 = match fingerprint_status == |codec|::CODEC_OK {
+                true -> skip_content_place(reader, bytes),
+                false -> fingerprint_status
+            };
+            match subject_status != |codec|::CODEC_OK {
+                true -> subject_status,
+                false -> skip_content_claim_subject_rows(reader, bytes, remaining_subjects - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_content_custody(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let custody_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        custody_tag.status != |codec|::CODEC_OK -> custody_tag.status,
+        custody_tag.value == 0u8 -> |codec|::CODEC_OK,
+        custody_tag.value == 1u8 -> {
+            let requirements_status: u8 = skip_content_body_requirements(reader, bytes);
+            match requirements_status == |codec|::CODEC_OK {
+                true -> skip_content_address_transports(reader, bytes),
+                false -> requirements_status
+            }
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine skip_content_body_requirements(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let requirement_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 24u64);
+    match requirement_count.status != |codec|::CODEC_OK {
+        true -> requirement_count.status,
+        false -> skip_content_body_requirement_rows(reader, bytes, requirement_count.value)
+    }
+}
+
+machine skip_content_body_requirement_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_requirements: u64
+) -> u8
+    terminates by remaining_requirements {
+    match remaining_requirements == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let boundary_status: u8 = |wire|::read_id(reader, bytes).status;
+            let fingerprint_status: u8 = match boundary_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, bytes).status,
+                false -> boundary_status
+            };
+            let places_status: u8 = match fingerprint_status == |codec|::CODEC_OK {
+                true -> skip_content_place_declarations(reader, bytes),
+                false -> fingerprint_status
+            };
+            let conservation_status: u8 = match places_status == |codec|::CODEC_OK {
+                true -> skip_content_conservation(reader, bytes),
+                false -> places_status
+            };
+            let substitutions_status: u8 = match conservation_status == |codec|::CODEC_OK {
+                true -> skip_content_body_substitutions(reader, bytes),
+                false -> conservation_status
+            };
+            match substitutions_status != |codec|::CODEC_OK {
+                true -> substitutions_status,
+                false -> skip_content_body_requirement_rows(reader, bytes, remaining_requirements - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_content_body_substitutions(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let substitution_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 10u64);
+    match substitution_count.status != |codec|::CODEC_OK {
+        true -> substitution_count.status,
+        false -> skip_content_body_substitution_rows(reader, bytes, substitution_count.value)
+    }
+}
+
+machine skip_content_body_substitution_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_substitutions: u64
+) -> u8
+    terminates by remaining_substitutions {
+    match remaining_substitutions == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let source_status: u8 = skip_content_term(reader, bytes);
+            let target_status: u8 = match source_status == |codec|::CODEC_OK {
+                true -> skip_content_term(reader, bytes),
+                false -> source_status
+            };
+            match target_status != |codec|::CODEC_OK {
+                true -> target_status,
+                false -> skip_content_body_substitution_rows(reader, bytes, remaining_substitutions - 1u64)
+            }
+        }
+    }
+}
+
+machine skip_content_address_transports(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let transport_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 42u64);
+    match transport_count.status != |codec|::CODEC_OK {
+        true -> transport_count.status,
+        false -> skip_content_address_transport_rows(reader, bytes, transport_count.value)
+    }
+}
+
+machine skip_content_address_transport_rows(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_transports: u64
+) -> u8
+    terminates by remaining_transports {
+    match remaining_transports == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let input_claim_status: u8 = |wire|::read_id(reader, bytes).status;
+            let input_place_status: u8 = match input_claim_status == |codec|::CODEC_OK {
+                true -> skip_content_place(reader, bytes),
+                false -> input_claim_status
+            };
+            let output_claim_status: u8 = match input_place_status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> input_place_status
+            };
+            let output_place_status: u8 = match output_claim_status == |codec|::CODEC_OK {
+                true -> skip_content_place(reader, bytes),
+                false -> output_claim_status
+            };
+            match output_place_status != |codec|::CODEC_OK {
+                true -> output_place_status,
+                false -> skip_content_address_transport_rows(reader, bytes, remaining_transports - 1u64)
+            }
+        }
+    }
+}

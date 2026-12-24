@@ -1,0 +1,393 @@
+// Terminator (all 11 tags) and AssemblyExit decoders for machine_body_catalog.
+
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
+use {psi_declaration_encoding}/wire.omg;
+use codecs/values/semantic_prefix.omg as prefix;
+use verification/operation_evidence.omg as evidence;
+use {psi_declaration_encoding}/error.omg as codec;
+use codecs/sections/structure/machine_body/leaf_primitives.omg as mb_leaf;
+use codecs/sections/structure/machine_body/content_and_cleanup.omg as mb_clean;
+use codecs/sections/structure/machine_body/operation_kinds.omg as mb_ops;
+
+// ============================================================================
+// Terminator (all 11 tags) and AssemblyExit
+// ============================================================================
+
+public machine decode_terminator(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match tag_result.status != |codec|::CODEC_OK {
+        true -> tag_result.status,
+        false -> {
+            let terminator_tag: u8 = tag_result.value;
+            transition {
+                terminator_tag == 2u8 -> decode_terminator_return(reader, bytes, keys, sites),
+                terminator_tag == 4u8 -> decode_terminator_crash(reader, bytes),
+                terminator_tag == 13u8 -> decode_terminator_return_unit(reader, bytes, keys, sites),
+                terminator_tag == 14u8 -> skip_successor_edge(reader, bytes, keys, sites),
+                terminator_tag == 15u8 -> decode_terminator_conditional(reader, bytes, keys, sites),
+                terminator_tag == 16u8 -> decode_terminator_structural_case(reader, bytes, keys, sites),
+                terminator_tag == 17u8 -> decode_terminator_external_completion(reader, bytes, keys, sites),
+                terminator_tag == 18u8 -> decode_terminator_return_structural(reader, bytes, keys, sites),
+                terminator_tag == 19u8 -> decode_terminator_invoke_no_normal(reader, bytes, keys, sites),
+                terminator_tag == 20u8 -> decode_terminator_eliminate_empty(reader, bytes, keys, sites),
+                terminator_tag == 21u8 -> decode_terminator_privilege_exit(reader, bytes, keys, sites),
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        }
+    }
+}
+
+public machine decode_terminator_return(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let ids_status: u8 = |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64);
+    match ids_status == |codec|::CODEC_OK {
+        true -> |mb_clean|::skip_cleanup_actions(reader, bytes, keys, sites),
+        false -> ids_status
+    }
+}
+
+public machine decode_terminator_return_unit(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let edge_status: u8 = |wire|::read_id(reader, bytes).status;
+    match edge_status == |codec|::CODEC_OK {
+        true -> |mb_clean|::skip_cleanup_actions(reader, bytes, keys, sites),
+        false -> edge_status
+    }
+}
+
+public machine decode_terminator_return_structural(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let ids_status: u8 = |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64);
+    let claims_status: u8 = match ids_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_claim_bindings(reader, bytes, keys, sites),
+        false -> ids_status
+    };
+    match claims_status == |codec|::CODEC_OK {
+        true -> |mb_clean|::skip_cleanup_actions(reader, bytes, keys, sites),
+        false -> claims_status
+    }
+}
+
+public machine skip_successor_edge(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let ids_status: u8 = |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64);
+    let arguments_status: u8 = match ids_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+        false -> ids_status
+    };
+    let erased_scalars_status: u8 = match arguments_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_scalar_terms(reader, bytes),
+        false -> arguments_status
+    };
+    let erased_proofs_status: u8 = match erased_scalars_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_proof_terms(reader, bytes),
+        false -> erased_scalars_status
+    };
+    let structural_status: u8 = match erased_proofs_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_structural_arguments(reader, bytes, keys, sites),
+        false -> erased_proofs_status
+    };
+    match structural_status == |codec|::CODEC_OK {
+        true -> |mb_clean|::skip_cleanup_actions(reader, bytes, keys, sites),
+        false -> structural_status
+    }
+}
+
+public machine decode_terminator_conditional(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let condition_status: u8 = |wire|::read_id(reader, bytes).status;
+    let true_status: u8 = match condition_status == |codec|::CODEC_OK {
+        true -> skip_successor_edge(reader, bytes, keys, sites),
+        false -> condition_status
+    };
+    match true_status == |codec|::CODEC_OK {
+        true -> skip_successor_edge(reader, bytes, keys, sites),
+        false -> true_status
+    }
+}
+
+public machine decode_terminator_structural_case(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let source_status: u8 = |wire|::read_id(reader, bytes).status;
+    let path_status: u8 = match source_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_structural_path(reader, bytes, keys, sites),
+        false -> source_status
+    };
+    match path_status != |codec|::CODEC_OK {
+        true -> path_status,
+        false -> {
+            let case_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 36u64);
+            match case_count.status != |codec|::CODEC_OK {
+                true -> case_count.status,
+                false -> skip_case_successors(reader, bytes, keys, sites, case_count.value)
+            }
+        }
+    }
+}
+
+machine skip_case_successors(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    remaining_cases: u64
+) -> u8
+    terminates by remaining_cases {
+    match remaining_cases == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let ids_status: u8 = |mb_leaf|::skip_fixed_ids(reader, bytes, 3u64);
+            let payload_status: u8 = match ids_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+                false -> ids_status
+            };
+            let structural_status: u8 = match payload_status == |codec|::CODEC_OK {
+                true -> |mb_leaf|::skip_structural_arguments(reader, bytes, keys, sites),
+                false -> payload_status
+            };
+            let cleanup_status: u8 = match structural_status == |codec|::CODEC_OK {
+                true -> |mb_clean|::skip_cleanup_actions(reader, bytes, keys, sites),
+                false -> structural_status
+            };
+            match cleanup_status != |codec|::CODEC_OK {
+                true -> cleanup_status,
+                false -> skip_case_successors(reader, bytes, keys, sites, remaining_cases - 1u64)
+            }
+        }
+    }
+}
+
+public machine decode_terminator_external_completion(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let ids_status: u8 = |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64);
+    match ids_status != |codec|::CODEC_OK {
+        true -> ids_status,
+        false -> {
+            let kind_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                kind_tag.status != |codec|::CODEC_OK -> kind_tag.status,
+                kind_tag.value != 1u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                _ -> {
+                    let arguments_status: u8 = |mb_leaf|::skip_counted_ids(reader, bytes);
+                    let structural_status: u8 = match arguments_status == |codec|::CODEC_OK {
+                        true -> |mb_leaf|::skip_structural_arguments(reader, bytes, keys, sites),
+                        false -> arguments_status
+                    };
+                    let obligations_status: u8 = match structural_status == |codec|::CODEC_OK {
+                        true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+                        false -> structural_status
+                    };
+                    match obligations_status == |codec|::CODEC_OK {
+                        true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+                        false -> obligations_status
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_terminator_invoke_no_normal(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let edge_status: u8 = |wire|::read_id(reader, bytes).status;
+    let reach_status: u8 = match edge_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_optional_u32_flag(reader, bytes),
+        false -> edge_status
+    };
+    let contract_status: u8 = match reach_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_optional_id_flag(reader, bytes),
+        false -> reach_status
+    };
+    let callee_status: u8 = match contract_status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes).status,
+        false -> contract_status
+    };
+    match callee_status == |codec|::CODEC_OK {
+        true -> |mb_ops|::skip_full_call_arguments_and_routes(reader, bytes, keys, sites),
+        false -> callee_status
+    }
+}
+
+public machine decode_terminator_eliminate_empty(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let ids_status: u8 = |mb_leaf|::skip_fixed_ids(reader, bytes, 2u64);
+    match ids_status == |codec|::CODEC_OK {
+        true -> |mb_leaf|::skip_structural_path(reader, bytes, keys, sites),
+        false -> ids_status
+    }
+}
+
+public machine decode_terminator_crash(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let edge_status: u8 = |wire|::read_id(reader, bytes).status;
+    match edge_status != |codec|::CODEC_OK {
+        true -> edge_status,
+        false -> {
+            let cause_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                cause_tag.status != |codec|::CODEC_OK -> cause_tag.status,
+                cause_tag.value != 1u8 && cause_tag.value != 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                _ -> {
+                    let guard_status: u8 = |tables|::read_list(reader, bytes, |tables|::ListKind::Clauses).status;
+                    match guard_status == |codec|::CODEC_OK {
+                        true -> |mb_leaf|::skip_counted_ids(reader, bytes),
+                        false -> guard_status
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_terminator_privilege_exit(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches
+) -> u8 {
+    let ids_status: u8 = |mb_leaf|::skip_fixed_ids(reader, bytes, 3u64);
+    match ids_status != |codec|::CODEC_OK {
+        true -> ids_status,
+        false -> {
+            let exit_kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                exit_kind.status != |codec|::CODEC_OK -> exit_kind.status,
+                exit_kind.value > 3u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                _ -> {
+                    let operands_status: u8 = |mb_leaf|::skip_counted_ids(reader, bytes);
+                    match operands_status != |codec|::CODEC_OK {
+                        true -> operands_status,
+                        false -> {
+                            let has_registers: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+                            transition {
+                                has_registers.status != |codec|::CODEC_OK -> has_registers.status,
+                                _ -> {
+                                    transition has_registers.value {
+                                        true -> |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites),
+                                        false -> |codec|::CODEC_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_optional_assembly_exit(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let has_exit: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+    transition {
+        has_exit.status != |codec|::CODEC_OK -> has_exit.status,
+        !has_exit.value -> |codec|::CODEC_OK,
+        _ -> {
+            let exit_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                exit_tag.status != |codec|::CODEC_OK -> exit_tag.status,
+                exit_tag.value == 1u8 -> {
+                    let target_status: u8 = |wire|::read_id(reader, bytes).status;
+                    match target_status != |codec|::CODEC_OK {
+                        true -> target_status,
+                        false -> {
+                            let register_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+                            match register_count.status != |codec|::CODEC_OK {
+                                true -> register_count.status,
+                                false -> skip_assembly_register_views(reader, bytes, register_count.value)
+                            }
+                        }
+                    }
+                },
+                exit_tag.value == 2u8 -> skip_single_assembly_register_view(reader, bytes),
+                exit_tag.value == 3u8 -> {
+                    let hardware_entry: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    transition {
+                        hardware_entry.status != |codec|::CODEC_OK -> hardware_entry.status,
+                        hardware_entry.value >= 1u8 && hardware_entry.value <= 3u8 -> |codec|::CODEC_OK,
+                        _ -> |codec|::CODEC_ERR_INVALID_TAG
+                    }
+                },
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        }
+    }
+}
+
+machine skip_assembly_register_views(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_registers: u64
+) -> u8
+    terminates by remaining_registers {
+    match remaining_registers == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let register_status: u8 = skip_single_assembly_register_view(reader, bytes);
+            match register_status != |codec|::CODEC_OK {
+                true -> register_status,
+                false -> skip_assembly_register_views(reader, bytes, remaining_registers - 1u64)
+            }
+        }
+    }
+}
+
+// `AsmRegisterView::from_scratch_slot` admits x86-64 slots 0..=13 (`eax`..`r15d`)
+// and AArch64 slots 22..=50 (`w0`..`w28`). Slots 14..=21 are flag/temp slots
+// and slots >= 51 are out of range.
+machine skip_single_assembly_register_view(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let slot_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        slot_result.status != |codec|::CODEC_OK -> slot_result.status,
+        slot_result.value < 14u8 || (slot_result.value >= 22u8 && slot_result.value <= 50u8) -> |codec|::CODEC_OK,
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
