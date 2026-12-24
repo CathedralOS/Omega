@@ -265,11 +265,8 @@ machine fill(
         true -> {
             let block: |ir|::LoweredBlock = program.blocks[index];
             let kind: u8 = block.terminator_kind;
-            let first: u64 = block.inst_start as u64;
-            let length: u64 = block.inst_count as u64;
-            let limit: u64 = program.inst_count as u64;
             let edge: u64 = index + index;
-            let jump: u32 = loop_target(program, graph, index, first + length);
+            let jump: u32 = loop_target(program, graph, index);
             let primary: u32 = match jump == 0 {
                 true -> block.term_target_true,
                 false -> jump
@@ -281,13 +278,13 @@ machine fill(
                 _ -> 3
             };
             transition {
-                first > limit || length > limit - first || width > 2 -> false,
+                width > 2 -> false,
                 width > 0 && !put_target(s_successors, edge, primary, count) -> false,
                 width == 2 && !put_target(s_successors, edge + 1, block.term_target_false, count) -> false,
                 _ -> {
                     // A folded call contributes on the outgoing jump. It is
                     // never a normal return from this block.
-                    let mask: u8 = body_mask(program, graph, waits, first, length, 0);
+                    let mask: u8 = body_mask(program, graph, waits, |calls|::block_call_head_at(graph, index), |calls|::MAX_CALL_EDGES, 0);
                     transition mask > |operational|::MUST_BOTH {
                         true -> false,
                         false -> {
@@ -312,15 +309,14 @@ machine fill(
 machine loop_target(
     program: @|ir|::LoweredProgram,
     graph: @|calls|::CallGraph,
-    index: u64,
-    end: u64
+    index: u64
 ) -> u32
     requires index < |ir|::MAX_LOWERED_BLOCKS {
     let caller: u64 = |calls|::tail_caller_at(graph, index) as u64;
     transition {
-        caller == 0 || caller > graph.component.length || end == 0 || end > |ir|::MAX_LOWERED_INSTS -> 0,
+        caller == 0 || caller > graph.component.length -> 0,
         _ -> {
-            let target: u64 = |calls|::callee_at(graph, end - 1) as u64;
+            let target: u64 = |calls|::tail_callee_at(graph, index) as u64;
             let target_slot: u64 = target -| 1;
             let group: u64 = graph.component[caller - 1];
             transition {
@@ -351,21 +347,21 @@ machine body_mask(
     program: @|ir|::LoweredProgram,
     graph: @|calls|::CallGraph,
     waits: @Waiting,
-    at: u64,
+    head: u32,
     remaining: u64,
     mask: u8
 ) -> u8
     terminates by remaining {
     transition {
-        remaining == 0 -> mask,
-        at >= program.insts.length -> 4,
-        program.insts[at].op != |ir|::OP_CALL && (program.insts[at].op != |ir|::OP_INDIRECT_CALL || |calls|::callee_at(graph, at) == 0) ->
-            body_mask(program, graph, waits, at + 1, remaining - 1, mask),
+        head == 0u32 -> mask,
+        remaining == 0u64 -> 4u8,
+        (head as u64) > graph.block_call_count || (head as u64) > graph.block_call_callee.length || (head as u64) > graph.block_call_next.length -> 4u8,
         _ -> {
-            let id: u64 = |calls|::callee_at(graph, at) as u64;
+            let node: u64 = (head as u64) - 1u64;
+            let id: u64 = graph.block_call_callee[node] as u64;
             transition {
-                id == 0 || id > waits.summaries.length || id >(program.machine_count as u64) -> 4,
-                _ -> body_mask(program, graph, waits, at + 1, remaining - 1, mask | waits.summaries[id - 1])
+                id == 0u64 || id > waits.summaries.length || id >(program.machine_count as u64) -> 4u8,
+                _ -> body_mask(program, graph, waits, graph.block_call_next[node], remaining - 1u64, mask | waits.summaries[id - 1u64])
             }
         }
     }
