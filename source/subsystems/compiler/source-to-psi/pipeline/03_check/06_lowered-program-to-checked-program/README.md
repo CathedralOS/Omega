@@ -9,20 +9,31 @@ or [storage places](storage/places) for a particular operation.
 [Verdict publication](publication/verdict_publication) collects the result.
 Links marked Mark 3 describe the original checks.
 
+## Internal checker rooms
+
+The root package keeps its public entry points (`check_lowered.omg`, `proof_read_deps.omg`) at the top level and groups its internal checker modules into six rooms alongside the stage's nested subpackages (`calls/`, `control_flow/`, `discharge/`, `effects/`, `obligations/`, `proofs/`, `publication/`, `reports/`, `storage/`, `verdict/`):
+
+- [`engine/`](engine/): per-machine/block/instruction checking dispatch, workspace, instruction shapes, layout queries, block arguments, deadlock graph, and final verdict checks
+- [`dataflow/`](dataflow/): CFG construction, dominance/SSA, local-state joins, canonical fact DAG, and inline bitmask sets
+- [`bounds/`](bounds/): scalar facts, domain casts, index/field/element bounds, and degree-2 embed equations
+- [`borrows/`](borrows/): borrow/loan checks, partial-update field restoration, value storage/transfer, and waiting guarantees
+- [`invocations/`](invocations/): call preconditions, guarantees, recursive progress, boundary calls, crash contracts/conditions, entry guards, and parameter indices
+- [`results/`](results/): return checks, result-field equations, and result lifetime checks
+
 ## From entry to verdict
 
-[Machine checks](machine_checks.omg) reuse one [workspace](check_workspace.omg)
-across machines. They collect [crash contracts](crash_contracts.omg), build
-the [control-flow graph](machine_graph.omg), compute [dominance](ssa.omg)
-and merge [local states](local_states.omg) before checking each [block](check_block.omg).
-[Verdict checks](verdict_checks.omg) apply the final refusal precedence.
+[Machine checks](engine/machine_checks.omg) reuse one [workspace](engine/check_workspace.omg)
+across machines. They collect [crash contracts](invocations/crash_contracts.omg), build
+the [control-flow graph](dataflow/machine_graph.omg), compute [dominance](dataflow/ssa.omg)
+and merge [local states](dataflow/local_states.omg) before checking each [block](engine/check_block.omg).
+[Verdict checks](engine/verdict_checks.omg) apply the final refusal precedence.
 
-[Instruction checking](check_instruction.omg) dispatches to these checks.
+[Instruction checking](engine/check_instruction.omg) dispatches to these checks.
 
-- [Instruction shapes](instruction_shapes.omg), [layout queries](layout_queries.omg) and [block arguments](block_arguments.omg)
-- [Value transfers](value_transfer.omg) and [borrows](borrow_checks.omg)
-- [Scalar facts](scalar_facts.omg), [domains](domain_checks.omg), [indices](index_bounds.omg), [fields](field_bounds.omg) and [elements](element_bounds.omg)
-- [Call preconditions](call_preconditions.omg), [parameter indices](parameter_indices.omg), [boundary calls](boundary_checks.omg), [call guarantees](call_guarantees.omg) and [results](result_checks.omg)
+- [Instruction shapes](engine/instruction_shapes.omg), [layout queries](engine/layout_queries.omg) and [block arguments](engine/block_arguments.omg)
+- [Value transfers](borrows/value_transfer.omg) and [borrows](borrows/borrow_checks.omg)
+- [Scalar facts](bounds/scalar_facts.omg), [domains](bounds/domain_checks.omg), [indices](bounds/index_bounds.omg), [fields](bounds/field_bounds.omg) and [elements](bounds/element_bounds.omg)
+- [Call preconditions](invocations/call_preconditions.omg), [parameter indices](invocations/parameter_indices.omg), [boundary calls](invocations/boundary_checks.omg), [call guarantees](invocations/call_guarantees.omg) and [results](results/result_checks.omg)
 
 ## Layout queries
 
@@ -33,11 +44,11 @@ keeps only its general bound. Alignment is at least one, even for an empty type.
 
 ## Test registrations
 
-[Selection checking](instruction_shapes.omg) pairs each registration with its own activation. Stage 05 validates operand names, order and page generation while the page is available. Stage 06 checks the resulting selection, boundary identity, receiver and call arguments against the lowered instructions.
+[Selection checking](engine/instruction_shapes.omg) pairs each registration with its own activation. Stage 05 validates operand names, order and page generation while the page is available. Stage 06 checks the resulting selection, boundary identity, receiver and call arguments against the lowered instructions.
 
 ## Recursive calls
 
-[Call progress](call_progress.omg) checks cycles across all lowered machines,
+[Call progress](invocations/call_progress.omg) checks cycles across all lowered machines,
 including nested helpers. The [lowerer](../../02_lower/05_prepared-typed-trees-to-lowered-program/read/proofs/ranking_inputs.omg)
 supplies the private ranking parameter. The checker recognizes unchanged
 immutable unsigned parameters and proved decrements by positive constants.
@@ -58,15 +69,15 @@ An opt-out supplies no ordinary progress evidence.
 
 ## Exact arithmetic
 
-[Instruction checking](check_instruction.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict/verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/production/publication/scalar_operations.omg) also verifies the proof against its instruction slot before selecting a scalar operation.
+[Instruction checking](engine/check_instruction.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict/verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/production/publication/scalar_operations.omg) also verifies the proof against its instruction slot before selecting a scalar operation.
 
 The [checked value table](../../../representations/checked-program/checked_program_verdict.omg) records one closed interval for each known single-word integer range. The endpoints fit both i64 and u64. Widening, immutable reads and control-flow joins preserve the mathematical values. [Integer bounds](proofs/bounds/integer_bounds.omg) computes sums, differences and products with the [arithmetic prover](proofs/arithmetic/bounds_and_images.omg) before testing the result against the destination carrier. A strict order can prove a positive difference while leaving the upper bound too large for a signed result.
 
 ## Index bounds
 
-For each proved index read, write or window, the [checker](index_bounds.omg) records the minimum source length at that instruction in [the verdict](../../../representations/checked-program/checked_program_verdict.omg). On the true arm of `bytes.length > 3`, a read of `bytes[3]` carries a lower bound of four. The weaker guard `bytes.length >= 3` permits `bytes[3..]` and records a source bound of three, even when the suffix itself is empty. A later read of the same local can have a different bound. Zero means no positive bound. [Publication](../07_checked-program-to-psi/README.md#index-bounds) can use the bound without repeating control-flow analysis.
+For each proved index read, write or window, the [checker](bounds/index_bounds.omg) records the minimum source length at that instruction in [the verdict](../../../representations/checked-program/checked_program_verdict.omg). On the true arm of `bytes.length > 3`, a read of `bytes[3]` carries a lower bound of four. The weaker guard `bytes.length >= 3` permits `bytes[3..]` and records a source bound of three, even when the suffix itself is empty. A later read of the same local can have a different bound. Zero means no positive bound. [Publication](../07_checked-program-to-psi/README.md#index-bounds) can use the bound without repeating control-flow analysis.
 
-A minimum of one says little about `value % bytes.length` when the slice has thousands of elements. When [the index check](index_bounds.omg) uses exact remainder or subtraction against the same live length, it also records the collection and selector IDs in `guarded_index`. The same column carries a comparison proved on a dominating edge. Each entry belongs to one read.
+A minimum of one says little about `value % bytes.length` when the slice has thousands of elements. When [the index check](bounds/index_bounds.omg) uses exact remainder or subtraction against the same live length, it also records the collection and selector IDs in `guarded_index`. The same column carries a comparison proved on a dominating edge. Each entry belongs to one read.
 
 For a window, `window_origin` records the collection and start after the checker proves both bounds. The `window_end` column records the exclusive endpoint. A zero start means the beginning of the collection and a zero end means its length. A zero collection carries no proof.
 
@@ -80,7 +91,7 @@ A dominating case test authorizes a scalar payload copy from the same mutable pa
 
 ## Quotient and remainder
 
-[Arithmetic checking](check_instruction.omg) requires a nonzero divisor even for wrapping and saturating operations. A dominating comparison can exclude zero inside a signed interval. Exact signed division and remainder also exclude the minimum value paired with −1. A trapping operation needs a covering trap route when either precondition is unproved.
+[Arithmetic checking](engine/check_instruction.omg) requires a nonzero divisor even for wrapping and saturating operations. A dominating comparison can exclude zero inside a signed interval. Exact signed division and remainder also exclude the minimum value paired with −1. A trapping operation needs a covering trap route when either precondition is unproved.
 
 [Integer bounds](proofs/bounds/integer_bounds.omg) splits the dividend at zero and computes each image on magnitudes. The least dividend and greatest divisor give the smallest quotient. The opposite endpoints give the largest quotient. If those quotients agree, the same pairs bound the remainder. Otherwise the remainder magnitude can be zero and is bounded by both the dividend magnitude and the divisor magnitude minus one. The quotient takes the combined sign and the remainder follows the dividend.
 
@@ -92,11 +103,11 @@ Unclassified calls and projections keep whole-root invalidation. The ordinary lo
 
 ## Unsigned result promises
 
-[Return checking](result_checks.omg) requires the returned value's entire known interval to fit inside the [declared result interval](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#unsigned-result-promises) at every reachable normal exit. An unknown interval or an outstanding guarantee fails the proof. On normal continuation from a call the declared interval belongs to the call value. The module verdict also requires the selected callee to pass its own exit checks.
+[Return checking](results/result_checks.omg) requires the returned value's entire known interval to fit inside the [declared result interval](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#unsigned-result-promises) at every reachable normal exit. An unknown interval or an outstanding guarantee fails the proof. On normal continuation from a call the declared interval belongs to the call value. The module verdict also requires the selected callee to pass its own exit checks.
 
 ## Scalar entry conditions
 
-[Entry checks](entry_guards.omg) compare a call's arguments with the
+[Entry checks](invocations/entry_guards.omg) compare a call's arguments with the
 [lowered condition](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#scalar-entry-conditions).
 A true conjunction establishes each comparison. For a wrapping product
 plus an addend the check preserves operand order, carrier and policy.
@@ -105,13 +116,13 @@ The callee can use that ordering for unsigned subtraction.
 
 A disjunction admits a call when one bound holds or when both arguments
 project the matching invariant of one immutable record. Inside the callee,
-excluding one arm establishes the other. [Constructor checks](field_restoration.omg)
+excluding one arm establishes the other. [Constructor checks](borrows/field_restoration.omg)
 also establish case-specific equalities before a matching payload can
 supply equality evidence.
 
 ## Guarded subtraction
 
-The [dominance pass](ssa.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](proofs/bounds/branch_bounds.omg) uses those edges to order two immutable integer locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.
+The [dominance pass](dataflow/ssa.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](proofs/bounds/branch_bounds.omg) uses those edges to order two immutable integer locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.
 
 ## Integer policy checks
 

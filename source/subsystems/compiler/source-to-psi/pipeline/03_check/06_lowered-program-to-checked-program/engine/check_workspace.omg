@@ -1,0 +1,1162 @@
+use proofs/bounds/branch_bounds.omg;
+use invocations/call_progress.omg;
+use engine/deadlock_graph.omg;
+use dataflow/fact_dag.omg;
+use proof_read_deps.omg as prd;
+use {omega_arena}/direct_probe.omg as probe;
+use proofs/bounds/projection_bounds.omg;
+use borrows/field_restoration.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {stage06_control_flow_check}/graph.omg as s6_cf;
+use {stage06_effects}/crashes.omg as s6_crash;
+
+// Per-machine CFG limit; decoupled from the program-wide block pool so
+// `MachineCheckWorkspace` stays compact when scaling `MAX_LOWERED_BLOCKS`.
+const MAX_MACHINE_BLOCKS: u64 = 4096u64;
+public const MAX_MACHINE_INSTS: u64 = |projection_bounds|::MAX_MACHINE_INSTS;
+public const MAX_MACHINE_LOCALS: u64 = 16384u64;
+const OFFSET_COUNT: u64 = MAX_MACHINE_BLOCKS + 1u64;
+const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
+// Each machine reuses the same exit storage. Pack one row of its own
+// locals per block so short machines can spend the budget on wider rows.
+const MAX_BLOCK_LOCAL_SLOTS: u64 = 65536u64;
+public const MAX_FACT_NODES: u64 = 512u64;
+public const MAX_FACT_PROBE_SLOTS: u64 = 1024u64;
+public const MAX_ESTABLISHED_EMBEDS: u64 = 128u64;
+public const VAL_ATOM_NONE: u8 = 0u8;
+public const VAL_ATOM_LOCAL: u8 = 1u8;
+public const VAL_ATOM_VALUE: u8 = 2u8;
+public const VAL_ATOM_SIZE_OF: u8 = 3u8;
+public const VAL_ATOM_ALIGN_OF: u8 = 4u8;
+
+public data ValAtom [copy] {
+    kind: u8;
+    id: u32;
+    field: u32;
+}
+
+public data ValMonomial [copy] {
+    coeff: i128;
+    first: ValAtom;
+    second: ValAtom;
+}
+
+public data EstablishedEmbed [copy] {
+    block_slot: u64;
+    relation: u8;
+    guard_kind: u8;
+    guard_value: u32;
+    guard_field: u32;
+    term_count: u8;
+    terms: [ValMonomial; |lpir|::MAX_EMBED_TERMS];
+}
+
+// Loan handles are one-based positions in registration order. A loan
+// refers to the checked origin of its target, including inherited borrows
+// whose registering instruction is a block parameter.
+public data ActiveLoan [copy] {
+    instruction: u32;
+    target: u32;
+    access: u32;
+    previous: u32;
+}
+
+public data LocalStateTable {
+    // Program-relative base for the active machine's local window.
+    // Zero by default so ZII-initialized unit tests address slots directly.
+    local_base: u64;
+    initialized: [bool8; MAX_MACHINE_LOCALS];
+    // Numeric observation joined on each edge. For a slice this is
+    // the count, never a range for the reference or the elements.
+    ranges: [|cverdict|::Interval; MAX_MACHINE_LOCALS];
+    kb_mask: [u64; MAX_MACHINE_LOCALS];
+    kb_value: [u64; MAX_MACHINE_LOCALS];
+    kb_width: [u32; MAX_MACHINE_LOCALS];
+}
+
+public data CrashContract [copy] {
+    trap: |s6_crash|::RouteLookupOut;
+    abort: |s6_crash|::RouteLookupOut;
+    guaranteed: bool8;
+}
+
+// Only a closed count discharges an index obligation. An array with a
+// symbolic or unavailable bound still needs the check.
+public data MachineCheckWorkspace {
+    calls: |call_progress|::CallGraph;
+    deadlock: |deadlock_graph|::MachineSync;
+    unproved_count: u64;
+    first_unproved: |cverdict|::CheckRefusal;
+    pending_fields: |field_restoration|::Pending;
+    contracts: [CrashContract; |lpir|::MAX_LOWERED_MACHINES];
+    cfg_edges: [|s6_cf|::EdgeRow; MAX_MACHINE_EDGES];
+    succ_offsets: [u64; OFFSET_COUNT];
+    succ_targets: [u64; MAX_MACHINE_EDGES];
+    pred_offsets: [u64; OFFSET_COUNT];
+    pred_sources: [u64; MAX_MACHINE_EDGES];
+    incoming_edges: [u64; MAX_MACHINE_EDGES];
+    succ_cursor: [u64; MAX_MACHINE_BLOCKS];
+    pred_cursor: [u64; MAX_MACHINE_BLOCKS];
+    visited: [u8; MAX_MACHINE_BLOCKS];
+    dfs_stack: [|s6_cf|::DfsFrame; MAX_MACHINE_BLOCKS];
+    ordered: [u64; MAX_MACHINE_BLOCKS];
+    assigned: [u8; MAX_MACHINE_BLOCKS];
+    component_buf: [u64; MAX_MACHINE_BLOCKS];
+    pending: [u64; MAX_MACHINE_BLOCKS];
+    out_cyclic: [u8; MAX_MACHINE_BLOCKS];
+    dominators: [Dominators; MAX_MACHINE_BLOCKS];
+    block_checked: [bool8; MAX_MACHINE_BLOCKS];
+    normal_entry: [bool8; MAX_MACHINE_BLOCKS];
+    normal_exit: [bool8; MAX_MACHINE_BLOCKS];
+    known_taken: [u32; MAX_MACHINE_BLOCKS];
+    branches: [|branch_bounds|::Branch; MAX_MACHINE_BLOCKS];
+    history: |projection_bounds|::History;
+    normal_path: bool8;
+    exit_init: [bool8; MAX_BLOCK_LOCAL_SLOTS];
+    exit_ranges: [|cverdict|::Interval; MAX_BLOCK_LOCAL_SLOTS];
+    exit_kb_mask: [u64; MAX_BLOCK_LOCAL_SLOTS];
+    exit_kb_value: [u64; MAX_BLOCK_LOCAL_SLOTS];
+    exit_kb_width: [u32; MAX_BLOCK_LOCAL_SLOTS];
+    // A terminal move invalidates earlier loads only on its own arm.
+    // Program-relative base for the active machine's instruction window.
+    // Zero by default so ZII-initialized unit tests address slots directly.
+    inst_base: u64;
+    local_base: u64;
+    val_retired_in: [u32; MAX_MACHINE_INSTS];
+    val_moved_block: [u32; MAX_MACHINE_INSTS];
+    val_def_block: [u32; MAX_MACHINE_INSTS];
+    val_kb_mask: [u64; MAX_MACHINE_INSTS];
+    val_kb_value: [u64; MAX_MACHINE_INSTS];
+    val_kb_width: [u32; MAX_MACHINE_INSTS];
+    val_origin_local: [u32; MAX_MACHINE_INSTS];
+    val_ctor_origin: [u32; MAX_MACHINE_INSTS];
+    val_opaque_owner: [u32; MAX_MACHINE_INSTS];
+    val_write_only: [bool8; MAX_MACHINE_INSTS];
+    val_projection_writable: [bool8; MAX_MACHINE_INSTS];
+    val_origin_has_field: [bool8; MAX_MACHINE_INSTS];
+    val_origin_field_offset: [u64; MAX_MACHINE_INSTS];
+    collection_length_known: [bool8; MAX_MACHINE_INSTS];
+    collection_length_min: [u64; MAX_MACHINE_INSTS];
+    collection_length_max: [u64; MAX_MACHINE_INSTS];
+    loans: [ActiveLoan; MAX_MACHINE_INSTS];
+    local_loan_head: [u32; MAX_MACHINE_LOCALS];
+    loan_count: u64;
+    first_use: [u32; MAX_MACHINE_INSTS];
+    // Blocks and active instruction slots are both dense and machine-relative.
+    block_dirty_end: u64;
+    touched_values: [u32; MAX_MACHINE_INSTS];
+    value_dirty: [bool8; MAX_MACHINE_INSTS];
+    touched_count: u64;
+    val_retired_dirty: bool8;
+    fact_dag_ready: bool8;
+    fact_dag_state: |fact_dag|::FactDagState;
+    fact_dag_nodes: [|fact_dag|::FactNode; MAX_FACT_NODES];
+    fact_dag_probe: [|probe|::DirectProbeSlotU64U32; MAX_FACT_PROBE_SLOTS];
+    fact_dag_active: [u32; MAX_FACT_NODES];
+    fact_dag_trail: [u32; MAX_FACT_NODES];
+    proof_read_status: u8;
+    proof_read_recorder: |prd|::ProofReadRecorder;
+    proof_read_seen: [u32; |lpir|::MAX_LOWERED_MACHINES];
+    proof_read_edges: [|prd|::ProofReadEdge; |call_progress|::MAX_CALL_EDGES];
+    established_embeds: [EstablishedEmbed; MAX_ESTABLISHED_EMBEDS];
+    established_embed_count: u64;
+}
+
+machine mark_val_dirty(
+    workspace: @mutable MachineCheckWorkspace,
+    value_slot: u64
+)
+    requires value_slot < |lpir|::MAX_LOWERED_INSTS {
+    transition value_slot >= workspace.inst_base {
+        false -> {
+            workspace.touched_count = MAX_MACHINE_INSTS + 1u64;
+        },
+        true -> {
+            let local_slot: u64 = value_slot - workspace.inst_base;
+            let count: u64 = workspace.touched_count;
+            match {
+                local_slot >= MAX_MACHINE_INSTS -> {
+                    workspace.touched_count = MAX_MACHINE_INSTS + 1u64;
+                },
+                workspace.value_dirty[local_slot] -> {},
+                count < MAX_MACHINE_INSTS -> {
+                    workspace.touched_values[count] = local_slot as u32;
+                    workspace.value_dirty[local_slot] = true;
+                    workspace.touched_count = count + 1u64;
+                },
+                _ -> {
+                    workspace.touched_count = MAX_MACHINE_INSTS + 1u64;
+                }
+            };
+        }
+    }
+}
+
+// The per-local chains are valid only within one block. Clear touched
+// heads before resetting any value origins in the workspace.
+machine clear_active_loans(
+    workspace: @mutable MachineCheckWorkspace
+) {
+    let count: u64 = workspace.loan_count;
+    match count <= workspace.loans.length {
+        true -> clear(workspace, count),
+        false -> {}
+    };
+    workspace.loan_count = 0;
+
+    machine clear(
+        workspace: @mutable MachineCheckWorkspace,
+        count: u64
+    )
+        requires count <= MAX_MACHINE_INSTS
+        terminates by count {
+        transition count == 0 {
+            true -> {},
+            false -> {
+                let target: u64 = workspace.loans[count - 1].target as u64;
+                match target > workspace.inst_base && (target -1u64 - workspace.inst_base) < workspace.val_origin_local.length {
+                    true -> {
+                        let root: u64 = workspace.val_origin_local[target -1u64 - workspace.inst_base] as u64;
+                        match root > 0u64 {
+                            true -> set_loan_head(workspace, root - 1u64, 0u32),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                clear(workspace, count - 1)
+            }
+        }
+    }
+}
+
+machine reset_machine_workspace(
+    workspace: @mutable MachineCheckWorkspace,
+    block_count: u64,
+    inst_base: u64,
+    local_base: u64
+) -> bool8
+    requires block_count <= MAX_MACHINE_BLOCKS {
+    clear_active_loans(workspace);
+    workspace.history.latest = 0;
+    match workspace.fact_dag_ready {
+        false -> {
+            workspace.fact_dag_state = |fact_dag|::fact_dag_init(
+                MAX_FACT_NODES,
+                @mutable workspace.fact_dag_probe[..],
+                MAX_FACT_PROBE_SLOTS,
+                @mutable workspace.fact_dag_active[..]
+            );
+            workspace.fact_dag_ready = true;
+        },
+        true -> |fact_dag|::fact_dag_reset(@mutable workspace.fact_dag_state, @mutable workspace.fact_dag_probe[..], @mutable workspace.fact_dag_active[..])
+    };
+    workspace.established_embed_count = 0u64;
+    // Clear the previous CFG, even when the next machine is smaller.
+    // SCC construction itself initializes out_cyclic for the new CFG.
+    let dirty_end: u64 = workspace.block_dirty_end;
+    let count: u64 = workspace.touched_count;
+    let clear_retired: bool8 = workspace.val_retired_dirty;
+    match dirty_end <= MAX_MACHINE_BLOCKS && count <= MAX_MACHINE_INSTS {
+        false -> false,
+        true -> {
+            match dirty_end != 0 {
+                true -> clear_blocks(workspace, 0, dirty_end),
+                false -> {}
+            };
+            workspace.block_dirty_end = block_count;
+            workspace.touched_count = 0;
+            workspace.val_retired_dirty = false;
+            let cleared: bool8 = match count == 0 {
+                true -> true,
+                false -> clear_values(workspace, count, clear_retired)
+            };
+            workspace.inst_base = inst_base;
+            workspace.local_base = local_base;
+            workspace.history.inst_base = inst_base;
+            cleared
+        }
+    }
+
+    machine clear_blocks(
+        workspace: @mutable MachineCheckWorkspace,
+        block_index: u64,
+        limit: u64
+    )
+        requires block_index <= limit && limit <= MAX_MACHINE_BLOCKS
+        terminates by limit - block_index {
+        transition block_index < limit {
+            true -> {
+                clear_block_set(@mutable workspace.dominators[block_index].blocks);
+                clear_block_set(@mutable workspace.dominators[block_index].positive);
+                clear_block_set(@mutable workspace.dominators[block_index].negative);
+                workspace.dominators[block_index].effect = 0u32;
+                workspace.dominators[block_index].correlated = false;
+                workspace.block_checked[block_index] = false;
+                workspace.normal_entry[block_index] = false;
+                workspace.normal_exit[block_index] = false;
+                workspace.known_taken[block_index] = 0u32;
+                workspace.history.join_pred_count[block_index] = 0u8;
+                clear_blocks(workspace, block_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_values(
+        workspace: @mutable MachineCheckWorkspace,
+        remaining: u64,
+        clear_retired: bool8
+    ) -> bool8
+        requires remaining <= MAX_MACHINE_INSTS
+        terminates by remaining {
+        transition remaining > 0 {
+            true -> {
+                let value_slot: u64 = workspace.touched_values[remaining - 1] as u64;
+                transition value_slot < MAX_MACHINE_INSTS {
+                    true -> {
+                        workspace.value_dirty[value_slot] = false;
+                        workspace.val_def_block[value_slot] = 0u32;
+                        workspace.val_moved_block[value_slot] = 0u32;
+                        workspace.first_use[value_slot] = 0;
+                        match clear_retired {
+                            true -> {
+                                workspace.val_retired_in[value_slot] = 0u32;
+                            },
+                            false -> {}
+                        };
+                        workspace.val_kb_mask[value_slot] = 0u64;
+                        workspace.val_kb_value[value_slot] = 0u64;
+                        workspace.val_kb_width[value_slot] = 0u32;
+                        workspace.val_origin_local[value_slot] = |lpir|::LOCAL_NONE;
+                        workspace.val_ctor_origin[value_slot] = |lpir|::VALUE_NONE;
+                        workspace.val_projection_writable[value_slot] = false;
+                        workspace.val_write_only[value_slot] = false;
+                        workspace.val_opaque_owner[value_slot] = 0;
+                        workspace.val_origin_has_field[value_slot] = false;
+                        workspace.val_origin_field_offset[value_slot] = 0u64;
+                        workspace.collection_length_known[value_slot] = false;
+                        clear_values(workspace, remaining - 1, clear_retired)
+                    },
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+// A block bit records SSA dominance. An edge bit records which outcome
+// of that block's comparison every incoming path has taken.
+
+machine clear_block_set(
+    set: @mutable |branch_bounds|::BlockSet
+) {
+    let old_limit: u64 = set.limit;
+    let clamped: u64 = match old_limit <= MAX_MACHINE_BLOCKS {
+        true -> old_limit,
+        false -> MAX_MACHINE_BLOCKS
+    };
+    let word_count: u64 = (clamped + 63u64) >> 6u64;
+    clear_words(@mutable set.words[..], 0u64, word_count);
+    set.limit = 0u64;
+
+    machine clear_words(
+        words: @mutable [u64],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= words.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                words[index] = 0u64;
+                clear_words(words, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public data Dominators [copy] {
+    blocks: |branch_bounds|::BlockSet;
+    positive: |branch_bounds|::BlockSet;
+    negative: |branch_bounds|::BlockSet;
+    effect: u32;
+    correlated: bool8;
+}
+
+public machine state_slot_in_window(
+    states: @LocalStateTable,
+    slot: u64
+) -> bool8 {
+    slot >= states.local_base && (slot - states.local_base) < MAX_MACHINE_LOCALS
+}
+
+public machine state_init_at(
+    states: @LocalStateTable,
+    slot: u64
+) -> bool8 {
+    transition slot >= states.local_base {
+        false -> false,
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            local_slot < states.initialized.length && states.initialized[local_slot]
+        }
+    }
+}
+
+public machine set_state_init(
+    states: @mutable LocalStateTable,
+    slot: u64,
+    value: bool8
+) {
+    transition slot >= states.local_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            match local_slot < states.initialized.length {
+                true -> {
+                    states.initialized[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine state_range_at(
+    states: @LocalStateTable,
+    slot: u64
+) -> |cverdict|::Interval {
+    transition slot >= states.local_base {
+        false -> |cverdict|::Interval { .. },
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            match local_slot < states.ranges.length {
+                true -> states.ranges[local_slot],
+                false -> |cverdict|::Interval { .. }
+            }
+        }
+    }
+}
+
+public machine set_state_range(
+    states: @mutable LocalStateTable,
+    slot: u64,
+    value: |cverdict|::Interval
+) {
+    transition slot >= states.local_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            match local_slot < states.ranges.length {
+                true -> {
+                    states.ranges[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine state_kb_mask_at(
+    states: @LocalStateTable,
+    slot: u64
+) -> u64 {
+    transition slot >= states.local_base {
+        false -> 0u64,
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            match local_slot < states.kb_mask.length {
+                true -> states.kb_mask[local_slot],
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine state_kb_value_at(
+    states: @LocalStateTable,
+    slot: u64
+) -> u64 {
+    transition slot >= states.local_base {
+        false -> 0u64,
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            match local_slot < states.kb_value.length {
+                true -> states.kb_value[local_slot],
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine state_kb_width_at(
+    states: @LocalStateTable,
+    slot: u64
+) -> u32 {
+    transition slot >= states.local_base {
+        false -> 0u32,
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            match local_slot < states.kb_width.length {
+                true -> states.kb_width[local_slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_state_kb(
+    states: @mutable LocalStateTable,
+    slot: u64,
+    mask: u64,
+    value: u64,
+    width: u32
+) {
+    transition slot >= states.local_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            match local_slot < states.kb_mask.length {
+                true -> {
+                    states.kb_mask[local_slot] = mask;
+                    states.kb_value[local_slot] = value;
+                    states.kb_width[local_slot] = width;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine set_state_kb_mask(
+    states: @mutable LocalStateTable,
+    slot: u64,
+    mask: u64
+) {
+    transition slot >= states.local_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - states.local_base;
+            match local_slot < states.kb_mask.length {
+                true -> {
+                    states.kb_mask[local_slot] = mask;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine loan_head_in_window(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    slot >= workspace.local_base && (slot - workspace.local_base) < workspace.local_loan_head.length
+}
+
+public machine loan_head_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    transition slot >= workspace.local_base {
+        false -> 0u32,
+        true -> {
+            let local_slot: u64 = slot - workspace.local_base;
+            match local_slot < workspace.local_loan_head.length {
+                true -> workspace.local_loan_head[local_slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_loan_head(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    transition slot >= workspace.local_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.local_base;
+            match local_slot < workspace.local_loan_head.length {
+                true -> {
+                    workspace.local_loan_head[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine inst_slot_in_window(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    slot >= workspace.inst_base && (slot - workspace.inst_base) < MAX_MACHINE_INSTS
+}
+
+public machine val_def_block_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    transition slot >= workspace.inst_base {
+        false -> 0u32,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_def_block.length {
+                true -> workspace.val_def_block[local_slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_val_def_block(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_def_block.length {
+                true -> {
+                    workspace.val_def_block[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine val_retired_in_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    transition slot >= workspace.inst_base {
+        false -> 0u32,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_retired_in.length {
+                true -> workspace.val_retired_in[local_slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_val_retired_in(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_retired_in.length {
+                true -> {
+                    workspace.val_retired_in[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine val_moved_block_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    transition slot >= workspace.inst_base {
+        false -> 0u32,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_moved_block.length {
+                true -> workspace.val_moved_block[local_slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_val_moved_block(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_moved_block.length {
+                true -> {
+                    workspace.val_moved_block[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine val_kb_mask_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    transition slot >= workspace.inst_base {
+        false -> 0u64,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_kb_mask.length {
+                true -> workspace.val_kb_mask[local_slot],
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine val_kb_value_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    transition slot >= workspace.inst_base {
+        false -> 0u64,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_kb_value.length {
+                true -> workspace.val_kb_value[local_slot],
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine val_kb_width_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    transition slot >= workspace.inst_base {
+        false -> 0u32,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_kb_width.length {
+                true -> workspace.val_kb_width[local_slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_val_kb_width(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_kb_width.length {
+                true -> {
+                    workspace.val_kb_width[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine set_val_kb(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    mask: u64,
+    value: u64,
+    width: u32
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_kb_mask.length {
+                true -> {
+                    workspace.val_kb_mask[local_slot] = mask;
+                    workspace.val_kb_value[local_slot] = value;
+                    workspace.val_kb_width[local_slot] = width;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine val_origin_local_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    transition slot >= workspace.inst_base {
+        false -> 0u32,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_origin_local.length {
+                true -> workspace.val_origin_local[local_slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_val_origin_local(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_origin_local.length {
+                true -> {
+                    workspace.val_origin_local[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine val_ctor_origin_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    transition slot >= workspace.inst_base {
+        false -> 0u32,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_ctor_origin.length {
+                true -> workspace.val_ctor_origin[local_slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_val_ctor_origin(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_ctor_origin.length {
+                true -> {
+                    workspace.val_ctor_origin[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine val_opaque_owner_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    transition slot >= workspace.inst_base {
+        false -> 0u32,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_opaque_owner.length {
+                true -> workspace.val_opaque_owner[local_slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_val_opaque_owner(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_opaque_owner.length {
+                true -> {
+                    workspace.val_opaque_owner[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine val_write_only_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    transition slot >= workspace.inst_base {
+        false -> false,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            local_slot < workspace.val_write_only.length && workspace.val_write_only[local_slot]
+        }
+    }
+}
+
+public machine set_val_write_only(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: bool8
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_write_only.length {
+                true -> {
+                    workspace.val_write_only[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine val_projection_writable_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    transition slot >= workspace.inst_base {
+        false -> false,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            local_slot < workspace.val_projection_writable.length && workspace.val_projection_writable[local_slot]
+        }
+    }
+}
+
+public machine set_val_projection_writable(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: bool8
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_projection_writable.length {
+                true -> {
+                    workspace.val_projection_writable[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine val_origin_has_field_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    transition slot >= workspace.inst_base {
+        false -> false,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            local_slot < workspace.val_origin_has_field.length && workspace.val_origin_has_field[local_slot]
+        }
+    }
+}
+
+public machine set_val_origin_has_field(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: bool8
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_origin_has_field.length {
+                true -> {
+                    workspace.val_origin_has_field[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine val_origin_field_offset_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    transition slot >= workspace.inst_base {
+        false -> 0u64,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_origin_field_offset.length {
+                true -> workspace.val_origin_field_offset[local_slot],
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine set_val_origin_field_offset(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.val_origin_field_offset.length {
+                true -> {
+                    workspace.val_origin_field_offset[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine first_use_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    transition slot >= workspace.inst_base {
+        false -> 0u32,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.first_use.length {
+                true -> workspace.first_use[local_slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine set_first_use(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.first_use.length {
+                true -> {
+                    workspace.first_use[local_slot] = value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine collection_length_known_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    transition slot >= workspace.inst_base {
+        false -> false,
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            local_slot < workspace.collection_length_known.length && workspace.collection_length_known[local_slot]
+        }
+    }
+}
+
+public machine collection_length_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |cverdict|::Interval {
+    transition slot >= workspace.inst_base {
+        false -> |cverdict|::Interval { .. },
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.collection_length_known.length && workspace.collection_length_known[local_slot] {
+                true -> |cverdict|::unsigned_interval(workspace.collection_length_min[local_slot], workspace.collection_length_max[local_slot]),
+                false -> |cverdict|::Interval { .. }
+            }
+        }
+    }
+}
+
+public machine set_collection_length(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    iv: |cverdict|::Interval
+) {
+    transition slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_slot: u64 = slot - workspace.inst_base;
+            match local_slot < workspace.collection_length_known.length {
+                false -> {},
+                true ->
+                    match iv.known && iv.minimum >= 0i128 && iv.maximum >= iv.minimum && iv.maximum <= 18446744073709551615i128 {
+                        true -> {
+                            workspace.collection_length_known[local_slot] = true;
+                            workspace.collection_length_min[local_slot] = iv.minimum as u64;
+                            workspace.collection_length_max[local_slot] = iv.maximum as u64;
+                        },
+                        false -> {
+                            workspace.collection_length_known[local_slot] = false;
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine copy_collection_length(
+    workspace: @mutable MachineCheckWorkspace,
+    dest_slot: u64,
+    src_slot: u64
+) {
+    transition dest_slot >= workspace.inst_base && src_slot >= workspace.inst_base {
+        false -> {},
+        true -> {
+            let local_dest: u64 = dest_slot - workspace.inst_base;
+            let local_src: u64 = src_slot - workspace.inst_base;
+            match local_dest < workspace.collection_length_known.length && local_src < workspace.collection_length_known.length {
+                false -> {},
+                true ->
+                    match workspace.collection_length_known[local_src] {
+                        true -> {
+                            workspace.collection_length_known[local_dest] = true;
+                            workspace.collection_length_min[local_dest] = workspace.collection_length_min[local_src];
+                            workspace.collection_length_max[local_dest] = workspace.collection_length_max[local_src];
+                        },
+                        false -> {
+                            workspace.collection_length_known[local_dest] = false;
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine record_discharged_obligation(
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    match verdict.discharged_obligations < 4294967295u32 {
+        true -> {
+            verdict.discharged_obligations = verdict.discharged_obligations + 1u32;
+        },
+        false -> {}
+    };
+}

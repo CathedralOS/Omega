@@ -1,6 +1,6 @@
 use fixture_types.omg;
-use field_bounds.omg;
-use check_workspace.omg;
+use bounds/field_bounds.omg;
+use engine/check_workspace.omg;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;

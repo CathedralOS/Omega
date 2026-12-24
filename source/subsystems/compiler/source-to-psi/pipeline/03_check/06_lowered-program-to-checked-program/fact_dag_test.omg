@@ -1,4 +1,4 @@
-use fact_dag.omg as dag;
+use dataflow/fact_dag.omg as dag;
 use {omega_arena}/direct_probe.omg as probe;
 
 public trait FactDagTests {
