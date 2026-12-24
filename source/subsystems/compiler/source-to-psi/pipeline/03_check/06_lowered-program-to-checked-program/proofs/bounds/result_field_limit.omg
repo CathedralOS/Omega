@@ -242,7 +242,7 @@ machine visit(
                                 scalar(program, facts, workspace, verdict, goal, item.block_idx, item.block_local, block - 1, item.id, id, inst) ->
                                     visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
                                 inst.op == |ir|::OP_ADD && inst.type_id == |types|::TYPE_U64 && inst.imm_u64 == 0u64 && (id - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1u64] && item.block_local < workspace.dominators.length -> {
-                                    let upper_sum: AddUpper = add_dominated_upper(program, facts, workspace, verdict, item.block_local, inst.arg_a, inst.arg_b);
+                                    let upper_sum: AddUpper = add_dominated_upper(program, facts, workspace, verdict, goal, item, inst.arg_a, inst.arg_b);
                                     transition upper_sum.id != 0u32 && (!goal.strict || upper_sum.strict) {
                                         true -> {
                                             pending[slot] = Value {
@@ -629,6 +629,7 @@ machine param_proves_result_peer(
 data AddUpper [copy] {
     id: u32;
     strict: bool8;
+    rank: u8;
 }
 
 machine same_u64_add_term(
@@ -653,23 +654,68 @@ machine same_u64_add_term(
 
 // If a dominating branch proves `add_a <= upper - add_b` (or symmetric) over
 // exact u64 subtraction, then exact `add_a + add_b <= upper` (and `<` when strict).
+// Prefer a candidate that directly satisfies `scalar` (rank 3), then a non-constant
+// symbolic upper (rank 2), over a bare constant (rank 1, e.g. `MAX_U64 - b`).
 machine add_dominated_upper(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     workspace: @|flow|::MachineCheckWorkspace,
     verdict: @|checks|::CheckedProgramVerdict,
-    block: u64,
+    goal: |ir|::EnsuresFieldBound,
+    item: Value,
     add_a: u32,
     add_b: u32
 ) -> AddUpper
-    requires block < workspace.dominators.length {
-    scan_upper(program, facts, workspace, verdict, block, add_a, add_b, 0u64)
+    requires item.block_local < workspace.dominators.length {
+    scan_upper(program, facts, workspace, verdict, goal, item, add_a, add_b, 0u64, AddUpper { .. })
+
+    machine candidate_rank(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        goal: |ir|::EnsuresFieldBound,
+        item: Value,
+        upper_id: u32
+    ) -> u8 {
+        let resolved: u64 = |bounds|::unique_immutable_init(program, upper_id) as u64;
+        transition resolved == 0u64 || resolved > program.insts.length || resolved >(program.inst_count as u64) || !|flow|::inst_slot_in_window(
+                workspace,
+                resolved - 1u64
+            ) {
+            true -> 1u8,
+            false -> {
+                let uinst: |ir|::LoweredInst = program.insts[resolved - 1u64];
+                let def_blk: u64 = |flow|::val_def_block_at(workspace, resolved - 1u64) as u64;
+                let direct: bool8 = def_blk > 0u64 && scalar(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    goal,
+                    item.block_idx,
+                    item.block_local,
+                    def_blk - 1u64,
+                    upper_id,
+                    resolved,
+                    uinst
+                );
+                match {
+                    direct -> 3u8,
+                    uinst.op != |ir|::OP_CONST_UINT -> 2u8,
+                    _ -> 1u8
+                }
+            }
+        }
+    }
 
     machine side_upper(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
-        history: @|projection|::History,
+        workspace: @|flow|::MachineCheckWorkspace,
         verdict: @|checks|::CheckedProgramVerdict,
+        goal: |ir|::EnsuresFieldBound,
+        item: Value,
         add_a: u32,
         add_b: u32,
         lo_val: u32,
@@ -678,24 +724,45 @@ machine add_dominated_upper(
     ) -> AddUpper {
         let hi_init: u32 = |bounds|::unique_immutable_init(program, hi_val);
         let hid: u64 = hi_init as u64;
-        transition ord.greater || (!ord.less && !ord.equal) || hid == 0u64 || hid > program.insts.length {
+        let strict: bool8 = ord.less && !ord.equal;
+        transition ord.greater || (!ord.less && !ord.equal) || (goal.strict && !strict) || hid == 0u64 || hid > program.insts.length {
             true -> AddUpper { .. },
             false -> {
                 let srow: |ir|::LoweredInst = program.insts[hid - 1u64];
                 let is_sub: bool8 = srow.op == |ir|::OP_SUB && srow.type_id == |types|::TYPE_U64 && srow.imm_u64 == 0u64 && (hid - 1u64) < verdict.exact_arithmetic_proved.length
                     && verdict.exact_arithmetic_proved[hid - 1u64];
-                let matched: bool8 = is_sub && srow.arg_a != 0u32 && ((same_u64_add_term(program, facts, history, lo_val, add_a) && same_u64_add_term(
+                let matched: bool8 = is_sub && srow.arg_a != 0u32 && ((same_u64_add_term(program, facts, @workspace.history, lo_val, add_a) && same_u64_add_term(
                     program,
                     facts,
-                    history,
+                    @workspace.history,
                     srow.arg_b,
                     add_b
-                )) || (same_u64_add_term(program, facts, history, lo_val, add_b) && same_u64_add_term(program, facts, history, srow.arg_b, add_a)));
+                )) || (same_u64_add_term(program, facts, @workspace.history, lo_val, add_b) && same_u64_add_term(
+                    program,
+                    facts,
+                    @workspace.history,
+                    srow.arg_b,
+                    add_a
+                )));
                 match matched {
-                    true -> AddUpper { id: srow.arg_a, strict: ord.less && !ord.equal },
+                    true -> AddUpper {
+                            id: srow.arg_a,
+                            strict: strict,
+                            rank: candidate_rank(program, facts, workspace, verdict, goal, item, srow.arg_a)
+                        },
                     false -> AddUpper { .. }
                 }
             }
+        }
+    }
+
+    machine pick_better(
+        best: AddUpper,
+        cand: AddUpper
+    ) -> AddUpper {
+        match cand.id != 0u32 && cand.rank > best.rank {
+            true -> cand,
+            false -> best
         }
     }
 
@@ -704,33 +771,34 @@ machine add_dominated_upper(
         facts: @|types|::LoweredTypes,
         workspace: @|flow|::MachineCheckWorkspace,
         verdict: @|checks|::CheckedProgramVerdict,
-        block: u64,
+        goal: |ir|::EnsuresFieldBound,
+        item: Value,
         add_a: u32,
         add_b: u32,
-        slot: u64
+        slot: u64,
+        best: AddUpper
     ) -> AddUpper
-        requires block < workspace.dominators.length && slot <= workspace.branches.length
+        requires item.block_local < workspace.dominators.length && slot <= workspace.branches.length
         terminates by workspace.branches.length - slot {
-        transition slot >= workspace.branches.length || (slot >= workspace.dominators[block].positive.limit && slot >= workspace.dominators[block].negative.limit) {
-            true -> AddUpper { .. },
+        transition best.rank >= 3u8 || slot >= workspace.branches.length || (slot >= workspace.dominators[item.block_local].positive.limit && slot >= workspace.dominators[item.block_local].negative.limit) {
+            true -> best,
             false -> {
-                let yes: bool8 = |bounds|::has_block(@workspace.dominators[block].positive, slot);
-                let no: bool8 = |bounds|::has_block(@workspace.dominators[block].negative, slot);
+                let yes: bool8 = |bounds|::has_block(@workspace.dominators[item.block_local].positive, slot);
+                let no: bool8 = |bounds|::has_block(@workspace.dominators[item.block_local].negative, slot);
                 let b: |bounds|::Branch = workspace.branches[slot];
                 let fwd: AddUpper = match yes != no {
-                    true -> side_upper(program, facts, @workspace.history, verdict, add_a, add_b, b.left_value, b.right_value, |bounds|::order(b.op, yes, true)),
-                    false -> AddUpper { .. }
-                };
-                let rev: AddUpper = match yes != no && fwd.id == 0u32 {
                     true ->
-                        side_upper(program, facts, @workspace.history, verdict, add_a, add_b, b.right_value, b.left_value, |bounds|::order(b.op, yes, false)),
+                        side_upper(program, facts, workspace, verdict, goal, item, add_a, add_b, b.left_value, b.right_value, |bounds|::order(b.op, yes, true)),
                     false -> AddUpper { .. }
                 };
-                transition {
-                    fwd.id != 0u32 -> fwd,
-                    rev.id != 0u32 -> rev,
-                    _ -> scan_upper(program, facts, workspace, verdict, block, add_a, add_b, slot + 1u64)
-                }
+                let best1: AddUpper = pick_better(best, fwd);
+                let rev: AddUpper = match yes != no && best1.rank < 3u8 {
+                    true ->
+                        side_upper(program, facts, workspace, verdict, goal, item, add_a, add_b, b.right_value, b.left_value, |bounds|::order(b.op, yes, false)),
+                    false -> AddUpper { .. }
+                };
+                let best2: AddUpper = pick_better(best1, rev);
+                scan_upper(program, facts, workspace, verdict, goal, item, add_a, add_b, slot + 1u64, best2)
             }
         }
     }
