@@ -3858,15 +3858,20 @@ machine build_cast_sub_and_inline_window_program(
     let v_tc3: u32 = |ir|::append_inst(program, b_chk3, |ir|::OP_CAST, |types|::TYPE_U64, v_tc3_raw, 0u32, 0u64);
     let v_bad3: u32 = |ir|::append_inst(program, b_chk3, |ir|::OP_GT, |types|::TYPE_BOOL, v_fm1_3, v_tc3, 0u64);
 
-    // Check `count > (g.type_count as u64) - (first - 1)` and take `@g.types[first - 1 .. (first - 1) + count]`
+    // Check `count > (g.type_count as u64) - (first - 1)` in b_chk4 (later loose bound)
+    // and take `@g.types[first - 1 .. (first - 1) + count]` in b_body.
+    let b_chk4: u32 = |ir|::append_block(program);
+    let v_cnt4: u32 = |ir|::append_inst(program, b_chk4, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_count, 0u32, 0u64);
+    let v_g4: u32 = |ir|::append_inst(program, b_chk4, |ir|::OP_LOAD_LOCAL, gen_ref, p_gen, 0u32, 0u64);
+    let v_tc4_raw: u32 = |ir|::append_inst(program, b_chk4, |ir|::OP_FIELD_READ, |types|::TYPE_U32, v_g4, 1u32, 0u64);
+    let v_tc4: u32 = |ir|::append_inst(program, b_chk4, |ir|::OP_CAST, |types|::TYPE_U64, v_tc4_raw, 0u32, 0u64);
+    let v_f4: u32 = |ir|::append_inst(program, b_chk4, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_first, 0u32, 0u64);
+    let v_one4: u32 = |ir|::append_inst(program, b_chk4, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let v_fm1_4: u32 = |ir|::append_inst(program, b_chk4, |ir|::OP_SUB, |types|::TYPE_U64, v_f4, v_one4, 0u64);
+    let v_rem4: u32 = |ir|::append_inst(program, b_chk4, |ir|::OP_SUB, |types|::TYPE_U64, v_tc4, v_fm1_4, 0u64);
+    let v_bad4: u32 = |ir|::append_inst(program, b_chk4, |ir|::OP_GT, |types|::TYPE_BOOL, v_cnt4, v_rem4, 0u64);
+
     let b_body: u32 = |ir|::append_block(program);
-    let v_g4: u32 = |ir|::append_inst(program, b_body, |ir|::OP_LOAD_LOCAL, gen_ref, p_gen, 0u32, 0u64);
-    let v_tc4_raw: u32 = |ir|::append_inst(program, b_body, |ir|::OP_FIELD_READ, |types|::TYPE_U32, v_g4, 1u32, 0u64);
-    let v_tc4: u32 = |ir|::append_inst(program, b_body, |ir|::OP_CAST, |types|::TYPE_U64, v_tc4_raw, 0u32, 0u64);
-    let v_f4: u32 = |ir|::append_inst(program, b_body, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_first, 0u32, 0u64);
-    let v_one4: u32 = |ir|::append_inst(program, b_body, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
-    let v_fm1_4: u32 = |ir|::append_inst(program, b_body, |ir|::OP_SUB, |types|::TYPE_U64, v_f4, v_one4, 0u64);
-    _ = |ir|::append_inst(program, b_body, |ir|::OP_SUB, |types|::TYPE_U64, v_tc4, v_fm1_4, 0u64);
     let v_g5: u32 = |ir|::append_inst(program, b_body, |ir|::OP_LOAD_LOCAL, gen_ref, p_gen, 0u32, 0u64);
     let v_arr: u32 = |ir|::append_inst(program, b_body, |ir|::OP_FIELD_READ, arr_ty, v_g5, 0u32, 0u64);
     let v_f5: u32 = |ir|::append_inst(program, b_body, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_first, 0u32, 0u64);
@@ -3886,9 +3891,21 @@ machine build_cast_sub_and_inline_window_program(
 
     |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, v_f_small, 0u32, b_bail, b_chk1);
     |ir|::set_block_terminator(program, b_bail, |ir|::TERM_RETURN, v_zero, 0u32, 0u32, 0u32);
-    |ir|::set_block_terminator(program, b_chk1, |ir|::TERM_BRANCH, v_bad1, 0u32, b_bail, b_chk2);
+    |ir|::set_block_terminator(
+        program,
+        b_chk1,
+        |ir|::TERM_BRANCH,
+        v_bad1,
+        0u32,
+        b_bail,
+        match mode == 3u8 {
+            true -> b_chk3,
+            false -> b_chk2
+        }
+    );
     |ir|::set_block_terminator(program, b_chk2, |ir|::TERM_BRANCH, v_bad2, 0u32, b_bail, b_chk3);
-    |ir|::set_block_terminator(program, b_chk3, |ir|::TERM_BRANCH, v_bad3, 0u32, b_bail, b_body);
+    |ir|::set_block_terminator(program, b_chk3, |ir|::TERM_BRANCH, v_bad3, 0u32, b_bail, b_chk4);
+    |ir|::set_block_terminator(program, b_chk4, |ir|::TERM_BRANCH, v_bad4, 0u32, b_bail, b_body);
     |ir|::set_block_terminator(program, b_body, |ir|::TERM_RETURN, v_wlen, 0u32, 0u32, 0u32);
 
     program.machines[0] = |ir|::LoweredMachine {
@@ -3901,7 +3918,7 @@ machine build_cast_sub_and_inline_window_program(
         return_type: |types|::TYPE_U64,
         entry_block: b_entry,
         block_start: 0u32,
-        block_count: 6u32,
+        block_count: 7u32,
         ..
     };
     program.machine_count = 1u32;
@@ -3932,6 +3949,16 @@ public machine test_inline_window_mismatched_shift_refuses()
     crashes? Trap {
     mutable program: |ir|::LoweredProgram;
     build_cast_sub_and_inline_window_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_inline_window_only_loose_diff_bound_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_cast_sub_and_inline_window_program(@mutable program, 3u8);
     mutable verdict: |checks|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
