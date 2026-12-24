@@ -486,11 +486,6 @@ public data BranchEdge [copy] {
     target_block_id: u64;
 }
 
-public data LoopHeadersResult [copy] {
-    headers: [bool8; 16];
-    used_identity_fast_path: bool8;
-}
-
 machine clear_bools_loop(
     out: @mutable [bool8],
     idx: u64,
@@ -675,22 +670,6 @@ public machine detect_x86_64_loop_headers_into(
             identity
         }
     }
-}
-
-// 1:1 port of `frame_application/branch_patching.rs::x86_64_loop_header_blocks`.
-public machine detect_x86_64_loop_headers(
-    arch: u64,
-    block_ids: @[u64],
-    block_count: u64,
-    edges: @[BranchEdge],
-    edge_count: u64
-) -> LoopHeadersResult
-    requires block_count <= 16u64
-    requires block_count <= block_ids.length
-    requires edge_count <= edges.length {
-    mutable headers: [bool8; 16];
-    let identity: bool8 = detect_x86_64_loop_headers_into(arch, block_ids, block_count, edges, edge_count, @mutable headers[..]);
-    LoopHeadersResult { headers: headers, used_identity_fast_path: identity }
 }
 
 machine clear_elided_fallthrough_loop_headers_loop(

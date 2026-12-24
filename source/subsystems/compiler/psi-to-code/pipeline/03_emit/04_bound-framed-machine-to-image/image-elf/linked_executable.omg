@@ -18,7 +18,7 @@ public data Call [copy] {
 
 // Match the typed hash workspace. Larger inputs are refused before writing
 // the image, never truncated to a smaller list of imported functions.
-const IMPORT_CAPACITY: u64 = |dt|::MAX_HASH_SYMBOLS;
+const IMPORT_CAPACITY: u64 = 32u64;
 public data Workspace {
     plan: |layout|::DynamicLayoutPlan;
     fragments: [|dt|::FileFragment; |dt|::MAX_FRAGMENTS];
@@ -29,8 +29,10 @@ public data Workspace {
     providers: [u32; IMPORT_CAPACITY];
     names: [|dt|::NameSpan; IMPORT_CAPACITY];
     symbols: [|dt|::ElfDynamicSymbol; IMPORT_CAPACITY + 1];
-    sysv: |dt|::ElfSysvHash;
-    gnu: |dt|::ElfGnuHash;
+    sysv_buckets: [u32; IMPORT_CAPACITY];
+    sysv_chains: [u32; IMPORT_CAPACITY + 1];
+    sysv_tails: [u32; IMPORT_CAPACITY];
+    gnu_chains: [u32; IMPORT_CAPACITY];
     relocs: [|rel|::ElfRelaEntry; IMPORT_CAPACITY];
     offsets: [u64; IMPORT_CAPACITY];
     references: [u64; IMPORT_CAPACITY];
@@ -258,15 +260,17 @@ machine prepare_tables(
         },
         false -> {
             workspace.symbols[0] = |dt|::ElfDynamicSymbol { .. };
-            |dt|::build_sysv_hash(@mutable workspace.sysv, strings, @workspace.names[..import_count]) && |dt|::build_gnu_hash(
-                @mutable workspace.gnu,
+            let sysv_hdr: |dt|::ElfSysvHashHeader = |dt|::build_sysv_hash_slices(
                 strings,
-                @workspace.names[..import_count]
-            ) && |dt|::encode_dynsym(@mutable workspace.symbol_bytes[..], 0, @workspace.symbols[..import_count + 1]).ok && |dt|::encode_sysv_hash(
-                @mutable workspace.sysv_bytes[..],
-                0,
-                @workspace.sysv
-            ).ok && |dt|::encode_gnu_hash(@mutable workspace.gnu_bytes[..], 0, @workspace.gnu).ok && |dt|::encode_versym(
+                @workspace.names[..import_count],
+                @mutable workspace.sysv_buckets[..],
+                @mutable workspace.sysv_chains[..],
+                @mutable workspace.sysv_tails[..]
+            );
+            let gnu_hdr: |dt|::ElfGnuHashHeader = |dt|::build_gnu_hash_slices(strings, @workspace.names[..import_count], @mutable workspace.gnu_chains[..]);
+            sysv_hdr.ok && gnu_hdr.ok && |dt|::encode_dynsym(@mutable workspace.symbol_bytes[..], 0, @workspace.symbols[..import_count + 1]).ok
+                && |dt|::encode_sysv_hash_slices(@mutable workspace.sysv_bytes[..], 0, sysv_hdr, @workspace.sysv_buckets[..], @workspace.sysv_chains[..]).ok
+                && |dt|::encode_gnu_hash_slices(@mutable workspace.gnu_bytes[..], 0, gnu_hdr, @workspace.gnu_chains[..]).ok && |dt|::encode_versym(
                 @mutable workspace.version_bytes[..],
                 0,
                 @workspace.versions[..import_count + 1]

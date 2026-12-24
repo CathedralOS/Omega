@@ -599,25 +599,6 @@ public machine encode_windows_internet_steps_with_scratch(
     out
 }
 
-public machine encode_windows_internet_steps(
-    steps: @[AuxStep],
-    count: u64
-) -> AuxExportCode
-    requires count <= steps.length {
-    mutable label_set: [bool8; 4];
-    mutable label_pos: [u64; 4];
-    mutable fixup_field: [u64; 8];
-    mutable fixup_target: [u64; 8];
-    encode_windows_internet_steps_with_scratch(
-        steps,
-        count,
-        @mutable label_set[..],
-        @mutable label_pos[..],
-        @mutable fixup_field[..],
-        @mutable fixup_target[..]
-    )
-}
-
 // 1:1 port of `hosted_entry.rs` failure-branch patcher for x86_64 rel32 and AArch64 imm26.
 public machine patch_hosted_failure_branch(
     arch: u8,

@@ -96,18 +96,7 @@ public machine test_entry_fixups_and_unresolved_call_fields()
     crashes? Trap {
     // AArch64 hosted entry fixups: adrp x9, #0; add x9, x9, #0; bl #0
     let arm_bytes: [u8; 12] = [
-        0x09u8,
-        0x00u8,
-        0x00u8,
-        0x90u8,
-        0x29u8,
-        0x01u8,
-        0x00u8,
-        0x91u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x94u8
+        0x09u8, 0x00u8, 0x00u8, 0x90u8, 0x29u8, 0x01u8, 0x00u8, 0x91u8, 0x00u8, 0x00u8, 0x00u8, 0x94u8
     ];
     let arm_fixups: [|cel|::HostedFixup; 3] = [
         |cel|::HostedFixup {
@@ -134,18 +123,7 @@ public machine test_entry_fixups_and_unresolved_call_fields()
 
     // Physical switch fixups
     let sw_bytes: [u8; 12] = [
-        0x48u8,
-        0x89u8,
-        0x25u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0xe8u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0x48u8, 0x89u8, 0x25u8, 0u8, 0u8, 0u8, 0u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8
     ];
     let sw_offs: [u64; 2] = [3u64, 8u64];
     assert_true(|cel|::validate_physical_switch_fixups(@sw_bytes[..], @sw_offs[..]));
@@ -194,9 +172,10 @@ public machine test_loop_header_detection_identity_and_sparse()
     mutable edges: [|cel|::BranchEdge; 16];
     edges[0u64] = |cel|::BranchEdge { src_index: 3u64, target_block_id: 1u64 };
     edges[1u64] = |cel|::BranchEdge { src_index: 2u64, target_block_id: 0u64 };
-    let fast_res: |cel|::LoopHeadersResult = |cel|::detect_x86_64_loop_headers(|cel|::ARCH_X86_64, @ids[..], 4u64, @edges[..], 2u64);
-    assert_true(fast_res.used_identity_fast_path);
-    assert_true(!fast_res.headers[0u64] && fast_res.headers[1u64] && !fast_res.headers[2u64] && !fast_res.headers[3u64]);
+    mutable headers: [bool8; 4];
+    let fast_ident: bool8 = |cel|::detect_x86_64_loop_headers_into(|cel|::ARCH_X86_64, @ids[..], 4u64, @edges[..], 2u64, @mutable headers[..]);
+    assert_true(fast_ident);
+    assert_true(!headers[0u64] && headers[1u64] && !headers[2u64] && !headers[3u64]);
 
     // Sparse non-identity blocks [10, 20, 30] take fallback path and mark headers[1].
     mutable sparse_ids: [u64; 16];
@@ -205,58 +184,20 @@ public machine test_loop_header_detection_identity_and_sparse()
     sparse_ids[2u64] = 30u64;
     mutable sparse_edges: [|cel|::BranchEdge; 16];
     sparse_edges[0u64] = |cel|::BranchEdge { src_index: 2u64, target_block_id: 20u64 };
-    let slow_res: |cel|::LoopHeadersResult = |cel|::detect_x86_64_loop_headers(|cel|::ARCH_X86_64, @sparse_ids[..], 3u64, @sparse_edges[..], 1u64);
-    assert_true(!slow_res.used_identity_fast_path && slow_res.headers[1u64] && !slow_res.headers[0u64]);
+    let slow_ident: bool8 = |cel|::detect_x86_64_loop_headers_into(|cel|::ARCH_X86_64, @sparse_ids[..], 3u64, @sparse_edges[..], 1u64, @mutable headers[..]);
+    assert_true(!slow_ident && headers[1u64] && !headers[0u64]);
 
     // Non-x86_64 architectures short-circuit immediately.
-    let arm_res: |cel|::LoopHeadersResult = |cel|::detect_x86_64_loop_headers(|cel|::ARCH_AARCH64, @ids[..], 4u64, @edges[..], 2u64);
-    assert_true(!arm_res.used_identity_fast_path && !arm_res.headers[1u64]);
+    let arm_ident: bool8 = |cel|::detect_x86_64_loop_headers_into(|cel|::ARCH_AARCH64, @ids[..], 4u64, @edges[..], 2u64, @mutable headers[..]);
+    assert_true(!arm_ident && !headers[1u64]);
 
     // Slice-backed `detect_x86_64_loop_headers_into` handles >16 blocks and clears dirty scratch.
     let big_ids: [u64; 20] = [
-        0u64,
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64,
-        18u64,
-        19u64
+        0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64
     ];
     let big_edges: [|cel|::BranchEdge; 1] = [|cel|::BranchEdge { src_index: 19u64, target_block_id: 17u64 }];
     mutable big_headers: [bool8; 20] = [
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true
+        true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true
     ];
     let big_fast: bool8 = |cel|::detect_x86_64_loop_headers_into(|cel|::ARCH_X86_64, @big_ids[..], 20u64, @big_edges[..], 1u64, @mutable big_headers[..]);
     assert_true(big_fast && !big_headers[0u64] && !big_headers[16u64] && big_headers[17u64] && !big_headers[19u64]);

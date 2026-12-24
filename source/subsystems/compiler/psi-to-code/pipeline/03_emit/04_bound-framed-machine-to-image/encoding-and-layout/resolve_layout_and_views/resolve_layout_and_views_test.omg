@@ -125,14 +125,7 @@ public machine test_sealed_routing_and_resolve_layout()
     assert_true(|rlv|::validate_compute_header(unknown_arch, @rows[..]) == |rlv|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
 
     let overflow_rows: [u64; 8] = [
-        0xffffffffffffffffu64,
-        1u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0xffffffffffffffffu64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     let overflow_header: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
         pre_layout_machine: 7u64,
@@ -251,22 +244,44 @@ public machine test_linux_argument_views_stubs_and_behavior()
     mem[9u64] = 0x00u8;
     let ptrs: [u64; 8] = [0u64, 6u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let zero_plan: |rlv|::ArgViewPlan = |rlv|::simulate_linux_argument_views(0u64, 0xfffffffffffffff4u64, @mem[..], 10u64, @ptrs[..]);
+    mutable descs: [|rlv|::ArgDescriptor; 8];
+    let zero_plan: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(
+        0u64,
+        0xfffffffffffffff4u64,
+        @mem[..],
+        10u64,
+        @ptrs[..],
+        @mutable descs[..]
+    );
     assert_true(zero_plan.status == |rlv|::ARG_VIEW_OK && !zero_plan.used_mmap && zero_plan.allocated_bytes == 0u64 && zero_plan.stack_delta == 16u64);
 
-    let overflow_plan: |rlv|::ArgViewPlan = |rlv|::simulate_linux_argument_views(1u64 << 60u64, 0x70000000u64, @mem[..], 10u64, @ptrs[..]);
+    let overflow_plan: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(
+        1u64 << 60u64,
+        0x70000000u64,
+        @mem[..],
+        10u64,
+        @ptrs[..],
+        @mutable descs[..]
+    );
     assert_true(overflow_plan.status == |rlv|::ARG_VIEW_BAD_ARGC_OVERFLOW && !overflow_plan.used_mmap);
 
-    let too_many_plan: |rlv|::ArgViewPlan = |rlv|::simulate_linux_argument_views(|rlv|::MAX_SIM_ARGS + 1u64, 0x70000000u64, @mem[..], 10u64, @ptrs[..]);
+    let too_many_plan: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(9u64, 0x70000000u64, @mem[..], 10u64, @ptrs[..], @mutable descs[..]);
     assert_true(too_many_plan.status == |rlv|::ARG_VIEW_BAD_ARGC_OVERFLOW && too_many_plan.descriptor_count == 0u64);
 
-    let mmap_err_plan: |rlv|::ArgViewPlan = |rlv|::simulate_linux_argument_views(3u64, 0xfffffffffffffff4u64, @mem[..], 10u64, @ptrs[..]);
+    let mmap_err_plan: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(
+        3u64,
+        0xfffffffffffffff4u64,
+        @mem[..],
+        10u64,
+        @ptrs[..],
+        @mutable descs[..]
+    );
     assert_true(mmap_err_plan.status == |rlv|::ARG_VIEW_BAD_MMAP_FAILURE && mmap_err_plan.used_mmap && mmap_err_plan.allocated_bytes == 48u64);
 
-    let ok_plan: |rlv|::ArgViewPlan = |rlv|::simulate_linux_argument_views(3u64, 0x70000000u64, @mem[..], 10u64, @ptrs[..]);
+    let ok_plan: |rlv|::ArgViewPlanHeader = |rlv|::simulate_linux_argument_views_into(3u64, 0x70000000u64, @mem[..], 10u64, @ptrs[..], @mutable descs[..]);
     assert_true(ok_plan.status == |rlv|::ARG_VIEW_OK && ok_plan.used_mmap && ok_plan.allocated_bytes == 48u64 && ok_plan.descriptor_count == 3u64
-        && ok_plan.stack_delta == 16u64 && ok_plan.descriptors[0u64].ptr == 0u64 && ok_plan.descriptors[0u64].len == 5u64 && ok_plan.descriptors[1u64].ptr == 6u64
-        && ok_plan.descriptors[1u64].len == 0u64 && ok_plan.descriptors[2u64].ptr == 7u64 && ok_plan.descriptors[2u64].len == 2u64);
+        && ok_plan.stack_delta == 16u64 && descs[0u64].ptr == 0u64 && descs[0u64].len == 5u64 && descs[1u64].ptr == 6u64 && descs[1u64].len == 0u64
+        && descs[2u64].ptr == 7u64 && descs[2u64].len == 2u64);
 
     // Slice-backed `simulate_linux_argument_views_into` supports >8 arguments cleanly.
     let ten_ptrs: [u64; 10] = [0u64, 6u64, 7u64, 0u64, 6u64, 7u64, 0u64, 6u64, 7u64, 0u64];

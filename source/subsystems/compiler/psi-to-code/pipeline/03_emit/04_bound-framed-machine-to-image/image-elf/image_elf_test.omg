@@ -16,8 +16,6 @@ public data ElfTestBufs {
     file_buf: [u8; 16384];
     table_buf: [u8; 512];
     linker: |linker|::Workspace;
-    sysv: |dt|::ElfSysvHash;
-    gnu: |dt|::ElfGnuHash;
     dyn_plan: |dl|::DynamicLayoutPlan;
     dyn_frags: [|dt|::FileFragment; 32];
     imp_slot_to_row: [u32; 8];
@@ -221,18 +219,28 @@ public machine test_dynamic_hashes_and_table_encoding(
         |dt|::NameSpan { start: 0u64, len: 6u64 },
         |dt|::NameSpan { start: 6u64, len: 5u64 }
     ];
-    require_ok(|dt|::build_sysv_hash(@mutable bufs.sysv, @pool[..], @spans[..]));
-    require_ok(bufs.sysv.bucket_count == 2u32 && bufs.sysv.chain_count == 3u32);
-    let r_sysv: |cb|::WriteResult = |dt|::encode_sysv_hash(@mutable bufs.table_buf[..], 0u64, @bufs.sysv);
+    mutable sysv_buckets: [u32; 4];
+    mutable sysv_chains: [u32; 5];
+    mutable sysv_tails: [u32; 4];
+    let sysv_hdr: |dt|::ElfSysvHashHeader = |dt|::build_sysv_hash_slices(
+        @pool[..],
+        @spans[..],
+        @mutable sysv_buckets[..],
+        @mutable sysv_chains[..],
+        @mutable sysv_tails[..]
+    );
+    require_ok(sysv_hdr.ok && sysv_hdr.bucket_count == 2u32 && sysv_hdr.chain_count == 3u32);
+    let r_sysv: |cb|::WriteResult = |dt|::encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, sysv_hdr, @sysv_buckets[..], @sysv_chains[..]);
     require_ok(r_sysv.ok && r_sysv.next_pos == 28u64);
 
-    require_ok(|dt|::build_gnu_hash(@mutable bufs.gnu, @pool[..], @spans[..]));
-    require_ok(bufs.gnu.bucket_count == 1u32 && bufs.gnu.symbol_offset == 1u32 && bufs.gnu.bucket0 == 1u32);
-    require_ok(bufs.gnu.bloom0 != 0u64);
+    mutable gnu_chains: [u32; 4];
+    let gnu_hdr: |dt|::ElfGnuHashHeader = |dt|::build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[..]);
+    require_ok(gnu_hdr.ok && gnu_hdr.bucket_count == 1u32 && gnu_hdr.symbol_offset == 1u32 && gnu_hdr.bucket0 == 1u32);
+    require_ok(gnu_hdr.bloom0 != 0u64);
     // First chain entry has stop bit 0 cleared; last entry has stop bit 0 set.
-    require_ok((bufs.gnu.chains[0u64] & 1u32) == 0u32);
-    require_ok((bufs.gnu.chains[1u64] & 1u32) == 1u32);
-    let r_gnu: |cb|::WriteResult = |dt|::encode_gnu_hash(@mutable bufs.table_buf[..], 0u64, @bufs.gnu);
+    require_ok((gnu_chains[0u64] & 1u32) == 0u32);
+    require_ok((gnu_chains[1u64] & 1u32) == 1u32);
+    let r_gnu: |cb|::WriteResult = |dt|::encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, gnu_hdr, @gnu_chains[..]);
     require_ok(r_gnu.ok && r_gnu.next_pos == 36u64);
 
     // Dynamic symbol + versym + verneed encoding sizes.
