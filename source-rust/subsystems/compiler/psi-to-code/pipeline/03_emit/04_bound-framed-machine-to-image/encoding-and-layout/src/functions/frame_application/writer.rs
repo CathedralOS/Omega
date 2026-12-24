@@ -105,9 +105,11 @@ impl<'a> FrameWriter<'a> {
 
     fn append(&mut self, bytes: &[u8]) -> Result<u64, FunctionFragmentFrameApplicationError> {
         let offset = self.bytes.len() as u64;
-        self.bytes
-            .try_reserve(bytes.len())
-            .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+        if bytes.len() > self.bytes.capacity() - self.bytes.len() {
+            self.bytes
+                .try_reserve(bytes.len())
+                .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+        }
         self.bytes.extend_from_slice(bytes);
         Ok(offset)
     }

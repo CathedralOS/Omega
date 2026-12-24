@@ -836,7 +836,11 @@ pub fn validate_non_return_effects(
         }
         _ => MachineEncodedControlEffect::FallThroughV1,
     };
-    let temporary_stack = balanced_temporary_stack(architecture, kind, effects);
+    let temporary_stack = if effects.stack != MachineEncodedStackEffect::UnchangedV1 {
+        balanced_temporary_stack(architecture, kind, effects)
+    } else {
+        false
+    };
     if effects.stack != MachineEncodedStackEffect::UnchangedV1 && !temporary_stack {
         return Err(NonReturnStackEffect(instruction));
     }

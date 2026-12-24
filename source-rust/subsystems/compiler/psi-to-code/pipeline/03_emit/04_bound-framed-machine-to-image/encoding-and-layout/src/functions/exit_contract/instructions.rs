@@ -572,30 +572,62 @@ pub(super) fn layout_rows_proven_unique(layout: &ResolvedMachineLayout) -> bool 
     {
         return false;
     }
-    let unique = |function: &machine_code::ResolvedSelectedFunctionLayout| {
-        let identities = || {
-            function
-                .blocks
-                .iter()
-                .flat_map(|block| block.instructions.iter().map(|row| row.instruction))
-        };
-        if identities().is_sorted_by(|left, right| left < right) {
+    let mut seen_epochs: Vec<u32> = Vec::new();
+    let mut epoch: u32 = 0;
+    let mut sorted: Vec<SelectedInstructionId> = Vec::new();
+    let mut unique = |function: &machine_code::ResolvedSelectedFunctionLayout| {
+        let mut count = 0usize;
+        let mut is_strictly_sorted = true;
+        let mut prev_id: Option<SelectedInstructionId> = None;
+        let mut max_id = 0u32;
+        for block in &function.blocks {
+            count += block.instructions.len();
+            for row in &block.instructions {
+                if let Some(prev) = prev_id
+                    && row.instruction <= prev
+                {
+                    is_strictly_sorted = false;
+                }
+                prev_id = Some(row.instruction);
+                if row.instruction.0 > max_id {
+                    max_id = row.instruction.0;
+                }
+            }
+        }
+        if is_strictly_sorted {
             return true;
         }
-        let count: usize = function
-            .blocks
-            .iter()
-            .map(|block| block.instructions.len())
-            .sum();
-        if identities().any(|identity| identity.0 as usize >= count) {
-            let mut sorted: Vec<_> = identities().collect();
+        if (max_id as usize) >= count {
+            sorted.clear();
+            sorted.reserve(count);
+            for block in &function.blocks {
+                for row in &block.instructions {
+                    sorted.push(row.instruction);
+                }
+            }
             sorted.sort_unstable();
-            return sorted.is_sorted_by(|left, right| left < right);
+            return sorted.windows(2).all(|pair| pair[0] < pair[1]);
         }
-        let mut seen = vec![false; count];
-        identities().all(|identity| !std::mem::replace(&mut seen[identity.0 as usize], true))
+        if epoch == u32::MAX {
+            seen_epochs.fill(0);
+            epoch = 0;
+        }
+        epoch += 1;
+        if seen_epochs.len() < count {
+            seen_epochs.resize(count, 0);
+        }
+        for block in &function.blocks {
+            for row in &block.instructions {
+                let slot = &mut seen_epochs[row.instruction.0 as usize];
+                if *slot == epoch {
+                    return false;
+                }
+                *slot = epoch;
+            }
+        }
+        true
     };
-    functions.iter().all(unique)
+    functions.iter().all(&mut unique)
 }
 
 pub(super) fn unique_layout_rows(

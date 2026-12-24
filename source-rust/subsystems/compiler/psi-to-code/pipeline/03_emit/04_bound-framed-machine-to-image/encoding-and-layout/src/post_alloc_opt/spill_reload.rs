@@ -220,14 +220,109 @@ pub(super) fn eliminate_redundant_spill_reloads(
     })
 }
 
+/// Fast O(V + E) DFS back-edge check across all blocks. Also returns `true`
+/// when an unreachable non-entry block has an outgoing edge, preserving exact
+/// parity with `promote_loop_invariant_reloads` (whose dominator table leaves
+/// `preds_of(block).is_empty()` blocks initialized to all-ones, so such edges
+/// satisfy `dominates(header, pred)`). Acyclic DAGs without orphan edges skip
+/// CSR predecessor and dominator allocation.
+pub(super) fn has_any_cycle(
+    block_count: usize,
+    succs: &SuccessorGraph,
+    state: &mut Vec<u8>,
+) -> bool {
+    if block_count == 0 {
+        return false;
+    }
+    state.clear();
+    state.resize(block_count, 0);
+    // Bit `0x80` marks blocks that have at least one incoming edge.
+    for src in 0..block_count {
+        for &dst in succs.of(src) {
+            let dst_idx = dst as usize;
+            if dst_idx < block_count {
+                state[dst_idx] |= 0x80;
+            }
+        }
+    }
+    for (block, &flags) in state.iter().enumerate().take(block_count).skip(1) {
+        if (flags & 0x80) == 0 && !succs.of(block).is_empty() {
+            return true;
+        }
+    }
+    state.fill(0);
+    // Iterative DFS stack of `(block, next_edge_index)`.
+    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(block_count.min(64));
+    for start in 0..block_count {
+        if state[start] != 0 {
+            continue;
+        }
+        state[start] = 1;
+        stack.push((start, 0));
+        while let Some((node, edge_index)) = stack.last_mut() {
+            let edges = succs.of(*node);
+            if *edge_index < edges.len() {
+                let next = edges[*edge_index] as usize;
+                *edge_index += 1;
+                if next >= block_count {
+                    continue;
+                }
+                match state[next] {
+                    1 => return true,
+                    0 => {
+                        state[next] = 1;
+                        stack.push((next, 0));
+                    }
+                    _ => {}
+                }
+            } else {
+                state[*node] = 2;
+                stack.pop();
+            }
+        }
+    }
+    false
+}
+
+/// Reusable scratch buffers for `forward_reloads` and `promote_loop_invariant_reloads`.
+#[derive(Default)]
+pub(super) struct ForwardReloadScratch {
+    in_state: Vec<Option<SlotState>>,
+    queue: VecDeque<u32>,
+    in_queue: Vec<bool>,
+    pub(super) dfs_state: Vec<u8>,
+}
+
 /// Eliminate redundant stack-slot reloads and forward stack-slot stores to
 /// subsequent loads across the fragment CFG. Returns `true` if any instruction
 /// bytes were modified or cleared.
+#[cfg(test)]
 pub(super) fn forward_reloads(
     fragment: &mut FunctionFragment,
     architecture: Architecture,
     frame_layout: Option<&FunctionTargetFrameLayout>,
     succs: &SuccessorGraph,
+) -> bool {
+    let mut scratch = ForwardReloadScratch::default();
+    let mut foreign_sites = ForeignSiteSet::default();
+    let escape = StackEscapeInfo::build(fragment, architecture, frame_layout);
+    forward_reloads_with_escape(
+        fragment,
+        architecture,
+        succs,
+        &escape,
+        &mut foreign_sites,
+        &mut scratch,
+    )
+}
+
+pub(super) fn forward_reloads_with_escape(
+    fragment: &mut FunctionFragment,
+    architecture: Architecture,
+    succs: &SuccessorGraph,
+    escape: &StackEscapeInfo,
+    foreign_sites: &mut ForeignSiteSet,
+    scratch: &mut ForwardReloadScratch,
 ) -> bool {
     if !matches!(architecture, Architecture::X86_64 | Architecture::Aarch64)
         || fragment.blocks.is_empty()
@@ -244,35 +339,52 @@ pub(super) fn forward_reloads(
         | Architecture::Wasm64 => return false,
     };
 
-    let escape = StackEscapeInfo::build(fragment, architecture, frame_layout);
     let block_count = fragment.blocks.len();
+    if block_count == 1 {
+        foreign_sites.populate_from_rows(&fragment.blocks[0].instructions);
+        let mut state = SlotState::EMPTY;
+        let mut changed = false;
+        for row in &mut fragment.blocks[0].instructions {
+            changed |= step_row_rewrite(
+                row,
+                &mut state,
+                architecture,
+                reg_count,
+                escape,
+                foreign_sites,
+            );
+        }
+        return changed;
+    }
 
     // Forward dataflow fixed point over `SlotState`.
-    let mut in_state: Vec<Option<SlotState>> = vec![None; block_count];
-    in_state[0] = Some(SlotState::EMPTY);
-    let mut queue: VecDeque<u32> = VecDeque::with_capacity(block_count);
-    let mut in_queue = vec![false; block_count];
-    queue.push_back(0);
-    in_queue[0] = true;
+    scratch.in_state.clear();
+    scratch.in_state.resize(block_count, None);
+    scratch.in_state[0] = Some(SlotState::EMPTY);
+    scratch.queue.clear();
+    scratch.in_queue.clear();
+    scratch.in_queue.resize(block_count, false);
+    scratch.queue.push_back(0);
+    scratch.in_queue[0] = true;
 
-    while let Some(block_u32) = queue.pop_front() {
+    while let Some(block_u32) = scratch.queue.pop_front() {
         let block_idx = block_u32 as usize;
-        in_queue[block_idx] = false;
-        let mut state = in_state[block_idx].unwrap_or(SlotState::EMPTY);
+        scratch.in_queue[block_idx] = false;
+        let mut state = scratch.in_state[block_idx].unwrap_or(SlotState::EMPTY);
         for row in &fragment.blocks[block_idx].instructions {
-            step_row_analyze(row, &mut state, architecture, &escape);
+            step_row_analyze(row, &mut state, architecture, escape);
         }
         for &succ_u32 in succs.of(block_idx) {
             let succ = succ_u32 as usize;
-            let merged = match in_state[succ] {
+            let merged = match scratch.in_state[succ] {
                 None => state,
                 Some(existing) => existing.intersect(&state, reg_count),
             };
-            if in_state[succ] != Some(merged) {
-                in_state[succ] = Some(merged);
-                if !in_queue[succ] {
-                    in_queue[succ] = true;
-                    queue.push_back(succ_u32);
+            if scratch.in_state[succ] != Some(merged) {
+                scratch.in_state[succ] = Some(merged);
+                if !scratch.in_queue[succ] {
+                    scratch.in_queue[succ] = true;
+                    scratch.queue.push_back(succ_u32);
                 }
             }
         }
@@ -280,18 +392,17 @@ pub(super) fn forward_reloads(
 
     // Rewrite pass using converged `in_state`.
     let mut changed = false;
-    let mut foreign_sites = ForeignSiteSet::default();
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
         foreign_sites.populate_from_rows(&block.instructions);
-        let mut state = in_state[block_idx].unwrap_or(SlotState::EMPTY);
+        let mut state = scratch.in_state[block_idx].unwrap_or(SlotState::EMPTY);
         for row in &mut block.instructions {
             changed |= step_row_rewrite(
                 row,
                 &mut state,
                 architecture,
                 reg_count,
-                &escape,
-                &foreign_sites,
+                escape,
+                foreign_sites,
             );
         }
     }
@@ -304,17 +415,16 @@ pub(super) fn forward_reloads(
 /// Hoists each slot load once into every non-loop predecessor of the loop header
 /// (and immediately after any rare internal/foreign call inside the loop when
 /// the slot is provably non-escaping).
-pub(super) fn promote_loop_invariant_reloads(
+pub(super) fn promote_loop_invariant_reloads_with_escape(
     fragment: &mut FunctionFragment,
-    frame_layout: Option<&FunctionTargetFrameLayout>,
     succs: &SuccessorGraph,
     live_in: &[u32],
+    escape: &StackEscapeInfo,
 ) -> bool {
     let block_count = fragment.blocks.len();
     if !(2..=512).contains(&block_count) || live_in.len() != block_count {
         return false;
     }
-    let escape = StackEscapeInfo::build(fragment, Architecture::X86_64, frame_layout);
     if escape.unknown_escape {
         return false;
     }
@@ -938,7 +1048,7 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
 
 /// Per-function stack-escape classification distinguishing non-escaping compiler
 /// spill/local slots from address-taken `stable_address_loans` slots.
-struct StackEscapeInfo {
+pub(super) struct StackEscapeInfo {
     /// True if any instruction in the function materializes a stack address.
     any_escape: bool,
     /// True if an untracked stack escape exists (no `FunctionTargetFrameLayout`
@@ -950,7 +1060,7 @@ struct StackEscapeInfo {
 }
 
 impl StackEscapeInfo {
-    fn build(
+    pub(super) fn build(
         fragment: &FunctionFragment,
         architecture: Architecture,
         frame_layout: Option<&FunctionTargetFrameLayout>,

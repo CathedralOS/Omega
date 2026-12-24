@@ -405,6 +405,7 @@ fn masked_field_requires_bmi2_dead_flags_and_no_retained_wraparound() {
             &mut ForeignSiteSet::default(),
             &mut Vec::new(),
             &mut Vec::new(),
+            None,
         );
         rows.iter()
             .flat_map(|row| row.bytes.iter().copied())

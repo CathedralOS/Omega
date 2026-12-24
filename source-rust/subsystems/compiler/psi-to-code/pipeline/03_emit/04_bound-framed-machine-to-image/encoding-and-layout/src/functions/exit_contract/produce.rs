@@ -8,7 +8,7 @@ use encoding_admission::exit_requirements::{
     prepare_process_exit, prepare_return_value, prepare_trap, scalar_return_view,
     validate_non_return_effects,
 };
-use encoding_admission::fragment_origins::FunctionOriginCursor;
+use encoding_admission::fragment_origins::{ExitControl, FunctionOriginCursor};
 use selected_instructions::{
     MachineAlternativeFamily, SelectedInstructionKind, SelectedTerminator, terminator_instruction,
 };
@@ -38,11 +38,12 @@ fn matches_positional_unique<A, B, K: Ord>(
     true
 }
 
+#[inline]
 #[allow(clippy::too_many_arguments)]
 fn validate_writes_and_check_stack_direct(
     unit_defs: &[RegisterUnitId],
     unit_clobbers: &[RegisterUnitId],
-    footprint_handle: machine_code::SelectedFormDecodedFootprintHandle,
+    footprint: Option<&machine_code::SelectedFormDecodedFootprint>,
     callee_saved: &UnitSet,
     link_units: &UnitSet,
     stack_units: &UnitSet,
@@ -50,13 +51,18 @@ fn validate_writes_and_check_stack_direct(
     allow_link_write: bool,
     instruction: SelectedInstructionId,
     modified_callee_saved: &mut UnitSet,
-    encoded: &machine_code::SelectedFormEncodedRowStore,
     fast_restricted_low: Option<u128>,
     clean_footprint_addrs: &mut [usize; 512],
     check_stack_writes: bool,
 ) -> Result<bool, WholeFunctionExitContractError> {
     let mut touches_stack = false;
     let mut validate = |unit: &RegisterUnitId| {
+        if let Some(restricted_low) = fast_restricted_low
+            && (unit.0 as usize) < 128
+            && (restricted_low & (1u128 << unit.0)) == 0
+        {
+            return Ok(());
+        }
         if check_stack_writes && stack_units.contains(unit) {
             touches_stack = true;
         }
@@ -82,7 +88,7 @@ fn validate_writes_and_check_stack_direct(
     for unit in unit_clobbers {
         validate(unit)?;
     }
-    if let Some(footprint) = encoded.footprint(footprint_handle) {
+    if let Some(footprint) = footprint {
         if footprint.implicit_defs.is_empty() && footprint.implicit_clobbers.is_empty() {
             return Ok(touches_stack);
         }
@@ -475,21 +481,16 @@ pub(crate) fn check_exits(
                     return Err(InstructionRosterMismatch(instruction.id));
                 }
                 let control = origin_cursor
-                    .control_for(function, block, terminal_id, instruction)
+                    .exit_control_for(function, block, terminal_id, instruction)
                     .map_err(|_| RootMismatch)?;
                 let return_edge = match control {
-                    Control::Return { psi_return_edge } => Some(psi_return_edge),
-                    Control::EliminateEmpty { .. }
-                    | Control::OperationTrap { .. }
-                    | Control::Crash { .. }
-                    | Control::PrivilegeExit { .. }
-                    | Control::HostedExitProcess { .. }
-                    | Control::None
-                    | Control::Jump { .. }
-                    | Control::InternalCall { .. }
-                    | Control::TailCall { .. }
-                    | Control::NormalizedForeignCall { .. }
-                    | Control::ConditionalBranch { .. } => None,
+                    ExitControl::Return { psi_return_edge } => Some(psi_return_edge),
+                    ExitControl::None
+                    | ExitControl::EliminateEmpty
+                    | ExitControl::OperationTrap
+                    | ExitControl::Crash { .. }
+                    | ExitControl::HostedExitProcess { .. }
+                    | ExitControl::Other => None,
                 };
                 let (resolved_block, resolved_row) = if let Some(candidate) = layout_block
                     .instructions
@@ -540,11 +541,12 @@ pub(crate) fn check_exits(
                 }
                 let is_privileged_stop = machine_instruction.alternative.encoded.control
                     == MachineEncodedControlEffect::PrivilegedStopV1;
+                let enc_footprint = encoded.footprint(enc_row.footprint);
                 let touches_stack = if !exact_control_privileged_exit {
                     validate_writes_and_check_stack_direct(
                         machine_instruction.unit_defs.as_slice(),
                         machine_instruction.unit_clobbers.as_slice(),
-                        enc_row.footprint,
+                        enc_footprint,
                         &callee_saved,
                         &link_units,
                         &stack_units,
@@ -552,7 +554,6 @@ pub(crate) fn check_exits(
                         allow_link_write,
                         instruction.id,
                         &mut modified_callee_saved,
-                        encoded,
                         fast_restricted_low,
                         &mut clean_footprint_addrs,
                         !is_privileged_stop,
@@ -562,9 +563,9 @@ pub(crate) fn check_exits(
                 };
                 if matches!(
                     control,
-                    Control::EliminateEmpty { .. }
-                        | Control::Crash { .. }
-                        | Control::OperationTrap { .. }
+                    ExitControl::EliminateEmpty
+                        | ExitControl::Crash { .. }
+                        | ExitControl::OperationTrap
                 ) {
                     let encoding_row = ExitInstructionEncoding::from_row(enc_row);
                     let end = resolved_block
@@ -580,7 +581,7 @@ pub(crate) fn check_exits(
                         end,
                         encoded,
                     )?;
-                    if let Control::Crash { psi_edge, cause } = control {
+                    if let ExitControl::Crash { psi_edge, cause } = control {
                         crashes.push(machine_code::WholeFunctionCrashEvidence {
                             block: block.id,
                             psi_edge,
@@ -590,7 +591,7 @@ pub(crate) fn check_exits(
                             bytes: resolved_row.bytes.to_vec(),
                         });
                     }
-                } else if let Control::HostedExitProcess { completion_edge } = control {
+                } else if let ExitControl::HostedExitProcess { completion_edge } = control {
                     let encoding_row = ExitInstructionEncoding::from_row(enc_row);
                     if machine_instruction
                         .unit_defs
@@ -825,18 +826,17 @@ pub(crate) fn check_exits(
                         return Err(NonReturnStackEffect(instruction.id));
                     }
                     // Fast zero-allocation in-place non-return validation (~95% of all rows!).
-                    let expected_effects =
-                        if let Some(footprint) = encoded.footprint(enc_row.footprint) {
-                            &footprint.encoded
-                        } else if let machine_code::SelectedFormEncodingState::DeferredControl {
-                            alternatives,
-                            ..
-                        } = &enc_row.state
-                        {
-                            &alternatives.baseline.footprint.encoded
-                        } else {
-                            return Err(InstructionRosterMismatch(instruction.id));
-                        };
+                    let expected_effects = if let Some(footprint) = enc_footprint {
+                        &footprint.encoded
+                    } else if let machine_code::SelectedFormEncodingState::DeferredControl {
+                        alternatives,
+                        ..
+                    } = &enc_row.state
+                    {
+                        &alternatives.baseline.footprint.encoded
+                    } else {
+                        return Err(InstructionRosterMismatch(instruction.id));
+                    };
                     let address = if enc_row.address.is_some() {
                         encoded.address(enc_row.address)
                     } else {
