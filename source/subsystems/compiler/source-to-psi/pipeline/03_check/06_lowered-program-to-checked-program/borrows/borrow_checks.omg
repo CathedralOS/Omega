@@ -611,8 +611,468 @@ machine temp_loan_dead_before(
     }
 }
 
+machine block_reaches(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    block_count: u64,
+    start_local: u64,
+    target_local: u64
+) -> bool8 {
+    transition block_count == 0u64 || start_local >= block_count || target_local >= block_count || block_count > |check_workspace|::MAX_MACHINE_BLOCKS {
+        true -> true,
+        false -> {
+            mutable visited: [bool8; |check_workspace|::MAX_MACHINE_BLOCKS];
+            mutable stack: [u64; |check_workspace|::MAX_MACHINE_BLOCKS];
+            visited[start_local] = start_local != target_local;
+            stack[0] = start_local;
+            dfs(workspace, block_count, target_local, @mutable visited, @mutable stack, 1u64, block_count)
+        }
+    }
+
+    machine push_succs(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block_count: u64,
+        target_local: u64,
+        visited: @mutable [bool8; |check_workspace|::MAX_MACHINE_BLOCKS],
+        stack: @mutable [u64; |check_workspace|::MAX_MACHINE_BLOCKS],
+        stack_len: u64,
+        edge: u64,
+        end: u64
+    ) -> u64
+        requires edge <= end
+            && end <= |check_workspace|::MAX_MACHINE_EDGES
+            && stack_len <= |check_workspace|::MAX_MACHINE_BLOCKS
+            && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS
+        ensures result <= |check_workspace|::MAX_MACHINE_BLOCKS + 1u64
+        terminates by end - edge {
+        transition edge == end {
+            true -> stack_len,
+            false -> {
+                let next_blk: u64 = workspace.succ_targets[edge];
+                transition next_blk == target_local {
+                    true -> |check_workspace|::MAX_MACHINE_BLOCKS + 1u64,
+                    false -> {
+                        let next_len: u64 = match next_blk < block_count && !visited[next_blk] && stack_len < stack.length {
+                            true -> {
+                                visited[next_blk] = true;
+                                stack[stack_len] = next_blk;
+                                stack_len + 1u64
+                            },
+                            false -> stack_len
+                        };
+                        push_succs(workspace, block_count, target_local, visited, stack, next_len, edge + 1u64, end)
+                    }
+                }
+            }
+        }
+    }
+
+    machine dfs(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block_count: u64,
+        target_local: u64,
+        visited: @mutable [bool8; |check_workspace|::MAX_MACHINE_BLOCKS],
+        stack: @mutable [u64; |check_workspace|::MAX_MACHINE_BLOCKS],
+        stack_len: u64,
+        fuel: u64
+    ) -> bool8
+        requires stack_len <= |check_workspace|::MAX_MACHINE_BLOCKS && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS
+        terminates by fuel {
+        transition {
+            stack_len == 0u64 -> false,
+            fuel == 0u64 -> true,
+            _ -> {
+                let popped: u64 = stack_len - 1u64;
+                let cur: u64 = stack[popped];
+                transition cur >= block_count || cur + 1u64 >= workspace.succ_offsets.length {
+                    true -> true,
+                    false -> {
+                        let start: u64 = workspace.succ_offsets[cur];
+                        let end: u64 = workspace.succ_offsets[cur + 1u64];
+                        transition start > end || end > |check_workspace|::MAX_MACHINE_EDGES {
+                            true -> true,
+                            false -> {
+                                let after: u64 = push_succs(workspace, block_count, target_local, visited, stack, popped, start, end);
+                                transition after > |check_workspace|::MAX_MACHINE_BLOCKS {
+                                    true -> true,
+                                    false -> dfs(workspace, block_count, target_local, visited, stack, after, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_block_of_inst(
+    program: @|lpir|::LoweredProgram,
+    m_bstart: u64,
+    offset: u64,
+    m_bcount: u64,
+    target_slot: u64
+) -> u64
+    requires offset <= m_bcount
+    terminates by m_bcount - offset {
+    transition offset == m_bcount {
+        true -> program.blocks.length,
+        false -> {
+            let bs: u64 = m_bstart +| offset;
+            transition bs >= program.blocks.length {
+                true -> program.blocks.length,
+                false -> {
+                    let blk: |lpir|::LoweredBlock = program.blocks[bs];
+                    let s: u64 = blk.inst_start as u64;
+                    let e: u64 = s +| (blk.inst_count as u64);
+                    transition target_slot >= s && target_slot < e {
+                        true -> bs,
+                        false -> find_block_of_inst(program, m_bstart, offset + 1u64, m_bcount, target_slot)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine call_args_safe_for_dead_loan(
+    program: @|lpir|::LoweredProgram,
+    call: |lpir|::LoweredInst,
+    target_val: u32,
+    offset: u64,
+    count: u64
+) -> bool8
+    requires offset <= count
+    terminates by count - offset {
+    transition offset == count {
+        true -> true,
+        false -> {
+            let arg_pos: u64 = (call.arg_b as u64) +| offset;
+            transition arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
+                true -> false,
+                false -> {
+                    let arg_id: u32 = program.args[arg_pos];
+                    let arg_slot: u64 = (arg_id as u64) -| 1u64;
+                    transition arg_id == 0u32 || arg_slot >= program.insts.length {
+                        true -> false,
+                        false -> {
+                            let arg_ty: u32 = program.insts[arg_slot].type_id as u32;
+                            let safe: bool8 = arg_id == target_val || |value_storage|::reference_free(program, @program.types, arg_ty) || (|lowered_types|::type_kind(
+                                @program.types.pool,
+                                arg_ty
+                            ) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@program.types.pool, arg_ty) == |lowered_types|::REF_ACCESS_SHARED);
+                            transition safe {
+                                true -> call_args_safe_for_dead_loan(program, call, target_val, offset + 1u64, count),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine none_uses_ssa_in_range(
+    program: @|lpir|::LoweredProgram,
+    idx: u64,
+    end: u64,
+    target: u32
+) -> bool8
+    requires idx <= end && end <= program.insts.length
+    terminates by end - idx {
+    transition idx == end {
+        true -> true,
+        false -> {
+            transition inst_uses_ssa_target(program, program.insts[idx], target) {
+                true -> false,
+                false -> none_uses_ssa_in_range(program, idx + 1u64, end, target)
+            }
+        }
+    }
+}
+
+machine other_blocks_no_value_use(
+    program: @|lpir|::LoweredProgram,
+    block_start: u64,
+    offset: u64,
+    block_count: u64,
+    skip_block_slot: u64,
+    target: u32
+) -> bool8
+    requires offset <= block_count
+    terminates by block_count - offset {
+    transition offset == block_count {
+        true -> true,
+        false -> {
+            let bs: u64 = block_start +| offset;
+            transition bs == skip_block_slot {
+                true -> other_blocks_no_value_use(program, block_start, offset + 1u64, block_count, skip_block_slot, target),
+                false -> {
+                    transition bs >= program.blocks.length || bs >= (program.block_count as u64) {
+                        true -> false,
+                        false -> {
+                            let blk: |lpir|::LoweredBlock = program.blocks[bs];
+                            let s: u64 = blk.inst_start as u64;
+                            let e: u64 = s +| (blk.inst_count as u64);
+                            transition s <= e && e <= program.insts.length && blk.term_val_a != target && blk.term_val_b != target && none_uses_ssa_in_range(
+                                    program,
+                                    s,
+                                    e,
+                                    target
+                                ) {
+                                true -> other_blocks_no_value_use(program, block_start, offset + 1u64, block_count, skip_block_slot, target),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_unique_loan_call_store(
+    program: @|lpir|::LoweredProgram,
+    m: |lpir|::LoweredMachine,
+    loan_b_slot: u64,
+    loan_blk: |lpir|::LoweredBlock,
+    loan_id: u32,
+    b_end: u64,
+    slot: u64
+) -> UniqueLoanStore
+    requires slot <= b_end && b_end <= program.insts.length
+    terminates by b_end - slot {
+    transition slot == b_end {
+        true -> UniqueLoanStore { .. },
+        false -> {
+            let cur_id: u32 = (slot + 1u64) as u32;
+            let inst: |lpir|::LoweredInst = program.insts[slot];
+            let uses: bool8 = inst_uses_ssa_target(program, inst, loan_id);
+            transition !uses {
+                true -> find_unique_loan_call_store(program, m, loan_b_slot, loan_blk, loan_id, b_end, slot + 1u64),
+                false ->
+                    match inst.op == |lpir|::OP_CALL && inst.imm_u64 > 0u64 && |lowered_types|::type_kind(@program.types.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE
+                            && call_args_safe_for_dead_loan(program, inst, loan_id, 0u64, inst.imm_u64) && loan_blk.term_val_a != loan_id && loan_blk.term_val_b != loan_id
+                            && loan_blk.term_val_a != cur_id && loan_blk.term_val_b != cur_id && none_uses_ssa_in_range(program, slot + 1u64, b_end, loan_id)
+                            && other_blocks_no_value_use(program, m.block_start as u64, 0u64, m.block_count as u64, loan_b_slot, loan_id) && other_blocks_no_value_use(
+                            program,
+                            m.block_start as u64,
+                            0u64,
+                            m.block_count as u64,
+                            loan_b_slot,
+                            cur_id
+                        ) {
+                        true -> find_unique_loan_store(program, slot + 1u64, b_end, cur_id, (b_end + 1u64) as u32, UniqueLoanStore { .. }),
+                        false -> UniqueLoanStore { .. }
+                    }
+            }
+        }
+    }
+}
+
+machine multi_block_call_loan_dead_before(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    m: |lpir|::LoweredMachine,
+    cur_b_slot: u64,
+    inst_id: u32,
+    loan_id: u32,
+    loan_slot: u64
+) -> bool8 {
+    let m_bstart: u64 = m.block_start as u64;
+    let m_bcount: u64 = m.block_count as u64;
+    let loan_b_slot: u64 = find_block_of_inst(program, m_bstart, 0u64, m_bcount, loan_slot);
+    transition loan_b_slot >= program.blocks.length || loan_b_slot >= (program.block_count as u64) || cur_b_slot < m_bstart || cur_b_slot >= m_bstart +| m_bcount {
+        true -> false,
+        false -> {
+            let loan_blk: |lpir|::LoweredBlock = program.blocks[loan_b_slot];
+            let loan_b_start: u64 = loan_blk.inst_start as u64;
+            let loan_b_end: u64 = loan_b_start +| (loan_blk.inst_count as u64);
+            transition loan_b_start > loan_b_end || loan_slot < loan_b_start || loan_slot >= loan_b_end || loan_b_end > program.insts.length || loan_b_end >(program.inst_count as u64) {
+                true -> false,
+                false -> {
+                    let cur_local_blk: u64 = cur_b_slot -| m_bstart;
+                    let next_loan_slot: u64 = loan_slot +| 1u64;
+                    transition next_loan_slot <= loan_b_end && loan_b_end <= program.insts.length {
+                        false -> false,
+                        true -> {
+                            let binding: UniqueLoanStore = find_unique_loan_call_store(program, m, loan_b_slot, loan_blk, loan_id, loan_b_end, next_loan_slot);
+                            let storage_id: u32 = binding.storage_id;
+                            let storage_slot: u64 = (storage_id as u64) -| 1u64;
+                            let m_lstart: u64 = m.local_start as u64;
+                            let m_lend: u64 = m_lstart +| (m.local_count as u64);
+                            let store_order_ok: bool8 = loan_b_slot != cur_b_slot || binding.store_id < inst_id;
+                            transition !binding.ok || !store_order_ok || storage_id == 0u32 || storage_slot < m_lstart || storage_slot >= m_lend
+                                    || storage_slot >= program.locals.length || program.locals[storage_slot].is_mutable || program.locals[storage_slot].is_param {
+                                true -> false,
+                                false -> scan_blocks(program, workspace, m_bstart, m_bcount, cur_local_blk, inst_id, storage_id, binding.store_id, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_load_uses_in_block(
+        program: @|lpir|::LoweredProgram,
+        s: u64,
+        e: u64,
+        load_id: u32,
+        inst_id: u32,
+        is_current_block: bool8
+    ) -> bool8
+        requires s <= e && e <= program.insts.length
+        terminates by e - s {
+        transition s == e {
+            true -> true,
+            false -> {
+                let cid: u32 = (s + 1u64) as u32;
+                let row: |lpir|::LoweredInst = program.insts[s];
+                transition !inst_uses_ssa_target(program, row, load_id) {
+                    true -> check_load_uses_in_block(program, s + 1u64, e, load_id, inst_id, is_current_block),
+                    false -> {
+                        let ok: bool8 = (!is_current_block || cid < inst_id) && row.op == |lpir|::OP_CALL && |value_storage|::reference_free(
+                            program,
+                            @program.types,
+                            row.type_id as u32
+                        ) && call_args_safe_for_dead_loan(program, row, load_id, 0u64, row.imm_u64);
+                        transition ok {
+                            true -> check_load_uses_in_block(program, s + 1u64, e, load_id, inst_id, is_current_block),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_block_for_storage(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        m_bcount: u64,
+        cur_local_blk: u64,
+        other_local_blk: u64,
+        blk: |lpir|::LoweredBlock,
+        e: u64,
+        idx: u64,
+        inst_id: u32,
+        storage_id: u32,
+        store_id: u32
+    ) -> bool8
+        requires idx <= e && e <= program.insts.length
+        terminates by e - idx {
+        transition idx == e {
+            true -> true,
+            false -> {
+                let cid: u32 = (idx + 1u64) as u32;
+                let row: |lpir|::LoweredInst = program.insts[idx];
+                let is_cur: bool8 = other_local_blk == cur_local_blk;
+                transition {
+                    row.op == |lpir|::OP_STORE_LOCAL && row.arg_a == storage_id -> {
+                        transition cid == store_id {
+                            true ->
+                                check_block_for_storage(
+                                    program,
+                                    workspace,
+                                    m_bcount,
+                                    cur_local_blk,
+                                    other_local_blk,
+                                    blk,
+                                    e,
+                                    idx + 1u64,
+                                    inst_id,
+                                    storage_id,
+                                    store_id
+                                ),
+                            false -> false
+                        }
+                    },
+                    row.op == |lpir|::OP_LOAD_LOCAL && row.arg_a == storage_id -> {
+                        let ok_pos: bool8 = match is_cur {
+                            true -> cid < inst_id && !block_reaches(workspace, m_bcount, cur_local_blk, cur_local_blk),
+                            false -> !block_reaches(workspace, m_bcount, cur_local_blk, other_local_blk)
+                        };
+                        let ok_term: bool8 = blk.term_val_a != cid && blk.term_val_b != cid;
+                        transition ok_pos && ok_term && check_load_uses_in_block(program, idx + 1u64, e, cid, inst_id, is_cur) {
+                            true ->
+                                check_block_for_storage(
+                                    program,
+                                    workspace,
+                                    m_bcount,
+                                    cur_local_blk,
+                                    other_local_blk,
+                                    blk,
+                                    e,
+                                    idx + 1u64,
+                                    inst_id,
+                                    storage_id,
+                                    store_id
+                                ),
+                            false -> false
+                        }
+                    },
+                    _ ->
+                        check_block_for_storage(program, workspace, m_bcount, cur_local_blk, other_local_blk, blk, e, idx + 1u64, inst_id, storage_id, store_id)
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        m_bstart: u64,
+        m_bcount: u64,
+        cur_local_blk: u64,
+        inst_id: u32,
+        storage_id: u32,
+        store_id: u32,
+        offset: u64
+    ) -> bool8
+        requires offset <= m_bcount
+        terminates by m_bcount - offset {
+        transition offset == m_bcount {
+            true -> true,
+            false -> {
+                let bs: u64 = m_bstart +| offset;
+                transition bs >= program.blocks.length {
+                    true -> false,
+                    false -> {
+                        let blk: |lpir|::LoweredBlock = program.blocks[bs];
+                        let s: u64 = blk.inst_start as u64;
+                        let e: u64 = s +| (blk.inst_count as u64);
+                        transition s > e || e > program.insts.length {
+                            true -> false,
+                            false -> {
+                                transition check_block_for_storage(
+                                        program,
+                                        workspace,
+                                        m_bcount,
+                                        cur_local_blk,
+                                        offset,
+                                        blk,
+                                        e,
+                                        s,
+                                        inst_id,
+                                        storage_id,
+                                        store_id
+                                    ) {
+                                    true -> scan_blocks(program, workspace, m_bstart, m_bcount, cur_local_blk, inst_id, storage_id, store_id, offset + 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine loan_dead_before(
     program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
     machine_idx: u32,
     block_idx: u32,
     inst_id: u32,
@@ -634,7 +1094,7 @@ machine loan_dead_before(
             let loan_inst: |lpir|::LoweredInst = program.insts[loan_slot];
             transition b_start > b_end || loan_slot < b_start || loan_slot >= b_end || loan_slot + 1u64 > b_end || b_end > program.insts.length
                     || b_end >(program.inst_count as u64) {
-                true -> false,
+                true -> loan_inst.op == |lpir|::OP_BORROW && multi_block_call_loan_dead_before(program, workspace, m, b_slot, inst_id, loan_id, loan_slot),
                 false -> {
                     let binding: UniqueLoanStore = match {
                         loan_inst.op == |lpir|::OP_STORE_LOCAL -> UniqueLoanStore { ok: true, storage_id: loan_inst.arg_a, store_id: loan_id },
@@ -648,7 +1108,7 @@ machine loan_dead_before(
                     transition !binding.ok || binding.storage_id == 0u32 || binding.store_id >= inst_id || storage_slot < m_local_start || storage_slot >= m_local_end
                             || storage_slot >= program.locals.length || storage_slot >= (program.local_count as u64) {
                         true ->
-                            (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && temp_loan_dead_before(
+                            (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && (temp_loan_dead_before(
                                 program,
                                 m,
                                 b_slot,
@@ -657,7 +1117,15 @@ machine loan_dead_before(
                                 b_end,
                                 loan_id,
                                 inst_id
-                            ),
+                            ) || (loan_inst.op == |lpir|::OP_BORROW && multi_block_call_loan_dead_before(
+                                program,
+                                workspace,
+                                m,
+                                b_slot,
+                                inst_id,
+                                loan_id,
+                                loan_slot
+                            ))),
                         false -> {
                             let local: |lpir|::LoweredLocal = program.locals[storage_slot];
                             transition local.is_mutable || local.is_param {
@@ -750,7 +1218,7 @@ machine active_match(
                 target == 0 || target > |lpir|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) || previous >= handle ->
                     invalid,
                 |check_workspace|::val_origin_local_at(workspace, target -1) != requested.root -> invalid,
-                !writing_through_self && !disjoint_windows && matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, machine_idx, block_idx, inst_id, loan) ->
+                !writing_through_self && !disjoint_windows && matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, workspace, machine_idx, block_idx, inst_id, loan) ->
                     true,
                 _ -> active_match(program, workspace, requested, query, machine_idx, block_idx, inst_id, previous)
             }
