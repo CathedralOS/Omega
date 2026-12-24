@@ -19,54 +19,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   admission:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Require the shared Omega specification and Wasm target library packages
-        run: |
-          compgen -G "$GITHUB_WORKSPACE/wiki/spec/*/*.md" > /dev/null || { echo "::error::The repository specification is missing"; exit 1; }
-          compgen -G "$GITHUB_WORKSPACE/wiki/spec/build/*.md" > /dev/null || { echo "::error::The Wasm build specification docs are missing"; exit 1; }
-          for target in wasm32_wasi wasm32_freestanding wasm32_wasi_p2 wasm64_wasi wasm64_freestanding; do
-            test -f "$GITHUB_WORKSPACE/source/library/system/calling/platforms/wasm/${target}/calling.omg" || { echo "::error::Missing library calling policy for ${target}"; exit 1; }
-            test -f "$GITHUB_WORKSPACE/source/library/system/entry/platforms/wasm/${target}/entry.omg" || { echo "::error::Missing library entry contract for ${target}"; exit 1; }
-          done
-      - name: Check installed core, hosted compiler Build registrations, and supplier reachability
-        run: |
-          release_dir="$RUNNER_TEMP/omega-release"
-          mkdir -p "$release_dir"
-          curl -fsSL -o "$release_dir/omega.tar.gz" \
-            "https://github.com/CathedralOS/Omega/releases/download/v0.1.0-alpha.8/omega-0.1.0-alpha.8-x86_64-unknown-linux-gnu.tar.gz"
-          printf '%s  %s\n' \
-            "f52c3b4e070b66ba72a7e63f2650ede63f59f8e4557ce711fe68d85e7fd86e35" \
-            "$release_dir/omega.tar.gz" | sha256sum -c -
-          tar -xzf "$release_dir/omega.tar.gz" -C "$release_dir"
-          omega_bin="$release_dir/omega-0.1.0-alpha.8-x86_64-unknown-linux-gnu/bin/omega"
-          "$omega_bin" build \
-            --build-dir "$RUNNER_TEMP/construct-tests" \
-            tests/bootstrap/independent/construct/tests_cli/build.omg
-          "$RUNNER_TEMP/construct-tests/omega-program"
-          "$omega_bin" build \
-            --build-dir "$RUNNER_TEMP/route-tests" \
-            tests/bootstrap/route/tests_cli/build.omg
-          "$RUNNER_TEMP/route-tests/omega-program"
-      - name: Check Omega run examples and integration fixtures
-        run: |
-          refuse_matches() {
-            if git grep -nI -E "$@"; then
-              echo "::error::Use omega run for interpretation and omega build --compare-tests for registered test comparisons."
-              exit 1
-            else
-              test "$?" -eq 1
-            fi
-          }
-          refuse_matches -e 'omega[[:space:]]+run[[:space:]]+([^`[:space:]]+[[:space:]]+)*--(both|engine)([^[:alnum:]_-]|$)' -- \
-            '*.md' '*.omg' '.github/workflows/*.yml'
-          refuse_matches -e '"--(both|engine)"' -- source-rust/application/tests
       - name: Check PR title and metadata
         if: github.event_name == 'pull_request'
         env:
@@ -105,3 +66,86 @@ jobs:
           fi
 
           exit "$failed"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: github.event_name != 'pull_request' || github.event.action != 'edited'
+        with:
+          persist-credentials: false
+      - name: Require the shared Omega specification and Wasm target library packages
+        if: github.event_name != 'pull_request' || github.event.action != 'edited'
+        run: |
+          compgen -G "$GITHUB_WORKSPACE/wiki/spec/*/*.md" > /dev/null || { echo "::error::The repository specification is missing"; exit 1; }
+          compgen -G "$GITHUB_WORKSPACE/wiki/spec/build/*.md" > /dev/null || { echo "::error::The Wasm build specification docs are missing"; exit 1; }
+          for target in wasm32_wasi wasm32_freestanding wasm32_wasi_p2 wasm64_wasi wasm64_freestanding; do
+            test -f "$GITHUB_WORKSPACE/source/library/system/calling/platforms/wasm/${target}/calling.omg" || { echo "::error::Missing library calling policy for ${target}"; exit 1; }
+            test -f "$GITHUB_WORKSPACE/source/library/system/entry/platforms/wasm/${target}/entry.omg" || { echo "::error::Missing library entry contract for ${target}"; exit 1; }
+          done
+      - name: Cache Omega release binary
+        if: github.event_name != 'pull_request' || github.event.action != 'edited'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/omega-release
+          key: omega-release-v0.1.0-alpha.8-f52c3b4e070b66ba
+      - name: Check installed core, hosted compiler Build registrations, and supplier reachability
+        if: github.event_name != 'pull_request' || github.event.action != 'edited'
+        run: |
+          set -euo pipefail
+          release_dir="$RUNNER_TEMP/omega-release"
+          omega_bin="$release_dir/omega-0.1.0-alpha.8-x86_64-unknown-linux-gnu/bin/omega"
+          if [ ! -x "$omega_bin" ]; then
+            mkdir -p "$release_dir"
+            curl -fsSL -o "$release_dir/omega.tar.gz" \
+              "https://github.com/CathedralOS/Omega/releases/download/v0.1.0-alpha.8/omega-0.1.0-alpha.8-x86_64-unknown-linux-gnu.tar.gz"
+            printf '%s  %s\n' \
+              "f52c3b4e070b66ba72a7e63f2650ede63f59f8e4557ce711fe68d85e7fd86e35" \
+              "$release_dir/omega.tar.gz" | sha256sum -c -
+            tar -xzf "$release_dir/omega.tar.gz" -C "$release_dir"
+            rm -f "$release_dir/omega.tar.gz"
+          fi
+          (
+            "$omega_bin" build \
+              --build-dir "$RUNNER_TEMP/construct-tests" \
+              tests/bootstrap/independent/construct/tests_cli/build.omg
+            "$RUNNER_TEMP/construct-tests/omega-program"
+          ) > "$RUNNER_TEMP/construct-tests.log" 2>&1 &
+          construct_pid=$!
+          (
+            "$omega_bin" build \
+              --build-dir "$RUNNER_TEMP/route-tests" \
+              tests/bootstrap/route/tests_cli/build.omg
+            "$RUNNER_TEMP/route-tests/omega-program"
+          ) > "$RUNNER_TEMP/route-tests.log" 2>&1 &
+          route_pid=$!
+
+          construct_status=0
+          wait "$construct_pid" || construct_status=$?
+          route_status=0
+          wait "$route_pid" || route_status=$?
+
+          echo "::group::construct/tests_cli"
+          cat "$RUNNER_TEMP/construct-tests.log"
+          echo "::endgroup::"
+          echo "::group::route/tests_cli"
+          cat "$RUNNER_TEMP/route-tests.log"
+          echo "::endgroup::"
+
+          if [ "$construct_status" -ne 0 ]; then
+            echo "::error::construct/tests_cli failed with exit code $construct_status"
+          fi
+          if [ "$route_status" -ne 0 ]; then
+            echo "::error::route/tests_cli failed with exit code $route_status"
+          fi
+          [ "$construct_status" -eq 0 ] && [ "$route_status" -eq 0 ]
+      - name: Check Omega run examples and integration fixtures
+        if: github.event_name != 'pull_request' || github.event.action != 'edited'
+        run: |
+          refuse_matches() {
+            if git grep -nI -E "$@"; then
+              echo "::error::Use omega run for interpretation and omega build --compare-tests for registered test comparisons."
+              exit 1
+            else
+              test "$?" -eq 1
+            fi
+          }
+          refuse_matches -e 'omega[[:space:]]+run[[:space:]]+([^`[:space:]]+[[:space:]]+)*--(both|engine)([^[:alnum:]_-]|$)' -- \
+            '*.md' '*.omg' '.github/workflows/*.yml'
+          refuse_matches -e '"--(both|engine)"' -- source-rust/application/tests
