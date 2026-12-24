@@ -7,7 +7,7 @@ use {checked_program}/checked_program_verdict.omg as checked;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
-use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 
 public data EmittedContract [copy] {
     ok: bool8;

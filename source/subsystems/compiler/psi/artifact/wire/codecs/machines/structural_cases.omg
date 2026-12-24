@@ -1,6 +1,6 @@
 use {wire}/cursor.omg;
-use codecs/machines/record_requirements.omg as rules;
-use codecs/machines/scalar_intervals.omg as ranges;
+use codecs/machines/records/record_requirements.omg as rules;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;

@@ -258,8 +258,8 @@
 3 source/subsystems/compiler/psi/artifact/publication/machine_provenance.omg
 8 source/subsystems/compiler/psi/artifact/publication/published_entry.omg
 11 source/subsystems/compiler/psi/artifact/wire/codecs/layout/target_layouts.omg
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_array_reads.omg
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_byte_views.omg
+1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar/admission/scalar_array_reads.omg
+1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar/storage/scalar_byte_views.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/math_proof_slots.omg
 6 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_scope.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/calling/tail_application_catalog.omg

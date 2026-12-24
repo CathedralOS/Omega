@@ -51,7 +51,6 @@
 3 source/subsystems/compiler/psi/artifact/callable-encoding/machine_declarations.omg
 1 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg
 1 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_row_writer.omg
 1 source/subsystems/compiler/source-to-psi/driver/source_batch/type_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve_syntax.omg

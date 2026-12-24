@@ -1,0 +1,297 @@
+use codecs/layout/native_record_places.omg as homes;
+// Record and sum predicates name declaration fields, never caller SSA
+// values. A payload path must also name the selected case. Selection
+// zero denotes a record with no tag.
+use codecs/machines/records/integer_predicates.omg as predicates;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
+use {psi_declaration_encoding}/error.omg as err;
+
+// The same proposition has two uses. At a constructor all initializer
+// values must prove it. On a case edge, project the values of one field
+// for which it could hold. Unknown comparisons never exclude an arm.
+data Fact [copy] {
+    proved: bool8;
+    possible: bool8;
+    bounds: |ranges|::ScalarInterval;
+}
+
+public machine proves(
+    clauses: @[u8],
+    selected: u64,
+    fields: @[|predicates|::Field]
+) -> bool8 {
+    mutable reader: |wire|::WireReader;
+    evaluate(@mutable reader, clauses, |predicates|::Subject { root: 1, selected: selected }, false, fields, |ranges|::ScalarInterval { .. }).proved
+}
+
+public machine payload_range(
+    clauses: @[u8],
+    selected: u64,
+    id: u64,
+    ty: |scalar|::ScalarType
+) -> |ranges|::ScalarInterval {
+    transition selected == 0 {
+        true -> |ranges|::ScalarInterval { .. },
+        false -> field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, |homes|::direct_field(id), ty)
+    }
+}
+
+// Machine guarantees number their clauses and name the result binder.
+// Data requirements have an implicit receiver at root one.
+public machine proves_return(
+    clauses: @[u8],
+    root: u64,
+    fields: @[|predicates|::Field]
+) -> u64 {
+    mutable reader: |wire|::WireReader;
+    let fact: Fact = evaluate(@mutable reader, clauses, |predicates|::Subject { root: root,.. }, true, fields, |ranges|::ScalarInterval { .. });
+    match root != 0 && fact.proved {
+        true -> reader.offset,
+        false -> 0
+    }
+}
+
+public machine field_range(
+    clauses: @[u8],
+    subject: |predicates|::Subject,
+    numbered: bool8,
+    key: |homes|::FieldKey,
+    ty: |scalar|::ScalarType
+) -> |ranges|::ScalarInterval {
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
+    mutable fields: [|predicates|::Field; 1];
+    fields[0] = |predicates|::Field { key: key, value: full, .. };
+    mutable reader: |wire|::WireReader;
+    let fact: Fact = evaluate(@mutable reader, clauses, subject, numbered, @fields[..], full);
+    transition key.depth > 0 && key.ids[0] != 0 && fact.possible {
+        true -> fact.bounds,
+        false -> |ranges|::ScalarInterval { .. }
+    }
+}
+
+machine evaluate(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    subject: |predicates|::Subject,
+    numbered: bool8,
+    fields: @[|predicates|::Field],
+    full: |ranges|::ScalarInterval
+) -> Fact {
+    let min_entry_bytes: u64 = match numbered {
+        true -> 9u64,
+        false -> 1u64
+    };
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, min_entry_bytes);
+    mutable values: [Fact; 256];
+    transition count.status == |err|::CODEC_OK && count.value != 0u64 && count.value <= 4294967295u64 {
+        true ->
+            check(
+                bytes,
+                reader,
+                subject,
+                match numbered {
+                    true -> 1u64,
+                    false -> 0u64
+                },
+                fields,
+                full,
+                @mutable values[..],
+                count.value as u32,
+                Fact { proved: true, possible: true, bounds: full }
+            ),
+        false -> Fact { .. }
+    }
+
+    machine check(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        subject: |predicates|::Subject,
+        ordinal: u64,
+        fields: @[|predicates|::Field],
+        full: |ranges|::ScalarInterval,
+        values: @mutable [Fact],
+        remaining: u32,
+        result: Fact
+    ) -> Fact
+        terminates by remaining {
+        transition {
+            remaining == 0 && (ordinal != 0 || reader.offset == bytes.length) -> result,
+            remaining == 0 || values.length == 0 -> Fact { .. },
+            ordinal != 0 && |wire|::read_id(reader, bytes).value != ordinal -> Fact { .. },
+            _ -> {
+                let begin: |terms|::TermTableBeginResult = |terms|::term_table_begin(reader, bytes, 1);
+                mutable stack: |terms|::TermTableStack = begin.stack;
+                transition begin.status == |err|::CODEC_OK && rows(bytes, reader, subject, fields, full, values, @mutable stack, begin.stack.row_count) {
+                    false -> Fact { .. },
+                    true ->
+                        check(
+                            bytes,
+                            reader,
+                            subject,
+                            match ordinal == 0 {
+                                true -> 0u64,
+                                false -> ordinal +| 1
+                            },
+                            fields,
+                            full,
+                            values,
+                            remaining - 1,
+                            combine(result, values[0], true)
+                        )
+                }
+            }
+        }
+    }
+}
+
+machine rows(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    subject: |predicates|::Subject,
+    fields: @[|predicates|::Field],
+    full: |ranges|::ScalarInterval,
+    values: @mutable [Fact],
+    stack: @mutable |terms|::TermTableStack,
+    remaining: u32
+) -> bool8
+    terminates by remaining {
+    let start: u64 = reader.offset;
+    let live: u64 = stack.len;
+    mutable operands: |proposition|::Operands;
+    transition {
+        remaining == 0 -> |terms|::term_table_finish_single_root(stack) == |err|::CODEC_OK,
+        start >= bytes.length || live > values.length -> false,
+        |proposition|::decode_proposition_row(reader, bytes, stack, @mutable operands) != |err|::CODEC_OK -> false,
+        _ -> {
+            let base: u64 = stack.len;
+            let tag: u8 = bytes[start];
+            transition {
+                base > live || base >= values.length || reader.offset > bytes.length -> false,
+                |terms|::term_table_push_row(stack) != |err|::CODEC_OK -> false,
+                _ -> {
+                    let fact: Fact = match tag == |proposition|::CONJUNCTION || tag == |proposition|::DISJUNCTION {
+                        true -> fold(@values[base..live], tag == |proposition|::CONJUNCTION, full),
+                        false -> atom(@bytes[..reader.offset], start, tag, operands, subject, fields, full)
+                    };
+                    values[base] = fact;
+                    rows(bytes, reader, subject, fields, full, values, stack, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine fold(
+    values: @[Fact],
+    all: bool8,
+    full: |ranges|::ScalarInterval
+) -> Fact {
+    walk(values, all, Fact { proved: all, possible: all, bounds: full })
+
+    machine walk(
+        values: @[Fact],
+        all: bool8,
+        result: Fact
+    ) -> Fact
+        terminates by values.length {
+        transition values.length == 0 {
+            true -> result,
+            false -> walk(@values[1..], all, combine(result, values[0], all))
+        }
+    }
+}
+
+machine combine(
+    left: Fact,
+    right: Fact,
+    all: bool8
+) -> Fact {
+    transition {
+        all ->
+            Fact {
+                proved: left.proved && right.proved,
+                possible: left.possible && right.possible,
+                bounds: |ranges|::intersection(left.bounds, right.bounds)
+            },
+        !left.possible -> right,
+        !right.possible -> left,
+        _ -> Fact {
+                proved: left.proved || right.proved,
+                possible: true,
+                bounds: |ranges|::hull(left.bounds, right.bounds)
+            }
+    }
+}
+
+machine atom(
+    bytes: @[u8],
+    start: u64,
+    tag: u8,
+    operands: |proposition|::Operands,
+    subject: |predicates|::Subject,
+    fields: @[|predicates|::Field],
+    full: |ranges|::ScalarInterval
+) -> Fact {
+    let unknown: Fact = Fact { possible: true, bounds: full, .. };
+    transition {
+        tag == |proposition|::TRUTH -> Fact { proved: true, possible: true, bounds: full },
+        tag == |proposition|::FALSEHOOD -> Fact { .. },
+        tag == |proposition|::CASE_MEMBERSHIP && subject.selected != 0 && start < bytes.length -> {
+            mutable path: |wire|::WireReader = |wire|::WireReader { offset: start + 1 };
+            let root: u64 = |wire|::read_id(@mutable path, bytes).value;
+            let depth: u32 = |wire|::read_u32(@mutable path, bytes).value;
+            let key: u64 = |wire|::read_id(@mutable path, bytes).value;
+            match root == subject.root && depth == 0 && path.offset == bytes.length {
+                true -> Fact {
+                        proved: key == subject.selected,
+                        possible: key == subject.selected,
+                        bounds: full
+                    },
+                false -> unknown
+            }
+        },
+        tag < |proposition|::EQUAL || tag > |proposition|::LESS_OR_EQUAL -> unknown,
+        operands.left >= operands.right || operands.right >= bytes.length -> unknown,
+        _ -> {
+            let a: @[u8] = @bytes[operands.left..operands.right];
+            let b: @[u8] = @bytes[operands.right..];
+            let lhs: |predicates|::Field = |predicates|::evaluate(a, subject, fields);
+            let rhs: |predicates|::Field = |predicates|::evaluate(b, subject, fields);
+            let left: |ranges|::ScalarInterval = lhs.value;
+            let right: |ranges|::ScalarInterval = rhs.value;
+            let same: bool8 = lhs.source != 0 && lhs.source == rhs.source;
+            transition {
+                !left.valid || !right.valid || !|scalar|::same_type(left.ty, right.ty) -> unknown,
+                !full.valid -> Fact {
+                        proved: |ranges|::satisfy(left, right, same, tag),
+                        possible: true,
+                        bounds: full
+                    },
+                single_field(a) && right.lo == right.hi -> Fact {
+                        possible: true,
+                        bounds: |ranges|::constrain(full, tag, true, right.lo),
+                        ..
+                    },
+                single_field(b) && left.lo == left.hi -> Fact {
+                        possible: true,
+                        bounds: |ranges|::constrain(full, tag, false, left.lo),
+                        ..
+                    },
+                _ -> unknown
+            }
+        }
+    }
+}
+
+// Only a direct field read can be narrowed by its comparison.
+// The range of a derived expression need not bound its operand.
+machine single_field(
+    bytes: @[u8]
+) -> bool8 {
+    mutable reader: |wire|::WireReader;
+    bytes.length > 4 && bytes[4] == 35 && |wire|::read_u32(@mutable reader, bytes).value == 1
+}

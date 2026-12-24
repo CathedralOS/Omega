@@ -1,4 +1,4 @@
-use {psi_artifact_wire}/codecs/machines/scalar_row_writer.omg as row_writer;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_row_writer.omg as row_writer;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;

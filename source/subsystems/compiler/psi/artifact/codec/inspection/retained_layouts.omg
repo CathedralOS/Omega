@@ -2,15 +2,15 @@
 // prefixes, and restore those same indices when checking a call or lowering
 // one machine. A scalar-only program has no places, fields or domains.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
-use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_wire}/codecs/layout/native_record_places.omg as homes;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
-use {psi_artifact_wire}/codecs/machines/record_results.omg as returns;
-use {psi_artifact_wire}/codecs/machines/result_choices.omg as choices;
+use {psi_artifact_wire}/codecs/machines/records/record_results.omg as returns;
+use {psi_artifact_wire}/codecs/machines/records/result_choices.omg as choices;
 use {psi_artifact_wire}/codecs/layout/record_write_frames.omg as frames;
-use {psi_artifact_wire}/codecs/machines/scalar_crash_routes.omg as crash_routes;
-use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 
 // Mirror the checked body, replacing only its three variable-length tables.
 // Exhaustive constructors make changes to either representation visible here.
