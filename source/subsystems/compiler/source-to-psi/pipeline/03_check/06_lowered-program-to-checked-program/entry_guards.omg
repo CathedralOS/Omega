@@ -409,6 +409,230 @@ machine projected_argument(
     }
 }
 
+machine unwrap_borrow(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> u32 {
+    let row: |ir|::LoweredInst = instruction(program, value);
+    match row.op == |ir|::OP_BORROW {
+        true -> row.arg_a,
+        false -> value
+    }
+}
+
+machine same_ssa_or_case_payload(
+    program: @|ir|::LoweredProgram,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let a: |ir|::LoweredInst = instruction(program, left);
+    let b: |ir|::LoweredInst = instruction(program, right);
+    left != 0u32 && (left == right || (a.op == |ir|::OP_FIELD_READ && b.op == |ir|::OP_FIELD_READ && a.imm_u64 != 0u64 && a.imm_u64 == b.imm_u64
+        && a.arg_a == b.arg_a && a.arg_b == b.arg_b && a.type_id == b.type_id))
+}
+
+machine operand_at_most_val(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    cursor_op: |bounds|::Operand,
+    val_id: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let val_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, val_id);
+    let rel: |bounds|::Order = |bounds|::relative(branches, positive, negative, cursor_op, val_op);
+    !rel.greater && (rel.less || rel.equal)
+}
+
+machine operand_at_most_ssa_value(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    cursor_op: |bounds|::Operand,
+    target_val: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    slot: u64
+) -> bool8
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+        false -> false,
+        true -> {
+            let yes: bool8 = |bounds|::has_block(positive, slot);
+            let no: bool8 = |bounds|::has_block(negative, slot);
+            let b: |bounds|::Branch = branches[slot];
+            let fwd_ord: |bounds|::Order = |bounds|::order(b.op, yes, true);
+            let fwd_ok: bool8 = yes != no && !fwd_ord.greater && (fwd_ord.less || fwd_ord.equal) && same_ssa_or_case_payload(program, b.right_value, target_val)
+                && operand_at_most_val(program, facts, verdict, cursor_op, b.left_value, branches, positive, negative);
+            let rev_ord: |bounds|::Order = |bounds|::order(b.op, yes, false);
+            let rev_ok: bool8 = !fwd_ok && yes != no && !rev_ord.greater && (rev_ord.less || rev_ord.equal) && same_ssa_or_case_payload(
+                program,
+                b.left_value,
+                target_val
+            ) && operand_at_most_val(program, facts, verdict, cursor_op, b.right_value, branches, positive, negative);
+            transition fwd_ok || rev_ok {
+                true -> true,
+                false -> operand_at_most_ssa_value(program, facts, verdict, cursor_op, target_val, branches, positive, negative, slot + 1u64)
+            }
+        }
+    }
+}
+
+machine branch_proves_projected_field_order(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    rec_base: u32,
+    field_one_based: u32,
+    cursor_op: |bounds|::Operand,
+    other_val: u32,
+    field_val: u32,
+    ord: |bounds|::Order,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let init_val: u32 = |bounds|::unique_immutable_init(program, field_val);
+    let read: |ir|::LoweredInst = instruction(program, init_val);
+    let reads_same: bool8 = !ord.greater && (ord.less || ord.equal) && field_one_based != 0u32 && read.op == |ir|::OP_FIELD_READ && read.imm_u64 == 0u64
+        && read.arg_b == field_one_based - 1u32 && read.type_id == carrier && |projections|::same_path_with_types(
+        program,
+        facts,
+        history,
+        read.arg_a,
+        rec_base,
+        field_one_based as u64,
+        16u64
+    );
+    transition reads_same {
+        false -> false,
+        true -> {
+            let mid_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, other_val);
+            let rel: |bounds|::Order = |bounds|::relative(branches, positive, negative, cursor_op, mid_op);
+            (!rel.greater && (rel.less || rel.equal)) || operand_at_most_ssa_value(
+                program,
+                facts,
+                verdict,
+                cursor_op,
+                other_val,
+                branches,
+                positive,
+                negative,
+                0u64
+            )
+        }
+    }
+}
+
+machine scan_projected_field_order(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    rec_base: u32,
+    field_one_based: u32,
+    cursor_op: |bounds|::Operand,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    slot: u64
+) -> bool8
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+        false -> false,
+        true -> {
+            let yes: bool8 = |bounds|::has_block(positive, slot);
+            let no: bool8 = |bounds|::has_block(negative, slot);
+            let branch: |bounds|::Branch = branches[slot];
+            let ok: bool8 = yes != no && (branch_proves_projected_field_order(
+                program,
+                facts,
+                history,
+                verdict,
+                carrier,
+                rec_base,
+                field_one_based,
+                cursor_op,
+                branch.left_value,
+                branch.right_value,
+                |bounds|::order(branch.op, yes, true),
+                branches,
+                positive,
+                negative
+            ) || branch_proves_projected_field_order(
+                program,
+                facts,
+                history,
+                verdict,
+                carrier,
+                rec_base,
+                field_one_based,
+                cursor_op,
+                branch.right_value,
+                branch.left_value,
+                |bounds|::order(branch.op, yes, false),
+                branches,
+                positive,
+                negative
+            ));
+            transition ok {
+                true -> true,
+                false ->
+                    scan_projected_field_order(
+                        program,
+                        facts,
+                        history,
+                        verdict,
+                        carrier,
+                        rec_base,
+                        field_one_based,
+                        cursor_op,
+                        branches,
+                        positive,
+                        negative,
+                        slot + 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine projected_field_order_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    call: |ir|::LoweredInst,
+    carrier: u32,
+    lower: |ir|::GuardSubject,
+    upper: |ir|::GuardSubject,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let cursor_val: u32 = actual(program, call, lower);
+    let record_val: u32 = actual(program, call, upper);
+    transition lower.field != 0u32 || lower.is_length || upper.field == 0u32 || upper.is_length || cursor_val == 0u32 || record_val == 0u32 || instruction(
+            program,
+            cursor_val
+        ).type_id != carrier {
+        true -> false,
+        false -> {
+            let rec_base: u32 = unwrap_borrow(program, record_val);
+            let cursor_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, cursor_val);
+            scan_projected_field_order(program, facts, history, verdict, carrier, rec_base, upper.field, cursor_op, branches, positive, negative, 0u64)
+        }
+    }
+}
+
 machine ordered_arguments(
     program: @|ir|::LoweredProgram,
     history: @|projections|::History,
@@ -625,6 +849,18 @@ public machine admits(
                     upper,
                     |ir|::FieldPath { field: upper.field, prefix: upper_prefix },
                     guard.carrier,
+                    branches,
+                    positive,
+                    negative
+                )) || (upper_prefix == 0 && projected_field_order_holds(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    call,
+                    guard.carrier,
+                    lower,
+                    upper,
                     branches,
                     positive,
                     negative
