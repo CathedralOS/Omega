@@ -7,6 +7,7 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_declaration_encoding}/wire.omg;
 use engine.omg;
+use engine/indexing.omg as idx;
 use engine_test.omg as fixtures;
 use memory/aggregate_results.omg as results;
 use memory/storage.omg;
@@ -278,9 +279,9 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     bufs.tables.structural_types[0].header.type_id = 1u64;
     bufs.tables.structural_types[1].header.type_id = 2u64;
     bufs.tables.structural_types[2].header.type_id = 11u64;
-    let s2: |storage|::IndexLookupResult = |engine|::find_structural_row_loop(@bufs.tables.structural_types[..3], 2u64, 0u64);
-    let s11: |storage|::IndexLookupResult = |engine|::find_structural_row_loop(@bufs.tables.structural_types[..3], 11u64, 0u64);
-    let s_miss: |storage|::IndexLookupResult = |engine|::find_structural_row_loop(@bufs.tables.structural_types[..3], 7u64, 0u64);
+    let s2: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(@bufs.tables.structural_types[..3], 2u64, 0u64);
+    let s11: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(@bufs.tables.structural_types[..3], 11u64, 0u64);
+    let s_miss: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(@bufs.tables.structural_types[..3], 7u64, 0u64);
     |fixtures|::require_ok(s2.found && s2.index == 1u64 && s11.found && s11.index == 2u64 && !s_miss.found);
 
     // Scoped field scans: indexed sequential type narrows to [fields_start..all_fields_end];

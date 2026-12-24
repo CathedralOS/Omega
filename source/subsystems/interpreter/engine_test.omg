@@ -33,6 +33,8 @@ use {terminal_work}/schedule.omg;
 use {terminal_work}/meter.omg;
 use {wire}/record_views.omg as views;
 use engine.omg as eng;
+use engine/indexing.omg as eng_idx;
+use engine/scalar_and_atomic_ops.omg as eng_scalar;
 use memory/storage.omg as st;
 use instructions/values.omg as vals;
 
@@ -585,7 +587,7 @@ machine fixture_operation(
                                 site.place
                             ),
                         false ->
-                            |eng|::exec_atomic_access_op(
+                            |eng_scalar|::exec_atomic_access_op(
                                 @mutable reader,
                                 semantic,
                                 @tables.structural_types[..count],
@@ -801,8 +803,8 @@ public machine test_dispatch_rechecks_actual_site(
             bufs.semantic[length - 1u64] = 1u8;
             require_refused(|eng|::exec_terminator(@bufs.semantic[..length], @summary, @bufs.tables, @mutable bufs.vm));
             require_ok(bufs.vm.work.usage.total_units == 1u64 && bufs.vm.frames[0u64].op_offset == term && bufs.vm.frame_depth == 1u64);
-            require_ok(!|eng|::local_operation(35u8) && !|eng|::local_operation(93u8) && !|eng|::local_operation(119u8));
-            require_ok(!|eng|::local_operation(131u8) && !|eng|::local_operation(139u8) && !|eng|::local_operation(255u8));
+            require_ok(!|eng_idx|::local_operation(35u8) && !|eng_idx|::local_operation(93u8) && !|eng_idx|::local_operation(119u8));
+            require_ok(!|eng_idx|::local_operation(131u8) && !|eng_idx|::local_operation(139u8) && !|eng_idx|::local_operation(255u8));
         }
     }
 }

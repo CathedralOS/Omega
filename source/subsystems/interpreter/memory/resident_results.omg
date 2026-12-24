@@ -10,6 +10,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use engine.omg as eng;
+use engine/indexing.omg as idx;
 use memory/storage.omg as st;
 use record_requests.omg as requests;
 
@@ -24,12 +25,12 @@ machine target(
     rows: @[|records|::StructuralRow],
     reference: u64
 ) -> u64 {
-    let found: |st|::IndexLookupResult = |eng|::find_structural_row_loop(rows, reference, 0);
+    let found: |st|::IndexLookupResult = |idx|::find_structural_row_loop(rows, reference, 0);
     transition {
         reference == 0 || !found.found || found.index >= rows.length -> 0,
         _ -> {
             let loan: |records|::StructuralRow = rows[found.index];
-            let referent: |st|::IndexLookupResult = |eng|::find_structural_row_loop(rows, loan.target_type, 0);
+            let referent: |st|::IndexLookupResult = |idx|::find_structural_row_loop(rows, loan.target_type, 0);
             transition {
                 !plain(loan) || loan.header.shape.shape_tag != |types|::TAG_REFERENCE || loan.header.multiplicity != |tags|::MULTIPLICITY_AFFINE -> 0,
                 loan.target_access != |tags|::ACCESS_MUTABLE_BORROW || loan.target_type == 0 || !referent.found || referent.index >= rows.length -> 0,
@@ -134,7 +135,7 @@ machine supply(
                     };
                     mutable loan: |st|::PlaceBinding = home;
                     loan.type_id = reference;
-                    let ready: bool8 = |eng|::establish_zero_cases(rows, vm, home, true) && |st|::frame_set_place(vm, call.result_place, loan);
+                    let ready: bool8 = |idx|::establish_zero_cases(rows, vm, home, true) && |st|::frame_set_place(vm, call.result_place, loan);
                     // A discarded result can retire atomically with this reply.
                     // Otherwise resume at the next ordinary metered operation.
                     let result: |eng|::OpOutcome = match {

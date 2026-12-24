@@ -1,0 +1,839 @@
+// Structural path evaluation, argument projection, and representation view layouts.
+use engine.omg as eng;
+use engine/indexing.omg as idx;
+use {interpreter_element_views}/element_views.omg as elem_views;
+use {interpreter_element_views}/representation_views.omg as representation;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as fields;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use memory/storage.omg as st;
+use instructions/values.omg as vals;
+
+data PathRead [copy] {
+    status: u8;
+    path: |st|::PathKey;
+    type_id: u64;
+}
+
+data StructArgRead [copy] {
+    status: u8;
+    binding: |st|::PlaceBinding;
+}
+
+machine eval_scalar_ids_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    idx: u64,
+    total: u64
+) -> bool8
+    requires idx <= total
+    terminates by total - idx {
+    transition idx >= total {
+        true -> true,
+        false -> {
+            let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            transition vid.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
+                false -> false,
+                true -> {
+                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+                    match got.found {
+                        false -> false,
+                        true -> {
+                            vm.tmp_scalars[idx] = got.val;
+                            eval_scalar_ids_loop(reader, semantic, vm, idx + 1u64, total)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_path_segments_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    acc: |st|::PathKey,
+    cur_type: u64,
+    remaining: u64
+) -> PathRead
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> PathRead { status: |codec|::CODEC_OK, path: acc, type_id: cur_type },
+        false -> {
+            let seg_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+            match seg_tag.status != |codec|::CODEC_OK {
+                true -> PathRead { status: seg_tag.status, path: acc, type_id: cur_type },
+                false -> {
+                    let dec: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, semantic, seg_tag.value);
+                    match dec.status != |codec|::CODEC_OK {
+                        true -> PathRead { status: dec.status, path: acc, type_id: cur_type },
+                        false ->
+                            match seg_tag.value {
+                                1u8 -> {
+                                    let base_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 8u64);
+                                    let next_ty: u64 = |st|::lookup_field_target_type(vm, base_ty, acc, dec.value.field_index);
+                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_FIELD, dec.value.field_index as u64);
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                },
+                                2u8 -> {
+                                    let next_ty: u64 = |idx|::lookup_elem_target_type(stypes, cur_type);
+                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_INDEX, dec.value.u64_a);
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                },
+                                3u8 -> {
+                                    let next_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 1u64);
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, acc, next_ty, remaining - 1u64)
+                                },
+                                4u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, acc, cur_type, remaining - 1u64),
+                                6u8 -> {
+                                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, dec.value.u64_a);
+                                    match got.found {
+                                        false -> PathRead {
+                                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                path: acc,
+                                                type_id: cur_type
+                                            },
+                                        true -> {
+                                            let next_ty: u64 = |idx|::lookup_elem_target_type(stypes, cur_type);
+                                            let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_INDEX, got.val.lo);
+                                            eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                        }
+                                    }
+                                },
+                                7u8 -> {
+                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_CASE, dec.value.u64_a);
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, cur_type, remaining - 1u64)
+                                },
+                                8u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, acc, cur_type, remaining - 1u64),
+                                10u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, acc, cur_type, remaining - 1u64),
+                                _ -> PathRead {
+                                        status: |codec|::CODEC_ERR_INVALID_TAG,
+                                        path: acc,
+                                        type_id: cur_type
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_structural_path(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    start_type: u64
+) -> PathRead {
+    eval_operand_path(reader, semantic, stypes, vm, start_type, false)
+}
+
+// StoreStructuralField requires a whole operand. A selector such as
+// Referent can disappear on evaluation, and the place itself may already
+// denote a projected home. Check the encoded path before composing either.
+machine eval_operand_path(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    start_type: u64,
+    whole: bool8
+) -> PathRead {
+    let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    match cnt.status != |codec|::CODEC_OK || cnt.value as u64 > |st|::MAX_PATH_DEPTH || (whole && cnt.value != 0) {
+        true ->
+            PathRead {
+                status: match cnt.status == |codec|::CODEC_OK {
+                    true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    false -> cnt.status
+                },
+                path: |st|::empty_path(),
+                type_id: start_type
+            },
+        false -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, cnt.value as u64)
+    }
+}
+
+machine same_scalar_type(
+    left: |vals|::ScalarVal,
+    right: |vals|::ScalarVal
+) -> bool8 {
+    left.tag != |vals|::VAL_UNIT && left.tag == right.tag && left.sign == right.sign && left.width_bits == right.width_bits
+}
+
+// Scalar reads and case copies carry canonical paths. Their fields are
+// declaration IDs, whereas operand paths already contain storage identities.
+// A case prefixes structural payloads. Scalar payloads live on the parent.
+machine eval_canonical_path(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    place: |st|::PlaceBinding,
+    expected: |vals|::ScalarVal
+) -> PathRead {
+    mutable segments: [|fields|::CanonicalStructuralSegment; 8];
+    let count: |wire|::ReadU64Result = |fields|::decode_canonical_structural_path(reader, semantic, @mutable segments[..]);
+    let leaf: |wire|::ReadU64Result = match expected.tag != |vals|::VAL_UNIT && count.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: count.status, value: 0 }
+    };
+    transition leaf.status == |codec|::CODEC_OK && count.value <= segments.length {
+        true -> project(stypes, vm, place, @segments[..count.value], 0, |st|::empty_path(), place.type_id, 0, false, leaf.value, expected),
+        false -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. }
+    }
+
+    machine project(
+        stypes: @[|structural|::StructuralRow],
+        vm: @|st|::InterpreterState,
+        place: |st|::PlaceBinding,
+        segments: @[|fields|::CanonicalStructuralSegment],
+        index: u64,
+        path: |st|::PathKey,
+        current: u64,
+        selected: u64,
+        saw_case: bool8,
+        leaf: u64,
+        expected: |vals|::ScalarVal
+    ) -> PathRead
+        requires index <= segments.length
+        terminates by segments.length - index {
+        let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
+        let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, current, 8);
+        let depth: u64 = (place.path.len as u64) + (path.len as u64);
+        transition {
+            index == segments.length && leaf == 0 ->
+                match saw_case && selected == 0 {
+                    true -> PathRead { status: |codec|::CODEC_OK, path: path, type_id: current },
+                    false -> invalid
+                },
+            depth >= |st|::MAX_PATH_DEPTH -> invalid,
+            index >= segments.length -> {
+                let field: u64 = declared_field_slot(vm, owner, selected, leaf);
+                match field < |st|::MAX_FIELD_MAP && same_scalar_type(vm.field_zeros[field], expected) {
+                    true ->
+                        PathRead {
+                            status: |codec|::CODEC_OK,
+                            path: |idx|::scalar_field_path(path, selected != 0, vm.field_identities[field] as u64),
+                            type_id: owner
+                        },
+                    false -> invalid
+                }
+            },
+            _ -> {
+                let segment: |fields|::CanonicalStructuralSegment = segments[index];
+                transition {
+                    segment.tag == |fields|::SEG_FIELD -> {
+                        let field: u64 = declared_field_slot(vm, owner, selected, segment.value);
+                        transition field < |st|::MAX_FIELD_MAP {
+                            false -> invalid,
+                            true -> {
+                                let child: u64 = match vm.field_target_types[field] != 0 {
+                                    true -> vm.field_target_types[field],
+                                    false -> vm.field_shared_byte_types[field]
+                                };
+                                let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_FIELD, vm.field_identities[field] as u64);
+                                match child != 0 {
+                                    true -> project(stypes, vm, place, segments, index + 1, next, child, 0, saw_case, leaf, expected),
+                                    false -> invalid
+                                }
+                            }
+                        }
+                    },
+                    selected != 0 -> invalid,
+                    segment.tag == |fields|::SEG_FIXED_INDEX -> {
+                        let shape: |st|::ArrayShape = |st|::lookup_array_shape(vm, owner);
+                        let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_INDEX, segment.value);
+                        match segment.value < shape.extent {
+                            true -> project(stypes, vm, place, segments, index + 1, next, shape.element, 0, saw_case, leaf, expected),
+                            false -> invalid
+                        }
+                    },
+                    segment.tag == |fields|::SEG_CASE -> {
+                        let full: |st|::PathKey = |st|::path_concat_loop(place.path, path, 0);
+                        let active: |st|::CaseLookupResult = |st|::case_get(vm, place.root_id, full);
+                        let next: |st|::PathKey = match index + 1 < segments.length {
+                            true -> |st|::path_append(path, |st|::SEG_KIND_CASE, segment.value),
+                            false -> path
+                        };
+                        match active.found && active.case_id == segment.value {
+                            true -> project(stypes, vm, place, segments, index + 1, next, owner, segment.value, true, leaf, expected),
+                            false -> invalid
+                        }
+                    },
+                    segment.tag == |fields|::SEG_REFERENT -> {
+                        let target: u64 = |idx|::unwrap_ref_type_loop(stypes, current, 1);
+                        match target != current {
+                            true -> project(stypes, vm, place, segments, index + 1, path, target, 0, saw_case, leaf, expected),
+                            false -> invalid
+                        }
+                    },
+                    _ -> invalid
+                }
+            }
+        }
+    }
+}
+
+machine eval_structural_argument(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState
+) -> StructArgRead {
+    eval_structural_argument_with_access(reader, semantic, stypes, vm, 0u8, false)
+}
+
+// Borrowing cannot confer access the caller did not receive. A mutable
+// loan can be reborrowed but does not grant ownership of the source.
+machine permits_argument(
+    granted: u8,
+    requested: u8
+) -> bool8 {
+    |tags|::decode_structural_access_tag(requested).status == |codec|::CODEC_OK && (granted == |tags|::ACCESS_OWNED || granted == requested || (granted == |tags|::ACCESS_MUTABLE_BORROW
+        && requested != |tags|::ACCESS_OWNED))
+}
+
+// Zero leaves the access choice to the caller. Wire access tags start at one.
+machine eval_structural_argument_with_access(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    required_access: u8,
+    whole: bool8
+) -> StructArgRead {
+    let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let acc: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: pid.status, value: 0u8 }
+    };
+    transition {
+        acc.status != |codec|::CODEC_OK -> StructArgRead { status: acc.status, binding: |st|::empty_place() },
+        required_access != 0u8 && acc.value != required_access ->
+            StructArgRead {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                binding: |st|::empty_place()
+            },
+        _ -> {
+            let base: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
+            match base.found && permits_argument(base.binding.access, acc.value) {
+                false -> StructArgRead {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        binding: |st|::empty_place()
+                    },
+                true -> {
+                    let pr: PathRead = eval_operand_path(reader, semantic, stypes, vm, base.binding.type_id, whole);
+                    match pr.status != |codec|::CODEC_OK {
+                        true -> StructArgRead { status: pr.status, binding: |st|::empty_place() },
+                        false -> {
+                            let selected: |eng|::ViewProjection = |eng|::project_view(vm, stypes, base.binding, pr.path);
+                            match selected {
+                                |eng|::ViewProjection::Invalid -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                                |eng|::ViewProjection::Inline { path } -> {
+                                    mutable b: |st|::PlaceBinding = base.binding;
+                                    b.path = path;
+                                    b.type_id = pr.type_id;
+                                    borrow_argument(b, acc.value)
+                                },
+                                |eng|::ViewProjection::Descriptor { binding } -> borrow_argument(binding, acc.value)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine borrow_argument(
+    binding: |st|::PlaceBinding,
+    access: u8
+) -> StructArgRead {
+    transition permits_argument(binding.access, access) {
+        false -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+        true -> {
+            mutable borrowed: |st|::PlaceBinding = binding;
+            borrowed.access = access;
+            borrowed.layout.writable = binding.layout.writable && access != |tags|::ACCESS_SHARED_BORROW;
+            StructArgRead { status: |codec|::CODEC_OK, binding: borrowed }
+        }
+    }
+}
+
+machine eval_structural_arguments_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    idx: u64,
+    total: u64
+) -> bool8
+    requires idx <= total
+    terminates by total - idx {
+    transition idx >= total {
+        true -> true,
+        false -> {
+            let got: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
+            transition got.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
+                false -> false,
+                true -> {
+                    vm.tmp_places[idx] = got.binding;
+                    eval_structural_arguments_loop(reader, semantic, stypes, vm, idx + 1u64, total)
+                }
+            }
+        }
+    }
+}
+
+machine read_byte_sequence_source(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState
+) -> StructArgRead {
+    let otag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    transition {
+        otag.status != |codec|::CODEC_OK -> StructArgRead { status: otag.status, binding: |st|::empty_place() },
+        otag.value == 2u8 -> eval_structural_argument(reader, semantic, stypes, vm),
+        otag.value == 1u8 -> {
+            let sa: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
+            let fid: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: sa.status, value: 0u64 }
+            };
+            transition fid.status == |codec|::CODEC_OK {
+                false -> StructArgRead { status: fid.status, binding: |st|::empty_place() },
+                true -> {
+                    let selected: PathRead = byte_leaf(stypes, vm, sa.binding.type_id, sa.binding.path, fid.value, false);
+                    let field: |st|::PlaceLookupResult = |st|::byte_field_get(vm, sa.binding.root_id, selected.path);
+                    match selected.status == |codec|::CODEC_OK && field.found {
+                        true -> StructArgRead { status: |codec|::CODEC_OK, binding: field.binding },
+                        false -> StructArgRead {
+                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                binding: |st|::empty_place()
+                            }
+                    }
+                }
+            }
+        },
+        _ -> StructArgRead {
+                status: |codec|::CODEC_ERR_INVALID_TAG,
+                binding: |st|::empty_place()
+            }
+    }
+}
+
+machine eval_byte_sequence_operand(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState
+) -> StructArgRead {
+    let source: StructArgRead = read_byte_sequence_source(reader, semantic, stypes, vm);
+    // Check the count against the selected view before exposing any bytes.
+    transition source.status == |codec|::CODEC_OK {
+        false -> source,
+        true -> {
+            let lid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let length: |st|::ScalarLookupResult = view_count(vm, lid.value);
+            match lid.status == |codec|::CODEC_OK && length.found && length.val.lo == source.binding.len {
+                true -> source,
+                false -> StructArgRead {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        binding: |st|::empty_place()
+                    }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Operation execution helpers
+// ============================================================================
+
+machine declared_field_slot(
+    vm: @|st|::InterpreterState,
+    owner_type: u64,
+    case_id: u64,
+    field_id: u64
+) -> u64 {
+    let range: |st|::FieldRange = |st|::field_scan_range(vm, owner_type);
+    lookup(vm, owner_type, case_id, field_id, range.start, range.end)
+
+    machine lookup(
+        vm: @|st|::InterpreterState,
+        owner_type: u64,
+        case_id: u64,
+        field_id: u64,
+        index: u64,
+        end: u64
+    ) -> u64
+        requires index <= end && end <= |st|::MAX_FIELD_MAP
+        terminates by end - index {
+        transition {
+            index >= end || index >= vm.field_map_count -> |st|::MAX_FIELD_MAP,
+            vm.field_owner_types[index] == owner_type && vm.field_case_ids[index] == case_id && vm.field_ids[index] == field_id -> index,
+            _ -> lookup(vm, owner_type, case_id, field_id, index + 1, end)
+        }
+    }
+}
+
+// A view count must be a u64 even when another scalar has the same low word.
+machine view_count(
+    vm: @|st|::InterpreterState,
+    operand_id: u64
+) -> |st|::ScalarLookupResult {
+    let operand: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, operand_id);
+    let value: |vals|::ScalarVal = operand.val;
+    match operand.found && value.tag == |vals|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64u16 && value.hi == 0u64 {
+        true -> operand,
+        false -> |st|::ScalarLookupResult { found: false, val: |vals|::zero_val() }
+    }
+}
+
+machine structural_window(
+    binding: |st|::PlaceBinding,
+    access: u8
+) -> |elem_views|::ElementViewMeta
+    requires binding.offset <= |elem_views|::U64_MAX_EV - binding.len {
+    |elem_views|::ElementViewMeta {
+        collection_identity: binding.root_id,
+        collection_type: binding.type_id,
+        window_start: binding.offset,
+        window_end: binding.offset + binding.len,
+        home_storage_id: binding.root_id,
+        backing_kind: |elem_views|::BACKING_STRUCTURAL,
+        has_home: true,
+        access: access,
+        ..
+    }
+}
+
+machine byte_leaf(
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    ty: u64,
+    prefix: |st|::PathKey,
+    leaf: u64,
+    view_store: bool8
+) -> PathRead {
+    let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
+    let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, ty, 8);
+    let slot: u64 = declared_field_slot(vm, owner, 0, leaf);
+    transition {
+        owner == 0 || slot >= |st|::MAX_FIELD_MAP || (prefix.len as u64) >= |st|::MAX_PATH_DEPTH -> invalid,
+        view_store && vm.field_shared_byte_types[slot] == 0 -> invalid,
+        _ ->
+            PathRead {
+                status: |codec|::CODEC_OK,
+                path: |st|::path_append(prefix, |st|::SEG_KIND_FIELD, vm.field_identities[slot] as u64),
+                type_id: vm.field_shared_byte_types[slot]
+            }
+    }
+}
+
+machine fixed_array_length(
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    source: |st|::PlaceBinding
+) -> u64 {
+    let base_type: u64 = |idx|::unwrap_ref_type_loop(stypes, source.type_id, 8u64);
+    let extent: u64 = |st|::lookup_array_extent(vm, base_type);
+    match extent > 0u64 {
+        true -> extent,
+        false -> source.len
+    }
+}
+
+// A projected fixed array gets its extent from its own declaration. An
+// existing descriptor keeps its captured window even when the backing is larger.
+machine whole_collection_view(
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    source: |st|::PlaceBinding,
+    view_kind: u8,
+    element_type: u64
+) -> |st|::PlaceBinding {
+    mutable view: |st|::PlaceBinding = source;
+    view.len = match source.kind == |st|::PLACE_HOME {
+        true -> fixed_array_length(stypes, vm, source),
+        false -> source.len
+    };
+    view.kind = view_kind;
+    view.type_id = element_type;
+    view.cap = view.len;
+    view
+}
+
+machine find_structural_row_fast(
+    vm: @|st|::InterpreterState,
+    stypes: @[|structural|::StructuralRow],
+    type_id: u64
+) -> |st|::IndexLookupResult {
+    transition type_id > 0u64 && type_id <= stypes.length && stypes[type_id - 1u64].header.type_id == type_id {
+        true -> |st|::IndexLookupResult { found: true, index: type_id - 1u64 },
+        false -> {
+            let indexed: |st|::IndexLookupResult = |st|::lookup_struct_row_indexed(vm, type_id, stypes.length);
+            match indexed.found && indexed.index < stypes.length && stypes[indexed.index].header.type_id == type_id {
+                true -> indexed,
+                false -> |idx|::find_structural_row_loop(stypes, type_id, 0u64)
+            }
+        }
+    }
+}
+
+machine scalar_view_layout(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    element: u64
+) -> |st|::ScalarViewLayout {
+    let row: |st|::IndexLookupResult = find_structural_row_fast(vm, stypes, element);
+    transition {
+        !row.found || row.index >= stypes.length || stypes[row.index].header.shape.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR -> |st|::plain_layout(),
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: stypes[row.index].header.shape.offset };
+            let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
+            match decoded.status == |codec|::CODEC_OK {
+                true -> |idx|::scalar_layout(decoded.value),
+                false -> |st|::plain_layout()
+            }
+        }
+    }
+}
+
+machine representation_leaf_layout(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    element: u64,
+    remaining: u64
+) -> |st|::ScalarViewLayout {
+    let row: |st|::IndexLookupResult = find_structural_row_fast(vm, stypes, element);
+    transition {
+        !row.found || row.index >= stypes.length || stypes[row.index].header.shape.declares_requires -> |st|::plain_layout(),
+        remaining > 1u64 && stypes[row.index].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED -> |st|::packed_record_layout(vm, element),
+        _ -> scalar_view_layout(semantic, stypes, vm, element)
+    }
+}
+
+// Fixed arrays of tightly tiled elements have no inter-element padding.
+// Reserve a path segment for the collection and for each nested index.
+machine representation_backing_layout(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    outer: u64,
+    element: u64,
+    cells: u64,
+    remaining: u64
+) -> |st|::ScalarViewLayout
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> |st|::plain_layout(),
+        false -> {
+            let shape: |st|::ArrayShape = |st|::lookup_array_shape(vm, element);
+            transition {
+                shape.element == 0u64 -> {
+                    mutable leaf: |st|::ScalarViewLayout = representation_leaf_layout(semantic, stypes, vm, element, remaining);
+                    leaf.array_type = match outer == element {
+                        true -> 0u64,
+                        false -> outer
+                    };
+                    leaf.cells_per_element = cells;
+                    let nested: u64 = leaf.path_depth as u64;
+                    transition remaining > |st|::MAX_PATH_DEPTH || nested >= remaining {
+                        true -> |st|::plain_layout(),
+                        false -> {
+                            let depth: u64 = |st|::MAX_PATH_DEPTH - remaining + nested;
+                            transition depth < |st|::MAX_PATH_DEPTH {
+                                false -> |st|::plain_layout(),
+                                true -> {
+                                    leaf.path_depth = depth as u8;
+                                    leaf
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let count: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, cells, shape.extent, 1u64);
+                    transition count.ok {
+                        false -> |st|::plain_layout(),
+                        true -> representation_backing_layout(semantic, stypes, vm, outer, shape.element, count.value, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolve structural fields bottom up. A pass can expose one more level
+// of records, independent of declaration order. A cycle never acquires a
+// width. Avoid this work until a view needs a non-scalar field.
+machine collect_unresolved_fields_loop(
+    vm: @|st|::InterpreterState,
+    pending: @mutable [u16],
+    scan_idx: u64,
+    pending_count: u64,
+    limit: u64
+) -> u64
+    requires limit <= |st|::MAX_FIELD_MAP && scan_idx <= limit && pending_count <= scan_idx && pending.length >= |st|::MAX_FIELD_MAP
+    ensures result <= limit
+    terminates by limit - scan_idx {
+    match scan_idx == limit {
+        true -> pending_count,
+        false ->
+            match vm.field_target_types[scan_idx] != 0u64 && vm.field_widths[scan_idx] == 0u64 {
+                true -> {
+                    pending[pending_count] = scan_idx as u16;
+                    collect_unresolved_fields_loop(vm, pending, scan_idx + 1u64, pending_count + 1u64, limit)
+                },
+                false -> collect_unresolved_fields_loop(vm, pending, scan_idx + 1u64, pending_count, limit)
+            }
+    }
+}
+
+machine resolve_pending_fields_pass_loop(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    pending: @mutable [u16],
+    cursor: u64,
+    kept: u64,
+    count: u64
+) -> u64
+    requires count <= |st|::MAX_FIELD_MAP && kept <= cursor && cursor <= count && pending.length >= |st|::MAX_FIELD_MAP
+    terminates by count - cursor {
+    match cursor == count {
+        true -> kept,
+        false -> {
+            let raw_idx: u64 = pending[cursor] as u64;
+            match raw_idx < |st|::MAX_FIELD_MAP {
+                false -> resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept, count),
+                true -> {
+                    let target: u64 = vm.field_target_types[raw_idx];
+                    let child: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, target, target, 1u64, |st|::MAX_PATH_DEPTH);
+                    let stride: u64 = match child.record_bytes == 0u64 {
+                        true -> child.element_bytes as u64,
+                        false -> child.record_bytes
+                    };
+                    let size: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, child.cells_per_element, stride, 1u64);
+                    match size.ok && size.value != 0u64 {
+                        true -> {
+                            vm.field_widths[raw_idx] = size.value;
+                            vm.field_layouts[raw_idx] = child;
+                            resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept, count)
+                        },
+                        false -> {
+                            pending[kept] = pending[cursor];
+                            resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept + 1u64, count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_pending_fields_loop(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    pending: @mutable [u16],
+    count: u64,
+    remaining: u64
+)
+    requires count <= |st|::MAX_FIELD_MAP && pending.length >= |st|::MAX_FIELD_MAP
+    terminates by remaining {
+    match remaining == 0u64 || count == 0u64 {
+        true -> {},
+        false -> {
+            let kept: u64 = resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, 0u64, 0u64, count);
+            match kept < count && kept <= |st|::MAX_FIELD_MAP {
+                true -> resolve_pending_fields_loop(semantic, stypes, vm, pending, kept, remaining - 1u64),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine resolve_field_layouts(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    remaining: u64
+) {
+    let limit: u64 = match vm.field_map_count <= |st|::MAX_FIELD_MAP {
+        true -> vm.field_map_count,
+        false -> |st|::MAX_FIELD_MAP
+    };
+    mutable pending: [u16; |st|::MAX_FIELD_MAP];
+    let count: u64 = collect_unresolved_fields_loop(vm, @mutable pending[..], 0u64, 0u64, limit);
+    resolve_pending_fields_loop(semantic, stypes, vm, @mutable pending[..], count, remaining);
+}
+
+machine resolved_view_layout(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    element: u64,
+    remaining: u64
+) -> |st|::ScalarViewLayout {
+    let initial: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, element, element, 1u64, remaining);
+    match initial.tag == 0u8 && initial.record_bytes == 0u64 && !vm.fields_resolved {
+        false -> initial,
+        true -> {
+            resolve_field_layouts(semantic, stypes, vm, |st|::MAX_PATH_DEPTH);
+            vm.fields_resolved = true;
+            representation_backing_layout(semantic, stypes, vm, element, element, 1u64, remaining)
+        }
+    }
+}
+
+machine representation_stride(
+    layout: |st|::ScalarViewLayout
+) -> |representation|::CheckedMulRep {
+    let size: u64 = match layout.record_bytes != 0u64 {
+        true -> layout.record_bytes,
+        false -> layout.element_bytes as u64
+    };
+    |representation|::whole_rep_view_length(true, layout.cells_per_element, size, 1u64)
+}
+
+// The first index of a slice is relative to its captured window. The
+// rest of the path selects storage inside the chosen element.
+machine indexed_path(
+    source: |st|::PlaceBinding,
+    relative: |st|::PathKey
+) -> PathRead {
+    let missing: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
+    transition {
+        source.kind != |st|::PLACE_ELEM_VIEW || (source.path.len as u64) + (relative.len as u64) > |st|::MAX_PATH_DEPTH -> missing,
+        source.offset > |elem_views|::U64_MAX_EV - source.len -> missing,
+        _ -> {
+            let window: |elem_views|::ElementViewMeta = structural_window(source, |elem_views|::ACCESS_SHARED_BORROW);
+            let selected: |elem_views|::IndexedResult = |elem_views|::element_view_indexed_position(window, |st|::starts_with_index(relative), relative.ids[0]);
+            transition selected.ok {
+                false -> missing,
+                true -> {
+                    let base: |st|::PathKey = |st|::path_append(source.path, |st|::SEG_KIND_INDEX, selected.position);
+                    PathRead {
+                        status: |codec|::CODEC_OK,
+                        path: |st|::path_concat_loop(base, relative, 1),
+                        ..
+                    }
+                }
+            }
+        }
+    }
+}
