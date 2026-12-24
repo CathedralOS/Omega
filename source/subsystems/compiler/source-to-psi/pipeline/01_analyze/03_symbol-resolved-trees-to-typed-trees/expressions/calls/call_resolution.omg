@@ -657,11 +657,15 @@ machine direct_signature(
     let owner: u64 = symbol as u64;
     let args: |rel|::PageHandleSpan = call.machine_arguments;
     let is_sealed_prim: bool8 = |tside|::is_sealed_primitive(typed, symbol);
+    let is_boundary_req: bool8 = owner > 0u64 && owner <= |rside|::MAX_SYMBOLS && resolved.symbol_kind[owner - 1u64] == |rside|::KIND_STATE && |tside|::boundary_signature(
+        typed,
+        symbol
+    ) != |tside|::TYPE_NONE;
     transition {
         owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
-        resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || |rside|::overloaded(resolved, symbol) ->
+        (resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE && !is_boundary_req) || resolved.type_parameters[owner - 1].count == 0 || |rside|::overloaded(resolved, symbol) ->
             raw,
-        !is_sealed_prim && !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) -> {
+        !is_sealed_prim && !is_boundary_req && !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) -> {
             lower_static_type_refs(tables, resolved, args, typed);
             raw
         },
@@ -701,7 +705,7 @@ machine direct_signature(
                         true -> {
                             typed.expr_types[head - 1] = signature;
                             typed.call_targets[slot] = symbol;
-                            match partial || is_sealed_prim {
+                            match partial || is_sealed_prim || is_boundary_req {
                                 true -> {
                                     typed.inferred_calls[slot] = receiver;
                                     typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_INFERRED_CALLS;
