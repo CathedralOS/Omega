@@ -197,7 +197,7 @@ public machine window(
 
 // Discharge `start <= call(...)` in `@slice[start..call(..., start)]` when
 // the callee proves an unconditional `ensures result >= param` lower bound.
-machine start_le_call_result_lower_bound(
+public machine start_le_call_result_lower_bound(
     program: @|ir|::LoweredProgram,
     start_val: u32,
     stop_val: u32
