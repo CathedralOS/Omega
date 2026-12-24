@@ -867,36 +867,3 @@ public machine assemble_resolved_subject_in_slice(
         }
     }
 }
-
-public machine assemble_resolved_subject(
-    pkgs: @mutable [ResolvedPackageEntry; 16],
-    pkg_count: u64,
-    deps: @mutable [ResolvedDepRequestEntry; 16],
-    dep_count: u64,
-    navs_out: @mutable [u64; 16],
-    projs_out: @mutable [u64; 16],
-    catalog_count: u64,
-    catalog_bytes: u64,
-    limits: SubjectLimits
-) -> ConstructedSubjectSummary {
-    transition pkg_count == 0u64 || pkg_count > 16u64 {
-        true -> make_summary(ERR_PACKAGE_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
-        false -> {
-            transition dep_count > 16u64 {
-                true -> make_summary(ERR_DEP_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
-                false ->
-                    assemble_resolved_subject_in_slice(
-                        @mutable pkgs[..],
-                        pkg_count,
-                        @mutable deps[..],
-                        dep_count,
-                        @mutable navs_out[..],
-                        @mutable projs_out[..],
-                        catalog_count,
-                        catalog_bytes,
-                        limits
-                    )
-            }
-        }
-    }
-}

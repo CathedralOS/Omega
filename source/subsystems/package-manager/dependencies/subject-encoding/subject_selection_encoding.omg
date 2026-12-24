@@ -257,23 +257,6 @@ public machine encode_reach_slice(
     }
 }
 
-public machine encode_reach(
-    enc: @mutable |fs|::BoundedEncoder,
-    service_lens: @[u64; 8],
-    service_count: u64,
-    max_id: u64
-) -> u64 {
-    transition (enc.failed) {
-        true -> |fs|::ENC_ERR_RECORD_OR_BUDGET,
-        false -> {
-            transition (service_count > 8u64) {
-                true -> |fs|::ENC_ERR_COUNT_RANGE,
-                false -> encode_reach_slice(enc, @service_lens[0u64..service_count], max_id)
-            }
-        }
-    }
-}
-
 machine validate_dependency_request(
     req: EncDepRequest,
     limits: EncLimits

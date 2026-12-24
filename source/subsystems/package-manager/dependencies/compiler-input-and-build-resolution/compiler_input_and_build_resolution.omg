@@ -220,55 +220,6 @@ public machine compute_reachable_scope_with_scratch(
     }
 }
 
-machine pack_visited_mask8_loop(
-    visited: @[bool8; 8],
-    idx: u64,
-    acc: u64
-) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    transition (idx >= 8u64) {
-        true -> acc,
-        false -> {
-            let next_acc: u64 = match (visited[idx]) {
-                true -> acc | (1u64 << idx),
-                false -> acc
-            };
-            pack_visited_mask8_loop(visited, idx + 1u64, next_acc)
-        }
-    }
-}
-
-public machine compute_reachable_scope(
-    edges: @[ScopeEdge; 8],
-    raw_count: u64,
-    scope_root_id: u64
-) -> u64 {
-    transition (raw_count > 8u64 || scope_root_id >= 8u64) {
-        true -> 0u64,
-        false -> {
-            mutable visited: [bool8; 8] = [false, false, false, false, false, false, false, false];
-            mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-            mutable head: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-            mutable next: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-            let res: ScopeReachResult = compute_reachable_scope_with_scratch(
-                @edges[..],
-                raw_count,
-                8u64,
-                scope_root_id,
-                @mutable visited[..],
-                @mutable queue[..],
-                @mutable head[..],
-                @mutable next[..]
-            );
-            transition (res.status != SCOPE_OK) {
-                true -> 0u64,
-                false -> pack_visited_mask8_loop(@visited, 0u64, 0u64)
-            }
-        }
-    }
-}
-
 public machine plan_root_binding_reuse(
     is_root: bool8,
     has_cached_root: bool8,
