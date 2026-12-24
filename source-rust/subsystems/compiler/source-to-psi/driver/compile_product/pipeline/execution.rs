@@ -6,6 +6,7 @@ use super::super::layout_demand::{
 };
 use super::super::native_supplies::{complete_native_supplies, validate_foreign_crash_routes};
 use super::super::package_review::in_contract;
+use super::super::package_selections::{SelectionRootIndex, source_span_key};
 use super::super::provider_binding::resolve_provider_application_type_args;
 use super::super::publication::{
     DependencyAdmissionInputs, authored_root_grant_from_side_table,
@@ -823,6 +824,10 @@ pub(in super::super) fn compile_product_for_extent_target(
         "EntryContracts",
         "ProviderSelections",
     ));
+    let root_index = SelectionRootIndex::new(&typed.ast, &typed.dense_index, &typed.resolved);
+    let mut machine_symbol_by_span: Option<
+        arena::FlatFnvMap<(u32, u64), symbol_resolved_trees::side_table::SymbolId>,
+    > = None;
     let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
     let mut calling_policy_specs: Vec<SideTableCallingPolicySpec> = Vec::new();
     let mut prepared_provider_selections: Vec<PreparedProviderSelection> = Vec::new();
@@ -836,17 +841,15 @@ pub(in super::super) fn compile_product_for_extent_target(
             candidate.subject.same_slot(&selection.subject)
                 && candidate.provider.same_slot(&selection.provider)
         });
-        let Some(trait_def) = typed.ast.root_item_handles().iter().find_map(|&handle| {
-            if typed.resolved.item_symbol(&typed.dense_index, handle)
-                != Some(selection.subject.symbol)
-            {
-                return None;
-            }
-            let syntax_trees::item::Item::Trait(trait_def) = typed.ast.root_item(handle) else {
-                return None;
-            };
-            trait_def.is_boundary.then_some(trait_def)
-        }) else {
+        let Some(trait_def) = root_index
+            .item_by_symbol(selection.subject.symbol)
+            .and_then(|handle| {
+                let syntax_trees::item::Item::Trait(trait_def) = typed.ast.root_item(handle) else {
+                    return None;
+                };
+                trait_def.is_boundary.then_some(trait_def)
+            })
+        else {
             continue;
         };
         let selected_operator_member = typed.resolved.operator_family(
@@ -854,16 +857,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             selection.subject.symbol,
             &selection.subject.path,
         );
-        let Some(provider_item_handle) =
-            typed
-                .ast
-                .root_item_handles()
-                .iter()
-                .copied()
-                .find(|&handle| {
-                    typed.resolved.item_symbol(&typed.dense_index, handle)
-                        == Some(selection.provider.symbol)
-                })
+        let Some(provider_item_handle) = root_index.item_by_symbol(selection.provider.symbol)
         else {
             continue;
         };
@@ -956,11 +950,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                     else {
                         break;
                     };
-                    let Some(target_handle) =
-                        typed.ast.root_item_handles().iter().copied().find(|&h| {
-                            typed.resolved.item_symbol(&typed.dense_index, h) == Some(init_sym)
-                        })
-                    else {
+                    let Some(target_handle) = root_index.item_by_symbol(init_sym) else {
                         break;
                     };
                     match typed.ast.root_item(target_handle) {
@@ -1017,37 +1007,60 @@ pub(in super::super) fn compile_product_for_extent_target(
                             &side_table_ctx,
                             cur_const_handle,
                         )?;
-                    for (field_name, decl_span) in evaluated_fields {
-                        let target_sym = typed.ast.root_item_handles().iter().find_map(|&h| {
+                    let machine_symbols = machine_symbol_by_span.get_or_insert_with(|| {
+                        let mut map = arena::FlatFnvMap::new();
+                        for &h in typed.ast.root_item_handles() {
                             match typed.ast.root_item(h) {
-                                syntax_trees::item::Item::Machine(machine)
-                                    if machine.name.source_span() == decl_span =>
-                                {
-                                    typed.resolved.item_symbol(&typed.dense_index, h)
+                                syntax_trees::item::Item::Machine(machine) => {
+                                    if let Some(sym) =
+                                        typed.resolved.item_symbol(&typed.dense_index, h)
+                                    {
+                                        let key = source_span_key(machine.name.source_span());
+                                        if !map.contains_key(key) {
+                                            map.insert(key, sym);
+                                        }
+                                    }
                                 }
                                 syntax_trees::item::Item::Conformance(conf) => {
-                                    let csym = typed.resolved.item_symbol(&typed.dense_index, h)?;
-                                    typed
-                                        .ast
-                                        .items
-                                        .conformance_members(conf.members)
-                                        .iter()
-                                        .enumerate()
-                                        .find_map(|(ordinal, member)| match member {
-                                            syntax_trees::item::ConformanceMember::Machine(m)
-                                                if m.name.source_span() == decl_span =>
-                                            {
-                                                typed
+                                    if let Some(csym) =
+                                        typed.resolved.item_symbol(&typed.dense_index, h)
+                                    {
+                                        for (ordinal, member) in typed
+                                            .ast
+                                            .items
+                                            .conformance_members(conf.members)
+                                            .iter()
+                                            .enumerate()
+                                        {
+                                            if let syntax_trees::item::ConformanceMember::Machine(m) =
+                                                member
+                                                && let Some(msym) = typed
                                                     .resolved
                                                     .conformance_member_symbol(csym.raw(), ordinal)
+                                            {
+                                                let key = source_span_key(m.name.source_span());
+                                                if !map.contains_key(key) {
+                                                    map.insert(key, msym);
+                                                }
                                             }
-                                            _ => None,
-                                        })
+                                        }
+                                    }
                                 }
-                                _ => None,
+                                syntax_trees::item::Item::Capability(_)
+                                | syntax_trees::item::Item::Const(_)
+                                | syntax_trees::item::Item::Data(_)
+                                | syntax_trees::item::Item::Domain(_)
+                                | syntax_trees::item::Item::Measure(_)
+                                | syntax_trees::item::Item::Package(_)
+                                | syntax_trees::item::Item::Trait(_)
+                                | syntax_trees::item::Item::TypeAlias(_)
+                                | syntax_trees::item::Item::Use(_) => {}
                             }
-                        });
-                        let Some(sym) = target_sym else {
+                        }
+                        map
+                    });
+                    for (field_name, decl_span) in evaluated_fields {
+                        let Some(&sym) = machine_symbols.get(source_span_key(decl_span)) else {
                             return Err(vec![Diagnostic::error(format!(
                                 "provider constant `{}` field `{field_name}` did not resolve to a declared machine",
                                 selection.provider.path
@@ -1168,13 +1181,13 @@ pub(in super::super) fn compile_product_for_extent_target(
                 .subject
                 .application_graph
                 .as_deref()
-                .map(|graph| resolve_provider_application_type_args(&mut typed, graph))
+                .map(|graph| resolve_provider_application_type_args(&mut typed, &root_index, graph))
                 .unwrap_or_default();
             let (provider_type_args, provider_type_arg_refs, _) = selection
                 .provider
                 .application_graph
                 .as_deref()
-                .map(|graph| resolve_provider_application_type_args(&mut typed, graph))
+                .map(|graph| resolve_provider_application_type_args(&mut typed, &root_index, graph))
                 .unwrap_or_default();
             prepared_provider_selections.push(PreparedProviderSelection {
                 composition_mode: selection.composition_mode,
@@ -1859,14 +1872,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     // Product's copy; match identical toolchain marker declarations by exact
     // path, source bytes, and span.
     let toolchain_core_marker = |owner: symbol_resolved_trees::side_table::SymbolId| {
-        let handle = typed
-            .ast
-            .root_item_handles()
-            .iter()
-            .copied()
-            .find(|&handle| {
-                typed.resolved.item_symbol(&typed.dense_index, handle) == Some(owner)
-            })?;
+        let handle = root_index.item_by_symbol(owner)?;
         let syntax_trees::item::Item::Trait(definition) = typed.ast.items.item(handle) else {
             return None;
         };

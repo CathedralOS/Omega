@@ -28,40 +28,46 @@ fn invalid(reason: impl Into<String>) -> Vec<Diagnostic> {
 }
 
 #[inline]
-fn source_span_key(span: SourceSpan) -> (u32, u64) {
+pub(in super::super) fn source_span_key(span: SourceSpan) -> (u32, u64) {
     (
         span.source_id.0 as u32,
         ((span.span.start as u64) << 32) | (span.span.end as u64),
     )
 }
 
-struct SelectionRootIndex {
+pub(in super::super) struct SelectionRootIndex {
     by_span: arena::FlatFnvMap<(u32, u64), syntax_trees::item::ItemHandle>,
     by_symbol: arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
 }
 
 impl SelectionRootIndex {
-    fn from_spans(syntax: &SyntaxTrees) -> Self {
+    fn decl_span_of(
+        syntax: &SyntaxTrees,
+        handle: syntax_trees::item::ItemHandle,
+    ) -> Option<SourceSpan> {
+        match syntax.root_item(handle) {
+            Item::Data(data) => Some(data.name.source_span()),
+            Item::TypeAlias(alias) => Some(alias.name.source_span()),
+            Item::Domain(domain) => Some(domain.name.source_span()),
+            Item::Trait(tr) => Some(tr.name.source_span()),
+            Item::Conformance(conf) => Some(
+                conf.alias
+                    .as_ref()
+                    .map_or_else(|| conf.trait_name.source_span(), |a| a.source_span()),
+            ),
+            Item::Capability(_)
+            | Item::Const(_)
+            | Item::Machine(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Use(_) => None,
+        }
+    }
+
+    pub(in super::super) fn from_spans(syntax: &SyntaxTrees) -> Self {
         let mut by_span = arena::FlatFnvMap::new();
         for &handle in syntax.root_item_handles() {
-            let span = match syntax.root_item(handle) {
-                Item::Data(data) => Some(data.name.source_span()),
-                Item::TypeAlias(alias) => Some(alias.name.source_span()),
-                Item::Domain(domain) => Some(domain.name.source_span()),
-                Item::Trait(tr) => Some(tr.name.source_span()),
-                Item::Conformance(conf) => Some(
-                    conf.alias
-                        .as_ref()
-                        .map_or_else(|| conf.trait_name.source_span(), |a| a.source_span()),
-                ),
-                Item::Capability(_)
-                | Item::Const(_)
-                | Item::Machine(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Use(_) => None,
-            };
-            if let Some(span) = span {
+            if let Some(span) = Self::decl_span_of(syntax, handle) {
                 let key = source_span_key(span);
                 if !by_span.contains_key(key) {
                     by_span.insert(key, handle);
@@ -74,29 +80,39 @@ impl SelectionRootIndex {
         }
     }
 
-    fn new(
+    pub(in super::super) fn new(
         syntax: &SyntaxTrees,
         dense: &DenseSyntaxIndex,
         resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
     ) -> Self {
-        let mut index = Self::from_spans(syntax);
+        let mut by_span = arena::FlatFnvMap::new();
+        let mut by_symbol = arena::FlatFnvMap::new();
         for &handle in syntax.root_item_handles() {
+            if let Some(span) = Self::decl_span_of(syntax, handle) {
+                let key = source_span_key(span);
+                if !by_span.contains_key(key) {
+                    by_span.insert(key, handle);
+                }
+            }
             if let Some(symbol) = resolved.item_symbol(dense, handle)
-                && !index.by_symbol.contains_key(symbol.raw())
+                && !by_symbol.contains_key(symbol.raw())
             {
-                index.by_symbol.insert(symbol.raw(), handle);
+                by_symbol.insert(symbol.raw(), handle);
             }
         }
-        index
+        Self { by_span, by_symbol }
     }
 
     #[inline]
-    fn item_by_span(&self, span: SourceSpan) -> Option<syntax_trees::item::ItemHandle> {
+    pub(in super::super) fn item_by_span(
+        &self,
+        span: SourceSpan,
+    ) -> Option<syntax_trees::item::ItemHandle> {
         self.by_span.get(source_span_key(span)).copied()
     }
 
     #[inline]
-    fn item_by_symbol(
+    pub(in super::super) fn item_by_symbol(
         &self,
         symbol: symbol_resolved_trees::side_table::SymbolId,
     ) -> Option<syntax_trees::item::ItemHandle> {
