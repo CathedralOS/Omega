@@ -1323,12 +1323,29 @@ machine difference_bound_subject(
 ) -> |ir|::GuardSubject {
     let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
     let slot: u64 = (unwrapped as u64) -| 1u64;
-    match unwrapped != 0u32 && slot < program.insts.length && slot < (program.inst_count as u64) && program.insts[slot].op == |ir|::OP_COLLECTION_LENGTH {
+    transition unwrapped != 0u32 && slot < program.insts.length && slot < (program.inst_count as u64) {
         true -> {
-            let col: u32 = |bounds|::stable_collection_local(program, facts, program.insts[slot].arg_a);
-            match col != 0u32 {
-                true -> |ir|::GuardSubject { local: col, field: 0u32, is_length: true },
-                false -> |ir|::GuardSubject { .. }
+            let row: |ir|::LoweredInst = program.insts[slot];
+            match {
+                row.op == |ir|::OP_COLLECTION_LENGTH -> {
+                    let col: u32 = |bounds|::stable_collection_local(program, facts, row.arg_a);
+                    match col != 0u32 {
+                        true -> |ir|::GuardSubject { local: col, field: 0u32, is_length: true },
+                        false -> |ir|::GuardSubject { .. }
+                    }
+                },
+                row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b < 4294967295u32 -> {
+                    let root: u32 = |records|::stable_record(program, facts, row.arg_a);
+                    match root != 0u32 {
+                        true -> |ir|::GuardSubject { local: root, field: row.arg_b + 1u32, is_length: false },
+                        false -> |ir|::GuardSubject { .. }
+                    }
+                },
+                _ -> |ir|::GuardSubject {
+                        local: |bounds|::stable_local(program, value),
+                        field: 0u32,
+                        is_length: false
+                    }
             }
         },
         false -> |ir|::GuardSubject {
@@ -1371,9 +1388,10 @@ machine difference_bound_upper(
                     true ->
                         match guard.predicate {
                             |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
-                                match value.field == 0 && lower.field == 0 && upper.field == 0 && ((value.local == b_subj.local && value.is_length == b_subj.is_length
-                                        && lower.local == a_subj.local && lower.is_length == a_subj.is_length) || (value.local == a_subj.local
-                                        && value.is_length == a_subj.is_length && lower.local == b_subj.local && lower.is_length == b_subj.is_length)) {
+                                match upper.field == 0 && ((value.local == b_subj.local && value.field == b_subj.field && value.is_length == b_subj.is_length
+                                        && lower.local == a_subj.local && lower.field == a_subj.field && lower.is_length == a_subj.is_length)
+                                        || (value.local == a_subj.local && value.field == a_subj.field && value.is_length == a_subj.is_length
+                                        && lower.local == b_subj.local && lower.field == b_subj.field && lower.is_length == b_subj.is_length)) {
                                     true -> upper,
                                     false -> |ir|::GuardSubject { .. }
                                 },
