@@ -676,12 +676,15 @@ impl<'artifact> TerminalProgram<'artifact> {
                 if closed.is_some_and(|program| {
                     program.admits_package_policy(entry)
                         || program.admits_build_waits(entry, installed_wait)
+                        || program.admits_published_policy(entry)
                 }) {
                     None
                 } else {
-                    terminal_codec::first_unreviewed_publication_row(self.module(), root).filter(
-                        |_| !closed.is_some_and(|program| program.admits_published_policy(entry)),
-                    )
+                    closed
+                        .map(|program| program.first_unreviewed_publication_row(root))
+                        .unwrap_or_else(|| {
+                            terminal_codec::first_unreviewed_publication_row(self.module(), root)
+                        })
                 }
             }
             crate::float_result_policy::FloatEvaluation::Runtime => {

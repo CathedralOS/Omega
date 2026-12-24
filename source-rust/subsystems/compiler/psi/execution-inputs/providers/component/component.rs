@@ -241,6 +241,12 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
 /// only when it proves that `token_wait_failure` cannot emit any held sync
 /// token, task obligation, escape, unknown callback, or overlapping-field
 /// failure for `entry` with no imported components.
+///
+/// Walks only the machines, boundaries, and structural types reachable from
+/// `entry` (relying on `TerminalExecutionView`'s canonical sorted tables),
+/// falling back to the full `token_wait_failure` analysis whenever any
+/// reachable construct touches synchronization tokens, tasks, callbacks,
+/// dynamic machine calls, or core synchronization operations.
 fn prove_token_free_entry_progress(
     module: &terminal_psi::TerminalModule,
     entry: MachineId,
@@ -250,7 +256,6 @@ fn prove_token_free_entry_progress(
         .interfaces
         .installed_interrupt_registrations
         .is_empty()
-        || !module.interfaces.callback_applications.is_empty()
     {
         return false;
     }
@@ -261,124 +266,334 @@ fn prove_token_free_entry_progress(
     {
         return false;
     }
-    for structural_type in &module.types.structural_types {
-        if let Some(declaration) = module.identities.text(structural_type.declaration_identity)
-            && (matches!(
-                declaration,
-                "toolchain::Guard"
-                    | "toolchain::ReleaseSeal"
-                    | "toolchain::Obligation"
-                    | "toolchain::Completion"
-                    | "toolchain::FulfillmentSeal"
-                    | "toolchain::ChannelSender"
-                    | "toolchain::CloseSeal"
-                    | "toolchain::ChannelReceiver"
-                    | "toolchain::ReceiverCloseSeal"
-                    | "toolchain::Channel"
-                    | "toolchain::Permit"
-                    | "toolchain::CapacitySeal"
-                    | "toolchain::InterruptMaskGuard"
-            ) || declaration.contains("concurrency/task.omg::Task"))
-        {
-            return false;
-        }
-    }
-    let boundaries = &module.interfaces.boundary_machines;
-    for boundary in boundaries {
-        if let Some(declaration) = &boundary.declaration
-            && (matches!(
-                declaration.execution,
-                terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
-            ) || declaration.execution.static_interrupt_operation().is_some())
-        {
-            return false;
-        }
-        if let Some(name) = module.identities.text(boundary.identity)
-            && (name == "TaskRuntime::start"
-                || name.starts_with("TaskRuntime::start#")
-                || name == "TaskRuntime::try_start"
-                || name.starts_with("TaskRuntime::try_start#")
-                || name == "TaskLifecycle::finish"
-                || name.starts_with("TaskLifecycle::finish#")
-                || name == "TaskLifecycle::request_cancel"
-                || name.starts_with("TaskLifecycle::request_cancel#"))
-        {
-            return false;
-        }
-    }
     let machines = &module.machines;
-    let machines_strictly_sorted = machines.windows(2).all(|pair| pair[0].id < pair[1].id);
-    let sorted_machines: Vec<(MachineId, usize)> = if machines_strictly_sorted {
-        Vec::new()
-    } else {
-        let mut pairs: Vec<(MachineId, usize)> = machines
-            .iter()
-            .enumerate()
-            .map(|(index, machine)| (machine.id, index))
-            .collect();
-        pairs.sort_unstable_by_key(|&(id, _)| id);
-        if pairs.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return false;
-        }
-        pairs
-    };
+    let boundaries = &module.interfaces.boundary_machines;
+    let structural_types = &module.types.structural_types;
     let lookup_machine = |id: MachineId| -> Option<usize> {
-        if machines_strictly_sorted {
-            machines
-                .binary_search_by_key(&id, |machine| machine.id)
-                .ok()
-        } else {
-            sorted_machines
-                .binary_search_by_key(&id, |&(machine_id, _)| machine_id)
-                .ok()
-                .map(|index| sorted_machines[index].1)
+        if let Ok(index) = usize::try_from(id.get() - 1)
+            && machines.get(index).is_some_and(|machine| machine.id == id)
+        {
+            return Some(index);
         }
+        machines
+            .binary_search_by_key(&id, |machine| machine.id)
+            .ok()
     };
-    let boundaries_strictly_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
-    let sorted_boundaries: Vec<BoundaryMachineId> = if boundaries_strictly_sorted {
-        Vec::new()
-    } else {
-        let mut ids: Vec<BoundaryMachineId> = boundaries.iter().map(|row| row.id).collect();
-        ids.sort_unstable();
-        ids
-    };
-    let has_boundary = |id: BoundaryMachineId| -> bool {
-        if boundaries_strictly_sorted {
-            boundaries.binary_search_by_key(&id, |row| row.id).is_ok()
-        } else {
-            sorted_boundaries.binary_search(&id).is_ok()
+    let lookup_boundary =
+        |id: BoundaryMachineId| -> Option<&terminal_psi::BoundaryMachineDeclaration> {
+            if let Ok(index) = usize::try_from(id.get() - 1)
+                && let Some(row) = boundaries.get(index)
+                && row.id == id
+            {
+                return Some(row);
+            }
+            boundaries
+                .binary_search_by_key(&id, |row| row.id)
+                .ok()
+                .map(|index| &boundaries[index])
+        };
+    let lookup_structural_type = |id: semantic_vocabulary::StructuralTypeId| -> Option<usize> {
+        if let Ok(index) = usize::try_from(id.get() - 1)
+            && structural_types.get(index).is_some_and(|row| row.id == id)
+        {
+            return Some(index);
         }
+        structural_types
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
+    };
+    let is_token_or_task_declaration = |declaration: &str| -> bool {
+        matches!(
+            declaration,
+            "toolchain::Guard"
+                | "toolchain::ReleaseSeal"
+                | "toolchain::Obligation"
+                | "toolchain::Completion"
+                | "toolchain::FulfillmentSeal"
+                | "toolchain::ChannelSender"
+                | "toolchain::CloseSeal"
+                | "toolchain::ChannelReceiver"
+                | "toolchain::ReceiverCloseSeal"
+                | "toolchain::Channel"
+                | "toolchain::Permit"
+                | "toolchain::CapacitySeal"
+                | "toolchain::InterruptMaskGuard"
+        ) || declaration.contains("concurrency/task.omg::Task")
     };
     let Some(entry_slot) = lookup_machine(entry) else {
         return false;
     };
-    let mut visited = vec![false; machines.len()];
-    visited[entry_slot] = true;
+    const SMALL_VISITED_LIMIT: usize = 32;
+    let mark_visited =
+        |slot: usize, small: &mut Vec<usize>, dense: &mut Vec<bool>, total: usize| -> bool {
+            if !dense.is_empty() {
+                let visited = &mut dense[slot];
+                if *visited {
+                    return false;
+                }
+                *visited = true;
+                return true;
+            }
+            if small.contains(&slot) {
+                return false;
+            }
+            if small.len() < SMALL_VISITED_LIMIT {
+                small.push(slot);
+                return true;
+            }
+            dense.resize(total, false);
+            for &existing in small.iter() {
+                dense[existing] = true;
+            }
+            small.clear();
+            dense[slot] = true;
+            true
+        };
+    let mut visited_machines_small: Vec<usize> = Vec::with_capacity(16);
+    let mut visited_machines_dense: Vec<bool> = Vec::new();
+    let mut visited_types_small: Vec<usize> = Vec::with_capacity(32);
+    let mut visited_types_dense: Vec<bool> = Vec::new();
+    let mut type_worklist: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
+    let mut check_types = |type_worklist: &mut Vec<semantic_vocabulary::StructuralTypeId>| -> bool {
+        while let Some(type_id) = type_worklist.pop() {
+            let Some(type_slot) = lookup_structural_type(type_id) else {
+                return false;
+            };
+            if !mark_visited(
+                type_slot,
+                &mut visited_types_small,
+                &mut visited_types_dense,
+                structural_types.len(),
+            ) {
+                continue;
+            }
+            let declaration = &structural_types[type_slot];
+            if let Some(name) = module.identities.text(declaration.declaration_identity)
+                && is_token_or_task_declaration(name)
+            {
+                return false;
+            }
+            match &declaration.shape {
+                terminal_psi::StructuralTypeShape::FixedArray { element, .. }
+                | terminal_psi::StructuralTypeShape::ElementView { element, .. }
+                | terminal_psi::StructuralTypeShape::Reference {
+                    referent: element, ..
+                } => type_worklist.push(*element),
+                terminal_psi::StructuralTypeShape::Record { .. }
+                | terminal_psi::StructuralTypeShape::Sum { .. }
+                | terminal_psi::StructuralTypeShape::Mixed { .. }
+                | terminal_psi::StructuralTypeShape::TargetSum { .. } => {
+                    for field in declaration.shape.fields() {
+                        if let Some(child) =
+                            field.field_type.as_structural().or(field.inline_carrier)
+                        {
+                            type_worklist.push(child);
+                        }
+                    }
+                }
+                terminal_psi::StructuralTypeShape::Opaque
+                | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                | terminal_psi::StructuralTypeShape::TypeParameter => {}
+            }
+        }
+        true
+    };
+    let has_callbacks = !module.interfaces.callback_applications.is_empty();
+    let _ = mark_visited(
+        entry_slot,
+        &mut visited_machines_small,
+        &mut visited_machines_dense,
+        machines.len(),
+    );
     let mut worklist = vec![entry_slot];
     while let Some(slot) = worklist.pop() {
         let machine = &machines[slot];
-        for call in machine.module_invocations() {
-            let Some(callee_slot) = lookup_machine(call.inputs.callee) else {
-                return false;
-            };
-            if !visited[callee_slot] {
-                visited[callee_slot] = true;
-                worklist.push(callee_slot);
-            }
+        if let Some(declaration) = &machine.declaration
+            && let Some(owner) = module.identities.text(declaration.machine.identity())
+            && owner.contains("concurrency/synchronization.omg::")
+        {
+            return false;
         }
-        for call in machine.boundary_invocations() {
-            if !has_boundary(call.boundary) {
-                return false;
-            }
-            if let Some(callee) = local(call.boundary) {
-                let Some(callee_slot) = lookup_machine(callee) else {
+        type_worklist.extend(
+            machine
+                .structural_parameters
+                .iter()
+                .map(|parameter| parameter.structural_type),
+        );
+        if let Some(result) = machine.result.structural() {
+            type_worklist.push(result.structural_type);
+        }
+        for block in &machine.blocks {
+            type_worklist.extend(
+                block
+                    .structural_parameters
+                    .iter()
+                    .map(|parameter| parameter.structural_type),
+            );
+            for operation in &block.operations {
+                if let Some(result) = operation.result.structural() {
+                    type_worklist.push(result.structural_type);
+                }
+                if matches!(
+                    &operation.kind,
+                    terminal_psi::OperationKind::CallMachine { .. }
+                        | terminal_psi::OperationKind::SelectMachine { .. }
+                        | terminal_psi::OperationKind::RegisterAccess {
+                            event: terminal_psi::RegisterAccessEvent::InterruptControl { .. },
+                            ..
+                        }
+                ) {
                     return false;
-                };
-                if !visited[callee_slot] {
-                    visited[callee_slot] = true;
-                    worklist.push(callee_slot);
+                }
+                if let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = &operation.kind
+                {
+                    if has_callbacks
+                        && module
+                            .interfaces
+                            .callback_applications
+                            .iter()
+                            .any(|application| {
+                                application.registrar_machine == machine.id
+                                    && application.registrar == operation.id
+                            })
+                    {
+                        return false;
+                    }
+                    let Some(boundary_decl) = lookup_boundary(*boundary) else {
+                        return false;
+                    };
+                    if let Some(declaration) = &boundary_decl.declaration
+                        && (matches!(
+                            declaration.execution,
+                            terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                        ) || declaration.execution.static_interrupt_operation().is_some())
+                    {
+                        return false;
+                    }
+                    if let Some(name) = module.identities.text(boundary_decl.identity)
+                        && (name == "TaskRuntime::start"
+                            || name.starts_with("TaskRuntime::start#")
+                            || name == "TaskRuntime::try_start"
+                            || name.starts_with("TaskRuntime::try_start#")
+                            || name == "TaskLifecycle::finish"
+                            || name.starts_with("TaskLifecycle::finish#")
+                            || name == "TaskLifecycle::request_cancel"
+                            || name.starts_with("TaskLifecycle::request_cancel#"))
+                    {
+                        return false;
+                    }
+                    if let Some(callee) = local(*boundary) {
+                        let Some(callee_slot) = lookup_machine(callee) else {
+                            return false;
+                        };
+                        if mark_visited(
+                            callee_slot,
+                            &mut visited_machines_small,
+                            &mut visited_machines_dense,
+                            machines.len(),
+                        ) {
+                            worklist.push(callee_slot);
+                        }
+                    }
+                } else if let Some(invocation) = operation.kind.module_invocation() {
+                    let Some(callee_slot) = lookup_machine(invocation.callee) else {
+                        return false;
+                    };
+                    if mark_visited(
+                        callee_slot,
+                        &mut visited_machines_small,
+                        &mut visited_machines_dense,
+                        machines.len(),
+                    ) {
+                        worklist.push(callee_slot);
+                    }
                 }
             }
+            match &block.terminator {
+                terminal_psi::Terminator::ExternalCompletion { boundary, .. } => {
+                    let Some(boundary_decl) = lookup_boundary(*boundary) else {
+                        return false;
+                    };
+                    if let Some(declaration) = &boundary_decl.declaration
+                        && (matches!(
+                            declaration.execution,
+                            terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                        ) || declaration.execution.static_interrupt_operation().is_some())
+                    {
+                        return false;
+                    }
+                    if let Some(name) = module.identities.text(boundary_decl.identity)
+                        && (name == "TaskRuntime::start"
+                            || name.starts_with("TaskRuntime::start#")
+                            || name == "TaskRuntime::try_start"
+                            || name.starts_with("TaskRuntime::try_start#")
+                            || name == "TaskLifecycle::finish"
+                            || name.starts_with("TaskLifecycle::finish#")
+                            || name == "TaskLifecycle::request_cancel"
+                            || name.starts_with("TaskLifecycle::request_cancel#"))
+                    {
+                        return false;
+                    }
+                    if let Some(callee) = local(*boundary) {
+                        let Some(callee_slot) = lookup_machine(callee) else {
+                            return false;
+                        };
+                        if mark_visited(
+                            callee_slot,
+                            &mut visited_machines_small,
+                            &mut visited_machines_dense,
+                            machines.len(),
+                        ) {
+                            worklist.push(callee_slot);
+                        }
+                    }
+                }
+                terminal_psi::Terminator::InvokeNoNormal { callee, .. } => {
+                    let Some(callee_slot) = lookup_machine(*callee) else {
+                        return false;
+                    };
+                    if mark_visited(
+                        callee_slot,
+                        &mut visited_machines_small,
+                        &mut visited_machines_dense,
+                        machines.len(),
+                    ) {
+                        worklist.push(callee_slot);
+                    }
+                }
+                terminal_psi::Terminator::Jump { .. }
+                | terminal_psi::Terminator::Conditional { .. }
+                | terminal_psi::Terminator::StructuralCase { .. }
+                | terminal_psi::Terminator::Return { .. }
+                | terminal_psi::Terminator::ReturnUnit { .. }
+                | terminal_psi::Terminator::ReturnStructural { .. }
+                | terminal_psi::Terminator::Crash { .. }
+                | terminal_psi::Terminator::EliminateEmpty { .. }
+                | terminal_psi::Terminator::PrivilegeExit { .. } => {}
+            }
+            for (_, actions) in block.terminator.cleanup_rosters() {
+                for action in actions {
+                    if let Some(callee) = action.invoked_machine() {
+                        let Some(callee_slot) = lookup_machine(callee) else {
+                            return false;
+                        };
+                        if mark_visited(
+                            callee_slot,
+                            &mut visited_machines_small,
+                            &mut visited_machines_dense,
+                            machines.len(),
+                        ) {
+                            worklist.push(callee_slot);
+                        }
+                    }
+                }
+            }
+        }
+        if !check_types(&mut type_worklist) {
+            return false;
         }
     }
     true
@@ -616,5 +831,69 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn prove_token_free_entry_progress_is_reachability_scoped_and_fails_closed() {
+        let (artifact, boundary_id, _) = component_artifact(
+            BoundaryDeclarationRole::Callable,
+            BoundaryRequirementKind::Trait,
+        );
+        let module = artifact.view().module();
+        let entry = MachineId::new(1).unwrap();
+        assert!(prove_token_free_entry_progress(module, entry, &|_| None));
+
+        // An unreachable synchronization machine must not force a false negative on a token-free entry.
+        let mut with_unreachable_sync = module.clone();
+        let mut sync_machine = with_unreachable_sync.machines[0].clone();
+        let sync_id = MachineId::new(3).unwrap();
+        sync_machine.id = sync_id;
+        let mut table = TerminalIdentityTableBuilder::for_invocation();
+        for index in 0u32..16 {
+            if let Some(text) = with_unreachable_sync
+                .identities
+                .text(terminal_psi::TerminalIdentityIndex(index))
+            {
+                table.intern(text);
+            }
+        }
+        let sync_name = table.intern("concurrency/synchronization.omg::Channel::send");
+        with_unreachable_sync.identities = table.build();
+        let nominal_sync = NominalDeclarationIdentity::new(sync_name);
+        sync_machine.declaration = Some(CheckedMachineDeclaration {
+            crypto_round: None,
+            machine: nominal_sync.clone(),
+            state: nominal_sync,
+            semantic_declaration: sync_name,
+            callable: sync_name,
+            result_type: sync_name,
+            parameter_types: Vec::new(),
+            contract: [1; 32],
+            published_may_suspend: false,
+            published_may_block: false,
+            specialization: None,
+        });
+        with_unreachable_sync.machines.push(sync_machine);
+        assert!(prove_token_free_entry_progress(
+            &with_unreachable_sync,
+            entry,
+            &|_| None
+        ));
+
+        // Reaching that synchronization machine via ExternalCompletion must fail closed (`false`).
+        with_unreachable_sync.machines[0].blocks[0].terminator = Terminator::ExternalCompletion {
+            edge: EdgeId::new(2).unwrap(),
+            boundary: boundary_id,
+            kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+            arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            requirement_obligations: Vec::new(),
+            frontier_lower_bound: Vec::new(),
+        };
+        assert!(!prove_token_free_entry_progress(
+            &with_unreachable_sync,
+            entry,
+            &|b| (b == boundary_id).then_some(sync_id)
+        ));
     }
 }

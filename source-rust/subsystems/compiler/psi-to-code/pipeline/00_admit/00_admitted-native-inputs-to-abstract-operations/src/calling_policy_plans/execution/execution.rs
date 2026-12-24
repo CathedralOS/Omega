@@ -3,7 +3,9 @@
 
 // Support module for `calling_policy_plans`: prepares interpreter runtime supplies and scalar inputs once per policy, then executes the policy on an encoded `CallingPolicySignature`, charges result custody, and decodes/validates the returned plan.
 
-use super::values::{plan_value, signature_contents};
+use super::values::{
+    decode_direct_accepted_plan, encode_sparse_signature, plan_value, signature_contents,
+};
 use super::{
     CallingScalarScope, TerminalCallingPolicyInvocation, complete_calling_scalar_inputs,
     decode_boundary_plan_result, encode_calling_policy_signature, validate_calling_policy_result,
@@ -193,8 +195,22 @@ impl PreparedTerminalCallingPolicy<'_> {
             return Err("calling policy target differs from its materialized signature".into());
         }
         let program = self.analysis.program();
-        let argument = encode_calling_policy_signature(signature)?;
-        let contents = [signature_contents(program, self.parameter_type, &argument)?];
+        let sparse_overrides = encode_sparse_signature(program, 0, self.parameter_type, signature)?;
+        let full_contents;
+        let zero_args: &[u32];
+        let leaf_overrides: &[terminal_interpreter::TerminalStructuralContents];
+        let contents_slice: &[terminal_interpreter::TerminalStructuralContents];
+        if let Some(ref sparse) = sparse_overrides {
+            zero_args = &[0];
+            leaf_overrides = std::slice::from_ref(sparse);
+            contents_slice = &[];
+        } else {
+            let argument = encode_calling_policy_signature(signature)?;
+            full_contents = [signature_contents(program, self.parameter_type, &argument)?];
+            zero_args = &[];
+            leaf_overrides = &[];
+            contents_slice = &full_contents;
+        }
         let arguments = [TerminalStructuralValue::minted(
             1,
             self.parameter_type,
@@ -208,7 +224,9 @@ impl PreparedTerminalCallingPolicy<'_> {
                         terminal_interpreter::float_result_policy::FloatEvaluation::CompileTime,
                     structural_inputs: TerminalStructuralInputs {
                         arguments: &arguments,
-                        contents: &contents,
+                        contents: contents_slice,
+                        zero_initialized_arguments: zero_args,
+                        zero_initialized_leaf_overrides: leaf_overrides,
                         ..Default::default()
                     },
                     installation: Some(&self.installation),
@@ -236,17 +254,26 @@ impl PreparedTerminalCallingPolicy<'_> {
                 ));
             }
         }
-        let value = plan_value(&instance, self.result_type)?;
-        let cells = value
-            .retained_cell_count()
-            .ok_or("calling policy result cell count overflowed")?;
-        let bytes = value
-            .retained_text_byte_count()
-            .ok_or("calling policy result payload count overflowed")?;
-        account
-            .charge_result_custody(cells, bytes)
-            .map_err(|error| format!("calling policy result custody: {error}"))?;
-        let (plan, dispatch) = decode_boundary_plan_result(&value, self.target.native_target())?;
+        let (plan, dispatch) = if let Some((plan, dispatch, cells, bytes)) =
+            decode_direct_accepted_plan(&instance, self.result_type, self.target.native_target())?
+        {
+            account
+                .charge_result_custody(cells, bytes)
+                .map_err(|error| format!("calling policy result custody: {error}"))?;
+            (plan, dispatch)
+        } else {
+            let value = plan_value(&instance, self.result_type)?;
+            let cells = value
+                .retained_cell_count()
+                .ok_or("calling policy result cell count overflowed")?;
+            let bytes = value
+                .retained_text_byte_count()
+                .ok_or("calling policy result payload count overflowed")?;
+            account
+                .charge_result_custody(cells, bytes)
+                .map_err(|error| format!("calling policy result custody: {error}"))?;
+            decode_boundary_plan_result(&value, self.target.native_target())?
+        };
         let (validated, dispatch_only) = validate_calling_policy_result(plan, signature, dispatch)?;
         instance
             .close()

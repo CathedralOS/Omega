@@ -108,13 +108,18 @@ impl<'artifact> TerminalExecution<'artifact> {
                     .map(|entry| &entry.referent),
             )
             .map(|root| root.opaque_identity);
-        let mut local_structural_identities = LocalStructuralIdentities::new(
-            program
-                .machines()
-                .values()
-                .flat_map(|machine| machine.structural_places.iter()),
-            supplied_identities,
-        );
+        let mut local_structural_identities =
+            if let Some(reserved) = program.reserved_structural_identities() {
+                LocalStructuralIdentities::from_reserved(reserved, supplied_identities)
+            } else {
+                LocalStructuralIdentities::new(
+                    program
+                        .machines()
+                        .values()
+                        .flat_map(|machine| machine.structural_places.iter()),
+                    supplied_identities,
+                )
+            };
         Self::reserve_projected_host_identities(
             &program,
             inputs.projected_host_atoms,

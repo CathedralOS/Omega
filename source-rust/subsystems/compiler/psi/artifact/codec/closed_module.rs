@@ -238,7 +238,9 @@ impl ClosedTerminalModule {
     /// an ABI plan only with a declared, independently checked policy.
     pub fn admits_published_policy(&self, entry: semantic_vocabulary::MachineId) -> bool {
         !self.requires_host_trust()
-            && crate::synchronization::admits_published_policy(self.module(), entry)
+            && self.module.entry.is_some()
+            && self.synchronization.admit_publication().is_ok()
+            && crate::synchronization::admits_published_policy_entry(self.module(), entry)
     }
 
     /// Record the exact preparation requests in emitted order for this local

@@ -335,7 +335,10 @@ impl CompiledProgram {
             block.operations.iter().any(|op| {
                 matches!(
                     &op.kind,
-                    OperationKind::StructuralScalarFieldStore { path, .. } if path.is_empty()
+                    OperationKind::StructuralScalarFieldStore { path, .. }
+                        if path
+                            .iter()
+                            .all(|segment| matches!(segment, StructuralPathSegment::Field(_)))
                 ) || matches!(
                     &op.kind,
                     OperationKind::PrimitiveScalarRead { path, .. } if matches!(path.len(), 1 | 2)
@@ -344,10 +347,7 @@ impl CompiledProgram {
                         &op.kind,
                         OperationKind::StructuralLeafCopy { path, .. } if path.len() <= 1
                     )
-                    || matches!(
-                        &op.kind,
-                        OperationKind::StoreStructuralField { path, .. } if path.len() <= 1
-                    )
+                    || matches!(&op.kind, OperationKind::StoreStructuralField { .. })
             })
         });
         let package_sites = if needs_package_sites {
@@ -1183,28 +1183,7 @@ pub(super) fn compile_op(
                 )
                 && let Some(expected_source_type) = machine.structural_place_type(value.place)
                 && let Some(expected_destination_type) = machine.structural_place_type(*destination)
-                && let Some(fields) = plain_scalar_record_fields(types, expected_source_type)
             {
-                let parent_field = match (path.as_slice(), field) {
-                    ([], None) if expected_destination_type == expected_source_type => Some(None),
-                    ([], Some(field_id)) => record_field_identity_and_structural_type(
-                        types,
-                        expected_destination_type,
-                        *field_id,
-                    )
-                    .filter(|&(_, field_ty)| field_ty == expected_source_type)
-                    .map(|(identity, _)| Some(identity)),
-                    ([StructuralPathSegment::Field(identity)], None)
-                        if record_field_structural_type(
-                            types,
-                            expected_destination_type,
-                            *identity,
-                        ) == Some(expected_source_type) =>
-                    {
-                        Some(Some(*identity))
-                    }
-                    _ => None,
-                };
                 let source_multiplicity = machine
                     .structural_parameter(value.place)
                     .map(|parameter| parameter.multiplicity)
@@ -1247,24 +1226,83 @@ pub(super) fn compile_op(
                             matches!(producer.kind, OperationKind::EstablishStructuralLocal {}),
                         ))
                     });
-                if let Some(parent_field) = parent_field
+                if let Some(fields) = plain_scalar_record_fields(types, expected_source_type) {
+                    let parent_field = match (path.as_slice(), field) {
+                        ([], None) if expected_destination_type == expected_source_type => {
+                            Some(None)
+                        }
+                        ([], Some(field_id)) => record_field_identity_and_structural_type(
+                            types,
+                            expected_destination_type,
+                            *field_id,
+                        )
+                        .filter(|&(_, field_ty)| field_ty == expected_source_type)
+                        .map(|(identity, _)| Some(identity)),
+                        ([StructuralPathSegment::Field(identity)], None)
+                            if record_field_structural_type(
+                                types,
+                                expected_destination_type,
+                                *identity,
+                            ) == Some(expected_source_type) =>
+                        {
+                            Some(Some(*identity))
+                        }
+                        _ => None,
+                    };
+                    if let Some(parent_field) = parent_field
+                        && let Some(source_mult) = source_multiplicity
+                        && source_mult != StructuralMultiplicity::Linear
+                        && let Some((destination_is_affine, _is_local)) = dest_info
+                        && package_sites.is_some_and(|sites| {
+                            sites.projected_field(machine.id, operation.id).is_none()
+                                && sites.stored_type(machine.id, operation.id).is_none()
+                        })
+                    {
+                        return CompiledOp::FastStoreScalarRecord {
+                            destination: *destination,
+                            expected_destination_type,
+                            parent_field,
+                            source: value.place,
+                            expected_source_type,
+                            is_vacant: *disposition
+                                == terminal_psi::StructuralStoreDisposition::Vacant,
+                            destination_is_affine,
+                            source_is_affine: source_mult == StructuralMultiplicity::Affine,
+                            fields,
+                        };
+                    }
+                } else if *disposition
+                    == terminal_psi::StructuralStoreDisposition::ReplaceDiscardable
+                    && *destination != value.place
+                    && machine.content_entry_claims.is_empty()
+                    && !machine
+                        .result
+                        .structural()
+                        .is_some_and(|signature| !signature.reference_sources.is_empty())
+                    && is_plain_inline_value_type(types, expected_source_type, 0)
                     && let Some(source_mult) = source_multiplicity
                     && source_mult != StructuralMultiplicity::Linear
-                    && let Some((destination_is_affine, _is_local)) = dest_info
+                    && dest_info.is_some()
                     && package_sites.is_some_and(|sites| {
                         sites.projected_field(machine.id, operation.id).is_none()
+                            && sites.stored_type(machine.id, operation.id).is_none()
                     })
+                    && let Some(steps) = resolve_inline_store_steps(
+                        types,
+                        expected_destination_type,
+                        path,
+                        *field,
+                        expected_source_type,
+                        dense,
+                    )
                 {
-                    return CompiledOp::FastStoreScalarRecord {
+                    return CompiledOp::FastStorePlainInline {
                         destination: *destination,
                         expected_destination_type,
-                        parent_field,
+                        steps,
                         source: value.place,
                         expected_source_type,
-                        is_vacant: *disposition == terminal_psi::StructuralStoreDisposition::Vacant,
-                        destination_is_affine,
                         source_is_affine: source_mult == StructuralMultiplicity::Affine,
-                        fields,
                     };
                 }
             }
@@ -1635,19 +1673,55 @@ pub(super) fn compile_op(
             value,
             ..
         } => {
-            if path.is_empty()
-                && matches!(operation.result, terminal_psi::OperationResult::Unit)
-                && let Some(value_slot) = dense(*value)
-                && let Some(sites) = package_sites
-                && sites.stored_field_type(machine.id, operation.id).is_none()
-                && let Some(param) = machine.structural_parameter(*destination)
+            let static_field_path = path
+                .iter()
+                .all(|segment| matches!(segment, StructuralPathSegment::Field(_)));
+            let dest_carrier = if let Some(param) = machine.structural_parameter(*destination)
                 && matches!(
                     param.access,
                     StructuralAccess::Owned
                         | StructuralAccess::MutableBorrow
                         | StructuralAccess::WriteOnlyBorrow
-                )
-                && let Some(decl) = types.get(&param.structural_type)
+                ) {
+                Some((
+                    param.structural_type,
+                    param.qualifications.as_slice(),
+                    param.projected_qualifications.as_slice(),
+                ))
+            } else if let Some((producer, declared_type)) =
+                machine.producing_operation(*destination)
+                && let Some(result) = producer.result.structural()
+                && result.place == *destination
+                && result.structural_type == declared_type
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+            {
+                Some((
+                    result.structural_type,
+                    result.qualifications.as_slice(),
+                    result.projected_qualifications.as_slice(),
+                ))
+            } else {
+                None
+            };
+            let target_record_type = dest_carrier.and_then(|(root_type, _, _)| {
+                let mut current = root_type;
+                for segment in path {
+                    let StructuralPathSegment::Field(identity) = segment else {
+                        return None;
+                    };
+                    current = record_field_structural_type(types, current, *identity)?;
+                }
+                Some(current)
+            });
+            if static_field_path
+                && matches!(operation.result, terminal_psi::OperationResult::Unit)
+                && let Some(value_slot) = dense(*value)
+                && let Some(sites) = package_sites
+                && sites.stored_field_type(machine.id, operation.id).is_none()
+                && let Some((root_type, whole, projected)) = dest_carrier
+                && let Some(record_type) = target_record_type
+                && let Some(decl) = types.get(&record_type)
                 && let StructuralTypeShape::Record { fields, .. } = &decl.shape
                 && let Some(member) = terminal_psi::live_field_by_id(fields, *field)
                 && fields
@@ -1663,34 +1737,124 @@ pub(super) fn compile_op(
                 )
                 && let Some(scalar_type) = member.field_type.scalar_type()
                 && !matches!(scalar_type, ScalarType::Callable(_))
-                && terminal_semantics::scalar_field_store_preserves_domain_content(
-                    types.values(),
-                    module.types.structural_domains.iter(),
-                    &module.identities,
-                    param.structural_type,
-                    &param.qualifications,
-                    &param.projected_qualifications,
-                    path,
-                    *field,
-                )
-                && terminal_semantics::scalar_field_store_preserves_content(
-                    types.values(),
-                    module.types.structural_domains.iter(),
-                    &module.identities,
-                    param.structural_type,
-                    *destination,
-                    machine.content_entry_claims.iter(),
-                    path,
-                    *field,
-                )
+                && (whole.is_empty() && projected.is_empty()
+                    || terminal_semantics::scalar_field_store_preserves_domain_content(
+                        types.values(),
+                        module.types.structural_domains.iter(),
+                        &module.identities,
+                        root_type,
+                        whole,
+                        projected,
+                        path,
+                        *field,
+                    ))
+                && (machine.content_entry_claims.is_empty()
+                    || terminal_semantics::scalar_field_store_preserves_content(
+                        types.values(),
+                        module.types.structural_domains.iter(),
+                        &module.identities,
+                        root_type,
+                        *destination,
+                        machine.content_entry_claims.iter(),
+                        path,
+                        *field,
+                    ))
             {
                 return CompiledOp::FastRecordFieldStore {
                     destination: *destination,
-                    expected_type: param.structural_type,
+                    expected_type: root_type,
+                    path: path.as_slice().into(),
                     field: *field,
                     value_slot,
                     scalar_type,
                 };
+            }
+        }
+        OperationKind::EstablishScalarCase {
+            result_case,
+            fields,
+        } => {
+            if let Some(result) = operation.result.structural()
+                && matches!(
+                    result.multiplicity,
+                    StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+                )
+                && result.qualifications.is_empty()
+                && result.projected_qualifications.is_empty()
+                && result.claims.is_empty()
+                && let Some(decl) = types.get(&result.structural_type)
+                && decl.quotient_carrier.is_none()
+                && let Some((common, cases)) = decl.shape.sum_members()
+                && let Some(selected) = cases.iter().find(|case| case.id == *result_case)
+            {
+                let mut compiled_fields = Vec::with_capacity(fields.len());
+                let mut field_iter = fields.iter();
+                let mut all_plain = true;
+                for (member, namespace) in common
+                    .iter()
+                    .filter(|field| {
+                        !matches!(
+                            field.field_type,
+                            terminal_psi::StructuralFieldType::Erased { .. }
+                        )
+                    })
+                    .map(|field| {
+                        (
+                            field,
+                            crate::boundary::values::StructuralFieldNamespace::Member,
+                        )
+                    })
+                    .chain(
+                        selected
+                            .fields
+                            .iter()
+                            .filter(|field| {
+                                !(field.relevance.is_erased()
+                                    && matches!(
+                                        field.field_type,
+                                        terminal_psi::StructuralFieldType::Erased { .. }
+                                    ))
+                            })
+                            .map(|field| {
+                                (
+                                    field,
+                                    crate::boundary::values::StructuralFieldNamespace::CasePayload,
+                                )
+                            }),
+                    )
+                {
+                    let Some(binding) = field_iter.next() else {
+                        all_plain = false;
+                        break;
+                    };
+                    if binding.field != member.id || member.relevance.is_erased() {
+                        all_plain = false;
+                        break;
+                    }
+                    let terminal_psi::StructuralFieldType::Scalar(scalar_type) = member.field_type
+                    else {
+                        all_plain = false;
+                        break;
+                    };
+                    if matches!(scalar_type, ScalarType::Callable(_)) {
+                        all_plain = false;
+                        break;
+                    }
+                    let Some(value_slot) = dense(binding.value) else {
+                        all_plain = false;
+                        break;
+                    };
+                    compiled_fields.push((namespace, member.id, value_slot, scalar_type));
+                }
+                if all_plain && field_iter.next().is_none() {
+                    return CompiledOp::FastEstablishScalarCase {
+                        place: result.place,
+                        structural_type: result.structural_type,
+                        result_case: *result_case,
+                        is_affine: result.multiplicity == StructuralMultiplicity::Affine,
+                        fields: std::sync::Arc::from(compiled_fields),
+                    };
+                }
             }
         }
         OperationKind::CpuSupports { .. }
@@ -1731,7 +1895,6 @@ pub(super) fn compile_op(
         | OperationKind::StructuralByteViewFieldStore { .. }
         | OperationKind::StructuralByteSequenceFieldRead { .. }
         | OperationKind::MoveStructuralField { .. }
-        | OperationKind::EstablishScalarCase { .. }
         | OperationKind::EstablishStructuralCase { .. }
         | OperationKind::StructuralCaseMembership { .. }
         | OperationKind::MoveStructuralValue { .. }
@@ -2006,6 +2169,169 @@ pub(super) fn plain_scalar_record_fields(
         return None;
     }
     Some(result.into_boxed_slice())
+}
+
+fn is_plain_inline_value_type(
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    structural_type: StructuralTypeId,
+    depth: u8,
+) -> bool {
+    if depth >= 8 {
+        return false;
+    }
+    let Some(decl) = types.get(&structural_type) else {
+        return false;
+    };
+    if decl.quotient_carrier.is_some() || decl.owns_linear_claim {
+        return false;
+    }
+    let field_is_plain = |field: &terminal_psi::StructuralFieldDeclaration| {
+        if field.relevance.is_erased()
+            && matches!(
+                field.field_type,
+                terminal_psi::StructuralFieldType::Erased { .. }
+            )
+        {
+            return true;
+        }
+        if field.relevance.is_erased() {
+            return false;
+        }
+        match &field.field_type {
+            terminal_psi::StructuralFieldType::Scalar(scalar) => {
+                !matches!(scalar, ScalarType::Callable(_))
+            }
+            terminal_psi::StructuralFieldType::IeeeFloat(_) => true,
+            terminal_psi::StructuralFieldType::Structural(child) => {
+                is_plain_inline_value_type(types, *child, depth + 1)
+            }
+            terminal_psi::StructuralFieldType::BoundedInteger(_)
+            | terminal_psi::StructuralFieldType::RefinedScalar(_)
+            | terminal_psi::StructuralFieldType::ByteSequence(_)
+            | terminal_psi::StructuralFieldType::PredicateByteSequence { .. }
+            | terminal_psi::StructuralFieldType::Atomic(_)
+            | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+            | terminal_psi::StructuralFieldType::Erased { .. } => false,
+        }
+    };
+    match &decl.shape {
+        StructuralTypeShape::Record { fields, .. } => {
+            !decl.shape.is_access_record() && fields.iter().all(field_is_plain)
+        }
+        StructuralTypeShape::Sum { cases } => cases
+            .iter()
+            .all(|case| case.fields.iter().all(field_is_plain)),
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+            fields.iter().all(field_is_plain)
+                && cases
+                    .iter()
+                    .all(|case| case.fields.iter().all(field_is_plain))
+        }
+        StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(_),
+        } => {
+            types
+                .get(element)
+                .is_some_and(|elem| !matches!(elem.shape, StructuralTypeShape::PrimitiveScalar(_)))
+                && is_plain_inline_value_type(types, *element, depth + 1)
+        }
+        StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => false,
+    }
+}
+
+fn resolve_inline_store_steps(
+    types: &crate::embedding::program::ProgramDeclarations<
+        '_,
+        terminal_psi::StructuralTypeDeclaration,
+    >,
+    root_type: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    field: Option<StructuralFieldId>,
+    expected_target_type: StructuralTypeId,
+    dense: fn(ValueId) -> Option<usize>,
+) -> Option<std::sync::Arc<[FastStorePathStep]>> {
+    let mut steps = Vec::with_capacity(path.len() + usize::from(field.is_some()));
+    let mut current = root_type;
+    for segment in path {
+        let decl = types.get(&current)?;
+        match segment {
+            StructuralPathSegment::Field(identity) => {
+                let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+                    return None;
+                };
+                let member = terminal_psi::live_field(fields, *identity)?;
+                let terminal_psi::StructuralFieldType::Structural(next_type) = member.field_type
+                else {
+                    return None;
+                };
+                steps.push(FastStorePathStep::Field(*identity));
+                current = next_type;
+            }
+            StructuralPathSegment::FixedIndex(index) => {
+                let StructuralTypeShape::FixedArray {
+                    element,
+                    length: terminal_psi::ArrayExtent::Literal(array_len),
+                } = &decl.shape
+                else {
+                    return None;
+                };
+                if *index >= *array_len {
+                    return None;
+                }
+                steps.push(FastStorePathStep::FixedIndex(*index));
+                current = *element;
+            }
+            StructuralPathSegment::RuntimeIndex { index, .. } => {
+                let StructuralTypeShape::FixedArray {
+                    element,
+                    length: terminal_psi::ArrayExtent::Literal(array_len),
+                } = &decl.shape
+                else {
+                    return None;
+                };
+                let index_slot = dense(*index)?;
+                steps.push(FastStorePathStep::RuntimeIndex {
+                    index_slot,
+                    array_len: *array_len,
+                });
+                current = *element;
+            }
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RepresentationView { .. }
+            | StructuralPathSegment::Case(_)
+            | StructuralPathSegment::Referent => return None,
+        }
+    }
+    if let Some(field_id) = field {
+        let decl = types.get(&current)?;
+        let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+            return None;
+        };
+        let member = terminal_psi::live_field_by_id(fields, field_id)?;
+        let terminal_psi::StructuralFieldType::Structural(next_type) = member.field_type else {
+            return None;
+        };
+        steps.push(FastStorePathStep::Field(member.identity));
+        current = next_type;
+    }
+    if current != expected_target_type {
+        return None;
+    }
+    Some(std::sync::Arc::from(steps))
 }
 
 pub(super) fn structural_type_is_claim_free<

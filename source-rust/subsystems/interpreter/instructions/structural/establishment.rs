@@ -813,14 +813,55 @@ impl TerminalExecution<'_> {
         value: &TerminalStructuralValue,
         established_fields: &[terminal_semantics::EstablishedErasedStructuralField],
     ) -> Result<(), TerminalInterpretError> {
-        let storage = terminal_semantics::zeroed_structural_storage(
-            self.structural_types().values(),
-            value.structural_type,
-            established_fields,
-        )
-        .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
-            "zeroed structural backing or erased establishment cannot be materialized",
-        ))?;
+        let storage = {
+            let types = self.structural_types();
+            let mut reachable = Vec::new();
+            let mut seen = Vec::new();
+            let mut pending = vec![value.structural_type];
+            while let Some(type_id) = pending.pop() {
+                if seen.contains(&type_id) {
+                    continue;
+                }
+                seen.push(type_id);
+                let Some(declaration) = types.get(&type_id) else {
+                    continue;
+                };
+                reachable.push(declaration);
+                match &declaration.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. }
+                    | StructuralTypeShape::Reference {
+                        referent: element, ..
+                    } => pending.push(*element),
+                    StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. } => {
+                        for field in declaration.shape.fields() {
+                            if let Some(child) =
+                                field.field_type.as_structural().or(field.inline_carrier)
+                            {
+                                pending.push(child);
+                            }
+                        }
+                    }
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => {}
+                }
+            }
+            terminal_semantics::zeroed_structural_storage(
+                reachable.into_iter(),
+                value.structural_type,
+                established_fields,
+            )
+            .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
+                "zeroed structural backing or erased establishment cannot be materialized",
+            ))?
+        };
         self.materialize_zeroed_leaves(source, value, &storage.leaves)?;
         for array in storage.arrays {
             let mut home = StructuralRuntimePlace::from(value);

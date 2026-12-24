@@ -422,12 +422,19 @@ impl From<CodecError> for EvidenceSealValidationError {
 #[derive(Clone, Debug)]
 pub struct EncodedOperationEvidence {
     evidence: std::sync::Arc<EvidenceSeals>,
+    validated_module: std::sync::Arc<std::sync::OnceLock<Result<(), EvidenceSealValidationError>>>,
 }
 
 impl EncodedOperationEvidence {
     pub fn encode(evidence: std::sync::Arc<EvidenceSeals>) -> Result<(Self, Vec<u8>), CodecError> {
         let bytes = encode_operation_evidence(&evidence)?;
-        Ok((Self { evidence }, bytes))
+        Ok((
+            Self {
+                evidence,
+                validated_module: std::sync::Arc::new(std::sync::OnceLock::new()),
+            },
+            bytes,
+        ))
     }
 
     pub fn encode_into_bytes(
@@ -438,7 +445,10 @@ impl EncodedOperationEvidence {
         let result = encode_operation_evidence_into(&evidence, &mut writer);
         *out = writer.finish();
         result?;
-        Ok(Self { evidence })
+        Ok(Self {
+            evidence,
+            validated_module: std::sync::Arc::new(std::sync::OnceLock::new()),
+        })
     }
 
     /// Rebinds an already-verified seal bundle to a new `TerminalPsiIdentity`
@@ -447,13 +457,32 @@ impl EncodedOperationEvidence {
         self.evidence
             .seals
             .shares_storage(&new_evidence.seals)
-            .then_some(Self {
+            .then(|| Self {
                 evidence: new_evidence,
+                validated_module: std::sync::Arc::new(std::sync::OnceLock::new()),
             })
     }
 
     pub fn evidence(&self) -> &std::sync::Arc<EvidenceSeals> {
         &self.evidence
+    }
+
+    /// Validates every seal in this immutable bundle against the canonical
+    /// module identified by `identity`, running the full streaming validation
+    /// at most once for this bundle.
+    pub fn validate_all(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        identity: crate::TerminalPsiIdentity,
+    ) -> Result<(), EvidenceSealValidationError> {
+        if self.evidence.module != identity {
+            return Err(EvidenceSealValidationError::ModuleIdentityMismatch);
+        }
+        self.validated_module
+            .get_or_init(|| {
+                EvidenceSealValidator::validate_all_seals(module, &self.evidence.seals, true)
+            })
+            .clone()
     }
 
     pub fn validator<'module, 'seals>(
@@ -474,7 +503,7 @@ impl EncodedOperationEvidence {
         let selected =
             self.evidence
                 .validate_projection_scope(identity, module, selected, || {
-                    EvidenceSealValidator::validate_all_seals(module, &self.evidence.seals, true)
+                    self.validate_all(module, identity)
                 })?;
         Ok(EvidenceSeals::project_validated(&self.evidence, &selected))
     }
@@ -702,6 +731,108 @@ fn structural_types_by_id<'types, 'index>(
     })
 }
 
+#[derive(Clone, Copy)]
+struct IndexedStructuralTypes<'a> {
+    rows: &'a [&'a terminal_psi::StructuralTypeDeclaration],
+}
+
+impl<'a> IndexedStructuralTypes<'a> {
+    #[inline]
+    fn unique_row(
+        self,
+        id: StructuralTypeId,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        if let Ok(position) = usize::try_from(id.get() - 1)
+            && let Some(&row) = self.rows.get(position)
+            && row.id == id
+        {
+            let prev_dup = position > 0 && self.rows[position - 1].id == id;
+            let next_dup = self
+                .rows
+                .get(position + 1)
+                .is_some_and(|next| next.id == id);
+            return (!prev_dup && !next_dup).then_some(row);
+        }
+        unique_by_id(self.rows, id, |row| row.id).copied()
+    }
+}
+
+impl<'a> terminal_semantics::StructuralDeclarations<'a> for IndexedStructuralTypes<'a> {
+    fn find_declaration(
+        &self,
+        id: StructuralTypeId,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        if let Ok(position) = usize::try_from(id.get() - 1)
+            && let Some(&row) = self.rows.get(position)
+            && row.id == id
+            && (position == 0 || self.rows[position - 1].id != id)
+        {
+            return Some(row);
+        }
+        let start = self.rows.partition_point(|row| row.id < id);
+        self.rows.get(start).filter(|row| row.id == id).copied()
+    }
+
+    fn any_with_id(
+        &self,
+        id: StructuralTypeId,
+        predicate: impl Fn(&terminal_psi::StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        if let Ok(position) = usize::try_from(id.get() - 1)
+            && let Some(&row) = self.rows.get(position)
+            && row.id == id
+            && (position == 0 || self.rows[position - 1].id != id)
+            && !self
+                .rows
+                .get(position + 1)
+                .is_some_and(|next| next.id == id)
+        {
+            return predicate(row);
+        }
+        let start = self.rows.partition_point(|row| row.id < id);
+        self.rows[start..]
+            .iter()
+            .take_while(|row| row.id == id)
+            .any(|row| predicate(row))
+    }
+
+    fn unique(&self, id: StructuralTypeId) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        self.unique_row(id)
+    }
+
+    fn representation_view(
+        &self,
+        view: StructuralTypeId,
+        stored: Option<semantic_vocabulary::ScalarType>,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        terminal_psi::types::representation_views::declaration(
+            self.rows.iter().copied(),
+            view,
+            stored,
+        )
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &terminal_psi::StructuralFieldDeclaration,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        let carrier = field.inline_carrier?;
+        let row = self.unique_row(carrier)?;
+        terminal_semantics::inline_carrier_declaration(std::iter::once(row), field)
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &terminal_psi::StructuralFieldType,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        if let terminal_psi::StructuralFieldType::Structural(id) = field_type {
+            let row = self.unique_row(*id)?;
+            return field_type.leaf_declaration(std::iter::once(row));
+        }
+        field_type.leaf_declaration(self.rows.iter().copied())
+    }
+}
+
 fn machine_place_types(
     machine: &terminal_psi::TerminalMachine,
 ) -> Vec<(PlaceId, Option<StructuralTypeId>)> {
@@ -811,9 +942,146 @@ fn primitive_store_range_goal(
     terminal_semantics::scalar_field_requirement(&restriction, value)
 }
 
+fn operation_safety_obligation(kind: &terminal_psi::OperationKind) -> Option<ObligationId> {
+    use terminal_psi::OperationKind;
+    match kind {
+        OperationKind::IntegerExactCast { obligation, .. }
+        | OperationKind::ExactIntegerShiftLeft { obligation, .. }
+        | OperationKind::ExactIntegerShiftRight { obligation, .. }
+        | OperationKind::ExactIntegerAdd { obligation, .. }
+        | OperationKind::ExactIntegerSubtract { obligation, .. }
+        | OperationKind::ExactIntegerMultiply { obligation, .. }
+        | OperationKind::ExactIntegerDivide { obligation, .. }
+        | OperationKind::ExactIntegerRemainder { obligation, .. }
+        | OperationKind::WrappingIntegerDivide { obligation, .. }
+        | OperationKind::WrappingIntegerRemainder { obligation, .. }
+        | OperationKind::SaturatingIntegerDivide { obligation, .. }
+        | OperationKind::SaturatingIntegerRemainder { obligation, .. }
+        | OperationKind::ByteSequenceRead { obligation, .. }
+        | OperationKind::ByteSequenceWrite { obligation, .. }
+        | OperationKind::StructuralByteSequenceFieldRead { obligation, .. }
+        | OperationKind::ElementViewRead { obligation, .. }
+        | OperationKind::ElementViewWrite { obligation, .. }
+        | OperationKind::ByteSequenceSubslice { obligation, .. }
+        | OperationKind::ElementViewSubslice { obligation, .. }
+        | OperationKind::ElementViewFixedArray { obligation, .. } => Some(*obligation),
+        OperationKind::CpuSupports { .. }
+        | OperationKind::ActivateTaskRegister { .. }
+        | OperationKind::PackedIntegerUnary { .. }
+        | OperationKind::PackedIntegerBinary { .. }
+        | OperationKind::PackedIntegerTernary { .. }
+        | OperationKind::PackedFloatUnary { .. }
+        | OperationKind::PackedFloatBinary { .. }
+        | OperationKind::PackedFloatTernary { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReloadSegmentDescriptors { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::BorrowAt { .. }
+        | OperationKind::UpgradeMutability { .. }
+        | OperationKind::StorageAddress { .. }
+        | OperationKind::StorageAlignment { .. }
+        | OperationKind::FixedArrayLength { .. }
+        | OperationKind::GlobalDescriptorTable { .. }
+        | OperationKind::FxState { .. }
+        | OperationKind::EstablishAccessReference { .. }
+        | OperationKind::EstablishReference { .. }
+        | OperationKind::ReleaseReference { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::ReleaseActivationClaim { .. }
+        | OperationKind::SplitActivationClaim { .. }
+        | OperationKind::MergeActivationClaim { .. }
+        | OperationKind::EstablishStructuralArray { .. }
+        | OperationKind::EstablishZeroedStructural { .. }
+        | OperationKind::EstablishStructuralLocal { .. }
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::PrimitiveScalarRead { .. }
+        | OperationKind::StructuralByteSequenceFieldLength { .. }
+        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+        | OperationKind::WriteOnlyPrimitiveStore { .. }
+        | OperationKind::ByteSequenceStore { .. }
+        | OperationKind::StructuralByteSequenceFieldStore { .. }
+        | OperationKind::StructuralByteViewFieldStore { .. }
+        | OperationKind::StructuralScalarFieldStore { .. }
+        | OperationKind::MoveStructuralField { .. }
+        | OperationKind::StoreStructuralField { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishStructuralCase { .. }
+        | OperationKind::StructuralCaseMembership { .. }
+        | OperationKind::MoveStructuralValue { .. }
+        | OperationKind::DecomposeStructuralValue { .. }
+        | OperationKind::TransformContent { .. }
+        | OperationKind::StructuralLeafCopy { .. }
+        | OperationKind::StructuralCaseLeafCopy { .. }
+        | OperationKind::EstablishByteSequenceConcatenation { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::ByteSequenceLength { .. }
+        | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ByteSequenceEqual { .. }
+        | OperationKind::EstablishElementView { .. }
+        | OperationKind::EstablishMutableElementView { .. }
+        | OperationKind::ElementViewLength { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::EstablishRecord { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::CallMachine { .. }
+        | OperationKind::Call { .. }
+        | OperationKind::CallUnit { .. }
+        | OperationKind::CallStructuralScalar { .. }
+        | OperationKind::CallStructural { .. }
+        | OperationKind::CallStructuralWithScalarArguments { .. }
+        | OperationKind::BoundaryCall { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::RegisterAccess { .. }
+        | OperationKind::IntegerConstant { .. }
+        | OperationKind::BooleanConstant { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanStructuralField { .. }
+        | OperationKind::ScalarStructuralField { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::TrappingInteger { .. }
+        | OperationKind::AtomicAccess { .. }
+        | OperationKind::AtomicFence { .. } => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WantedObligations<'a> {
+    All,
+    Only(&'a [ObligationId]),
+}
+
 struct MachineEvidenceGoals<'module> {
     machine: &'module terminal_psi::TerminalMachine,
-    sites: Vec<ExecutionSite>, // Sorted execution sites (operations + blocks) in `machine`.
+    /// `true` when every block ID and operation ID in `machine` is strictly
+    /// increasing (all sites are unique without populating `sites`).
+    sites_strictly_unique: bool,
+    sites: Vec<ExecutionSite>,
     goals: Vec<ExecutionEvidenceGoal>, // Sorted by `obligation`; `proposition: None` marks a malformed path that still claims ownership.
 }
 
@@ -822,261 +1090,374 @@ impl<'module> MachineEvidenceGoals<'module> {
         machine: &'module terminal_psi::TerminalMachine,
         module: &'module terminal_psi::TerminalModule,
         indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
+        wanted: WantedObligations<'_>,
     ) -> Self {
+        let is_wanted = |obligation: ObligationId| match wanted {
+            WantedObligations::All => true,
+            WantedObligations::Only(ids) => {
+                if let (Some(&first), Some(&last)) = (ids.first(), ids.last()) {
+                    obligation >= first
+                        && obligation <= last
+                        && ids.binary_search(&obligation).is_ok()
+                } else {
+                    false
+                }
+            }
+        };
         let structural_types = &module.types.structural_types;
         let structural_domains = &module.types.structural_domains;
-        let scalar_applications = &module.scalars.scalar_applications;
-        let types = terminal_semantics::SortedValueTypes::new(
-            crate::foundation_validation::values(machine)
-                .map(|value| (value.id, value.scalar_type))
-                .collect(),
-        );
-        let site_count = machine.blocks.len()
-            + machine
-                .blocks
-                .iter()
-                .map(|block| block.operations.len())
-                .sum::<usize>();
-        let mut sites = Vec::with_capacity(site_count);
+        let mut value_types_slot: Option<Option<terminal_semantics::SortedValueTypes>> = None;
         let mut goals = Vec::new();
         let mut places = None;
-        for operation in machine.operations() {
-            let site = ExecutionSite::Operation(operation.id);
-            sites.push(site);
-            if let Some(types) = &types
-                && let Ok(Some((obligation, proposition))) =
-                    terminal_semantics::operation_safety_goal(operation, types)
+        let mut prev_block_id: Option<semantic_vocabulary::BlockId> = None;
+        let mut prev_op_id: Option<semantic_vocabulary::OperationId> = None;
+        let mut sites_strictly_unique = true;
+        for block in &machine.blocks {
+            if let Some(prev) = prev_block_id
+                && block.id <= prev
             {
-                goals.push(ExecutionEvidenceGoal {
-                    site,
-                    obligation,
-                    proposition: Some(proposition),
-                });
+                sites_strictly_unique = false;
             }
-            if let terminal_psi::OperationKind::EstablishReference {
-                source,
-                storage:
-                    Some(terminal_psi::ReferenceStorageView {
-                        window_end: Some((_, obligation)),
-                        ..
-                    }),
-            } = &operation.kind
-            {
-                use terminal_semantics::ValueTypes;
-                let proposition = (|| {
-                    let places = places.get_or_insert_with(|| machine_place_types(machine));
-                    let root = unique_by_id(places, source.place, |(place, _)| *place)?.1?;
-                    let types = types.as_ref()?;
-                    terminal_semantics::reference_byte_window_goal(module, root, operation, |id| {
-                        types.value_type(id)
-                    })
-                    .ok()
-                    .map(|(_, goal)| goal)
-                })();
-                goals.push(ExecutionEvidenceGoal {
-                    site,
-                    obligation: *obligation,
-                    proposition,
-                });
-            }
-            // A shared whole-representation view owns its converted-count
-            // goal, which needs the source collection's element layout and an
-            // authenticated u64 count measurement.
-            if let terminal_psi::OperationKind::EstablishElementView {
-                source,
-                element,
-                region:
-                    region @ terminal_psi::ElementViewRegion::WholeRepresentation {
-                        source_length,
-                        obligation,
-                    },
-                ..
-            } = &operation.kind
-            {
-                let proposition = (|| {
-                    use terminal_semantics::ValueTypes;
-                    let count = semantic_vocabulary::ScalarType::Integer(
-                        semantic_vocabulary::IntegerType::new(
-                            semantic_vocabulary::IntegerSign::Unsigned,
-                            64,
+            prev_block_id = Some(block.id);
+            for (position, operation) in block.operations.iter().enumerate() {
+                if let Some(prev) = prev_op_id
+                    && operation.id <= prev
+                {
+                    sites_strictly_unique = false;
+                }
+                prev_op_id = Some(operation.id);
+                let site = ExecutionSite::Operation(operation.id);
+                if let Some(safety_obligation) = operation_safety_obligation(&operation.kind)
+                    && is_wanted(safety_obligation)
+                {
+                    let types = value_types_slot.get_or_insert_with(|| {
+                        terminal_semantics::SortedValueTypes::new(
+                            crate::foundation_validation::values(machine)
+                                .map(|value| (value.id, value.scalar_type))
+                                .collect(),
                         )
-                        .ok()?,
-                    );
-                    if types.as_ref()?.value_type(*source_length) != Some(count) {
-                        return None;
-                    }
-                    let declarations = structural_types_by_id(structural_types, indexed_types);
-                    let result = operation.result.as_structural()?;
-                    let result_type =
-                        *unique_by_id(declarations, result.structural_type, |row| row.id)?;
-                    let element_type = *unique_by_id(declarations, *element, |row| row.id)?;
-                    terminal_semantics::collection_backing(
-                        [result_type, element_type].into_iter(),
-                        result_type.id,
-                        element_type.id,
-                    )?;
-                    let places = places.get_or_insert_with(|| machine_place_types(machine));
-                    let root = unique_by_id(places, source.place, |(place, _)| *place)?.1?;
-                    let collection = terminal_semantics::runtime_structural_path_tip(
-                        structural_types.iter(),
-                        root,
-                        &source.path,
-                    )?;
-                    terminal_semantics::whole_representation_region_goal(
-                        structural_types.iter(),
-                        &collection.shape,
-                        *element,
-                        *region,
-                        source.access,
-                    )
-                })();
-                goals.push(ExecutionEvidenceGoal {
-                    site,
-                    obligation: *obligation,
-                    proposition,
-                });
-            }
-            // A primitive store into a restricted scalar owes the receiving
-            // range, stated over the stored value exactly as the checker
-            // formed it from the destination's declared qualifications.
-            if let terminal_psi::OperationKind::WriteOnlyPrimitiveStore {
-                destination,
-                path,
-                value,
-                range_obligation: Some(obligation),
-            } = &operation.kind
-            {
-                goals.push(ExecutionEvidenceGoal {
-                    site,
-                    obligation: *obligation,
-                    proposition: primitive_store_range_goal(
-                        machine,
-                        structural_types,
-                        structural_domains,
-                        *destination,
-                        path,
-                        *value,
-                    ),
-                });
-            }
-        }
-        sites.extend(
-            machine
-                .blocks
-                .iter()
-                .map(|block| ExecutionSite::Block(block.id)),
-        );
-        // These reads execute at their owner's exact point. In particular a
-        // discriminator is read once before selecting any outgoing case edge.
-        let projections =
-            machine
-                .blocks
-                .iter()
-                .flat_map(|block| {
-                    block
-                        .operations
-                        .iter()
-                        .enumerate()
-                        .flat_map(move |(position, operation)| {
-                            operation.kind.structural_projections().into_iter().map(
-                                move |projection| {
-                                    (
-                                        ExecutionSite::Operation(operation.id),
-                                        &block.operations[..position],
-                                        projection,
-                                    )
-                                },
-                            )
-                        })
-                })
-                .chain(machine.blocks.iter().flat_map(|block| {
-                    block
-                        .terminator
-                        .storage_uses()
-                        .into_iter()
-                        .map(move |projection| {
-                            (
-                                ExecutionSite::Block(block.id),
-                                block.operations.as_slice(),
-                                projection,
-                            )
-                        })
-                }));
-        for (site, preceding, projection) in projections {
-            let mut indices = projection
-                .path
-                .iter()
-                .filter_map(terminal_psi::StructuralPathSegment::runtime_index)
-                .peekable();
-            if indices.peek().is_none() {
-                continue;
-            }
-            let first = goals.len();
-            let places = places.get_or_insert_with(|| machine_place_types(machine));
-            let root =
-                unique_by_id(places, projection.root, |(place, _)| *place).and_then(|(_, ty)| *ty);
-            let valid = root.zip(types.as_ref()).is_some_and(|(root, types)| {
-                let indexed_types = structural_types_by_id(structural_types, indexed_types);
-                terminal_semantics::visit_runtime_index_goals(
-                    structural_types.iter(),
-                    |id| unique_by_id(indexed_types, id, |row| row.id).copied(),
-                    root,
-                    projection.path,
-                    types,
-                    |application| {
-                        scalar_applications
-                            .declaration(application)
-                            .and_then(|declaration| declaration.scalar_type())
-                    },
-                    |prefix| {
-                        terminal_semantics::preceding_collection_length(
-                            preceding,
-                            projection.root,
-                            prefix,
-                            terminal_semantics::runtime_structural_field(
-                                structural_types.iter(),
-                                root,
-                                prefix,
-                            )
-                            .map(|field| field.id),
-                        )
-                    },
-                    |obligation, proposition| {
+                    });
+                    if let Some(types) = types.as_ref()
+                        && let Ok(Some((obligation, proposition))) =
+                            terminal_semantics::operation_safety_goal(operation, types)
+                    {
                         goals.push(ExecutionEvidenceGoal {
                             site,
                             obligation,
                             proposition: Some(proposition),
-                        })
+                        });
+                    }
+                }
+                if let terminal_psi::OperationKind::EstablishReference {
+                    source,
+                    storage:
+                        Some(terminal_psi::ReferenceStorageView {
+                            window_end: Some((_, obligation)),
+                            ..
+                        }),
+                } = &operation.kind
+                    && is_wanted(*obligation)
+                {
+                    use terminal_semantics::ValueTypes;
+                    let types = value_types_slot.get_or_insert_with(|| {
+                        terminal_semantics::SortedValueTypes::new(
+                            crate::foundation_validation::values(machine)
+                                .map(|value| (value.id, value.scalar_type))
+                                .collect(),
+                        )
+                    });
+                    let proposition = (|| {
+                        let places = places.get_or_insert_with(|| machine_place_types(machine));
+                        let root = unique_by_id(places, source.place, |(place, _)| *place)?.1?;
+                        let types = types.as_ref()?;
+                        terminal_semantics::reference_byte_window_goal(
+                            module,
+                            root,
+                            operation,
+                            |id| types.value_type(id),
+                        )
+                        .ok()
+                        .map(|(_, goal)| goal)
+                    })();
+                    goals.push(ExecutionEvidenceGoal {
+                        site,
+                        obligation: *obligation,
+                        proposition,
+                    });
+                }
+                // A shared whole-representation view owns its converted-count
+                // goal, which needs the source collection's element layout and an
+                // authenticated u64 count measurement.
+                if let terminal_psi::OperationKind::EstablishElementView {
+                    source,
+                    element,
+                    region:
+                        region @ terminal_psi::ElementViewRegion::WholeRepresentation {
+                            source_length,
+                            obligation,
+                        },
+                    ..
+                } = &operation.kind
+                    && is_wanted(*obligation)
+                {
+                    let types = value_types_slot.get_or_insert_with(|| {
+                        terminal_semantics::SortedValueTypes::new(
+                            crate::foundation_validation::values(machine)
+                                .map(|value| (value.id, value.scalar_type))
+                                .collect(),
+                        )
+                    });
+                    let proposition = (|| {
+                        use terminal_semantics::ValueTypes;
+                        let count = semantic_vocabulary::ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Unsigned,
+                                64,
+                            )
+                            .ok()?,
+                        );
+                        if types.as_ref()?.value_type(*source_length) != Some(count) {
+                            return None;
+                        }
+                        let declarations = IndexedStructuralTypes {
+                            rows: structural_types_by_id(structural_types, indexed_types),
+                        };
+                        let result = operation.result.as_structural()?;
+                        let result_type = declarations.unique_row(result.structural_type)?;
+                        let element_type = declarations.unique_row(*element)?;
+                        terminal_semantics::collection_backing(
+                            [result_type, element_type].into_iter(),
+                            result_type.id,
+                            element_type.id,
+                        )?;
+                        let places = places.get_or_insert_with(|| machine_place_types(machine));
+                        let root = unique_by_id(places, source.place, |(place, _)| *place)?.1?;
+                        let collection = terminal_semantics::runtime_structural_path_tip(
+                            declarations,
+                            root,
+                            &source.path,
+                        )?;
+                        terminal_semantics::whole_representation_region_goal(
+                            structural_types.iter(),
+                            &collection.shape,
+                            *element,
+                            *region,
+                            source.access,
+                        )
+                    })();
+                    goals.push(ExecutionEvidenceGoal {
+                        site,
+                        obligation: *obligation,
+                        proposition,
+                    });
+                }
+                // A primitive store into a restricted scalar owes the receiving
+                // range, stated over the stored value exactly as the checker
+                // formed it from the destination's declared qualifications.
+                if let terminal_psi::OperationKind::WriteOnlyPrimitiveStore {
+                    destination,
+                    path,
+                    value,
+                    range_obligation: Some(obligation),
+                } = &operation.kind
+                    && is_wanted(*obligation)
+                {
+                    goals.push(ExecutionEvidenceGoal {
+                        site,
+                        obligation: *obligation,
+                        proposition: primitive_store_range_goal(
+                            machine,
+                            structural_types,
+                            structural_domains,
+                            *destination,
+                            path,
+                            *value,
+                        ),
+                    });
+                }
+                let preceding = &block.operations[..position];
+                operation.kind.visit_storage_uses_with_arguments(
+                    |_| true,
+                    |storage, _| match storage {
+                        terminal_psi::StructuralStorageUse::Projection(projection) => {
+                            if projection.path.iter().any(|segment| {
+                                segment
+                                    .runtime_index()
+                                    .is_some_and(|(_, obligation)| is_wanted(obligation))
+                            }) {
+                                Self::collect_projection_goals(
+                                    machine,
+                                    module,
+                                    indexed_types,
+                                    &mut value_types_slot,
+                                    &mut places,
+                                    &mut goals,
+                                    site,
+                                    preceding,
+                                    projection,
+                                );
+                            }
+                        }
+                        terminal_psi::StructuralStorageUse::Element { descriptor, .. } => {
+                            if descriptor.path.iter().any(|segment| {
+                                segment
+                                    .runtime_index()
+                                    .is_some_and(|(_, obligation)| is_wanted(obligation))
+                            }) {
+                                Self::collect_projection_goals(
+                                    machine,
+                                    module,
+                                    indexed_types,
+                                    &mut value_types_slot,
+                                    &mut places,
+                                    &mut goals,
+                                    site,
+                                    preceding,
+                                    descriptor,
+                                );
+                            }
+                        }
+                        terminal_psi::StructuralStorageUse::Place(_)
+                        | terminal_psi::StructuralStorageUse::Canonical { .. }
+                        | terminal_psi::StructuralStorageUse::ObservedField { .. }
+                        | terminal_psi::StructuralStorageUse::Type(_) => {}
                     },
-                )
-                .is_ok()
-            });
-            if !valid {
-                // A malformed path cannot corroborate a seal or disappear
-                // as a competing owner of the same obligation.
-                goals.truncate(first);
-                goals.extend(indices.map(|(_, obligation)| ExecutionEvidenceGoal {
-                    site,
-                    obligation,
-                    proposition: None,
-                }));
+                );
+            }
+            let site = ExecutionSite::Block(block.id);
+            let preceding = block.operations.as_slice();
+            for projection in block.terminator.storage_uses() {
+                if projection.path.iter().any(|segment| {
+                    segment
+                        .runtime_index()
+                        .is_some_and(|(_, obligation)| is_wanted(obligation))
+                }) {
+                    Self::collect_projection_goals(
+                        machine,
+                        module,
+                        indexed_types,
+                        &mut value_types_slot,
+                        &mut places,
+                        &mut goals,
+                        site,
+                        preceding,
+                        projection,
+                    );
+                }
             }
         }
-        if sites.len() > 1 && !sites.is_sorted() {
-            sites.sort_unstable();
-        }
+        let sites = if sites_strictly_unique {
+            Vec::new()
+        } else {
+            let site_count = machine.blocks.len()
+                + machine
+                    .blocks
+                    .iter()
+                    .map(|block| block.operations.len())
+                    .sum::<usize>();
+            let mut collected = Vec::with_capacity(site_count);
+            for block in &machine.blocks {
+                collected.push(ExecutionSite::Block(block.id));
+                collected.extend(
+                    block
+                        .operations
+                        .iter()
+                        .map(|operation| ExecutionSite::Operation(operation.id)),
+                );
+            }
+            if collected.len() > 1 && !collected.is_sorted() {
+                collected.sort_unstable();
+            }
+            collected
+        };
         if goals.len() > 1 && !goals.is_sorted_by_key(|row| row.obligation) {
             goals.sort_unstable_by_key(|row| row.obligation);
         }
         Self {
             machine,
+            sites_strictly_unique,
             sites,
             goals,
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn collect_projection_goals(
+        machine: &'module terminal_psi::TerminalMachine,
+        module: &'module terminal_psi::TerminalModule,
+        indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
+        value_types_slot: &mut Option<Option<terminal_semantics::SortedValueTypes>>,
+        places: &mut Option<Vec<(PlaceId, Option<StructuralTypeId>)>>,
+        goals: &mut Vec<ExecutionEvidenceGoal>,
+        site: ExecutionSite,
+        preceding: &[terminal_psi::Operation],
+        projection: terminal_psi::OperationProjection<'_>,
+    ) {
+        let structural_types = &module.types.structural_types;
+        let scalar_applications = &module.scalars.scalar_applications;
+        let indices = projection
+            .path
+            .iter()
+            .filter_map(terminal_psi::StructuralPathSegment::runtime_index);
+        let first = goals.len();
+        let places = places.get_or_insert_with(|| machine_place_types(machine));
+        let root =
+            unique_by_id(places, projection.root, |(place, _)| *place).and_then(|(_, ty)| *ty);
+        let types = value_types_slot.get_or_insert_with(|| {
+            terminal_semantics::SortedValueTypes::new(
+                crate::foundation_validation::values(machine)
+                    .map(|value| (value.id, value.scalar_type))
+                    .collect(),
+            )
+        });
+        let valid = root.zip(types.as_ref()).is_some_and(|(root, types)| {
+            let declarations = IndexedStructuralTypes {
+                rows: structural_types_by_id(structural_types, indexed_types),
+            };
+            terminal_semantics::visit_runtime_index_goals(
+                declarations,
+                |id| declarations.unique_row(id),
+                root,
+                projection.path,
+                types,
+                |application| {
+                    scalar_applications
+                        .declaration(application)
+                        .and_then(|declaration| declaration.scalar_type())
+                },
+                |prefix| {
+                    terminal_semantics::preceding_collection_length(
+                        preceding,
+                        projection.root,
+                        prefix,
+                        terminal_semantics::runtime_structural_field(declarations, root, prefix)
+                            .map(|field| field.id),
+                    )
+                },
+                |obligation, proposition| {
+                    goals.push(ExecutionEvidenceGoal {
+                        site,
+                        obligation,
+                        proposition: Some(proposition),
+                    })
+                },
+            )
+            .is_ok()
+        });
+        if !valid {
+            // A malformed path cannot corroborate a seal or disappear
+            // as a competing owner of the same obligation.
+            goals.truncate(first);
+            goals.extend(indices.map(|(_, obligation)| ExecutionEvidenceGoal {
+                site,
+                obligation,
+                proposition: None,
+            }));
+        }
+    }
+
     fn names_one_site(&self, site: ExecutionSite) -> bool {
-        unique_by_id(&self.sites, site, |site| *site).is_some()
+        self.sites_strictly_unique || unique_by_id(&self.sites, site, |site| *site).is_some()
     }
 
     fn obligation(&self, obligation: ObligationId) -> Option<&ExecutionEvidenceGoal> {
@@ -1155,7 +1536,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             .filter(|machine| contains_machine_id(&selected, machine.id))
             .collect::<Vec<_>>();
         let build = |machine: &'module terminal_psi::TerminalMachine| {
-            MachineEvidenceGoals::new(machine, module, &indexed_types)
+            MachineEvidenceGoals::new(machine, module, &indexed_types, WantedObligations::All)
         };
         let mut machines: Vec<_> = selected_machines.into_iter().map(build).collect();
         if machines.len() > 1 && !machines.is_sorted_by_key(|row| row.machine.id) {
@@ -1274,7 +1655,22 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                     },
                 ));
             };
-            let goals = MachineEvidenceGoals::new(lowered, module, &indexed_types);
+            let wanted_obligations: Vec<ObligationId> = match &group {
+                SealGroup::Range(range) => seals[range.clone()]
+                    .iter()
+                    .map(|seal| seal.obligation)
+                    .collect(),
+                SealGroup::Indices(positions) => positions
+                    .iter()
+                    .map(|&position| seals[position].obligation)
+                    .collect(),
+            };
+            let goals = MachineEvidenceGoals::new(
+                lowered,
+                module,
+                &indexed_types,
+                WantedObligations::Only(&wanted_obligations),
+            );
             let mut best_error: Option<(usize, EvidenceSealValidationError)> = None;
             let mut check_position = |position: usize| {
                 if best_error
@@ -1597,7 +1993,12 @@ mod precheck_tests {
             obligations.push((addition_operation_id, obligation_id));
         }
         body.blocks[0].operations = operations;
-        let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
+        let goals = MachineEvidenceGoals::new(
+            &body,
+            &module,
+            &std::sync::OnceLock::new(),
+            WantedObligations::All,
+        );
         let mut seals = Vec::new();
         for &(_, obligation_id) in &obligations {
             let goal = goals
@@ -1855,5 +2256,158 @@ mod precheck_tests {
         )
         .unwrap();
         assert_ne!(digest_one, seal.fingerprint);
+    }
+
+    #[test]
+    fn streaming_validate_all_seals_detects_duplicate_unowned_mismatch_and_identity() {
+        use semantic_vocabulary::{
+            EvidenceIdentity, IntegerSign, IntegerType, IntegerValue, ScalarTerm, ScalarType,
+            ValueId,
+        };
+        use terminal_psi::{
+            Operation, OperationKind, OperationResult, ProofNode, ProofRule, TerminalModule,
+            ValueDeclaration,
+        };
+
+        let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let machine_id = MachineId::new(1).unwrap();
+        let left = ValueId::new(1).unwrap();
+        let right = ValueId::new(2).unwrap();
+        let sum = ValueId::new(3).unwrap();
+        let obligation = ObligationId::new(10).unwrap();
+        let other_obligation = ObligationId::new(11).unwrap();
+
+        let make_val = |id| ValueDeclaration {
+            id,
+            scalar_type: u64_type,
+            qualifications: Default::default(),
+        };
+        let mut machine = crate::semantic_module::entry_tests::unit_machine(machine_id);
+        machine.declaration = None;
+        machine.blocks[0].operations = vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(make_val(left)),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(1),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Scalar(make_val(right)),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(2),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(3).unwrap(),
+                OperationResult::Scalar(make_val(sum)),
+                OperationKind::ExactIntegerAdd {
+                    left,
+                    right,
+                    obligation,
+                },
+            ),
+        ];
+        let mut module = TerminalModule::for_entry(machine_id);
+        module.machines.push(machine);
+
+        let types = terminal_semantics::SortedValueTypes::new(vec![
+            (left, u64_type),
+            (right, u64_type),
+            (sum, u64_type),
+        ])
+        .unwrap();
+        let (expected_obligation, expected_goal) = terminal_semantics::operation_safety_goal(
+            &module.machines[0].blocks[0].operations[2],
+            &types,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(expected_obligation, obligation);
+
+        let make_seal = |obl: ObligationId, goal: Proposition| {
+            ObligationEvidenceSeal::seal(
+                machine_id,
+                obl,
+                goal.clone(),
+                Vec::new(),
+                Vec::new(),
+                ProofEvidenceEnvelope {
+                    identity: EvidenceIdentity::new(1).unwrap(),
+                    proof_system_marker: terminal_psi::ProofSystemMarker::CURRENT,
+                    proof: ProofNode {
+                        conclusion: goal,
+                        rule: ProofRule::Assumption { index: 0 },
+                    },
+                },
+            )
+            .unwrap()
+        };
+
+        let valid_seal = make_seal(obligation, expected_goal.clone());
+        let evidence = std::sync::Arc::new(
+            EvidenceSeals::for_module(&module, vec![valid_seal.clone()]).unwrap(),
+        );
+        let mut encoded_bytes = Vec::new();
+        let encoded = EncodedOperationEvidence::encode_into_bytes(
+            std::sync::Arc::clone(&evidence),
+            &mut encoded_bytes,
+        )
+        .unwrap();
+        let module_identity = crate::terminal_psi_identity(&module).unwrap();
+        assert!(encoded.validate_all(&module, module_identity).is_ok());
+        // Repeat call reuses the recorded validation result.
+        assert!(encoded.validate_all(&module, module_identity).is_ok());
+
+        // Wrong module identity fails closed.
+        let other_module = TerminalModule::for_entry(MachineId::new(99).unwrap());
+        let other_identity = crate::terminal_psi_identity(&other_module).unwrap();
+        assert_eq!(
+            encoded.validate_all(&module, other_identity),
+            Err(EvidenceSealValidationError::ModuleIdentityMismatch)
+        );
+
+        // Unowned seal fails closed.
+        let unowned = make_seal(other_obligation, Proposition::Truth);
+        assert_eq!(
+            EvidenceSealValidator::validate_all_seals(&module, &[unowned], true),
+            Err(EvidenceSealValidationError::UnownedSeal {
+                machine: machine_id,
+                obligation: other_obligation,
+            })
+        );
+
+        // Duplicate seal fails closed.
+        assert_eq!(
+            EvidenceSealValidator::validate_all_seals(
+                &module,
+                &[valid_seal.clone(), valid_seal.clone()],
+                true,
+            ),
+            Err(EvidenceSealValidationError::DuplicateSeal {
+                machine: machine_id,
+                obligation,
+            })
+        );
+
+        // Goal mismatch fails closed.
+        let wrong_goal = make_seal(
+            obligation,
+            Proposition::Equal(
+                ScalarTerm::Value {
+                    id: left,
+                    scalar_type: u64_type,
+                },
+                ScalarTerm::Value {
+                    id: right,
+                    scalar_type: u64_type,
+                },
+            ),
+        );
+        assert!(matches!(
+            EvidenceSealValidator::validate_all_seals(&module, &[wrong_goal], true),
+            Err(EvidenceSealValidationError::SealMismatch { .. })
+        ));
     }
 }

@@ -241,6 +241,395 @@ impl TerminalExecution<'_> {
         Ok(())
     }
 
+    /// Apply sparse canonical scalar and sum-case overrides on top of
+    /// zero-initialized entry arguments without materializing untouched
+    /// zero-padded fixed-array tail elements.
+    pub(super) fn bind_zeroed_leaf_overrides(
+        &mut self,
+        initialized: &[u32],
+        overrides: &[TerminalStructuralContents],
+    ) -> Result<(), TerminalInterpretError> {
+        use crate::boundary::structural_inputs::case_membership::StructuralCaseContents;
+        use crate::boundary::values::{StructuralRuntimePlace, StructuralScalarRuntimeField};
+        use semantic_vocabulary::CanonicalStructuralPathSegment as Path;
+        use terminal_psi::{StructuralFieldType, StructuralPathSegment, StructuralTypeShape};
+
+        if overrides.is_empty() {
+            return Ok(());
+        }
+        let types = self.program.structural_types();
+        for argument in overrides {
+            let argument_index = argument.argument_index;
+            let invalid = |reason| TerminalInterpretError::StructuralContentsArgumentInvalid {
+                argument_index,
+                reason,
+            };
+            if !initialized.contains(&argument_index) {
+                return Err(invalid(
+                    "leaf override requires a zero-initialized argument",
+                ));
+            }
+            if argument
+                .values
+                .windows(2)
+                .any(|pair| pair[0].path >= pair[1].path)
+            {
+                return Err(invalid(
+                    "leaf overrides must have unique paths in canonical order",
+                ));
+            }
+            let parameter = self
+                .program
+                .machine(self.current_machine)?
+                .structural_parameters
+                .get(argument_index as usize)
+                .ok_or_else(|| invalid("missing leaf-override receiver"))?;
+            let root = self.structural_value(parameter.place)?.clone();
+            for entry in &argument.values {
+                if entry.path.is_empty() {
+                    return Err(invalid("leaf override requires a non-empty path"));
+                }
+                let mut runtime_place = StructuralRuntimePlace::from(&root);
+                let mut current_type = root.structural_type;
+                let mut index = 0usize;
+                let segments = entry.path.as_slice();
+                while index < segments.len() {
+                    let is_last = index + 1 == segments.len();
+                    let declaration = types.declaration(&current_type)?;
+                    match (&declaration.shape, &segments[index]) {
+                        (StructuralTypeShape::Record { fields, .. }, Path::Field(field_id)) => {
+                            let field = fields
+                                .iter()
+                                .find(|candidate| {
+                                    candidate.id == *field_id && !candidate.relevance.is_erased()
+                                })
+                                .ok_or_else(|| {
+                                    invalid("leaf override names absent record field")
+                                })?;
+                            if is_last {
+                                match (&field.field_type, &entry.contents) {
+                                    (
+                                        StructuralFieldType::Structural(child_type),
+                                        TerminalStorageContents::Case(case_id),
+                                    ) => {
+                                        let child_decl = types.declaration(child_type)?;
+                                        let StructuralTypeShape::Sum { cases } = &child_decl.shape
+                                        else {
+                                            return Err(invalid(
+                                                "case leaf override requires a sum field",
+                                            ));
+                                        };
+                                        if !cases.iter().any(|case| case.id == *case_id) {
+                                            return Err(invalid(
+                                                "case leaf override names absent sum case",
+                                            ));
+                                        }
+                                        runtime_place
+                                            .path
+                                            .push(StructuralPathSegment::Field(field.identity));
+                                        self.structural_cases.insert(
+                                            runtime_place,
+                                            StructuralCaseContents {
+                                                structural_type: *child_type,
+                                                case: *case_id,
+                                            },
+                                        )?;
+                                        break;
+                                    }
+                                    (
+                                        field_type,
+                                        TerminalStorageContents::Scalar {
+                                            value,
+                                            stored_scalar,
+                                        },
+                                    ) => {
+                                        let expected_scalar =
+                                            field_type.scalar_type().ok_or_else(|| {
+                                                invalid(
+                                                    "scalar leaf override requires a scalar field",
+                                                )
+                                            })?;
+                                        let expected_stored = field
+                                            .storage
+                                            .as_ref()
+                                            .and_then(|storage| storage.stored_scalar())
+                                            .unwrap_or(expected_scalar);
+                                        if *stored_scalar != expected_stored
+                                            || !value.satisfies_field(field_type)
+                                        {
+                                            return Err(invalid(
+                                                "scalar leaf override differs from field type",
+                                            ));
+                                        }
+                                        let key = StructuralScalarRuntimeField::member(
+                                            runtime_place,
+                                            field.id,
+                                        );
+                                        self.structural_scalar_fields.insert(key, value.clone())?;
+                                        break;
+                                    }
+                                    (
+                                        _,
+                                        TerminalStorageContents::Case(_)
+                                        | TerminalStorageContents::Bytes(_)
+                                        | TerminalStorageContents::Elements { .. },
+                                    ) => {
+                                        return Err(invalid(
+                                            "unsupported leaf override payload for record field",
+                                        ));
+                                    }
+                                }
+                            } else {
+                                let StructuralFieldType::Structural(child_type) = field.field_type
+                                else {
+                                    return Err(invalid(
+                                        "non-terminal leaf override segment requires a structural field",
+                                    ));
+                                };
+                                runtime_place
+                                    .path
+                                    .push(StructuralPathSegment::Field(field.identity));
+                                current_type = child_type;
+                                index += 1;
+                            }
+                        }
+                        (
+                            StructuralTypeShape::FixedArray { element, length },
+                            Path::FixedIndex(element_index),
+                        ) => {
+                            let literal_len = length.literal().ok_or_else(|| {
+                                invalid("leaf override array extent is not closed")
+                            })?;
+                            if *element_index >= literal_len {
+                                return Err(invalid("leaf override array index out of bounds"));
+                            }
+                            runtime_place
+                                .path
+                                .push(StructuralPathSegment::FixedIndex(*element_index));
+                            current_type = *element;
+                            if is_last {
+                                let element_decl = types.declaration(element)?;
+                                match (&element_decl.shape, &entry.contents) {
+                                    (
+                                        StructuralTypeShape::PrimitiveScalar(scalar),
+                                        TerminalStorageContents::Scalar {
+                                            value,
+                                            stored_scalar,
+                                        },
+                                    ) => {
+                                        if *stored_scalar != *scalar
+                                            || !value.satisfies_field(&StructuralFieldType::Scalar(
+                                                *scalar,
+                                            ))
+                                        {
+                                            return Err(invalid(
+                                                "array scalar leaf override differs from element type",
+                                            ));
+                                        }
+                                        self.structural_primitive_storage
+                                            .insert(runtime_place, value.clone())?;
+                                        break;
+                                    }
+                                    (
+                                        StructuralTypeShape::Sum { cases },
+                                        TerminalStorageContents::Case(case_id),
+                                    ) => {
+                                        if !cases.iter().any(|case| case.id == *case_id) {
+                                            return Err(invalid(
+                                                "array case leaf override names absent sum case",
+                                            ));
+                                        }
+                                        self.structural_cases.insert(
+                                            runtime_place,
+                                            StructuralCaseContents {
+                                                structural_type: *element,
+                                                case: *case_id,
+                                            },
+                                        )?;
+                                        break;
+                                    }
+                                    (
+                                        StructuralTypeShape::PrimitiveScalar(_)
+                                        | StructuralTypeShape::Sum { .. }
+                                        | StructuralTypeShape::Record { .. }
+                                        | StructuralTypeShape::FixedArray { .. }
+                                        | StructuralTypeShape::ElementView { .. }
+                                        | StructuralTypeShape::ByteSequence(_)
+                                        | StructuralTypeShape::Reference { .. }
+                                        | StructuralTypeShape::Opaque
+                                        | StructuralTypeShape::BorrowingOpaque { .. }
+                                        | StructuralTypeShape::Mixed { .. }
+                                        | StructuralTypeShape::TargetSum { .. }
+                                        | StructuralTypeShape::AtomicCell(_)
+                                        | StructuralTypeShape::TypeParameter,
+                                        TerminalStorageContents::Scalar { .. }
+                                        | TerminalStorageContents::Case(_)
+                                        | TerminalStorageContents::Bytes(_)
+                                        | TerminalStorageContents::Elements { .. },
+                                    ) => {
+                                        return Err(invalid(
+                                            "unsupported terminal leaf override on array element",
+                                        ));
+                                    }
+                                }
+                            }
+                            index += 1;
+                        }
+                        (StructuralTypeShape::Sum { cases }, Path::Case(case_id)) => {
+                            let case = cases
+                                .iter()
+                                .find(|candidate| candidate.id == *case_id)
+                                .ok_or_else(|| invalid("leaf override names absent sum case"))?;
+                            let active_case = self
+                                .structural_cases
+                                .get(&runtime_place)
+                                .map(|contents| contents.case)
+                                .or_else(|| declaration.shape.zero_case().map(|(zero, _)| zero.id));
+                            if active_case != Some(*case_id) {
+                                return Err(invalid(
+                                    "case payload leaf override does not match active sum case",
+                                ));
+                            }
+                            let Some(Path::Field(field_id)) = segments.get(index + 1) else {
+                                return Err(invalid(
+                                    "case leaf override must name a payload field",
+                                ));
+                            };
+                            let field = case
+                                .fields
+                                .iter()
+                                .find(|candidate| {
+                                    candidate.id == *field_id && !candidate.relevance.is_erased()
+                                })
+                                .ok_or_else(|| {
+                                    invalid("leaf override names absent sum payload field")
+                                })?;
+                            let payload_is_last = index + 2 == segments.len();
+                            if payload_is_last {
+                                match (&field.field_type, &entry.contents) {
+                                    (
+                                        StructuralFieldType::Structural(child_type),
+                                        TerminalStorageContents::Case(inner_case_id),
+                                    ) => {
+                                        let child_decl = types.declaration(child_type)?;
+                                        let StructuralTypeShape::Sum { cases: inner_cases } =
+                                            &child_decl.shape
+                                        else {
+                                            return Err(invalid(
+                                                "case leaf override requires a sum payload field",
+                                            ));
+                                        };
+                                        if !inner_cases
+                                            .iter()
+                                            .any(|candidate| candidate.id == *inner_case_id)
+                                        {
+                                            return Err(invalid(
+                                                "case leaf override names absent nested sum case",
+                                            ));
+                                        }
+                                        runtime_place
+                                            .path
+                                            .push(StructuralPathSegment::Case(*case_id));
+                                        runtime_place
+                                            .path
+                                            .push(StructuralPathSegment::Field(field.identity));
+                                        self.structural_cases.insert(
+                                            runtime_place,
+                                            StructuralCaseContents {
+                                                structural_type: *child_type,
+                                                case: *inner_case_id,
+                                            },
+                                        )?;
+                                        break;
+                                    }
+                                    (
+                                        field_type,
+                                        TerminalStorageContents::Scalar {
+                                            value,
+                                            stored_scalar,
+                                        },
+                                    ) => {
+                                        let expected_scalar = field_type.scalar_type().ok_or_else(
+                                            || {
+                                                invalid(
+                                                    "scalar payload override requires a scalar field",
+                                                )
+                                            },
+                                        )?;
+                                        let expected_stored = field
+                                            .storage
+                                            .as_ref()
+                                            .and_then(|storage| storage.stored_scalar())
+                                            .unwrap_or(expected_scalar);
+                                        if *stored_scalar != expected_stored
+                                            || !value.satisfies_field(field_type)
+                                        {
+                                            return Err(invalid(
+                                                "scalar payload override differs from field type",
+                                            ));
+                                        }
+                                        let key = StructuralScalarRuntimeField::case_payload(
+                                            runtime_place,
+                                            field.id,
+                                        );
+                                        self.structural_scalar_fields.insert(key, value.clone())?;
+                                        break;
+                                    }
+                                    (
+                                        _,
+                                        TerminalStorageContents::Case(_)
+                                        | TerminalStorageContents::Bytes(_)
+                                        | TerminalStorageContents::Elements { .. },
+                                    ) => {
+                                        return Err(invalid(
+                                            "unsupported leaf override payload for sum field",
+                                        ));
+                                    }
+                                }
+                            } else {
+                                let StructuralFieldType::Structural(child_type) = field.field_type
+                                else {
+                                    return Err(invalid(
+                                        "non-terminal payload override requires a structural field",
+                                    ));
+                                };
+                                runtime_place
+                                    .path
+                                    .push(StructuralPathSegment::Case(*case_id));
+                                runtime_place
+                                    .path
+                                    .push(StructuralPathSegment::Field(field.identity));
+                                current_type = child_type;
+                                index += 2;
+                            }
+                        }
+                        (
+                            StructuralTypeShape::Record { .. }
+                            | StructuralTypeShape::FixedArray { .. }
+                            | StructuralTypeShape::Sum { .. }
+                            | StructuralTypeShape::ElementView { .. }
+                            | StructuralTypeShape::PrimitiveScalar(_)
+                            | StructuralTypeShape::ByteSequence(_)
+                            | StructuralTypeShape::Reference { .. }
+                            | StructuralTypeShape::Opaque
+                            | StructuralTypeShape::BorrowingOpaque { .. }
+                            | StructuralTypeShape::Mixed { .. }
+                            | StructuralTypeShape::TargetSum { .. }
+                            | StructuralTypeShape::AtomicCell(_)
+                            | StructuralTypeShape::TypeParameter,
+                            Path::Field(_) | Path::FixedIndex(_) | Path::Case(_) | Path::Referent,
+                        ) => {
+                            return Err(invalid(
+                                "leaf override path segment does not match structural type",
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn bind_structural_contents(
         &mut self,
         arguments: &[TerminalStructuralContents],

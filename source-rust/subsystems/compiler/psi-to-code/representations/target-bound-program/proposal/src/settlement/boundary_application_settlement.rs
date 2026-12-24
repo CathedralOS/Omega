@@ -67,29 +67,94 @@ pub fn settle(
         )?;
         provider_realizations.rows().to_vec()
     } else {
+        let mut native_by_state: Vec<(&str, usize)> = Vec::new();
+        let mut native_invocation_local: Vec<usize> = Vec::new();
+        for (position, row) in native_bindings.rows.iter().enumerate() {
+            let Some(state) = module
+                .boundary_machine(row.boundary)
+                .and_then(|boundary| boundary.declaration.as_ref())
+                .map(|declaration| declaration.source.state.identity())
+            else {
+                continue;
+            };
+            if module.identities.is_invocation_local(state) {
+                native_invocation_local.push(position);
+            } else if let Some(text) = module
+                .identities
+                .text(state)
+                .filter(|text| !text.is_empty())
+            {
+                native_by_state.push((text, position));
+            }
+        }
+        if native_by_state.len() > 1 && !native_by_state.is_sorted_by_key(|&(text, _)| text) {
+            native_by_state.sort_unstable_by_key(|&(text, _)| text);
+        }
+        let mut calling_by_abi: Vec<(&semantic_vocabulary::CallingAbiIdentity, usize)> = calling
+            .iter()
+            .enumerate()
+            .map(|(position, application)| (&application.abi, position))
+            .collect();
+        if calling_by_abi.len() > 1 && !calling_by_abi.is_sorted_by_key(|&(abi, _)| abi) {
+            calling_by_abi.sort_unstable_by_key(|&(abi, _)| abi);
+        }
         let mut provider_demands = Vec::new();
         let mut native_realizations = Vec::new();
         for demand in demands.rows() {
-            let mut candidates = native_bindings.rows.iter().filter(|row| {
-                module
-                    .boundary_machine(row.boundary)
-                    .and_then(|boundary| boundary.declaration.as_ref())
-                    .is_some_and(|declaration| {
-                        declaration.source.state.same_identity_as(
-                            &module.identities,
-                            demand.requirement().declaration(),
-                            &module.identities,
-                        )
-                    })
-            });
-            let first = candidates.next();
-            if candidates.next().is_some() {
-                return Err(vec![
-                    Diagnostic::error("native boundary application has competing receipts")
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-                ]);
-            }
-            let Some(row) = first else {
+            let demand_decl = demand.requirement().declaration();
+            let first_row = if module
+                .identities
+                .is_invocation_local(demand_decl.identity())
+            {
+                let mut matches = native_invocation_local
+                    .iter()
+                    .map(|&position| &native_bindings.rows[position])
+                    .filter(|row| {
+                        module
+                            .boundary_machine(row.boundary)
+                            .and_then(|boundary| boundary.declaration.as_ref())
+                            .is_some_and(|declaration| {
+                                declaration.source.state.same_identity_as(
+                                    &module.identities,
+                                    demand_decl,
+                                    &module.identities,
+                                )
+                            })
+                    });
+                let first = matches.next();
+                if matches.next().is_some() {
+                    return Err(vec![
+                        Diagnostic::error("native boundary application has competing receipts")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                            ),
+                    ]);
+                }
+                first
+            } else if let Some(demand_text) = module
+                .identities
+                .text(demand_decl.identity())
+                .filter(|text| !text.is_empty())
+            {
+                let start = native_by_state.partition_point(|&(text, _)| text < demand_text);
+                let mut matches = native_by_state[start..]
+                    .iter()
+                    .take_while(|&&(text, _)| text == demand_text)
+                    .map(|&(_, position)| &native_bindings.rows[position]);
+                let first = matches.next();
+                if matches.next().is_some() {
+                    return Err(vec![
+                        Diagnostic::error("native boundary application has competing receipts")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                            ),
+                    ]);
+                }
+                first
+            } else {
+                None
+            };
+            let Some(row) = first_row else {
                 provider_demands.push(demand.clone());
                 continue;
             };
@@ -115,7 +180,11 @@ pub fn settle(
                             diagnostics::NativeRefusalKind::NativeProposalInvalid,
                         )]
                     })?;
-            let mut applications = calling.iter().filter(|application| application.abi == abi);
+            let abi_start = calling_by_abi.partition_point(|&(candidate, _)| candidate < &abi);
+            let mut applications = calling_by_abi[abi_start..]
+                .iter()
+                .take_while(|&&(candidate, _)| candidate == &abi)
+                .map(|&(_, position)| &calling[position]);
             let application = applications
                 .next()
                 .filter(|_| applications.next().is_none())

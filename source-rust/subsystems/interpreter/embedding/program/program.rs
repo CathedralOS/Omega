@@ -52,8 +52,10 @@ pub(crate) struct AdmittedTerminalProgram<'artifact> {
     /// or scalar-geometry replacements, the first time execution asks,
     /// and kept unchanged for the life of this program.
     memberships: std::sync::OnceLock<terminal_semantics::IntrinsicMemberships>,
-    package_sites: std::sync::OnceLock<
-        Result<terminal_semantics::packages::CheckedPackageSites, &'static str>,
+    package_sites: std::sync::Arc<
+        std::sync::OnceLock<
+            Result<terminal_semantics::packages::CheckedPackageSites, &'static str>,
+        >,
     >,
     /// The declaration-dependent part of every primitive store, prepared
     /// for the whole program the first time one runs.
@@ -77,6 +79,16 @@ pub(crate) struct AdmittedTerminalProgram<'artifact> {
             >,
         >,
     >,
+    /// Precomputed static reserved structural place identities across all
+    /// machines in this immutable module; bypassed for mutable test fixtures.
+    reserved_structural_identities: std::sync::Arc<
+        std::sync::OnceLock<
+            crate::memory::primitives::structural_identities::ReservedStructuralIdentities,
+        >,
+    >,
+    /// Whether any declared structural type in this execution context carries a
+    /// `FixedArray` with an `ArrayExtent::Application` length.
+    has_application_array_extents: std::sync::OnceLock<bool>,
 }
 
 /// One `WriteOnlyPrimitiveStore` of this program, by machine and
@@ -199,12 +211,14 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
             target_layouts,
             scalar_geometry,
             memberships: std::sync::OnceLock::new(),
-            package_sites: std::sync::OnceLock::new(),
+            package_sites: std::sync::Arc::new(std::sync::OnceLock::new()),
             primitive_stores: std::sync::OnceLock::new(),
             park_sites: Default::default(),
             claim_roster: std::sync::OnceLock::new(),
             compiled: std::sync::OnceLock::new(),
             callable_values: std::sync::Arc::new(std::sync::OnceLock::new()),
+            reserved_structural_identities: std::sync::Arc::new(std::sync::OnceLock::new()),
+            has_application_array_extents: std::sync::OnceLock::new(),
         }
     }
 
@@ -219,12 +233,16 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
             target_layouts,
             scalar_geometry,
             memberships: std::sync::OnceLock::new(),
-            package_sites: std::sync::OnceLock::new(),
+            package_sites: std::sync::Arc::clone(&self.package_sites),
             primitive_stores: std::sync::OnceLock::new(),
             park_sites: Default::default(),
             claim_roster: std::sync::OnceLock::new(),
             compiled: std::sync::OnceLock::new(),
             callable_values: std::sync::Arc::clone(&self.callable_values),
+            reserved_structural_identities: std::sync::Arc::clone(
+                &self.reserved_structural_identities,
+            ),
+            has_application_array_extents: std::sync::OnceLock::new(),
         }
     }
 
@@ -251,6 +269,41 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
                 terminal_semantics::callable_values::prepare_callable_value_rows(&self.catalogs)
             })
             .as_ref()
+    }
+
+    pub(crate) fn reserved_structural_identities(
+        &self,
+    ) -> Option<&crate::memory::primitives::structural_identities::ReservedStructuralIdentities>
+    {
+        #[cfg(test)]
+        if matches!(*self.catalogs, ProgramStorage::Fixture(_)) {
+            return None;
+        }
+        Some(self.reserved_structural_identities.get_or_init(|| {
+            crate::memory::primitives::structural_identities::ReservedStructuralIdentities::from_places(
+                self.machines()
+                    .values()
+                    .flat_map(|machine| machine.structural_places.iter()),
+            )
+        }))
+    }
+
+    pub(crate) fn has_application_array_extents(&self) -> bool {
+        #[cfg(test)]
+        if matches!(*self.catalogs, ProgramStorage::Fixture(_)) {
+            return true;
+        }
+        *self.has_application_array_extents.get_or_init(|| {
+            self.structural_types().values().any(|declaration| {
+                matches!(
+                    declaration.shape,
+                    terminal_psi::StructuralTypeShape::FixedArray {
+                        length: terminal_psi::ArrayExtent::Application(_),
+                        ..
+                    }
+                )
+            })
+        })
     }
 
     pub(crate) fn compiled(&self) -> Option<&crate::instructions::vm::CompiledProgram> {
@@ -395,7 +448,7 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
 impl AdmittedTerminalProgram<'_> {
     #[cfg(test)]
     pub(crate) fn fixture_module_mut(&mut self) -> &mut TerminalModule {
-        self.package_sites.take();
+        self.package_sites = std::sync::Arc::new(std::sync::OnceLock::new());
         self.callable_values = std::sync::Arc::new(std::sync::OnceLock::new());
         let storage = std::sync::Arc::get_mut(&mut self.catalogs)
             .expect("fixture construction requires unshared storage");
