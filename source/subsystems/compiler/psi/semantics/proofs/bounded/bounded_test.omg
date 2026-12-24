@@ -257,62 +257,194 @@ public machine test_carrier_bounds_and_utf8_excerpt()
 public machine test_open_terms_polynomial_and_modulo()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap {
-    // (x + 2) * (y - 3) vs (x*y - 3*x + 2*y - 6) -> constant difference == 0!
-    mutable x_plus_2: |ot|::NormalForm = |ot|::nf_atom(1u32, false, 0i64);
-    |ot|::nf_merge(@mutable x_plus_2, |ot|::nf_constant(2i64, false, 0i64), false, false, 0i64);
+    // (x + 2) * (y - 3) vs (x*y - 3*x + 2*y - 10) -> constant difference == +4!
+    let c0_span: |ot|::MonomialSpan = |ot|::MonomialSpan { start: 0u64, len: 0u64 };
+    let v0_span: |ot|::MonomialSpan = |ot|::MonomialSpan { start: 0u64, len: 1u64 };
+    let empty_u32: [u32; 0] = [];
+    let x_vars: [u32; 1] = [1u32];
+    let y_vars: [u32; 1] = [2u32];
+    let one_exp: [u32; 1] = [1u32];
 
-    mutable y_minus_3: |ot|::NormalForm = |ot|::nf_atom(2u32, false, 0i64);
-    |ot|::nf_merge(@mutable y_minus_3, |ot|::nf_constant(3i64, false, 0i64), true, false, 0i64);
+    let x_t: [|ot|::MonomialSpan; 1] = [v0_span];
+    let x_c: [i64; 1] = [1i64];
+    let c2_t: [|ot|::MonomialSpan; 1] = [c0_span];
+    let c2_c: [i64; 1] = [2i64];
+    mutable xp2_t: [|ot|::MonomialSpan; 4] = zero_value::<[|ot|::MonomialSpan; 4]>();
+    mutable xp2_c: [i64; 4] = zero_value::<[i64; 4]>();
+    mutable xp2_v: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable xp2_e: [u32; 4] = zero_value::<[u32; 4]>();
+    let xp2_r: |ot|::PolySliceResult = |ot|::nf_merge_into(
+        @x_t[..],
+        @x_c[..],
+        @x_vars[..],
+        @one_exp[..],
+        @c2_t[..],
+        @c2_c[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        false,
+        false,
+        0i64,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable xp2_t[..],
+        @mutable xp2_c[..],
+        @mutable xp2_v[..],
+        @mutable xp2_e[..]
+    );
+    require_true(xp2_r.ok && xp2_r.term_count == 2u64 && xp2_r.factor_len == 1u64);
 
-    let lhs: |ot|::NormalForm = |ot|::nf_product(x_plus_2, y_minus_3, false, 0i64);
+    let c3_c: [i64; 1] = [3i64];
+    mutable ym3_t: [|ot|::MonomialSpan; 4] = zero_value::<[|ot|::MonomialSpan; 4]>();
+    mutable ym3_c: [i64; 4] = zero_value::<[i64; 4]>();
+    mutable ym3_v: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable ym3_e: [u32; 4] = zero_value::<[u32; 4]>();
+    let ym3_r: |ot|::PolySliceResult = |ot|::nf_merge_into(
+        @x_t[..],
+        @x_c[..],
+        @y_vars[..],
+        @one_exp[..],
+        @c2_t[..],
+        @c3_c[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        true,
+        false,
+        0i64,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable ym3_t[..],
+        @mutable ym3_c[..],
+        @mutable ym3_v[..],
+        @mutable ym3_e[..]
+    );
+    require_true(ym3_r.ok && ym3_r.term_count == 2u64 && ym3_r.factor_len == 1u64);
 
-    // Build rhs = x*y - 3*x + 2*y - 10 -> lhs - rhs == +4!
-    let xy: |ot|::NormalForm = |ot|::nf_product(|ot|::nf_atom(1u32, false, 0i64), |ot|::nf_atom(2u32, false, 0i64), false, 0i64);
-    let three_x: |ot|::NormalForm = |ot|::nf_product(|ot|::nf_constant(3i64, false, 0i64), |ot|::nf_atom(1u32, false, 0i64), false, 0i64);
-    let two_y: |ot|::NormalForm = |ot|::nf_product(|ot|::nf_constant(2i64, false, 0i64), |ot|::nf_atom(2u32, false, 0i64), false, 0i64);
-    mutable rhs: |ot|::NormalForm = xy;
-    |ot|::nf_merge(@mutable rhs, three_x, true, false, 0i64);
-    |ot|::nf_merge(@mutable rhs, two_y, false, false, 0i64);
-    |ot|::nf_merge(@mutable rhs, |ot|::nf_constant(10i64, false, 0i64), true, false, 0i64);
+    mutable lhs_t: [|ot|::MonomialSpan; 8] = zero_value::<[|ot|::MonomialSpan; 8]>();
+    mutable lhs_c: [i64; 8] = zero_value::<[i64; 8]>();
+    mutable lhs_v: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable lhs_e: [u32; 16] = zero_value::<[u32; 16]>();
+    let lhs_r: |ot|::PolySliceResult = |ot|::nf_product_into(
+        @xp2_t[..xp2_r.term_count],
+        @xp2_c[..xp2_r.term_count],
+        @xp2_v[..xp2_r.factor_len],
+        @xp2_e[..xp2_r.factor_len],
+        @ym3_t[..ym3_r.term_count],
+        @ym3_c[..ym3_r.term_count],
+        @ym3_v[..ym3_r.factor_len],
+        @ym3_e[..ym3_r.factor_len],
+        false,
+        0i64,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable lhs_t[..],
+        @mutable lhs_c[..],
+        @mutable lhs_v[..],
+        @mutable lhs_e[..]
+    );
+    require_true(lhs_r.ok && lhs_r.term_count == 4u64 && lhs_r.factor_len == 4u64);
 
-    let cd: |ot|::ConstDiffResult = |ot|::nf_constant_difference(lhs, rhs);
+    // Build rhs = -10 + (-3)*x + 1*x*y + 2*y (lex order: empty < [1] < [1,2] < [2]) -> lhs - rhs == +4!
+    let rhs_t: [|ot|::MonomialSpan; 4] = [
+        |ot|::MonomialSpan { start: 0u64, len: 0u64 },
+        |ot|::MonomialSpan { start: 0u64, len: 1u64 },
+        |ot|::MonomialSpan { start: 1u64, len: 2u64 },
+        |ot|::MonomialSpan { start: 3u64, len: 1u64 }
+    ];
+    let rhs_c: [i64; 4] = [-10i64, -3i64, 1i64, 2i64];
+    let rhs_v: [u32; 4] = [1u32, 1u32, 2u32, 2u32];
+    let rhs_e: [u32; 4] = [1u32, 1u32, 1u32, 1u32];
+
+    mutable tmp_t: [|ot|::MonomialSpan; 8] = zero_value::<[|ot|::MonomialSpan; 8]>();
+    mutable tmp_c: [i64; 8] = zero_value::<[i64; 8]>();
+    mutable tmp_v: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable tmp_e: [u32; 16] = zero_value::<[u32; 16]>();
+    let cd: |ot|::ConstDiffResult = |ot|::nf_constant_difference_into(
+        @lhs_t[..lhs_r.term_count],
+        @lhs_c[..lhs_r.term_count],
+        @lhs_v[..lhs_r.factor_len],
+        @lhs_e[..lhs_r.factor_len],
+        @rhs_t[..],
+        @rhs_c[..],
+        @rhs_v[..],
+        @rhs_e[..],
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable tmp_t[..],
+        @mutable tmp_c[..],
+        @mutable tmp_v[..],
+        @mutable tmp_e[..]
+    );
     require_true(cd.ok && cd.is_constant && cd.diff == 4i64);
 
-    // Subject offset recognizes x + 2 -> (var 1, offset 2), rejects x*y.
-    let subj: |ot|::SubjectOffsetResult = |ot|::nf_subject_offset(x_plus_2);
+    // Subject offset recognizes x + 2 -> (var 1, offset 2), rejects x*y + ...
+    let subj: |ot|::SubjectOffsetResult = |ot|::nf_subject_offset_slice(
+        @xp2_t[..xp2_r.term_count],
+        @xp2_c[..xp2_r.term_count],
+        @xp2_v[..xp2_r.factor_len],
+        @xp2_e[..xp2_r.factor_len]
+    );
     require_true(subj.found && subj.var_id == 1u32 && subj.offset == 2i64);
-    require_true(!|ot|::nf_subject_offset(lhs).found);
+    require_true(!|ot|::nf_subject_offset_slice(@lhs_t[..lhs_r.term_count], @lhs_c[..lhs_r.term_count], @lhs_v[..lhs_r.factor_len], @lhs_e[..lhs_r.factor_len]).found);
 
     // Modular comparison mod 256: (x + 250) and (-x + 6) sum to 0 mod 256!
-    mutable m_a: |ot|::NormalForm = |ot|::nf_atom(1u32, true, 256i64);
-    |ot|::nf_merge(@mutable m_a, |ot|::nf_constant(250i64, true, 256i64), false, true, 256i64);
-    mutable m_b: |ot|::NormalForm = |ot|::nf_constant(6i64, true, 256i64);
-    |ot|::nf_merge(@mutable m_b, |ot|::nf_atom(1u32, true, 256i64), true, true, 256i64);
-    require_true(!|ot|::nf_compare_modulo(m_a, m_b, 256i64, false));
-    require_true(|ot|::nf_compare_modulo(m_a, m_b, 256i64, true));
+    let mod_t: [|ot|::MonomialSpan; 2] = [c0_span, v0_span];
+    let ma_c: [i64; 2] = [250i64, 1i64];
+    let mb_c: [i64; 2] = [6i64, 255i64];
+    require_true(!|ot|::nf_compare_modulo_into(
+        @mod_t[..],
+        @ma_c[..],
+        @x_vars[..],
+        @one_exp[..],
+        @mod_t[..],
+        @mb_c[..],
+        @x_vars[..],
+        @one_exp[..],
+        256i64,
+        false,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable tmp_t[..],
+        @mutable tmp_c[..],
+        @mutable tmp_v[..],
+        @mutable tmp_e[..]
+    ));
+    require_true(|ot|::nf_compare_modulo_into(
+        @mod_t[..],
+        @ma_c[..],
+        @x_vars[..],
+        @one_exp[..],
+        @mod_t[..],
+        @mb_c[..],
+        @x_vars[..],
+        @one_exp[..],
+        256i64,
+        true,
+        |ot|::MAXIMUM_MONOMIALS,
+        @mutable tmp_t[..],
+        @mutable tmp_c[..],
+        @mutable tmp_v[..],
+        @mutable tmp_e[..]
+    ));
 
-    // Negative twins: oversized monomial lengths do not alias valid MAX_MONOMIAL_VARS monomials or silently truncate in monomial_mul.
-    let m4: |ot|::Monomial = |ot|::Monomial {
-        len: |ot|::MAX_MONOMIAL_VARS,
-        vars: [1u32, 2u32, 3u32, 4u32],
-        exps: [1u32, 1u32, 1u32, 1u32]
-    };
-    let m5: |ot|::Monomial = |ot|::Monomial {
-        len: |ot|::MAX_MONOMIAL_VARS + 1u64,
-        vars: [1u32, 2u32, 3u32, 4u32],
-        exps: [1u32, 1u32, 1u32, 1u32]
-    };
-    require_true(|ot|::monomial_cmp(m4, m5) < 0i8);
-    require_true(|ot|::monomial_cmp(m5, m4) > 0i8);
-    require_true(|ot|::monomial_mul(m4, |ot|::monomial_empty()).ok);
-    require_true(!|ot|::monomial_mul(m5, |ot|::monomial_empty()).ok);
+    // Negative twins: out-of-bounds monomial spans fail closed in monomial_span_mul_into and nf_eq_slice.
+    let v4: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    let e4: [u32; 4] = [1u32, 1u32, 1u32, 1u32];
+    let s4: |ot|::MonomialSpan = |ot|::MonomialSpan { start: 0u64, len: 4u64 };
+    let s5_oob: |ot|::MonomialSpan = |ot|::MonomialSpan { start: 0u64, len: 5u64 };
+    mutable m_out_v: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable m_out_e: [u32; 4] = zero_value::<[u32; 4]>();
+    require_true(|ot|::monomial_span_mul_into(@v4[..], @e4[..], s4, @empty_u32[..], @empty_u32[..], c0_span, @mutable m_out_v[..], @mutable m_out_e[..], 0u64).ok);
+    require_true(!|ot|::monomial_span_mul_into(
+        @v4[..],
+        @e4[..],
+        s5_oob,
+        @empty_u32[..],
+        @empty_u32[..],
+        c0_span,
+        @mutable m_out_v[..],
+        @mutable m_out_e[..],
+        0u64
+    ).ok);
 
-    // Over-length monomials must fail closed in nf_eq instead of comparing equal after clamping to 4.
-    mutable nf_bad_a: |ot|::NormalForm = |ot|::nf_empty();
-    nf_bad_a.count = 1u64;
-    nf_bad_a.monomials[0] = m5;
-    nf_bad_a.coeffs[0] = 1i64;
-    require_true(!|ot|::nf_eq(nf_bad_a, nf_bad_a));
+    let bad_t: [|ot|::MonomialSpan; 1] = [s5_oob];
+    let bad_c: [i64; 1] = [1i64];
+    require_true(!|ot|::nf_eq_slice(@bad_t[..], @bad_c[..], @v4[..], @e4[..], @bad_t[..], @bad_c[..], @v4[..], @e4[..]));
 }
 
 public machine test_subtract_antitone_rules()
@@ -1880,8 +2012,10 @@ public machine test_bounded_proof_rules()
     let img: |apm|::PrefixImageResult = |apm|::bitwise_prefix_image(0u64, 15u64, 7u64, true);
     require_true(img.ok && img.lower == 0u64 && img.upper == 7u64);
 
-    let mono: |ot|::Monomial = |ot|::monomial_single(9u32);
-    require_true(mono.len == 1u8);
+    let mv: [u32; 1] = [9u32];
+    let me: [u32; 1] = [1u32];
+    let ms: |ot|::MonomialSpan = |ot|::MonomialSpan { start: 0u64, len: 1u64 };
+    require_true(|ot|::monomial_span_cmp(@mv[..], @me[..], ms, @mv[..], @me[..], ms) == 0i8);
 
     let refl_ok: |eo|::BinaryRelation = |eo|::BinaryRelation {
         kind: |eo|::PROP_EQUAL,
