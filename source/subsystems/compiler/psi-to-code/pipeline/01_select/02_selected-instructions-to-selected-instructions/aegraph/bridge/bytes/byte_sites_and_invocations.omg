@@ -89,8 +89,6 @@ public const SCOPE_MAIN: u8 = 0u8;
 public const SCOPE_ENTRY_MACHINE: u8 = 1u8;
 
 public const SEALED_CHUNK_BYTE_LIMIT: u64 = 4096u64;
-public const MAX_SITE_ROSTER_ITEMS: u64 = 64u64;
-public const MAX_FORWARDED_ARGUMENT_ROWS: u64 = 64u64;
 
 public data FlowShapeRecord [copy] {
     shape_kind: u8;
@@ -204,13 +202,6 @@ public data CallInventorySummary [copy] {
     operation_call_count: u64;
     tail_call_count: u64;
     unexpected_call_count: u64;
-}
-
-public data ByteSitesWorkspace {
-    roster_entries: [SiteRosterEntry; 64];
-    roster_count: u64;
-    forwarded_rows: [ForwardedArgumentRow; 64];
-    forwarded_count: u64;
 }
 
 // Mirrors byte_sites.rs::record_opcode + control-flow compare/branch override.
@@ -373,7 +364,8 @@ machine build_site_roster_loop(
     include_calls: bool8,
     include_control: bool8,
     instruction_index: u64,
-    workspace: @mutable ByteSitesWorkspace
+    roster_entries: @mutable [SiteRosterEntry],
+    roster_count: @mutable u64
 ) -> u64
     requires instruction_index <= instructions.length
     terminates by instructions.length - instruction_index {
@@ -384,20 +376,20 @@ machine build_site_roster_loop(
             let settled: bool8 = block_is_settled_loop(settled_blocks, item.block_index, 0u64);
             let tag: u8 = classify_instruction_site(item.is_terminator, settled, item.admitted, item.is_select_i64, item.clobbers_empty);
             let keep_opcode: bool8 = should_record_opcode(tag, item.opcode_class, include_calls, include_control);
-            let slot_index: u64 = workspace.roster_count;
-            match slot_index < MAX_SITE_ROSTER_ITEMS {
+            let slot_index: u64 = $roster_count;
+            match slot_index < roster_entries.length {
                 true -> {
-                    workspace.roster_entries[slot_index] = SiteRosterEntry {
+                    roster_entries[slot_index] = SiteRosterEntry {
                         instruction_id: item.instruction_id,
                         site_tag: tag,
                         records_opcode: keep_opcode,
                         operation_provenance_count: item.operation_provenance_count
                     };
-                    workspace.roster_count = slot_index + 1u64;
+                    $roster_count = slot_index + 1u64;
                 },
                 false -> {}
             };
-            build_site_roster_loop(instructions, settled_blocks, include_calls, include_control, instruction_index + 1u64, workspace)
+            build_site_roster_loop(instructions, settled_blocks, include_calls, include_control, instruction_index + 1u64, roster_entries, roster_count)
         }
     }
 }
@@ -407,11 +399,11 @@ public machine build_site_roster(
     settled_blocks: @[u32],
     include_calls: bool8,
     include_control: bool8,
-    workspace: @mutable ByteSitesWorkspace
+    roster_entries: @mutable [SiteRosterEntry]
 ) -> u64 {
-    workspace.roster_count = 0u64;
-    _ = build_site_roster_loop(instructions, settled_blocks, include_calls, include_control, 0u64, workspace);
-    workspace.roster_count
+    mutable roster_count: u64 = 0u64;
+    _ = build_site_roster_loop(instructions, settled_blocks, include_calls, include_control, 0u64, roster_entries, @mutable roster_count);
+    roster_count
 }
 
 machine count_leading_copies_loop(
@@ -513,13 +505,6 @@ public machine match_entry_use_prefix_slice(
     }
 }
 
-public machine match_entry_use_prefix(
-    instructions: @[EntryInstructionRecord],
-    formal_value_id: u64
-) -> EntryUseAnchor {
-    match_entry_use_prefix_slice(instructions, 0u64, instructions.length, formal_value_id)
-}
-
 machine binary_search_u64_loop(
     sorted_values: @[u64],
     target_value: u64,
@@ -587,7 +572,8 @@ machine collect_invocation_slots_loop(
     sorted_caller_machines: @[u64],
     slot_index: u64,
     truncated_flag: @mutable bool8,
-    workspace: @mutable ByteSitesWorkspace
+    forwarded_rows: @mutable [ForwardedArgumentRow],
+    forwarded_count: @mutable u64
 ) -> u64
     requires invocation.scalar_arguments_start <= scalar_arguments.length
     requires invocation.scalar_arguments_len <= scalar_arguments.length - invocation.scalar_arguments_start
@@ -632,10 +618,10 @@ machine collect_invocation_slots_loop(
                                         false -> ANCHOR_NESTED
                                     }
                             };
-                            let out_index: u64 = workspace.forwarded_count;
-                            match out_index < MAX_FORWARDED_ARGUMENT_ROWS {
+                            let out_index: u64 = $forwarded_count;
+                            match out_index < forwarded_rows.length {
                                 true -> {
-                                    workspace.forwarded_rows[out_index] = ForwardedArgumentRow {
+                                    forwarded_rows[out_index] = ForwardedArgumentRow {
                                         caller_machine_id: invocation.caller_machine_id,
                                         operation_id: invocation.operation_id,
                                         target_machine_id: invocation.target_machine_id,
@@ -658,7 +644,7 @@ machine collect_invocation_slots_loop(
                                             false -> OPCODE_OTHER
                                         }
                                     };
-                                    workspace.forwarded_count = out_index + 1u64;
+                                    $forwarded_count = out_index + 1u64;
                                 },
                                 false -> {
                                     $truncated_flag = true;
@@ -676,7 +662,8 @@ machine collect_invocation_slots_loop(
                 sorted_caller_machines,
                 slot_index + 1u64,
                 truncated_flag,
-                workspace
+                forwarded_rows,
+                forwarded_count
             )
         }
     }
@@ -691,7 +678,8 @@ machine collect_forwarded_arguments_loop(
     invocation_index: u64,
     total_arguments: @mutable u64,
     truncated_flag: @mutable bool8,
-    workspace: @mutable ByteSitesWorkspace
+    forwarded_rows: @mutable [ForwardedArgumentRow],
+    forwarded_count: @mutable u64
 ) -> u64
     requires invocation_index <= invocations.length
     terminates by invocations.length - invocation_index {
@@ -726,7 +714,8 @@ machine collect_forwarded_arguments_loop(
                         sorted_caller_machines,
                         0u64,
                         truncated_flag,
-                        workspace
+                        forwarded_rows,
+                        forwarded_count
                     );
                 },
                 false -> {}
@@ -740,7 +729,8 @@ machine collect_forwarded_arguments_loop(
                 invocation_index + 1u64,
                 total_arguments,
                 truncated_flag,
-                workspace
+                forwarded_rows,
+                forwarded_count
             )
         }
     }
@@ -754,9 +744,9 @@ public machine collect_forwarded_arguments(
     parameter_entries: @[ParameterAbiEntry],
     entry_instructions: @[EntryInstructionRecord],
     sorted_caller_machines: @[u64],
-    workspace: @mutable ByteSitesWorkspace
+    forwarded_rows: @mutable [ForwardedArgumentRow]
 ) -> ArgumentInventorySummary {
-    workspace.forwarded_count = 0u64;
+    mutable forwarded_count: u64 = 0u64;
     mutable total_arguments: u64 = 0u64;
     mutable truncated_flag: bool8 = false;
     _ = collect_forwarded_arguments_loop(
@@ -768,11 +758,12 @@ public machine collect_forwarded_arguments(
         0u64,
         @mutable total_arguments,
         @mutable truncated_flag,
-        workspace
+        forwarded_rows,
+        @mutable forwarded_count
     );
     ArgumentInventorySummary {
         total_scalar_arguments: total_arguments,
-        recorded_rows: workspace.forwarded_count,
+        recorded_rows: forwarded_count,
         truncated: truncated_flag
     }
 }

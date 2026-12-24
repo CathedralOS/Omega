@@ -508,7 +508,8 @@ public data TestBufs {
     sealed_ws: |sa|::SealedAuditWorkspace;
     matrix_ws: |bmr|::ByteMatrixAndReportWorkspace;
     capture_ws: CaptureFixture;
-    sites_ws: |bsi|::ByteSitesWorkspace;
+    site_roster_entries: [|bsi|::SiteRosterEntry; 64];
+    forwarded_rows: [|bsi|::ForwardedArgumentRow; 64];
     sealed_payload: [u8; 4098];
     sealed_hex_buf: [u8; 8192];
     insts: [|rp|::BridgeInst; 16];
@@ -8054,16 +8055,15 @@ public machine test_byte_sites_and_invocations(
         }
     ];
     let settled_blocks: [u32; 1] = [1u32];
-    let roster_len: u64 = |bsi|::build_site_roster(@roster_insts[..], @settled_blocks[..], true, true, @mutable bufs.sites_ws);
+    let roster_len: u64 = |bsi|::build_site_roster(@roster_insts[..], @settled_blocks[..], true, true, @mutable bufs.site_roster_entries[..]);
     require_true(roster_len == 7u64);
-    require_true(bufs.sites_ws.roster_entries[0u64].site_tag == |bsi|::SITE_PURE_NO_CLOBBER && bufs.sites_ws.roster_entries[0u64].records_opcode);
-    require_true(bufs.sites_ws.roster_entries[1u64].site_tag == |bsi|::SITE_PURE_CLOBBER && bufs.sites_ws.roster_entries[1u64].records_opcode);
-    require_true(bufs.sites_ws.roster_entries[2u64].site_tag == |bsi|::SITE_SELECT_NO_CLOBBER && bufs.sites_ws.roster_entries[2u64].records_opcode);
-    require_true(bufs.sites_ws.roster_entries[3u64].site_tag == |bsi|::SITE_SELECT_CLOBBER && bufs.sites_ws.roster_entries[3u64].records_opcode);
-    require_true(bufs.sites_ws.roster_entries[4u64].site_tag == |bsi|::SITE_EXCLUDED_BODY && bufs.sites_ws.roster_entries[4u64].records_opcode
-        && bufs.sites_ws.roster_entries[4u64].operation_provenance_count == 2u8);
-    require_true(bufs.sites_ws.roster_entries[5u64].site_tag == |bsi|::SITE_SETTLED_BLOCK && bufs.sites_ws.roster_entries[5u64].records_opcode);
-    require_true(bufs.sites_ws.roster_entries[6u64].site_tag == |bsi|::SITE_TERMINATOR && bufs.sites_ws.roster_entries[6u64].records_opcode);
+    require_true(bufs.site_roster_entries[0u64].site_tag == |bsi|::SITE_PURE_NO_CLOBBER && bufs.site_roster_entries[0u64].records_opcode);
+    require_true(bufs.site_roster_entries[1u64].site_tag == |bsi|::SITE_PURE_CLOBBER && bufs.site_roster_entries[1u64].records_opcode);
+    require_true(bufs.site_roster_entries[2u64].site_tag == |bsi|::SITE_SELECT_NO_CLOBBER && bufs.site_roster_entries[2u64].records_opcode);
+    require_true(bufs.site_roster_entries[3u64].site_tag == |bsi|::SITE_SELECT_CLOBBER && bufs.site_roster_entries[3u64].records_opcode);
+    require_true(bufs.site_roster_entries[4u64].site_tag == |bsi|::SITE_EXCLUDED_BODY && bufs.site_roster_entries[4u64].records_opcode && bufs.site_roster_entries[4u64].operation_provenance_count == 2u8);
+    require_true(bufs.site_roster_entries[5u64].site_tag == |bsi|::SITE_SETTLED_BLOCK && bufs.site_roster_entries[5u64].records_opcode);
+    require_true(bufs.site_roster_entries[6u64].site_tag == |bsi|::SITE_TERMINATOR && bufs.site_roster_entries[6u64].records_opcode);
 
     require_true(|bsi|::classify_edge_register_access(|bsi|::EDGE_ROLE_PARAMETER) == |bsi|::EDGE_ACCESS_DEF);
     require_true(|bsi|::classify_edge_register_access(|bsi|::EDGE_ROLE_CASE_PARAMETER) == |bsi|::EDGE_ACCESS_DEF);
@@ -8240,14 +8240,13 @@ public machine test_byte_sites_and_invocations(
         @all_params[..],
         @entry_rows[..],
         @sorted_callers[..],
-        @mutable bufs.sites_ws
+        @mutable bufs.forwarded_rows[..]
     );
     require_true(arg_summary.total_scalar_arguments == 5u64 && arg_summary.recorded_rows == 4u64 && !arg_summary.truncated);
-    require_true(bufs.sites_ws.forwarded_rows[0u64].anchor_kind == |bsi|::ANCHOR_NESTED && bufs.sites_ws.forwarded_rows[0u64].formal_value_id == 200u64);
-    require_true(bufs.sites_ws.forwarded_rows[1u64].anchor_kind == |bsi|::ANCHOR_ENTRY_USE && bufs.sites_ws.forwarded_rows[1u64].anchor_copy_count == 2u64
-        && bufs.sites_ws.forwarded_rows[1u64].anchor_copy_ordinal == 1u64);
-    require_true(bufs.sites_ws.forwarded_rows[2u64].anchor_kind == |bsi|::ANCHOR_NESTED && bufs.sites_ws.forwarded_rows[2u64].target_machine_id == 30u64);
-    require_true(bufs.sites_ws.forwarded_rows[3u64].anchor_kind == |bsi|::ANCHOR_LEAF && bufs.sites_ws.forwarded_rows[3u64].target_machine_id == 40u64);
+    require_true(bufs.forwarded_rows[0u64].anchor_kind == |bsi|::ANCHOR_NESTED && bufs.forwarded_rows[0u64].formal_value_id == 200u64);
+    require_true(bufs.forwarded_rows[1u64].anchor_kind == |bsi|::ANCHOR_ENTRY_USE && bufs.forwarded_rows[1u64].anchor_copy_count == 2u64 && bufs.forwarded_rows[1u64].anchor_copy_ordinal == 1u64);
+    require_true(bufs.forwarded_rows[2u64].anchor_kind == |bsi|::ANCHOR_NESTED && bufs.forwarded_rows[2u64].target_machine_id == 30u64);
+    require_true(bufs.forwarded_rows[3u64].anchor_kind == |bsi|::ANCHOR_LEAF && bufs.forwarded_rows[3u64].target_machine_id == 40u64);
 
     // Out-of-bounds scalar_arguments_len must mark truncated and never wrap total_scalar_arguments.
     let oob_invocations: [|bsi|::CallableInvocationInput; 2] = [
@@ -8277,7 +8276,7 @@ public machine test_byte_sites_and_invocations(
         @all_params[..],
         @entry_rows[..],
         @sorted_callers[..],
-        @mutable bufs.sites_ws
+        @mutable bufs.forwarded_rows[..]
     );
     require_true(oob_summary.truncated && oob_summary.total_scalar_arguments == 1u64);
 
