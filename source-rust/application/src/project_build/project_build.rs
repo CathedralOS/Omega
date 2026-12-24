@@ -590,7 +590,9 @@ fn execute_targets<Observer: BuildObserver>(
     let batch = matches!(targets, RequestedTargets::Batch(_));
     let check_only = matches!(request.mode, ProjectBuildMode::Check { .. });
     let emit_psi = matches!(request.mode, ProjectBuildMode::EmitPsi { .. });
-    {
+    if check_only {
+        compiler::prior_proof_store::set_active_prior_proof_path(None);
+    } else {
         let prior_path = compiler::prior_proof_store::default_prior_proof_path(
             &request.root_path,
             request.build_dir.as_deref(),
@@ -1023,11 +1025,19 @@ fn compile_target(
                 .stages_not_produced(&[profile.target_name()], |_| reason)?;
             let checked = shared.checked.get_or_init(|| {
                 let result = observer.record_timeline("product_check", || {
-                    shared.stage.check_targets(
-                        &shared.deployments,
-                        Some(declaration_usage),
-                        &mut timings,
-                    )
+                    if matches!(request.mode, ProjectBuildMode::Check { .. }) {
+                        shared.stage.check_targets_source_only(
+                            &shared.deployments,
+                            Some(declaration_usage),
+                            &mut timings,
+                        )
+                    } else {
+                        shared.stage.check_targets(
+                            &shared.deployments,
+                            Some(declaration_usage),
+                            &mut timings,
+                        )
+                    }
                 });
                 if options.timings {
                     observer.on_phase_timings("Product (source)", &timings);
