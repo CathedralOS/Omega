@@ -2021,9 +2021,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         if self.scope.lookup_name(name).is_some() {
                             return false;
                         }
-                        if self.context.const_item_by_name(name).is_some() {
-                            return true;
-                        }
                     }
                     return self
                         .context

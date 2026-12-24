@@ -69,7 +69,6 @@ pub struct BuildPreludeDeclarations {
     pub(super) conformance_member_map: FlatFnvMap<u32, (ItemHandle, usize)>,
     pub(super) enclosing_parameter_map: FlatFnvMap<usize, arena::HandleSpan<TypeParameter>>,
     pub(super) domain_bindings: Vec<(u32, ItemHandle)>,
-    pub(super) const_item_handles: Vec<ItemHandle>,
     pub(super) callable_signature_bindings: Vec<(u32, StateSignatureHandle)>,
     pub(super) prefix_root_data_items: Vec<(u32, ItemHandle)>,
     pub(super) default_data_items: Vec<(u32, ItemHandle)>,
@@ -619,10 +618,6 @@ impl BuildPreludeDeclarations {
             .iter()
             .map(|&(symbol_id, _, handle)| (symbol_id, handle))
             .collect();
-        let mut const_item_handles = Vec::new();
-        for &item_handle in &prefix_root_handles {
-            collect_const_items_in_tree(syntax, item_handle, &mut const_item_handles);
-        }
         let callable_signature_bindings = context.export_callable_signature_bindings();
         let member_parameters = context.member_parameters.to_vec();
         let builtin_atomic_generic_symbols = context.export_builtin_atomic_generic_symbols();
@@ -654,7 +649,6 @@ impl BuildPreludeDeclarations {
             conformance_member_map,
             enclosing_parameter_map,
             domain_bindings,
-            const_item_handles,
             callable_signature_bindings,
             prefix_root_data_items,
             default_data_items,
@@ -892,46 +886,6 @@ impl BuildPreludeDeclarations {
             }
         }
         true
-    }
-}
-
-fn collect_const_items_in_tree(
-    syntax: &SyntaxTrees,
-    item_handle: ItemHandle,
-    out: &mut Vec<ItemHandle>,
-) {
-    match syntax.items.item(item_handle) {
-        Item::Const(_) => out.push(item_handle),
-        Item::Machine(machine) => {
-            for nested in machine.nested_machines.handles() {
-                collect_const_items_in_tree(syntax, nested, out);
-            }
-        }
-        Item::Conformance(conformance) => {
-            for member in syntax.items.conformance_members(conformance.members) {
-                let machine = match member {
-                    syntax_trees::item::ConformanceMember::Machine(m)
-                    | syntax_trees::item::ConformanceMember::TraitDefault { machine: m, .. }
-                    | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
-                    syntax_trees::item::ConformanceMember::Selection { .. } => None,
-                };
-                if let Some(machine) = machine {
-                    for nested in machine.nested_machines.handles() {
-                        collect_const_items_in_tree(syntax, nested, out);
-                    }
-                }
-            }
-        }
-        Item::Trait(trait_def) => {
-            for &sig_handle in syntax.items.state_signatures(trait_def.machines) {
-                if let Some(body) = syntax.items.state_signature(sig_handle).default_body {
-                    for nested in body.nested_machines.handles() {
-                        collect_const_items_in_tree(syntax, nested, out);
-                    }
-                }
-            }
-        }
-        _ => {}
     }
 }
 

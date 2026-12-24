@@ -17,7 +17,7 @@ mod records;
 mod services_and_symbols;
 mod type_lowering;
 
-use arena::{FlatFnvMap, FlatStrFnvMap, IdTable, fnv1a_mix_u32, fnv1a_mix_u64};
+use arena::{FlatFnvMap, IdTable, fnv1a_mix_u32, fnv1a_mix_u64};
 use prepared_source::side_table::{
     PreparedCallTarget, PreparedConstValue, PreparedSideTable, SpecId,
 };
@@ -1098,8 +1098,6 @@ pub(crate) struct SideTableContext<'a> {
     nominal_source_owners: FlatFnvMap<usize, super::declarations::NominalSourceOwner>,
     pub(super) views: Vec<crate::read::access_views::ReadAccessView>,
     pub(super) access_lifecycles: Vec<crate::read::access_views::ReadAccessLifecycle>,
-    /// Flat FNV-1a lookup from `Item::Const` name to unique `ItemHandle` (`None` = ambiguous).
-    const_items: FlatStrFnvMap<'a, Option<ItemHandle>>,
     /// Active data applications use the same keys as completed layouts.
     active_layouts: ActiveLayoutStack,
     /// Enclosing specialization type arguments for each active data materialization,
@@ -1466,7 +1464,6 @@ impl<'a> SideTableContext<'a> {
             nominal_source_owners: FlatFnvMap::default(),
             views: Vec::new(),
             access_lifecycles: Vec::new(),
-            const_items: FlatStrFnvMap::new(),
             active_layouts: ActiveLayoutStack::default(),
             outer_spec_type_args: OuterSpecTypeArgsStack::default(),
             expanding_aliases: Vec::new(),
@@ -2205,12 +2202,6 @@ impl<'a> SideTableContext<'a> {
             if let Item::Domain(domain_def) = self.syntax.items.item(handle) {
                 let name = domain_def.name.as_str(self.syntax);
                 self.bind_domain(symbol_id, name, handle);
-            }
-        }
-        for &handle in &snapshot.const_item_handles {
-            if let Item::Const(const_def) = self.syntax.items.item(handle) {
-                let name = const_def.name.as_str(self.syntax);
-                self.bind_const_item(name, handle);
             }
         }
         for &(raw_type_id, signature) in &snapshot.callable_signature_bindings {
