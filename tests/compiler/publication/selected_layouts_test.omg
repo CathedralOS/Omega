@@ -75,7 +75,7 @@ machine declaration(
     let selected: u32 = symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Selected");
     let schema: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
     let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, selected, 0, 0);
-    check(owner > 0 && (owner as u64) <= program.records.length && (owner as u64) <= resolved.multiplicity.length);
+    check(owner > 0 && (owner as u64) <= resolved.multiplicity.length);
     check(byte > 0 && (byte as u64) <= typed.sym_types.length && flag > 0 && (flag as u64) <= typed.sym_types.length);
     check(record > 0 && (record as u64) <= map.ids.length);
     resolved.multiplicity[(owner - 1) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
@@ -85,7 +85,7 @@ machine declaration(
         false -> |types|::TYPE_BOOL
     };
     typed.sym_types[(flag - 1) as u64] = boolean;
-    program.records[(owner - 1) as u64] = |ir|::SourceRecord::Fields { first: 0, count: 2 };
+    |ir|::set_record_at(@mutable program, (owner - 1) as u64, |ir|::SourceRecord::Fields { first: 0, count: 2 });
     program.fields[0] = |ir|::SourceField { symbol: byte, type_id: |types|::TYPE_U8, .. };
     program.fields[1] = |ir|::SourceField { symbol: flag, type_id: boolean, .. };
     program.field_count = 2;
@@ -208,11 +208,11 @@ machine declaration(
     // any representation for it, even alongside a populated field table.
     let target: u32 = symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Context");
     let context: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, target, 0, 0);
-    check(target > 0 && (target as u64) <= program.records.length && (target as u64) <= resolved.multiplicity.length);
+    check(target > 0 && (target as u64) <= resolved.multiplicity.length);
     resolved.multiplicity[(target -1) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     check(|storage|::declare(@program.types.publication, @program.types, @program, context, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
-    program.records[(target -1) as u64] = |ir|::SourceRecord::Opaque;
+    |ir|::set_record_at(@mutable program, (target -1) as u64, |ir|::SourceRecord::Opaque);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     check(|storage|::declare(@program.types.publication, @program.types, @program, context, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
     check(context > 0 && (context as u64) <= map.ids.length && map.ids[(context - 1) as u64] == 3);

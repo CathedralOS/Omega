@@ -8,6 +8,7 @@ use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {checked_program_to_psi}/production/boundary_identity.omg as identities;
+use {checked_program_to_psi}/production/stored_views.omg;
 use {checked_program_to_psi}/production/storage_types.omg as storage;
 use {checked_program_to_psi}/production/native_selections.omg as native;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
@@ -145,7 +146,7 @@ public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
     |checked|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
     verdict.exact_arithmetic_proved[2] = true;
-    verdict.literal_domain[4] = domain;
+    |checked|::set_literal_domain(@mutable verdict, 4, domain);
     let filename: u32 = |symbols|::intern_name(@mutable resolved.names, "text.omg");
     mutable key: |provenance|::PackageKeyIdentity;
     |fixtures|::require_ok(|symbols|::retain_file(
@@ -157,13 +158,16 @@ public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
         }
     ));
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
-    |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
+    |fixtures|::require_ok(!|stored_views|::qualified_literal(@program.types.publication, @program.types, @program, 4));
     key.digest[0] = 2;
     resolved.imported_files[0].owner = |symbols|::FileOwner::Package { key: key };
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(|stored_views|::qualified_literal(@program.types.publication, @program.types, @program, 4));
     |fixtures|::require_ok(|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
     program.literal_bytes[0] = 255;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    |fixtures|::require_ok(!|stored_views|::qualified_literal(@program.types.publication, @program.types, @program, 4));
+    |checked|::set_literal_domain(@mutable verdict, 4, 0u32);
     |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
 }
 
