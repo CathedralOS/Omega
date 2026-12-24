@@ -135,7 +135,7 @@ public machine finish(
                 target.object_format == |profiles|::FMT_COFF || target.object_format == |profiles|::FMT_MACHO -> {
                     let reserve: |profiles|::OptU64 = match target.object_format == |profiles|::FMT_COFF {
                         true -> |profiles|::loader_stack_supply_bytes(target, peak.known_stack_bytes),
-                        false -> |profiles|::macho_stack_size(target, peak.known_stack_bytes)
+                        false -> |profiles|::macho_stack_size_for_platform(target, peak.known_stack_bytes, |profiles|::profile_macho_platform(profile))
                     };
                     Entry {
                         ok: reserve.some,
@@ -170,6 +170,50 @@ public machine finish(
                 },
                 _ -> failed
             }
+        }
+    }
+}
+
+// AUD2-P0-5: verify worst-case stack usage for an exported ForeignSharedLibrary
+// root against an explicit caller-thread stack supply (e.g. 512 KiB secondary
+// or 1 MiB main thread on iOS), reserving LOADER_STACK_HEADROOM_BYTES.
+public machine verify_exported_root_stack_supply(
+    rows: @[|physical|::PhysicalStackFunction],
+    edges: @[|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    functions: u64,
+    calls: u64,
+    root: u64,
+    profile: u8,
+    caller_supply_bytes: u64,
+    headroom_bytes: u64
+) -> bool8 {
+    transition {
+        functions > rows.length || calls > edges.length || functions > nodes.length || functions > stack.length || functions > path.length || functions > contributors.length ->
+            false,
+        caller_supply_bytes < headroom_bytes -> false,
+        _ -> {
+            let foreign: [|physical|::PhysicalForeignStackCall; 0] = [];
+            let callbacks: [u64; 0] = [];
+            let private_entries: [|physical|::PrivateDemandEntry; 0] = [];
+            let peak: |demand|::StackDemandResult = |demand|::derive_physical_stack_demand(
+                root,
+                |demand|::StackEntry::Primary { primary: root },
+                profile as u32,
+                @rows[..functions],
+                @edges[..calls],
+                @foreign [..],
+                @callbacks[..],
+                @private_entries[..],
+                @mutable nodes[..functions],
+                @mutable stack[..functions],
+                @mutable path[..functions],
+                @mutable contributors[..functions]
+            );
+            peak.status == |demand|::ERR_OK && |demand|::stack_demand_has_finite_ceiling(peak) && peak.known_stack_bytes <= caller_supply_bytes - headroom_bytes
         }
     }
 }

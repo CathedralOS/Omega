@@ -6883,6 +6883,70 @@ machine test_hosted_stack_uses_reachable_peak(
         0
     );
     require_ok(mac.ok && mac.offset == 0 && mac.length == 16 && mac.reserve == 8454144);
+    // iOS 1 MiB default: 8.3 MiB demand emits explicit LC_MAIN.stacksize; 458752 B leaves reserve == 0.
+    let ios_large: |hosted_stack|::Entry = |hosted_stack|::finish(
+        @bufs.workspace.functions[..],
+        @bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
+        2,
+        1,
+        1,
+        |target_profile_mod|::PROFILE_IOS_ARM64,
+        @mutable bufs.workspace.text_bytes[..],
+        16,
+        0
+    );
+    require_ok(ios_large.ok && ios_large.reserve == 8454144);
+    bufs.workspace.functions[1] = |hosted_stack|::frame(2, 458736, 0);
+    // Exact reachable peak = 8 (fn1) + 8 (outgoing) + 458736 (fn2) = 458752 = 512 KiB - 64 KiB headroom.
+    let ios_small: |hosted_stack|::Entry = |hosted_stack|::finish(
+        @bufs.workspace.functions[..],
+        @bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
+        2,
+        1,
+        1,
+        |target_profile_mod|::PROFILE_IOS_ARM64,
+        @mutable bufs.workspace.text_bytes[..],
+        16,
+        0
+    );
+    require_ok(ios_small.ok && ios_small.reserve == 0);
+    require_ok(|hosted_stack|::verify_exported_root_stack_supply(
+        @bufs.workspace.functions[..],
+        @bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
+        2,
+        1,
+        1,
+        |target_profile_mod|::PROFILE_IOS_ARM64,
+        524288u64,
+        |target_profile_mod|::LOADER_STACK_HEADROOM_BYTES
+    ));
+    require_ok(!|hosted_stack|::verify_exported_root_stack_supply(
+        @bufs.workspace.functions[..],
+        @bufs.workspace.calls[..],
+        @mutable bufs.workspace.nodes[..],
+        @mutable bufs.workspace.stack[..],
+        @mutable bufs.workspace.path[..],
+        @mutable bufs.workspace.contributors[..],
+        2,
+        1,
+        1,
+        |target_profile_mod|::PROFILE_IOS_ARM64,
+        524287u64,
+        |target_profile_mod|::LOADER_STACK_HEADROOM_BYTES
+    ));
+    bufs.workspace.functions[1] = |hosted_stack|::frame(2, 8323057, 0);
     let win: |hosted_stack|::Entry = |hosted_stack|::finish(
         @bufs.workspace.functions[..],
         @bufs.workspace.calls[..],

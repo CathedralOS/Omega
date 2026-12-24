@@ -947,17 +947,7 @@ machine validate_x86_64_tail(
     let c6: U64Result = match target == |tp|::PROFILE_LINUX_X64 {
         true -> {
             let linux_tail: [u8; 11] = [
-                0x31u8,
-                0xffu8,
-                0xb8u8,
-                231u8,
-                0u8,
-                0u8,
-                0u8,
-                0x0fu8,
-                5u8,
-                0x0fu8,
-                0x0bu8
+                0x31u8, 0xffu8, 0xb8u8, 231u8, 0u8, 0u8, 0u8, 0x0fu8, 5u8, 0x0fu8, 0x0bu8
             ];
             read_exact_cursor(bytes, cursor, @linux_tail[..])
         },
@@ -1119,11 +1109,18 @@ machine validate_loader(
                 |hosted|::HostedStackBacking::Loader { reserve } -> {
                     let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
                     let needed: U64Result = checked_add_u64(measured.known_stack_bytes, call_overhead(profile).value);
+                    let supply: |tp|::OptU64 = |tp|::loader_stack_supply_bytes(target, needed.value);
                     let expected: |tp|::OptU64 = match target.object_format == |tp|::FMT_MACHO {
-                        true -> |tp|::macho_stack_size(target, needed.value),
-                        false -> |tp|::loader_stack_supply_bytes(target, needed.value)
+                        true -> |tp|::macho_stack_size_for_platform(target, needed.value, |tp|::profile_macho_platform(profile)),
+                        false -> supply
                     };
-                    needed.ok && expected.some && reserve == expected.value && |hp|::matches_hosted_loader_entry(profile, offset, input.body_offset, shim)
+                    let fits_supply: bool8 = supply.some && supply.value >= |tp|::LOADER_STACK_HEADROOM_BYTES && needed.value <= supply.value - |tp|::LOADER_STACK_HEADROOM_BYTES;
+                    needed.ok && fits_supply && expected.some && reserve == expected.value && |hp|::matches_hosted_loader_entry(
+                        profile,
+                        offset,
+                        input.body_offset,
+                        shim
+                    )
                 },
                 _ -> false
             }
