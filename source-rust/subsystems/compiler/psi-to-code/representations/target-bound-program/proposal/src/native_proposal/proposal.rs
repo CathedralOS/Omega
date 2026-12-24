@@ -601,11 +601,11 @@ fn project_callback_occurrences(
                 }
                 let plan_digest = selected.plan_digest_for(plan);
                 let mut adapters = checked_adapters.iter().filter(|adapter| {
-                    adapter.requirement_identity == requirement
-                        && adapter.selected_requirement_identity
+                    adapter.requirement_identity.as_ref() == requirement
+                        && adapter.selected_requirement_identity.as_ref()
                             == plan.identities.text(row.requirement_identity)
                         && adapter.provider_plan_digest == plan_digest
-                        && adapter.machine_identity == machine
+                        && adapter.machine_identity.as_ref() == machine
                 });
                 if adapters.next().is_none() || adapters.next().is_some() || last != first {
                     return Err(vec![Diagnostic::error(

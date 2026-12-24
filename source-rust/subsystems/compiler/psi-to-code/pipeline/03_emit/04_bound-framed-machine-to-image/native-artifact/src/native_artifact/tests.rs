@@ -71,7 +71,7 @@ fn kernel_provider_custody_rejects_substituted_plans_and_user_control_records() 
     let plans = [NativeSelectedProviderPlan::new(
         7,
         NativeSelectedProviderPlanDigest::from_digest([23; 32]),
-        vec!["Input::read".into()],
+        ["Input::read"],
     )];
     for profile in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
         let call = kernel_call(profile);
@@ -284,7 +284,12 @@ fn selected_plan_projection_retains_closed_and_unspecialized_requirements() {
         } else {
             &["Ordinary::read"]
         };
-        assert_eq!(projection.requirement_identities(), expected);
+        let actual: Vec<&str> = projection
+            .requirement_identities()
+            .iter()
+            .map(AsRef::as_ref)
+            .collect();
+        assert_eq!(actual, expected);
     }
 }
 
@@ -303,7 +308,7 @@ fn closed_import_reports_rejoin_original_execution_and_reject_plan_substitution(
     let plan = NativeSelectedProviderPlan::new(
         7,
         NativeSelectedProviderPlanDigest::from_digest(*digest.as_bytes()),
-        vec![closed.into()],
+        [closed],
     );
     let plan = plan
         .with_external_requirements(

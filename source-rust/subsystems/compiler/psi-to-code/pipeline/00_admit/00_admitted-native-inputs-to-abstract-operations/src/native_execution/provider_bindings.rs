@@ -3,6 +3,7 @@
 use super::PreparedNativeExecution;
 use diagnostics::Diagnostic;
 use provider_correspondence::CompilerIntrinsicPlanProvenance;
+use std::sync::Arc;
 use target_bound_program::{NativeExecutionScope, ScopedProviderSelection};
 use target_bound_program::{ScopedProviderBindings, builtins::SelectedCompilerBuiltin};
 use target_bound_proposal::TerminalNativeRealizationProposal;
@@ -163,7 +164,7 @@ pub(super) fn bind(
         }
         demand_names.dedup();
     }
-    let mut demands: Vec<String> = demand_names.into_iter().map(str::to_owned).collect();
+    let mut demands: Vec<Arc<str>> = demand_names.into_iter().map(Arc::from).collect();
     if direct_demands.len() > 1 {
         if !direct_demands.is_sorted() {
             direct_demands.sort_unstable();
@@ -246,7 +247,7 @@ pub(super) fn bind(
     for identity in &mut demands {
         let replacement = {
             let selected = selection.selected_requirement_identity(identity);
-            (selected != identity.as_str()).then(|| selected.to_owned())
+            (selected != identity.as_ref()).then(|| Arc::from(selected))
         };
         if let Some(replacement) = replacement {
             *identity = replacement;

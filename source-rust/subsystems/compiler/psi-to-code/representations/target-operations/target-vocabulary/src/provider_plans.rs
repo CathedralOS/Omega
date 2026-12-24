@@ -18,7 +18,7 @@ impl NativeSelectedProviderPlanDigest {
 pub struct NativeSelectedProviderPlan {
     report_identity: u64,
     plan_digest: NativeSelectedProviderPlanDigest,
-    requirement_identities: Vec<String>,
+    requirement_identities: Vec<std::sync::Arc<str>>,
     external_requirement_applications: Vec<SelectedExternalRequirementApplication>,
     identities: TerminalIdentityTable,
     closed_requirement_rows: Vec<(std::sync::Arc<str>, std::sync::Arc<str>)>,
@@ -31,7 +31,7 @@ impl NativeSelectedProviderPlan {
             .iter()
             .map(|plan| {
                 let report_identity = plan.report_fingerprint();
-                let mut requirement_identities: Vec<String> = plan
+                let mut requirement_identities: Vec<std::sync::Arc<str>> = plan
                     .rows
                     .iter()
                     .flat_map(|row| {
@@ -40,7 +40,7 @@ impl NativeSelectedProviderPlan {
                             plan.identities.text(row.requirement_identity),
                         )
                     })
-                    .map(str::to_owned)
+                    .map(std::sync::Arc::from)
                     .collect();
                 if requirement_identities.len() > 1 {
                     if !requirement_identities.is_sorted() {
@@ -108,8 +108,10 @@ impl NativeSelectedProviderPlan {
     pub fn new(
         report_identity: u64,
         plan_digest: NativeSelectedProviderPlanDigest,
-        mut requirement_identities: Vec<String>,
+        requirement_identities: impl IntoIterator<Item = impl Into<std::sync::Arc<str>>>,
     ) -> Self {
+        let mut requirement_identities: Vec<std::sync::Arc<str>> =
+            requirement_identities.into_iter().map(Into::into).collect();
         if requirement_identities.len() > 1 {
             if !requirement_identities.is_sorted() {
                 requirement_identities.sort_unstable();
@@ -145,7 +147,7 @@ impl NativeSelectedProviderPlan {
         self.plan_digest
     }
 
-    pub fn requirement_identities(&self) -> &[String] {
+    pub fn requirement_identities(&self) -> &[std::sync::Arc<str>] {
         &self.requirement_identities
     }
 
@@ -192,7 +194,7 @@ impl NativeSelectedProviderPlan {
                 || row.provider_plan_digest.as_bytes() != self.plan_digest.as_bytes()
                 || self
                     .requirement_identities
-                    .binary_search_by(|identity| identity.as_str().cmp(requirement))
+                    .binary_search_by(|identity| identity.as_ref().cmp(requirement))
                     .is_err()
                 || conflicts_with_closed
             {

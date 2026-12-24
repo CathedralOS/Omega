@@ -738,7 +738,7 @@ fn normalized_foreign_structural_signature_requires_the_exact_admitted_lane() {
                 target_vocabulary::NormalizedSystemCallBinding {
                     target: target::TargetProfile::LinuxX64,
                     number: 0,
-                    requirement_identity: "test-only::operand-view".to_owned(),
+                    requirement_identity: "test-only::operand-view".into(),
                     execution: target_vocabulary::NormalizedForeignExecution::ProviderPlan {
                         report: 7,
                         commitment: [7; 32],
@@ -1264,7 +1264,7 @@ fn normalized_foreign_parent_identity_binds_the_structural_call_custody() {
     let kernel = target_vocabulary::NormalizedSystemCallBinding {
         target: target::TargetProfile::LinuxX64,
         number: 0,
-        requirement_identity: "Input::read".to_owned(),
+        requirement_identity: "Input::read".into(),
         execution: target_vocabulary::NormalizedForeignExecution::ProviderPlan {
             report: 7,
             commitment: [7; 32],
@@ -1293,7 +1293,7 @@ fn normalized_foreign_parent_identity_binds_the_structural_call_custody() {
         match mutation {
             0 => changed.target = target::TargetProfile::LinuxArm64,
             1 => changed.number = 211,
-            2 => changed.requirement_identity = "Input::other".to_owned(),
+            2 => changed.requirement_identity = "Input::other".into(),
             3 => {
                 if let target_vocabulary::NormalizedForeignExecution::ProviderPlan {
                     report, ..

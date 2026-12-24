@@ -26,9 +26,7 @@ impl ObjectEmissionInput {
             .physical
             .termination
             .clone()
-            .map_err(|detail| {
-                Arc::from(Error::PhysicalSourceObservation(detail.into()).to_string())
-            });
+            .map_err(|detail| Arc::from(Error::PhysicalSourceObservation(detail).to_string()));
         Self {
             publication,
             sections,

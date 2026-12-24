@@ -193,14 +193,14 @@ impl CompilerImport {
 
     pub fn binding(
         self,
-        requirement_identity: String,
+        requirement_identity: impl Into<std::sync::Arc<str>>,
         selected_plan: [u8; 32],
     ) -> NormalizedForeignCallBinding {
         NormalizedForeignCallBinding {
             boundary_entry_plan: self.entry_plan().clone(),
             mechanism: NormalizedForeignCallMechanism::CompilerImport {
                 import: self,
-                requirement_identity,
+                requirement_identity: requirement_identity.into(),
                 selected_plan,
             },
         }
@@ -218,7 +218,7 @@ pub enum NormalizedForeignCallMechanism {
     FixedActivation(crate::FixedActivationCall),
     CompilerImport {
         import: CompilerImport,
-        requirement_identity: String,
+        requirement_identity: std::sync::Arc<str>,
         selected_plan: [u8; 32],
     },
     /// Imported via an approved Build binding and its requirement contract.
@@ -226,7 +226,7 @@ pub enum NormalizedForeignCallMechanism {
         stack: NativeBindingStack,
         locator: target::NormalizedForeignLocator,
         receipt: [u8; 32],
-        requirement_identity: String,
+        requirement_identity: std::sync::Arc<str>,
     },
     Import {
         locator: target::NormalizedForeignLocator,
@@ -256,7 +256,7 @@ pub enum TableBindingSource {
     BuildBinding {
         stack: NativeBindingStack,
         receipt: [u8; 32],
-        requirement_identity: String,
+        requirement_identity: std::sync::Arc<str>,
     },
 }
 
@@ -370,7 +370,7 @@ impl NormalizedForeignCallMechanism {
 pub struct NormalizedSystemCallBinding {
     pub target: target::TargetProfile,
     pub number: i64,
-    pub requirement_identity: String,
+    pub requirement_identity: std::sync::Arc<str>,
     pub execution: NormalizedForeignExecution,
 }
 
@@ -622,7 +622,7 @@ impl NormalizedForeignCallBinding {
             Some(contribution) => identities.text(contribution.requirement_identity()),
             None => self
                 .system_call()
-                .map(|binding| binding.requirement_identity.as_str()),
+                .map(|binding| binding.requirement_identity.as_ref()),
         }
     }
 

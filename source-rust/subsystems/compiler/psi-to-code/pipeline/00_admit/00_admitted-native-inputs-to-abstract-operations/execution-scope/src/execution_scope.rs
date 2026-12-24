@@ -195,7 +195,7 @@ impl TargetReach {
         }
         let mut selected_by_req: Vec<(&str, &SelectedProviderAdapter)> = selected
             .iter()
-            .map(|row| (row.requirement_identity.as_str(), row))
+            .map(|row| (row.requirement_identity.as_ref(), row))
             .collect();
         if !selected_by_req.is_sorted_by_key(|(req, _)| *req) {
             selected_by_req.sort_unstable_by_key(|(req, _)| *req);
@@ -688,9 +688,9 @@ impl ScopeBoundaryIndex<'_> {
                 .text(candidate.provider_declaration.identity());
             let candidate_text = module.identities.text(candidate.candidate_identity);
             let is_match = rows.iter().any(|(_, row)| {
-                provider_text == Some(row.provider_identity.as_str())
-                    && provider_decl_text == Some(row.provider_declaration.as_str())
-                    && candidate_text == Some(row.machine_identity.as_str())
+                provider_text == Some(row.provider_identity.as_ref())
+                    && provider_decl_text == Some(row.provider_declaration.as_ref())
+                    && candidate_text == Some(row.machine_identity.as_ref())
             });
             if is_match {
                 if matched.is_some() {

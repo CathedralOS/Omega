@@ -12,20 +12,20 @@ use provider_stack_contribution::{
     admit_same_stack_contribution,
 };
 
-enum DemandedLookup<'a> {
-    Linear(&'a [String]),
-    DirectSorted(&'a [String]),
+enum DemandedLookup<'a, S> {
+    Linear(&'a [S]),
+    DirectSorted(&'a [S]),
     SortedRefs(Vec<&'a str>),
 }
 
-impl<'a> DemandedLookup<'a> {
-    fn new(demanded: &'a [String]) -> Self {
+impl<'a, S: AsRef<str>> DemandedLookup<'a, S> {
+    fn new(demanded: &'a [S]) -> Self {
         if demanded.len() <= 8 {
             Self::Linear(demanded)
-        } else if demanded.is_sorted() {
+        } else if demanded.is_sorted_by_key(|entry| entry.as_ref()) {
             Self::DirectSorted(demanded)
         } else {
-            let mut refs: Vec<&'a str> = demanded.iter().map(String::as_str).collect();
+            let mut refs: Vec<&'a str> = demanded.iter().map(AsRef::as_ref).collect();
             refs.sort_unstable();
             Self::SortedRefs(refs)
         }
@@ -33,9 +33,9 @@ impl<'a> DemandedLookup<'a> {
 
     fn contains(&self, requirement: &str) -> bool {
         match self {
-            Self::Linear(slice) => slice.iter().any(|entry| entry == requirement),
+            Self::Linear(slice) => slice.iter().any(|entry| entry.as_ref() == requirement),
             Self::DirectSorted(slice) => slice
-                .binary_search_by(|entry| entry.as_str().cmp(requirement))
+                .binary_search_by(|entry| entry.as_ref().cmp(requirement))
                 .is_ok(),
             Self::SortedRefs(refs) => refs.binary_search(&requirement).is_ok(),
         }
@@ -54,9 +54,9 @@ struct PreparedSystemCall<'plan> {
     execution: SourceEvaluatedBindingExecution,
 }
 
-pub fn prepare_source_evaluated_bindings<'input>(
+pub fn prepare_source_evaluated_bindings<'input, S: AsRef<str>>(
     selected: &'input SelectedProviderPlanFacts,
-    demanded: &[String],
+    demanded: &[S],
 ) -> Result<PreparedSourceEvaluatedBindings<'input>, Vec<Diagnostic>> {
     let collected = collect_demanded_bindings(selected, demanded);
     ensure_unique_demanded_imports(&collected.imports)?;
@@ -170,9 +170,9 @@ struct CollectedDemandedBindings<'plan> {
     demanded_row_requirements: Vec<&'plan str>,
 }
 
-fn collect_demanded_bindings<'plan>(
+fn collect_demanded_bindings<'plan, S: AsRef<str>>(
     selected: &'plan SelectedProviderPlanFacts,
-    demanded: &[String],
+    demanded: &[S],
 ) -> CollectedDemandedBindings<'plan> {
     if demanded.is_empty() || selected.plans().is_empty() {
         return CollectedDemandedBindings {
