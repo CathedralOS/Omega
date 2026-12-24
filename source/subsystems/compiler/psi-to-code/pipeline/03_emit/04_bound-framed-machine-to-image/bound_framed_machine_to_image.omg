@@ -10,6 +10,11 @@ use {wire}/hashes/digest_encoder.omg as de;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {emit_native_pipeline}/emit_pipeline.omg as emit_pipe;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {native_image}/imports_and_thunks.omg as thk;
 use {native_image}/verification/obj_verify.omg as img_verify;
 use {backend_native_artifact}/providers/native_artifact_replay.omg as na_replay;
 use {backend_native_artifact}/publication/fragment_and_receipt_publication.omg as na_frp;
@@ -59,31 +64,251 @@ machine empty_verified_image_result(
     }
 }
 
+machine emit_batch_dynamic(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable |emit_pipe|::EmitPipelineWorkspace,
+    image_output: @mutable [u8]
+) -> |emit_pipe|::EmittedNativeImage
+    reaches |vm|::OsPageMemory {
+    let fn_cap: u64 = |emit_pipe|::DEFAULT_FUNCTION_TABLE_CAPACITY;
+    let cp_cap: u64 = |emit_pipe|::DEFAULT_CALL_PATCH_CAPACITY;
+    match |dyn|::allocate::<|physical|::PhysicalStackFunction>(fn_cap) {
+        |dyn|::CreateOutcome::Failed ->
+            |emit_pipe|::EmittedNativeImage {
+                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                target_profile: selected_profile,
+                ..
+            },
+        |dyn|::CreateOutcome::Ok { buffer as r_fns } ->
+            match |dyn|::resize_zeroed::<|physical|::PhysicalStackFunction>(move r_fns, fn_cap) {
+                |dyn|::GrowOutcome::Failed { buffer as k } -> {
+                    |dyn|::release::<|physical|::PhysicalStackFunction>(move k);
+                    |emit_pipe|::EmittedNativeImage {
+                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                        target_profile: selected_profile,
+                        ..
+                    }
+                },
+                |dyn|::GrowOutcome::Ok { buffer as b_fns } ->
+                    match |dyn|::allocate::<|thk|::SlotCallSite>(cp_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                            |emit_pipe|::EmittedNativeImage {
+                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                target_profile: selected_profile,
+                                ..
+                            }
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as r_sc } ->
+                            match |dyn|::resize_zeroed::<|thk|::SlotCallSite>(move r_sc, cp_cap) {
+                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
+                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                    |dyn|::release::<|thk|::SlotCallSite>(move k);
+                                    |emit_pipe|::EmittedNativeImage {
+                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                        target_profile: selected_profile,
+                                        ..
+                                    }
+                                },
+                                |dyn|::GrowOutcome::Ok { buffer as b_sc } ->
+                                    match |dyn|::allocate::<|physical|::PhysicalStackCall>(cp_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                            |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
+                                            |emit_pipe|::EmittedNativeImage {
+                                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                target_profile: selected_profile,
+                                                ..
+                                            }
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as r_calls } ->
+                                            match |dyn|::resize_zeroed::<|physical|::PhysicalStackCall>(move r_calls, cp_cap) {
+                                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
+                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                                    |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
+                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move k);
+                                                    |emit_pipe|::EmittedNativeImage {
+                                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                        target_profile: selected_profile,
+                                                        ..
+                                                    }
+                                                },
+                                                |dyn|::GrowOutcome::Ok { buffer as b_calls } ->
+                                                    match |dyn|::allocate::<|demand|::VisitNode>(fn_cap) {
+                                                        |dyn|::CreateOutcome::Failed -> {
+                                                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                                            |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
+                                                            |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
+                                                            |emit_pipe|::EmittedNativeImage {
+                                                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                                target_profile: selected_profile,
+                                                                ..
+                                                            }
+                                                        },
+                                                        |dyn|::CreateOutcome::Ok { buffer as r_nodes } ->
+                                                            match |dyn|::resize_zeroed::<|demand|::VisitNode>(move r_nodes, fn_cap) {
+                                                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
+                                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                                                    |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
+                                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
+                                                                    |dyn|::release::<|demand|::VisitNode>(move k);
+                                                                    |emit_pipe|::EmittedNativeImage {
+                                                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                                        target_profile: selected_profile,
+                                                                        ..
+                                                                    }
+                                                                },
+                                                                |dyn|::GrowOutcome::Ok { buffer as b_nodes } ->
+                                                                    match |dyn|::allocate::<|demand|::DfsFrame>(fn_cap) {
+                                                                        |dyn|::CreateOutcome::Failed -> {
+                                                                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                                                            |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
+                                                                            |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
+                                                                            |dyn|::release::<|demand|::VisitNode>(move b_nodes);
+                                                                            |emit_pipe|::EmittedNativeImage {
+                                                                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                                                target_profile: selected_profile,
+                                                                                ..
+                                                                            }
+                                                                        },
+                                                                        |dyn|::CreateOutcome::Ok { buffer as r_st } ->
+                                                                            match |dyn|::resize_zeroed::<|demand|::DfsFrame>(move r_st, fn_cap) {
+                                                                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
+                                                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                                                                    |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
+                                                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
+                                                                                    |dyn|::release::<|demand|::VisitNode>(move b_nodes);
+                                                                                    |dyn|::release::<|demand|::DfsFrame>(move k);
+                                                                                    |emit_pipe|::EmittedNativeImage {
+                                                                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                                                        target_profile: selected_profile,
+                                                                                        ..
+                                                                                    }
+                                                                                },
+                                                                                |dyn|::GrowOutcome::Ok { buffer as b_st } ->
+                                                                                    match |dyn|::allocate::<u64>(fn_cap) {
+                                                                                        |dyn|::CreateOutcome::Failed -> {
+                                                                                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                                                                            |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
+                                                                                            |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
+                                                                                            |dyn|::release::<|demand|::VisitNode>(move b_nodes);
+                                                                                            |dyn|::release::<|demand|::DfsFrame>(move b_st);
+                                                                                            |emit_pipe|::EmittedNativeImage {
+                                                                                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                                                                target_profile: selected_profile,
+                                                                                                ..
+                                                                                            }
+                                                                                        },
+                                                                                        |dyn|::CreateOutcome::Ok { buffer as r_path } ->
+                                                                                            match |dyn|::resize_zeroed::<u64>(move r_path, fn_cap) {
+                                                                                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
+                                                                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                                                                                    |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
+                                                                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
+                                                                                                    |dyn|::release::<|demand|::VisitNode>(move b_nodes);
+                                                                                                    |dyn|::release::<|demand|::DfsFrame>(move b_st);
+                                                                                                    |dyn|::release::<u64>(move k);
+                                                                                                    |emit_pipe|::EmittedNativeImage {
+                                                                                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                                                                        target_profile: selected_profile,
+                                                                                                        ..
+                                                                                                    }
+                                                                                                },
+                                                                                                |dyn|::GrowOutcome::Ok { buffer as b_path } ->
+                                                                                                    match |dyn|::allocate::<u64>(fn_cap) {
+                                                                                                        |dyn|::CreateOutcome::Failed -> {
+                                                                                                            |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                                                                                            |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
+                                                                                                            |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
+                                                                                                            |dyn|::release::<|demand|::VisitNode>(move b_nodes);
+                                                                                                            |dyn|::release::<|demand|::DfsFrame>(move b_st);
+                                                                                                            |dyn|::release::<u64>(move b_path);
+                                                                                                            |emit_pipe|::EmittedNativeImage {
+                                                                                                                status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                                                                                target_profile: selected_profile,
+                                                                                                                ..
+                                                                                                            }
+                                                                                                        },
+                                                                                                        |dyn|::CreateOutcome::Ok { buffer as r_contrib } ->
+                                                                                                            match |dyn|::resize_zeroed::<u64>(
+                                                                                                                    move r_contrib,
+                                                                                                                    fn_cap
+                                                                                                                ) {
+                                                                                                                |dyn|::GrowOutcome::Failed { buffer as k } -> {
+                                                                                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move b_fns);
+                                                                                                                    |dyn|::release::<|thk|::SlotCallSite>(move b_sc);
+                                                                                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move b_calls);
+                                                                                                                    |dyn|::release::<|demand|::VisitNode>(move b_nodes);
+                                                                                                                    |dyn|::release::<|demand|::DfsFrame>(move b_st);
+                                                                                                                    |dyn|::release::<u64>(move b_path);
+                                                                                                                    |dyn|::release::<u64>(move k);
+                                                                                                                    |emit_pipe|::EmittedNativeImage {
+                                                                                                                        status: |emit_pipe|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                                                                                        target_profile: selected_profile,
+                                                                                                                        ..
+                                                                                                                    }
+                                                                                                                },
+                                                                                                                |dyn|::GrowOutcome::Ok { buffer as b_contrib } -> {
+                                                                                                                    mutable m_fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction> = move b_fns;
+                                                                                                                    mutable m_sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite> = move b_sc;
+                                                                                                                    mutable m_calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall> = move b_calls;
+                                                                                                                    mutable m_nodes: |dyn|::DynamicBuffer<|demand|::VisitNode> = move b_nodes;
+                                                                                                                    mutable m_st: |dyn|::DynamicBuffer<|demand|::DfsFrame> = move b_st;
+                                                                                                                    mutable m_path: |dyn|::DynamicBuffer<u64> = move b_path;
+                                                                                                                    mutable m_contrib: |dyn|::DynamicBuffer<u64> = move b_contrib;
+                                                                                                                    let emitted: |emit_pipe|::EmittedNativeImage = |emit_pipe|::emit_batch(
+                                                                                                                        @mutable workspace.text_bytes[..],
+                                                                                                                        bound,
+                                                                                                                        selected_profile,
+                                                                                                                        |selections|::opt_selections_empty(),
+                                                                                                                        @mutable workspace.state,
+                                                                                                                        |dyn|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable m_fns),
+                                                                                                                        @mutable workspace.function_offsets[..],
+                                                                                                                        |dyn|::as_mut_slice::<|thk|::SlotCallSite>(@mutable m_sc),
+                                                                                                                        @mutable workspace.call_patch_offsets[..],
+                                                                                                                        |dyn|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable m_calls),
+                                                                                                                        |dyn|::as_mut_slice::<|demand|::VisitNode>(@mutable m_nodes),
+                                                                                                                        |dyn|::as_mut_slice::<|demand|::DfsFrame>(@mutable m_st),
+                                                                                                                        |dyn|::as_mut_slice::<u64>(@mutable m_path),
+                                                                                                                        |dyn|::as_mut_slice::<u64>(@mutable m_contrib),
+                                                                                                                        image_output,
+                                                                                                                        0u64,
+                                                                                                                        bound.function_count
+                                                                                                                    );
+                                                                                                                    |dyn|::release::<|physical|::PhysicalStackFunction>(move m_fns);
+                                                                                                                    |dyn|::release::<|thk|::SlotCallSite>(move m_sc);
+                                                                                                                    |dyn|::release::<|physical|::PhysicalStackCall>(move m_calls);
+                                                                                                                    |dyn|::release::<|demand|::VisitNode>(move m_nodes);
+                                                                                                                    |dyn|::release::<|demand|::DfsFrame>(move m_st);
+                                                                                                                    |dyn|::release::<u64>(move m_path);
+                                                                                                                    |dyn|::release::<u64>(move m_contrib);
+                                                                                                                    emitted
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 public machine stage04_emit_and_verify_native_image(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,
     workspace: @mutable |emit_pipe|::EmitPipelineWorkspace,
     image_output: @mutable [u8]
-) -> Stage04VerifiedImage {
-    let emitted: |emit_pipe|::EmittedNativeImage = |emit_pipe|::emit_batch(
-        @mutable workspace.text_bytes[..],
-        bound,
-        selected_profile,
-        |selections|::opt_selections_empty(),
-        @mutable workspace.state,
-        @mutable workspace.functions[..],
-        @mutable workspace.function_offsets[..],
-        @mutable workspace.slot_calls[..],
-        @mutable workspace.call_patch_offsets[..],
-        @mutable workspace.calls[..],
-        @mutable workspace.nodes[..],
-        @mutable workspace.stack[..],
-        @mutable workspace.path[..],
-        @mutable workspace.contributors[..],
-        image_output,
-        0u64,
-        bound.function_count
-    );
+) -> Stage04VerifiedImage
+    reaches |vm|::OsPageMemory {
+    let emitted: |emit_pipe|::EmittedNativeImage = emit_batch_dynamic(bound, selected_profile, workspace, image_output);
     match !emitted.admitted || emitted.status != |emit_pipe|::EMIT_OK || emitted.image_byte_length > image_output.length {
         true ->
             Stage04VerifiedImage {
@@ -154,7 +379,8 @@ public machine stage04_emit_verify_and_publish_executable(
     file_name: @[u8],
     output_path_bytes: @[u8],
     semantic_bytes: @[u8]
-) -> Stage04VerifiedPublication {
+) -> Stage04VerifiedPublication
+    reaches |vm|::OsPageMemory {
     let checked: Stage04VerifiedImage = stage04_emit_and_verify_native_image(bound, selected_profile, workspace, image_output);
     let emitted: |emit_pipe|::EmittedNativeImage = checked.emitted;
     transition {
