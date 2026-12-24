@@ -9,6 +9,7 @@
 
 use {compiler_compile_time_demand_order}/demand_order.omg as demand_order_pkg;
 use {compiler_compile_time_demanded_values}/demanded_values.omg as demanded_values_pkg;
+use {source_to_psi_demands_and_frontier}/demands.omg as frontier_demands_pkg;
 use {source_to_psi_demands_and_frontier}/frontier.omg as frontier_pkg;
 use {source_to_psi_domain_access_plans}/reflection.omg as domain_reflect_pkg;
 use {compiler_compile_time_candidates_and_scopes}/candidates_and_scopes.omg as candidates_pkg;
@@ -231,7 +232,7 @@ public machine orchestrate_demand_and_frontier(
     frontier_constants: @[|frontier_pkg|::ConstDeclarationRow],
     constant_use_sites: @[|frontier_pkg|::ConstantUseSite],
     designated_type_arguments: @[|frontier_pkg|::DesignatedTypeArgumentRow],
-    pre_check_continuations: @[|frontier_pkg|::PreCheckEvaluationState],
+    pre_check_continuations: @[|frontier_pkg|::PreCheckAuthorityHeader],
     candidate_machines: @[|candidates_pkg|::MachineDesc],
     candidate_states: @[u32],
     candidate_data_defs: @[|candidates_pkg|::DataDefDesc],
@@ -275,6 +276,8 @@ public machine orchestrate_demand_and_frontier(
     settle_step_scratch: @mutable [u64],
     settle_walk_scratch: @mutable [u32],
     settle_round_items: @mutable [u32],
+    frontier_unevaluated_scratch: @mutable [|frontier_demands_pkg|::SymbolKey],
+    frontier_constant_owned_scratch: @mutable [|frontier_demands_pkg|::SymbolKey],
     reflect_targets: @mutable [u32],
     layout_symbols: @mutable [u32],
     instance_symbols: @mutable [u32],
@@ -371,6 +374,8 @@ public machine orchestrate_demand_and_frontier(
                                         route_description_bytes,
                                         requested_route_callable,
                                         requested_route_bytes,
+                                        frontier_unevaluated_scratch,
+                                        frontier_constant_owned_scratch,
                                         reflect_targets,
                                         layout_symbols,
                                         instance_symbols,
@@ -413,7 +418,7 @@ machine orchestrate_frontier_and_domain(
     frontier_constants: @[|frontier_pkg|::ConstDeclarationRow],
     constant_use_sites: @[|frontier_pkg|::ConstantUseSite],
     designated_type_arguments: @[|frontier_pkg|::DesignatedTypeArgumentRow],
-    pre_check_continuations: @[|frontier_pkg|::PreCheckEvaluationState],
+    pre_check_continuations: @[|frontier_pkg|::PreCheckAuthorityHeader],
     candidate_machines: @[|candidates_pkg|::MachineDesc],
     candidate_states: @[u32],
     candidate_data_defs: @[|candidates_pkg|::DataDefDesc],
@@ -429,6 +434,8 @@ machine orchestrate_frontier_and_domain(
     route_description_bytes: @[u8],
     requested_route_callable: |domain_reflect_pkg|::CallableDescription,
     requested_route_bytes: @[u8],
+    frontier_unevaluated_scratch: @mutable [|frontier_demands_pkg|::SymbolKey],
+    frontier_constant_owned_scratch: @mutable [|frontier_demands_pkg|::SymbolKey],
     reflect_targets: @mutable [u32],
     layout_symbols: @mutable [u32],
     instance_symbols: @mutable [u32],
@@ -438,20 +445,27 @@ machine orchestrate_frontier_and_domain(
 ) -> DemandFrontierOutcome
     reaches none {
     // 4. Verify frontier has no unevaluated constants, no unconsumed recorded work, and rejoined source authority.
-    let const_frontier_error: |frontier_pkg|::FrontierError = |frontier_pkg|::require_no_unevaluated_constant_use(frontier_constants, constant_use_sites);
+    let const_frontier_error: |frontier_pkg|::FrontierError = |frontier_pkg|::require_no_unevaluated_constant_use_with_scratch(
+        frontier_constants,
+        constant_use_sites,
+        frontier_unevaluated_scratch,
+        frontier_constant_owned_scratch
+    );
     transition const_frontier_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
         false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_FRONTIER_UNEVALUATED_CONST, const_frontier_error.status, 0u64)),
         true -> {
-            let work_frontier_error: |frontier_pkg|::FrontierError = |frontier_pkg|::require_no_recorded_work(
+            let work_frontier_error: |frontier_pkg|::FrontierError = |frontier_pkg|::require_no_recorded_work_with_scratch(
                 recorded_work,
                 frontier_constants,
                 constant_use_sites,
-                designated_type_arguments
+                designated_type_arguments,
+                frontier_unevaluated_scratch,
+                frontier_constant_owned_scratch
             );
             transition work_frontier_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
                 false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_FRONTIER_RECORDED_WORK, work_frontier_error.status, 0u64)),
                 true -> {
-                    let rejoin_error: |frontier_pkg|::FrontierError = |frontier_pkg|::pre_check_require_rejoined_authorities(pre_check_continuations);
+                    let rejoin_error: |frontier_pkg|::FrontierError = |frontier_pkg|::pre_check_require_rejoined_authorities_slices(pre_check_continuations);
                     transition rejoin_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
                         false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_FRONTIER_AUTHORITY_NOT_REJOINED, rejoin_error.status, 0u64)),
                         true -> {
