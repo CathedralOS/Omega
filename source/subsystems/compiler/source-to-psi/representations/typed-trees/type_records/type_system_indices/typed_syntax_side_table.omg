@@ -556,21 +556,23 @@ public machine clear_expression_rows(
         requires index <= limit && limit <= rows.length
         terminates by limit - index {
         transition (limit >= 4u64 && index <= limit - 4u64) {
-    true -> {
+            true -> {
                 rows[index] = 0u32;
                 rows[index + 1u64] = 0u32;
                 rows[index + 2u64] = 0u32;
                 rows[index + 3u64] = 0u32;
                 clear_u32_prefix(rows, index + 4u64, limit)
             },
-    false -> { transition (index < limit) {
-    true -> {
-                rows[index] = 0u32;
-                clear_u32_prefix(rows, index + 1u64, limit)
-            },
-    false -> {}
-} }
-}
+            false -> {
+                transition (index < limit) {
+                    true -> {
+                        rows[index] = 0u32;
+                        clear_u32_prefix(rows, index + 1u64, limit)
+                    },
+                    false -> {}
+                }
+            }
+        }
     }
 
     machine clear_u8_prefix(
@@ -581,21 +583,23 @@ public machine clear_expression_rows(
         requires index <= limit && limit <= rows.length
         terminates by limit - index {
         transition (limit >= 4u64 && index <= limit - 4u64) {
-    true -> {
+            true -> {
                 rows[index] = 0u8;
                 rows[index + 1u64] = 0u8;
                 rows[index + 2u64] = 0u8;
                 rows[index + 3u64] = 0u8;
                 clear_u8_prefix(rows, index + 4u64, limit)
             },
-    false -> { transition (index < limit) {
-    true -> {
-                rows[index] = 0u8;
-                clear_u8_prefix(rows, index + 1u64, limit)
-            },
-    false -> {}
-} }
-}
+            false -> {
+                transition (index < limit) {
+                    true -> {
+                        rows[index] = 0u8;
+                        clear_u8_prefix(rows, index + 1u64, limit)
+                    },
+                    false -> {}
+                }
+            }
+        }
     }
 }
 
@@ -2654,9 +2658,9 @@ public machine types_compatible(
                 false -> {
                     let expected_kind: u8 = type_kind(pool, expected);
                     let actual_kind: u8 = type_kind(pool, actual);
-                    transition (actual_kind == TY_KIND_UNTYPED_INT && expected_kind == TY_KIND_INT) || (expected_kind == TY_KIND_UNTYPED_INT && actual_kind == TY_KIND_INT)
-                            || (actual_kind == TY_KIND_UNTYPED_FLOAT && expected_kind == TY_KIND_FLOAT) || (expected_kind == TY_KIND_UNTYPED_FLOAT
-                            && actual_kind == TY_KIND_FLOAT) {
+                    transition (actual_kind == TY_KIND_UNTYPED_INT && (expected_kind == TY_KIND_INT || expected_kind == TY_KIND_FLOAT)) || (expected_kind == TY_KIND_UNTYPED_INT
+                            && (actual_kind == TY_KIND_INT || actual_kind == TY_KIND_FLOAT)) || (actual_kind == TY_KIND_UNTYPED_FLOAT && expected_kind == TY_KIND_FLOAT)
+                            || (expected_kind == TY_KIND_UNTYPED_FLOAT && actual_kind == TY_KIND_FLOAT) {
                         true -> true,
                         false -> false
                     }
@@ -2685,10 +2689,10 @@ public machine unify_types(
                                 false -> {
                                     let first_kind: u8 = type_kind(pool, first);
                                     let second_kind: u8 = type_kind(pool, second);
-                                    transition first_kind == TY_KIND_UNTYPED_INT && second_kind == TY_KIND_INT {
+                                    transition first_kind == TY_KIND_UNTYPED_INT && (second_kind == TY_KIND_INT || second_kind == TY_KIND_FLOAT) {
                                         true -> second,
                                         false -> {
-                                            transition second_kind == TY_KIND_UNTYPED_INT && first_kind == TY_KIND_INT {
+                                            transition second_kind == TY_KIND_UNTYPED_INT && (first_kind == TY_KIND_INT || first_kind == TY_KIND_FLOAT) {
                                                 true -> first,
                                                 false -> {
                                                     transition first_kind == TY_KIND_UNTYPED_FLOAT && second_kind == TY_KIND_FLOAT {
