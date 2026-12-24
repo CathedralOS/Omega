@@ -405,7 +405,7 @@ machine propagate(
                     true -> true,
                     false -> {
                         let base: u64 = index * |ir|::MAX_SERVICE_REACH;
-                        transition base < dense_rows.length && |ir|::MAX_SERVICE_REACH <= dense_rows.length - base {
+                        match base < dense_rows.length && |ir|::MAX_SERVICE_REACH <= dense_rows.length - base {
                             true -> |ir|::copy_service_row(rows, index, @mutable dense_rows[base..base + |ir|::MAX_SERVICE_REACH]),
                             false -> false
                         }
