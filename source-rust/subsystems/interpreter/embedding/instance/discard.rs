@@ -39,8 +39,8 @@ pub(crate) struct DiscardCustody {
     account: Option<EvaluationInvocationAccount>,
     retained_bytes: u64, // Last byte count the provider reported retaining.
     charge: Option<EvaluationStorageLease>, // Lease covering `retained_bytes` under `account`.
-    charge_refusal: Option<String>,
-    provider_refusal: Option<String>,
+    charge_refusal: Option<std::sync::Arc<str>>,
+    provider_refusal: Option<std::sync::Arc<str>>,
 }
 
 impl DiscardCustody {
@@ -57,7 +57,7 @@ impl DiscardCustody {
                 self.charge_retained(retained_bytes);
             }
             // A refusal settles nothing: the provider may still hold the operation.
-            Err(rejection) => self.provider_refusal = Some(rejection.reason),
+            Err(rejection) => self.provider_refusal = Some(std::sync::Arc::from(rejection.reason)),
         }
     }
 
@@ -74,7 +74,9 @@ impl DiscardCustody {
         if let Some(account) = &self.account {
             match account.reserve_storage(0, retained_bytes) {
                 Ok(lease) => self.charge = Some(lease),
-                Err(error) => self.charge_refusal = Some(format!("{error:?}")),
+                Err(error) => {
+                    self.charge_refusal = Some(std::sync::Arc::from(format!("{error:?}")))
+                }
             }
         }
     }
@@ -185,8 +187,16 @@ impl TerminalInstance<'_, '_> {
             TerminalDiscardStatus::Outstanding(TerminalOutstandingCustody {
                 provider_operations,
                 retained_bytes,
-                charge_refusal: custody.charge_refusal.clone().or(nested_charge_refusal),
-                provider_refusal: custody.provider_refusal.clone().or(nested_provider_refusal),
+                charge_refusal: custody
+                    .charge_refusal
+                    .as_deref()
+                    .map(str::to_owned)
+                    .or(nested_charge_refusal),
+                provider_refusal: custody
+                    .provider_refusal
+                    .as_deref()
+                    .map(str::to_owned)
+                    .or(nested_provider_refusal),
             })
         }
     }

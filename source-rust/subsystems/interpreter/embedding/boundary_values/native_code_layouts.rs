@@ -19,7 +19,7 @@ pub struct TerminalNativeCodeLayout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalNativeCodeLayoutEnvironment {
     terminal_psi: terminal_psi::TerminalPsiIdentity,
-    target: String,
+    target: std::sync::Arc<str>,
     native_artifact: [u8; 32], // Non-zero digest tying these layouts to one linked image.
     layouts: Vec<TerminalNativeCodeLayout>, // Sorted by `machine` with no duplicate IDs.
 }
@@ -67,7 +67,7 @@ impl TerminalNativeCodeLayoutEnvironment {
         }
         Ok(Self {
             terminal_psi,
-            target: target.to_owned(),
+            target: std::sync::Arc::from(target),
             native_artifact,
             layouts,
         })
@@ -79,7 +79,7 @@ impl TerminalNativeCodeLayoutEnvironment {
         target: &str,
     ) -> bool {
         code == terminal_codec::TerminalExecutionIdentity::portable(self.terminal_psi)
-            && self.target == target
+            && self.target.as_ref() == target
     }
 
     pub(crate) fn layouts(&self) -> &[TerminalNativeCodeLayout] {

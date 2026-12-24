@@ -215,8 +215,6 @@
 2 source-rust/subsystems/compiler/psi-to-code/verification/target-providers/target_providers.rs
 1 source-rust/subsystems/compiler/psi/access/extents/src/lib.rs
 1 source-rust/subsystems/compiler/psi/access/policies/diagnostic.rs
-3 source-rust/subsystems/compiler/psi/access/validated-placements/access_fields.rs
-1 source-rust/subsystems/compiler/psi/access/validated-placements/resources.rs
 1 source-rust/subsystems/compiler/psi/artifact/codec/codec.rs
 14 source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/error.rs
 1 source-rust/subsystems/compiler/psi/artifact/publication/checked_program_entry.rs
@@ -228,8 +226,7 @@
 3 source-rust/subsystems/compiler/psi/artifact/wire/src/verification/identity_formations.rs
 1 source-rust/subsystems/compiler/psi/execution-inputs/providers/dependency_reach/call_paths.rs
 2 source-rust/subsystems/compiler/psi/execution-inputs/providers/providers.rs
-3 source-rust/subsystems/compiler/psi/execution/reach/roots.rs
-3 source-rust/subsystems/compiler/psi/execution/reach/task_activation.rs
+2 source-rust/subsystems/compiler/psi/execution/reach/roots.rs
 9 source-rust/subsystems/compiler/psi/identities/applications/src/callback_declarations.rs
 17 source-rust/subsystems/compiler/psi/identities/applications/src/conformance_identity.rs
 14 source-rust/subsystems/compiler/psi/identities/applications/src/const_value.rs
@@ -376,11 +373,10 @@
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs
 5 source-rust/subsystems/compiler/source-to-psi/source-syntax/source_syntax.rs
 3 source-rust/subsystems/compiler/source-to-psi/source_to_psi.rs
-2 source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs
+1 source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs
 2 source-rust/subsystems/interpreter/embedding/boundary_inputs/boundary_inputs.rs
 8 source-rust/subsystems/interpreter/embedding/boundary_values/errors.rs
-1 source-rust/subsystems/interpreter/embedding/boundary_values/native_code_layouts.rs
-4 source-rust/subsystems/interpreter/embedding/instance/discard.rs
+2 source-rust/subsystems/interpreter/embedding/instance/discard.rs
 2 source-rust/subsystems/interpreter/host/native-sponsor/native_sponsor.rs
 1 source-rust/subsystems/interpreter/host/native-worker/native_worker.rs
 1 source-rust/subsystems/interpreter/host/native-worker/src/ipc/channel.rs

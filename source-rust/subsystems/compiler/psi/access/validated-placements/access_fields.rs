@@ -41,7 +41,7 @@ impl AccessFieldKey {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct AccessFieldEntry {
     pub(crate) key: AccessFieldKey,
-    pub(crate) field: String,
+    pub(crate) field: std::sync::Arc<str>,
     pub(crate) access: FieldAccess,
 }
 
@@ -199,7 +199,7 @@ impl AccessFields {
                         layout_commitment,
                         slot,
                     },
-                    field: field.to_owned(),
+                    field: std::sync::Arc::from(field),
                     access: FieldAccess::Inaccessible,
                 })
             })
@@ -293,7 +293,7 @@ impl AccessFieldsId {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct FieldAccessDescriptor {
     pub(crate) key: AccessFieldKey,
-    pub(crate) field: String,
+    pub(crate) field: std::sync::Arc<str>,
     pub(crate) container_byte_offset: u64,
     pub(crate) transfer_width_bits: u16,
     pub(crate) logical_extent: LogicalFieldExtent,
@@ -549,7 +549,7 @@ impl record_storage::Record for ValidatedAccessFields {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct FieldRegion {
     pub(crate) key: AccessFieldKey,
-    pub(crate) field: String,
+    pub(crate) field: std::sync::Arc<str>,
     pub(crate) byte_offset: u64,
     pub(crate) byte_length: u64,
     pub(crate) byte_alignment: u64,

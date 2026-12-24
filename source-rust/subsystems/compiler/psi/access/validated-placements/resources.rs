@@ -24,7 +24,7 @@ pub(crate) mod resource_compatibility {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct EffectiveFieldSupply {
         pub(crate) key: AccessFieldKey,
-        pub(crate) field: String,
+        pub(crate) field: std::sync::Arc<str>,
         pub(crate) offset: u64,
         pub(crate) width_bits: u16,
         pub(crate) alignment_bytes: u64,
@@ -280,7 +280,7 @@ pub(crate) mod resource_compatibility {
                 select_effective_supply(&descriptor.field, access, region)?;
             require_base_congruence(
                 &mut congruence,
-                descriptor.field.as_str(),
+                descriptor.field.as_ref(),
                 descriptor.container_byte_offset,
                 alignment_bytes,
             )?;
