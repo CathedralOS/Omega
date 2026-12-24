@@ -105,15 +105,17 @@ machine answer_with_product(
     }
 }
 
-// Populate `work.inputs.packages` and `work.dep_members` solely from the
+// Populate `work.dep_packages` and `work.dep_members` solely from the
 // issuing bundled Build's own registered `Source::Bundled` dependencies.
+// Keep `work.inputs.packages` untouched: it holds the outer Build's
+// accumulated dependency closure across child evaluations.
 machine populate_deps<'bytes, 'members>(
     library: @|bundle|::Workspace,
     host: @|requests|::Host,
     directory: |pages|::Directory<'bytes, 'members>,
     work: @mutable |core|::Workspace
 ) -> bool8 {
-    |packages|::reset(@mutable work.inputs.packages);
+    |packages|::reset(@mutable work.dep_packages);
     work.dep_used = 0;
     let dep_count: u64 = host.registrations.count;
     transition {
@@ -130,8 +132,8 @@ machine populate_deps<'bytes, 'members>(
                                 |pages|::Receiver::Installed { directory as row,.. } -> row.start,
                                 _ -> 0
                             };
-                            work.inputs.packages.root = issuer_key;
-                            transition !insert_package(@mutable work.inputs.packages, issuer_key, |packages|::Root::Bundled { directory: issuer_dir }) {
+                            work.dep_packages.root = issuer_key;
+                            transition !insert_package(@mutable work.dep_packages, issuer_key, |packages|::Root::Bundled { directory: issuer_dir }) {
                                 true -> false,
                                 false -> {
                                     mutable catalog_scratch: [|catalog|::Entry; 256];
@@ -148,13 +150,13 @@ machine populate_deps<'bytes, 'members>(
                                     );
                                     transition !ok {
                                         true -> {
-                                            |packages|::reset(@mutable work.inputs.packages);
+                                            |packages|::reset(@mutable work.dep_packages);
                                             work.dep_used = 0;
                                             false
                                         },
                                         false -> {
-                                            work.inputs.packages.status = |packages|::validate(@mutable work.inputs.packages, |graph|::DECL_PACKAGE);
-                                            |packages|::readable(@work.inputs.packages)
+                                            work.dep_packages.status = |packages|::validate(@mutable work.dep_packages, |graph|::DECL_PACKAGE);
+                                            |packages|::readable(@work.dep_packages)
                                         }
                                     }
                                 }
@@ -302,11 +304,11 @@ machine populate_deps<'bytes, 'members>(
                             false -> row.locator
                         };
                         let start: u64 = work.dep_used;
-                        let alias_start: u64 = work.inputs.packages.used;
+                        let alias_start: u64 = work.dep_packages.used;
                         transition {
                             name_span.length == 0 || name_span.offset > host.used || name_span.length > host.used - name_span.offset -> false,
                             alias_span.length == 0 || alias_span.offset > host.used || alias_span.length > host.used - alias_span.offset -> false,
-                            start >= work.dep_members.length || alias_start > work.inputs.packages.aliases.length -> false,
+                            start >= work.dep_members.length || alias_start > work.dep_packages.aliases.length -> false,
                             _ -> {
                                 let name: @[u8] = @host.text[name_span.offset..name_span.offset + name_span.length];
                                 let alias: @[u8] = @host.text[alias_span.offset..alias_span.offset + alias_span.length];
@@ -322,16 +324,15 @@ machine populate_deps<'bytes, 'members>(
                                     ) {
                                     |member|::Result::Acquired { package_key, count,.. } -> {
                                         let dep_key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: package_key };
-                                        let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.inputs.packages.aliases[..], alias_start, alias);
+                                        let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.dep_packages.aliases[..], alias_start, alias);
                                         transition {
-                                            count > work.dep_members.length - start || !copied.ok || copied.next_pos > work.inputs.packages.aliases.length ->
-                                                false,
-                                            !insert_package(@mutable work.inputs.packages, dep_key, |packages|::Root::Snapshot { first: start, end: start + count }) ->
+                                            count > work.dep_members.length - start || !copied.ok || copied.next_pos > work.dep_packages.aliases.length -> false,
+                                            !insert_package(@mutable work.dep_packages, dep_key, |packages|::Root::Snapshot { first: start, end: start + count }) ->
                                                 false,
                                             _ -> {
-                                                work.inputs.packages.used = copied.next_pos;
+                                                work.dep_packages.used = copied.next_pos;
                                                 transition !insert_edge(
-                                                        @mutable work.inputs.packages,
+                                                        @mutable work.dep_packages,
                                                         |graph|::PackageDependencyEdge {
                                                             requester: issuer_key,
                                                             target: dep_key,

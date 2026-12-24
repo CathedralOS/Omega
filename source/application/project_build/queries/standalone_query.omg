@@ -42,7 +42,11 @@ public data Workspace {
     selected: |authored|::EntryImports;
     captured: |local|::Captured;
     inputs: |sources|::Workspace;
-    // Member slices for bundled dependencies acquired into `inputs.packages`.
+    // Separate dependency closure for bundled Build queries so checking a
+    // bundled child never overwrites the outer Build's accumulated closure
+    // stored in `inputs.packages`.
+    dep_packages: |packages|::Closure;
+    // Member slices for bundled dependencies acquired into `dep_packages`.
     // Indexed by `Location.root = Root::Snapshot { first, end }`.
     dep_members: [|members|::Entry; 4096];
     dep_used: u64;
@@ -301,7 +305,7 @@ machine retain_pages(
     let extent: u64 = work.inputs.prepared.byte_count;
     transition {
         work.trace.invalid || !(work.capture in |consumed|::Start::Open) -> {},
-        work.inputs.packages.count > 1 -> {
+        work.dep_packages.count > 1 -> {
             // Single-package leaf commitment does not absorb dependency members.
             work.capture = |consumed|::Start::Pending;
         },
@@ -345,8 +349,8 @@ public machine check_once<'bytes, 'members>(
     let size: u64 = file.source.len;
     let path: |custody|::TextSpan = file.path;
     // Keep any bundled dependency closure prepared by `bundled_query`.
-    // Standalone Alpha callers never populate `inputs.packages`, so this stays 0.
-    let use_deps: bool8 = work.inputs.packages.count > 1 && |packages|::readable(@work.inputs.packages);
+    // Standalone Alpha callers never populate `dep_packages`, so this stays 0.
+    let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages);
     transition {
         start != 0 || used > work.inputs.pool.length || size > used -> Attempt::Refused,
         path.start > used || path.len > used - path.start -> Attempt::Refused,
@@ -370,7 +374,7 @@ public machine check_once<'bytes, 'members>(
                                 0,
                                 1,
                                 directory.owner,
-                                @work.inputs.packages,
+                                @work.dep_packages,
                                 @mutable work.inputs.requests,
                                 0
                             ),
@@ -381,7 +385,7 @@ public machine check_once<'bytes, 'members>(
                                 0,
                                 1,
                                 |sources|::Origin::Product,
-                                @work.inputs.packages,
+                                @work.dep_packages,
                                 @mutable work.inputs.requests,
                                 0
                             )
@@ -394,6 +398,7 @@ public machine check_once<'bytes, 'members>(
                                     directory.files,
                                     directory.owner,
                                     use_deps,
+                                    @work.dep_packages,
                                     @work.dep_members[..],
                                     work.dep_used,
                                     @mutable work.inputs,
@@ -546,6 +551,7 @@ machine discover(
     files: @[|members|::Entry],
     key: |provenance|::PackageKeyIdentity,
     use_deps: bool8,
+    dep_packages: @|packages|::Closure,
     dep_members: @[|members|::Entry],
     dep_used: u64,
     inputs: @mutable |sources|::Workspace,
@@ -560,11 +566,11 @@ machine discover(
     transition {
         cursor > count || count > |authored|::IMPORT_CAPACITY -> |batch|::BatchResult::InvalidSource,
         cursor == count -> {
-            let assembled: bool8 = match use_deps && inputs.packages.count <= inputs.packages.packages.length {
+            let assembled: bool8 = match use_deps && dep_packages.count <= dep_packages.packages.length {
                 true ->
                     |local_sources|::assemble_product(
                         key,
-                        @inputs.packages.packages[..inputs.packages.count],
+                        @dep_packages.packages[..dep_packages.count],
                         0,
                         @inputs.requests,
                         @mutable inputs.files[..],
@@ -601,18 +607,18 @@ machine discover(
             let used: u64 = inputs.requests.used;
             transition {
                 used > inputs.requests.paths.length || path.start > used || path.len > used - path.start -> |batch|::BatchResult::InvalidSource,
-                owner_id != 0 && (!use_deps || owner_id > inputs.packages.count || owner_id > inputs.packages.packages.length || owner_id > inputs.packages.locations.length || dep_used > dep_members.length) ->
+                owner_id != 0 && (!use_deps || owner_id > dep_packages.count || owner_id > dep_packages.packages.length || owner_id > dep_packages.locations.length || dep_used > dep_members.length) ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let name: @[u8] = @inputs.requests.paths[path.start..path.start + path.len];
                     let owner_key: |provenance|::PackageKeyIdentity = match owner_id == 0 {
                         true -> key,
-                        false -> |provenance|::PackageKeyIdentity { digest: inputs.packages.packages[owner_id - 1].bytes }
+                        false -> |provenance|::PackageKeyIdentity { digest: dep_packages.packages[owner_id - 1].bytes }
                     };
                     let lookup: |members|::FileLookup = match owner_id == 0 {
                         true -> |members|::file(bytes, files, name),
                         false ->
-                            match inputs.packages.locations[owner_id - 1].root {
+                            match dep_packages.locations[owner_id - 1].root {
                                 |packages|::Root::Snapshot { first, end } ->
                                     match first <= end && end <= dep_used && end <= dep_members.length {
                                         true -> |members|::file(bytes, @dep_members[first..end], name),
@@ -629,7 +635,7 @@ machine discover(
                                     |batch|::BatchResult::InvalidSource,
                                 // The Product installer assigns each page its final source ID
                                 // after checking the captured origin and scope.
-                                index > inputs.captured.files.length || cursor >= index -> |batch|::BatchResult::InvalidSource,
+                                index > inputs.captured.files.length -> |batch|::BatchResult::InvalidSource,
                                 !|prelude|::install_product_locals(@inputs.captured.files[..index], @mutable inputs.files[..], cursor) ->
                                     |batch|::BatchResult::InvalidSource,
                                 _ -> {
@@ -639,8 +645,8 @@ machine discover(
                                     let parsed: |batch|::BatchResult = |sources|::parse_range(inputs, slabs, index, index + 1, end);
                                     transition {
                                         !(parsed in |batch|::BatchResult::Complete) -> parsed,
-                                        !scan_discovered(use_deps, owner_key, inputs, slabs, index) -> |batch|::BatchResult::InvalidSource,
-                                        _ -> discover(bytes, files, key, use_deps, dep_members, dep_used, inputs, slabs, cursor + 1)
+                                        !scan_discovered(use_deps, dep_packages, owner_key, inputs, slabs, index) -> |batch|::BatchResult::InvalidSource,
+                                        _ -> discover(bytes, files, key, use_deps, dep_packages, dep_members, dep_used, inputs, slabs, cursor + 1)
                                     }
                                 }
                             }
@@ -654,6 +660,7 @@ machine discover(
 
     machine scan_discovered(
         use_deps: bool8,
+        dep_packages: @|packages|::Closure,
         owner_key: |provenance|::PackageKeyIdentity,
         inputs: @mutable |sources|::Workspace,
         slabs: @mutable |slabs|::PageSlabs,
@@ -678,7 +685,7 @@ machine discover(
                                     index,
                                     (index + 1) as u32,
                                     owner_key,
-                                    @inputs.packages,
+                                    dep_packages,
                                     @mutable inputs.requests,
                                     0
                                 )
