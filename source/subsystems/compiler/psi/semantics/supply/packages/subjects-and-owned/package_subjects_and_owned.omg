@@ -313,30 +313,6 @@ public machine ancestry_related_with_scratch(
     }
 }
 
-public machine ancestry_related(
-    obs: @[Observation],
-    is_unrestricted_record: bool8,
-    left_has_rt_index: bool8,
-    right_has_rt_index: bool8,
-    left_start_idx: u64,
-    right_start_idx: u64,
-    requires_copy: bool8
-) -> bool8 {
-    mutable left_chain: [u64; 8];
-    mutable right_chain: [u64; 8];
-    ancestry_related_with_scratch(
-        obs,
-        is_unrestricted_record,
-        left_has_rt_index,
-        right_has_rt_index,
-        left_start_idx,
-        right_start_idx,
-        requires_copy,
-        @mutable left_chain[..],
-        @mutable right_chain[..]
-    )
-}
-
 public machine classify_owned_write(
     spec: OwnedWriteSpec
 ) -> WriteSource {
