@@ -1687,8 +1687,6 @@ public machine build_scc_caller_dag_csr(
 // inline-8 linear scan promoting to an open-addressed 32-slot table keyed by
 // fixed segment sequence `(seg_len, seg0, seg1)`.
 public const RESOLVED_SEGMENT_INLINE_LIMIT: u64 = 8u64;
-public const RESOLVED_SEGMENT_MAX_ENTRIES: u64 = 24u64;
-public const RESOLVED_SEGMENT_SLOT_COUNT: u64 = 32u64;
 
 public data SegmentKey [copy] {
     seg_len: u64;
@@ -1710,15 +1708,6 @@ public data ResolvedSegmentSliceMeta [copy] {
 public machine resolved_segment_slice_meta_init(
 ) -> ResolvedSegmentSliceMeta {
     ResolvedSegmentSliceMeta { entry_count: 0u64, using_open_slots: false }
-}
-
-public data ResolvedSegmentTable {
-    keys: [SegmentKey; 24];
-    has_resolved: [bool8; 24];
-    resolved_tags: [u64; 24];
-    entry_count: u64;
-    using_open_slots: bool8;
-    slots: [u64; 32];
 }
 
 machine segment_key_eq(
@@ -2002,40 +1991,4 @@ public machine resolved_segment_insert_slices(
                     }
             }
     }
-}
-
-public machine resolved_segment_lookup(
-    table: @ResolvedSegmentTable,
-    key: SegmentKey
-) -> ResolvedSegmentHit {
-    let meta: ResolvedSegmentSliceMeta = ResolvedSegmentSliceMeta {
-        entry_count: table.entry_count,
-        using_open_slots: table.using_open_slots
-    };
-    resolved_segment_lookup_slices(@meta, @table.keys[..], @table.has_resolved[..], @table.resolved_tags[..], @table.slots[..], key)
-}
-
-public machine resolved_segment_insert(
-    table: @mutable ResolvedSegmentTable,
-    key: SegmentKey,
-    has_resolved: bool8,
-    resolved_tag: u64
-) -> bool8 {
-    mutable meta: ResolvedSegmentSliceMeta = ResolvedSegmentSliceMeta {
-        entry_count: table.entry_count,
-        using_open_slots: table.using_open_slots
-    };
-    let inserted: bool8 = resolved_segment_insert_slices(
-        @mutable meta,
-        @mutable table.keys[..],
-        @mutable table.has_resolved[..],
-        @mutable table.resolved_tags[..],
-        @mutable table.slots[..],
-        key,
-        has_resolved,
-        resolved_tag
-    );
-    table.entry_count = meta.entry_count;
-    table.using_open_slots = meta.using_open_slots;
-    inserted
 }

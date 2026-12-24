@@ -33,12 +33,6 @@ public data SavedOpaqueShapesHeader [copy] {
     len: u64;
 }
 
-public data SavedOpaqueShapes [copy] {
-    status: u8;
-    len: u64;
-    items: [SavedOpaqueShape; 16];
-}
-
 machine bsearch_type_id(
     types: @[StructuralTypeRow],
     low: u64,
@@ -244,26 +238,6 @@ machine types_sorted_unique_nonzero(
     }
 }
 
-machine saved_index_seen_before(
-    saved: @[SavedOpaqueShape],
-    idx: u64,
-    limit: u64,
-    target_slot: u64
-) -> bool8
-    requires idx <= limit
-    requires limit <= saved.length
-    terminates by limit - idx {
-    transition idx == limit {
-        true -> false,
-        false -> {
-            transition saved[idx].index == target_slot {
-                true -> true,
-                false -> saved_index_seen_before(saved, idx + 1u64, limit, target_slot)
-            }
-        }
-    }
-}
-
 // Mirrors `Psi::take_opaque_storage_shapes` into a caller-provided slice without the 16-item cap.
 public machine take_opaque_storage_shapes_into(
     types: @mutable [StructuralTypeRow],
@@ -292,21 +266,6 @@ public machine take_opaque_storage_shapes_into(
             }
         }
     }
-}
-
-// Mirrors `Psi::take_opaque_storage_shapes`.
-public machine take_opaque_storage_shapes(
-    types: @mutable [StructuralTypeRow],
-    types_len: u64,
-    opaque_ids: @[u64],
-    opaque_len: u64
-) -> SavedOpaqueShapes
-    requires types_len <= types.length
-    requires opaque_len <= opaque_ids.length
-    requires opaque_len <= 16u64 {
-    mutable items: [SavedOpaqueShape; 16];
-    let header: SavedOpaqueShapesHeader = take_opaque_storage_shapes_into(types, types_len, opaque_ids, opaque_len, @mutable items[..]);
-    SavedOpaqueShapes { status: header.status, len: header.len, items: items }
 }
 
 machine zero_bool_slice(
@@ -352,36 +311,6 @@ machine verify_restore_step_with_seen(
                     transition row.id != entry.id || row.shape_kind != SHAPE_OPAQUE || row.has_scalar_restriction {
                         true -> false,
                         false -> verify_restore_step_with_seen(types, types_len, saved, saved_index + 1u64, saved_count, seen_slots)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine verify_restore_step(
-    types: @[StructuralTypeRow],
-    types_len: u64,
-    saved: @[SavedOpaqueShape],
-    saved_index: u64,
-    saved_count: u64
-) -> bool8
-    requires types_len <= types.length
-    requires saved_index <= saved_count
-    requires saved_count <= saved.length
-    terminates by saved_count - saved_index {
-    transition saved_index == saved_count {
-        true -> true,
-        false -> {
-            let entry: SavedOpaqueShape = saved[saved_index];
-            let slot: u64 = entry.index;
-            transition slot < types_len && entry.shape_kind <= SHAPE_SCALAR && !saved_index_seen_before(saved, 0u64, saved_index, slot) {
-                false -> false,
-                true -> {
-                    let row: StructuralTypeRow = types[slot];
-                    transition row.id != entry.id || row.shape_kind != SHAPE_OPAQUE || row.has_scalar_restriction {
-                        true -> false,
-                        false -> verify_restore_step(types, types_len, saved, saved_index + 1u64, saved_count)
                     }
                 }
             }
@@ -443,28 +372,6 @@ public machine restore_opaque_storage_shapes_into(
                             OPAQUE_OK
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `OpaqueStorageShapes::restore`.
-public machine restore_opaque_storage_shapes(
-    saved: SavedOpaqueShapes,
-    types: @mutable [StructuralTypeRow],
-    types_len: u64
-) -> u8
-    requires types_len <= types.length {
-    let saved_count: u64 = saved.len;
-    transition saved.status == OPAQUE_OK && saved_count <= 16u64 {
-        false -> OPAQUE_ERR_CHANGED_DURING_CHECK,
-        true -> {
-            transition !verify_restore_step(types, types_len, @saved.items[..], 0u64, saved_count) {
-                true -> OPAQUE_ERR_CHANGED_DURING_CHECK,
-                false -> {
-                    _ = apply_restore_step(types, types_len, @saved.items[..], 0u64, saved_count);
-                    OPAQUE_OK
                 }
             }
         }
