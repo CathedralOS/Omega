@@ -1,9 +1,9 @@
 use emit_pipeline.omg as pipeline;
-use text_buffer.omg as text;
-use arm64_opcodes.omg as opcodes;
-use patches.omg;
-use frames.omg;
-use conditions.omg;
+use image/text_buffer.omg as text;
+use arm64/arm64_opcodes.omg as opcodes;
+use image/patches.omg;
+use lowering/frames.omg;
+use lowering/conditions.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;

@@ -1,6 +1,6 @@
-use text_buffer.omg as text;
+use image/text_buffer.omg as text;
 // Stage 04 entry for bound machine batches. See README.md for the encoding and image paths.
-use hosted_image.omg;
+use image/hosted_image.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
 use {compiler_foundation}/optimization-selections/selections.omg;
