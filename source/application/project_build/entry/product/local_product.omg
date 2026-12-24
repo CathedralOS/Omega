@@ -463,6 +463,14 @@ public machine admit(
                 true -> roots.enabled_unsafe_atoms.bits == 0,
                 false -> roots.enabled_unsafe_atoms.bits != 0 && (roots.enabled_unsafe_atoms.bits & 240u8) == 0u8
             };
+            let empty_artifacts: [|checked|::RequiredArtifactRow; 0] = [];
+            let artifact_status: u8 = |checked|::validate_artifact_only_completion(
+                session.host.artifact_only_requests != 0u64,
+                roots.committed,
+                roots.provider_count,
+                @empty_artifacts[..],
+                0u64
+            );
             let local: bool8 = |installed|::pending(session) == 0;
             transition {
                 !named -> Admission::NotApplication,
@@ -472,7 +480,7 @@ public machine admit(
                 session.last_activation == 0 -> Admission::InvalidReceiver,
                 session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> Admission::InvalidReceiver,
                 session.host.roots.root_count != companion.roots.count || session.host.roots.committed == 0 -> Admission::MissingBinding,
-                !unsafe_atoms_ok || roots.native_count != session.native.count || session.host.artifact_only_requests != 0u64 -> Admission::UnsupportedRequests,
+                !unsafe_atoms_ok || roots.native_count != session.native.count || artifact_status != |checked|::ARTIFACT_OK -> Admission::UnsupportedRequests,
                 roots.group_count != session.groups.count || roots.group_count > roots.groups.length || roots.group_count > session.groups.rows.length ->
                     Admission::UnsupportedRequests,
                 roots.group_sites != companion.groups.count || roots.group_sites > companion.groups.rows.length -> Admission::UnsupportedRequests,

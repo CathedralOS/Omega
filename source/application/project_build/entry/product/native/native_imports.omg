@@ -44,6 +44,7 @@ machine current(
             let site: u64 = issued.index;
             let matches: bool8 = match row.locator {
                 |requests|::Locator::Import { .. } -> issued.kind == |vocabulary|::EXT_BIND_FOREIGN,
+                |requests|::Locator::Export { .. } -> issued.kind == |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
                 |requests|::Locator::FunctionField { .. } -> issued.kind == |vocabulary|::EXT_BIND_FUNCTION_FIELD,
                 _ -> false
             };

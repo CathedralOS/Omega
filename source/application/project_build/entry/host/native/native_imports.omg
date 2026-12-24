@@ -257,3 +257,85 @@ machine parts(
         }
     }
 }
+
+machine export_kind(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    selected: |catalog|::CaseLookup
+) -> u8 {
+    transition selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
+            let name: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+            transition {
+                field_count == 1 && |views|::view_bytes_equal(semantic, name, "WasmExport") -> |decoder|::EXPORT_WASM_EXPORT,
+                field_count == 2 && |views|::view_bytes_equal(semantic, name, "PeByName") -> |decoder|::EXPORT_PE_BY_NAME,
+                field_count == 2 && |views|::view_bytes_equal(semantic, name, "MachOSymbol") -> |decoder|::EXPORT_MACHO_SYMBOL,
+                field_count == 3 && |views|::view_bytes_equal(semantic, name, "PeByOrdinal") -> |decoder|::EXPORT_PE_BY_ORDINAL,
+                field_count == 3 && |views|::view_bytes_equal(semantic, name, "ElfVersioned") -> |decoder|::EXPORT_ELF_VERSIONED,
+                _ -> 255
+            }
+        },
+        _ -> 255
+    }
+}
+
+public machine read_export(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    home: |storage|::PlaceBinding,
+    widths: |decoder|::LocatorWidths,
+    bytes: @mutable [u8],
+    start: u64
+) -> |decoder|::DecodedExportLocator {
+    let invalid: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator { status: |decoder|::LOC_ERR_UNKNOWN_CASE, .. };
+    let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root_id, home.path);
+    transition {
+        !active.found || active.case_id == 0 -> invalid,
+        _ -> {
+            let payload: Payload = Payload {
+                root: home.root_id,
+                owner: home.path,
+                case_id: active.case_id,
+                selected: |catalog|::find_case(semantic, records, home.type_id, active.case_id)
+            };
+            export_parts(semantic, identities, records, vm, payload, widths, bytes, start)
+        }
+    }
+}
+
+machine export_parts(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    payload: Payload,
+    widths: |decoder|::LocatorWidths,
+    bytes: @mutable [u8],
+    start: u64
+) -> |decoder|::DecodedExportLocator {
+    let tag: u8 = export_kind(semantic, identities, payload.selected);
+    let sym_field: @[u8] = match tag {
+        |decoder|::EXPORT_PE_BY_NAME -> "export",
+        |decoder|::EXPORT_PE_BY_ORDINAL -> "export",
+        |decoder|::EXPORT_WASM_EXPORT -> "name",
+        _ -> "symbol"
+    };
+    let a: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start, len: widths.w0 };
+    let b: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start +| widths.w0, len: widths.w1 };
+    let c: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: b.offset +| widths.w1, len: widths.w2 };
+    let invalid: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator { status: |decoder|::LOC_ERR_WIDTH_MISMATCH, .. };
+    transition {
+        tag == 255 || !part(semantic, identities, records, vm, payload, sym_field, bytes, a) -> invalid,
+        tag == |decoder|::EXPORT_ELF_VERSIONED && !part(semantic, identities, records, vm, payload, "version", bytes, b) -> invalid,
+        tag != |decoder|::EXPORT_WASM_EXPORT && !part(semantic, identities, records, vm, payload, "section", bytes, c) -> invalid,
+        _ -> {
+            let number: u64 = match tag == |decoder|::EXPORT_PE_BY_ORDINAL {
+                true -> ordinal(semantic, identities, vm, payload),
+                false -> 0
+            };
+            |decoder|::decode_foreign_export_locator(tag, widths, false, number, bytes, a, b, c)
+        }
+    }
+}
