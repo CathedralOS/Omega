@@ -29,4 +29,5 @@ machine build(
     _ = builder.tests.group::<|prepare_tests|::SpecializationTests::run>();
     _ = builder.tests.group::<|prepare_tests|::ConstStringPrepareTests::run>();
     _ = builder.tests.group::<|prepare_tests|::NestedGenericStateEntryTests::run>();
+    _ = builder.tests.group::<|prepare_tests|::RuntimeInvokePrepareTests::run>();
 }
