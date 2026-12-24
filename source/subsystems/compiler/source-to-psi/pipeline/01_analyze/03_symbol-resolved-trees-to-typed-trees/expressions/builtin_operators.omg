@@ -73,14 +73,7 @@ machine plain_integer_at_depth(
                 |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
                     index_depth == 0 && (cast_slot as u64) < tables.expressions.cast_expressions.length && !|semantics|::cast_form_has_entry(tables.expressions.cast_expressions[cast_slot as u64].form)
                         && plain_type_at_depth(tables, resolved, tables.expressions.cast_expressions[cast_slot as u64].target_type, 0u64, 16u64),
-                |exprs|::ExpressionNode::Call { .. } -> {
-                    let target_sym: u32 = match index <= typed.call_targets.length && typed.call_targets[index - 1] != |rside|::SYMBOL_NONE {
-                        true -> typed.call_targets[index - 1],
-                        false -> resolved.expr_syms[index - 1]
-                    };
-                    index_depth == 0 && (|rside|::layout_builtin(resolved, resolved.expr_syms[index - 1]) || (target_sym > 0 && (target_sym as u64) <= typed.plain_scalar_fields.length
-                        && typed.plain_scalar_fields[(target_sym - 1) as u64]))
-                },
+                |exprs|::ExpressionNode::Call { slot as call_slot } -> plain_call_result(tables, resolved, index, call_slot, index_depth, typed),
                 |exprs|::ExpressionNode::Unary { expression } ->
                     match expression.operator {
                         |exprs|::UnaryOperator::BitwiseNot ->
@@ -94,6 +87,45 @@ machine plain_integer_at_depth(
                     },
                 _ -> false
             }
+    }
+}
+
+machine plain_call_result(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    index: u64,
+    call_slot: u32,
+    index_depth: u64,
+    typed: @|tside|::TypedSyntaxSideTable
+) -> bool8 {
+    let slot: u64 = call_slot as u64;
+    transition index > 0 && index <= resolved.expr_syms.length {
+        false -> false,
+        true -> {
+            let selected: u32 = match index <= typed.call_targets.length {
+                true -> typed.call_targets[index - 1],
+                false -> |rside|::SYMBOL_NONE
+            };
+            let callee_direct: u32 = match slot < tables.expressions.call_expressions.length {
+                true -> {
+                    let callee_idx: u64 = tables.expressions.call_expressions[slot].callee.arena_index as u64;
+                    match callee_idx > 0 && callee_idx <= resolved.expr_syms.length {
+                        true -> resolved.expr_syms[callee_idx - 1],
+                        false -> |rside|::SYMBOL_NONE
+                    }
+                },
+                false -> |rside|::SYMBOL_NONE
+            };
+            let expr_sym: u32 = resolved.expr_syms[index - 1];
+            let target_sym: u32 = match {
+                selected != |rside|::SYMBOL_NONE -> selected,
+                callee_direct != |rside|::SYMBOL_NONE -> callee_direct,
+                _ -> expr_sym
+            };
+            let is_layout: bool8 = index_depth == 0 && (|rside|::layout_builtin(resolved, expr_sym) || |rside|::layout_builtin(resolved, target_sym));
+            let row: u64 = (target_sym as u64) -| 1;
+            is_layout || (target_sym != 0 && row < typed.plain_scalar_fields.length && typed.plain_scalar_fields[row])
+        }
     }
 }
 

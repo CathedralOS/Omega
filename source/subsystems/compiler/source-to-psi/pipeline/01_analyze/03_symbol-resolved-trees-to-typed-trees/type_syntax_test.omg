@@ -5962,6 +5962,104 @@ public machine test_cross_page_plain_scalar_call_comparison_twins()
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
 
+public machine test_direct_callee_plain_scalar_call_comparison_twins()
+    satisfies PlainCallComparisonTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let mod_a_name: u32 = |rside|::intern_name(@mutable resolved.names, "mod_a");
+    let dom_name: u32 = |rside|::intern_name(@mutable resolved.names, "MyDom");
+    let plain_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "local_plain");
+    let dom_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "local_dom");
+    let u32_name: u32 = |rside|::lookup_name_id(@resolved.names, "u32");
+    let u32_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, u32_name, |rside|::NS_TYPE);
+    let mod_a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, mod_a_name, true, 0, 0, 5);
+    let dom_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, mod_a, dom_name, true, 0, 0, 5);
+    let plain_fn: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, mod_a, plain_fn_name, true, 0, 0, 11);
+    let dom_fn: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, mod_a, dom_fn_name, true, 1, 0, 9);
+    require_ok(mod_a != 0 && dom_sym != 0 && u32_sym != 0 && plain_fn != 0 && dom_fn != 0);
+
+    resolved.active_module = mod_a;
+    tables.type_references.count = 2;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(0), constraints: make_span(0, 1) };
+    tables.type_references.constraint_count = 1;
+    tables.type_references.constraints[0] = |types|::DomainConstraint { .. };
+    resolved.type_syms[0] = u32_sym;
+    resolved.type_syms[1] = dom_sym;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    mutable param_page: |machines|::ParameterPage;
+    param_page.used = 0u32;
+    let plain_decl: |machines|::Machine = |machines|::Machine { return_type: make_handle(0), .. };
+    let dom_decl: |machines|::Machine = |machines|::Machine { return_type: make_handle(1), .. };
+    |type_declarations|::type_machine_signature(@tables, @resolved, @param_page, plain_decl, plain_fn, @mutable typed);
+    |type_declarations|::type_machine_signature(@tables, @resolved, @param_page, dom_decl, dom_fn, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+
+    // Expressions: 0 = callee Name(plain_fn), 1 = callee Name(dom_fn),
+    // 2 = Call(callee=0), 3 = Call(callee=1). Leave call_targets[2..4] and expr_syms[2..4] zero.
+    tables.expressions.count = 4;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { .. };
+    let call_slot_plain: u32 = |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0),.. });
+    let call_slot_dom: u32 = |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(1),.. });
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call { slot: call_slot_plain };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call { slot: call_slot_dom };
+    resolved.expr_syms[0] = plain_fn;
+    resolved.expr_syms[1] = dom_fn;
+    resolved.expr_syms[2] = |rside|::SYMBOL_NONE;
+    resolved.expr_syms[3] = |rside|::SYMBOL_NONE;
+    typed.call_targets[2] = 0;
+    typed.call_targets[3] = 0;
+
+    let params_empty: [|machines|::StateParameterNode; 0] = [];
+    let ok_expr: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        left: make_handle(2),
+        right: make_handle(2),
+        operator: |exprs|::BinaryOperator::NotEqual,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    let bad_expr: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        left: make_handle(2),
+        right: make_handle(3),
+        operator: |exprs|::BinaryOperator::NotEqual,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    require_ok(|builtin_ops|::comparison(
+        @tables,
+        @resolved,
+        @params_empty[..],
+        |tside|::TYPE_U32,
+        |tside|::TYPE_U16,
+        ok_expr,
+        false,
+        false,
+        0,
+        0,
+        @mutable typed
+    ) == |tside|::TYPE_BOOL);
+    require_ok(|builtin_ops|::comparison(
+        @tables,
+        @resolved,
+        @params_empty[..],
+        |tside|::TYPE_U32,
+        |tside|::TYPE_U16,
+        bad_expr,
+        false,
+        false,
+        0,
+        0,
+        @mutable typed
+    ) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
 public machine test_wrapping_binary_comparison_operand_twins()
     satisfies PolicyBoundaryTests::run
     crashes? Trap {
