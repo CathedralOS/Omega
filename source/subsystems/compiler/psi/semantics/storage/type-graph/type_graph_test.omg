@@ -35,10 +35,7 @@ machine validate_acyclic_for_test(
     child_offsets: @[u64],
     child_ids: @[u64]
 ) -> |tg|::GraphCheckResult
-    requires num_types <= |tg|::MAX_TYPES
-        && num_types <= row_ids.length
-        && num_types < child_offsets.length
-        && child_ids.length <= 18446744073709551615u64 - num_types {
+    requires num_types <= 64u64 && num_types <= row_ids.length && num_types < child_offsets.length && child_ids.length <= 18446744073709551615u64 - num_types {
     mutable visits: [|tg|::TypeVisit; 64];
     |tg|::validate_acyclic_with_scratch(row_ids, num_types, child_offsets, child_ids, @mutable visits[..])
 }
@@ -50,10 +47,7 @@ machine storage_reachable_from_for_test(
     child_ids: @[u64],
     roots: @[u64]
 ) -> TestReachResult
-    requires num_types <= |tg|::MAX_TYPES
-        && num_types <= row_ids.length
-        && num_types < child_offsets.length
-        && child_ids.length <= 18446744073709551615u64 - num_types {
+    requires num_types <= 64u64 && num_types <= row_ids.length && num_types < child_offsets.length && child_ids.length <= 18446744073709551615u64 - num_types {
     mutable visits: [|tg|::TypeVisit; 64];
     mutable out_bits: [u64; 1];
     let res: |tg|::GraphCheckResult = |tg|::storage_reachable_from_with_scratch(
@@ -241,12 +235,12 @@ public machine test_unsorted_and_zero_ids_fail_closed()
     let z_acyc: |tg|::GraphCheckResult = validate_acyclic_for_test(@zero_id[..], 1u64, @zero_off[..], @empty_children[..0u64]);
     require_true(z_acyc.status == |tg|::GRAPH_ERR_DUPLICATE && z_acyc.offending_id == 0u64);
 
-    // Unsorted row_ids fail closed in find_row, validate_acyclic, and storage_reachable_from.
+    // Unsorted row_ids fail closed in find_row_unbounded, validate_acyclic, and storage_reachable_from.
     let unsorted_ids: [u64; 2] = [20u64, 10u64];
     let unsorted_off: [u64; 3] = [0u64, 0u64, 0u64];
     let root10: [u64; 1] = [10u64];
-    require_true(|tg|::find_row(@unsorted_ids[..], 2u64, 10u64) == |tg|::MAX_TYPES);
-    require_true(|tg|::find_row(@unsorted_ids[..], 2u64, 20u64) == |tg|::MAX_TYPES);
+    require_true(|tg|::find_row_unbounded(@unsorted_ids[..], 2u64, 10u64) == 2u64);
+    require_true(|tg|::find_row_unbounded(@unsorted_ids[..], 2u64, 20u64) == 2u64);
     let u_acyc: |tg|::GraphCheckResult = validate_acyclic_for_test(@unsorted_ids[..], 2u64, @unsorted_off[..], @empty_children[..0u64]);
     require_true(u_acyc.status == |tg|::GRAPH_ERR_DUPLICATE && u_acyc.offending_id == 10u64);
     let u_reach: TestReachResult = storage_reachable_from_for_test(@unsorted_ids[..], 2u64, @unsorted_off[..], @empty_children[..0u64], @root10[..]);

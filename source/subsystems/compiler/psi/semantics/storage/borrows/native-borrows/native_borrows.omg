@@ -96,11 +96,6 @@ public data ClassifyStorageResult [copy] {
     exact: bool8;
 }
 
-public data CfgEdgeRow [copy] {
-    from_block: u64;
-    to_block: u64;
-}
-
 // =========================================================================
 // 1:1 port of `native_borrows.rs::trace_local` (opaque vs offset separation)
 // =========================================================================
@@ -500,55 +495,14 @@ public machine common_storage_prefix_len(
 // 1:1 port of `call_inputs.rs::necessary_block` & `required_authority`
 // =========================================================================
 
-machine clear_successor_counts(
-    remaining: @mutable [u64],
-    position: u64
-)
-    requires position <= remaining.length
-    terminates by remaining.length - position {
-    transition position == remaining.length {
-        true -> {},
-        false -> {
-            remaining[position] = 0u64;
-            clear_successor_counts(remaining, position + 1u64)
-        }
-    }
-}
-
-machine count_successors(
-    edges: @[CfgEdgeRow],
-    position: u64,
-    remaining: @mutable [u64]
-) -> bool8
-    requires position <= edges.length
-    terminates by edges.length - position {
-    transition position == edges.length {
-        true -> true,
-        false -> {
-            let source: u64 = edges[position].from_block;
-            transition {
-                source >= remaining.length -> false,
-                remaining[source] >= edges.length -> false,
-                _ -> {
-                    remaining[source] = remaining[source] + 1u64;
-                    count_successors(edges, position + 1u64, remaining)
-                }
-            }
-        }
-    }
-}
-
 data WorklistUpdate [copy] {
     found_entry: bool8;
     depth: u64;
 }
 
-// A packed row contains only predecessors of the current block. With a
-// flat edge list, skip edges whose destination is a different block.
+// A packed row contains only predecessors of the current block.
 machine visit_predecessors(
     entry: u64,
-    known: u64,
-    edges: @[CfgEdgeRow],
     predecessors: @[u64],
     position: u64,
     end: u64,
@@ -556,33 +510,28 @@ machine visit_predecessors(
     required: @mutable [u64],
     depth: u64
 ) -> WorklistUpdate
-    requires position <= end
+    requires position <= end && end <= predecessors.length
     terminates by end - position {
     transition position == end {
         true -> WorklistUpdate { depth: depth, .. },
         false -> {
-            let source: u64 = match {
-                position < predecessors.length -> predecessors[position],
-                position < edges.length && edges[position].to_block == known -> edges[position].from_block,
-                _ -> remaining.length
-            };
+            let source: u64 = predecessors[position];
             let outstanding: u64 = match source < remaining.length {
                 true -> remaining[source],
                 false -> 0u64
             };
             transition {
-                source >= remaining.length || outstanding == 0u64 ->
-                    visit_predecessors(entry, known, edges, predecessors, position + 1u64, end, remaining, required, depth),
+                source >= remaining.length || outstanding == 0u64 -> visit_predecessors(entry, predecessors, position + 1u64, end, remaining, required, depth),
                 _ -> {
                     let count: u64 = outstanding - 1u64;
                     remaining[source] = count;
                     transition {
-                        count > 0u64 -> visit_predecessors(entry, known, edges, predecessors, position + 1u64, end, remaining, required, depth),
+                        count > 0u64 -> visit_predecessors(entry, predecessors, position + 1u64, end, remaining, required, depth),
                         source == entry -> WorklistUpdate { found_entry: true, .. },
                         depth >= required.length -> WorklistUpdate { .. },
                         _ -> {
                             required[depth] = source;
-                            visit_predecessors(entry, known, edges, predecessors, position + 1u64, end, remaining, required, depth + 1u64)
+                            visit_predecessors(entry, predecessors, position + 1u64, end, remaining, required, depth + 1u64)
                         }
                     }
                 }
@@ -595,7 +544,6 @@ machine visit_predecessors(
 // predecessor. Seed the target at zero so even a back edge cannot requeue it.
 machine drain_required_blocks(
     entry: u64,
-    edges: @[CfgEdgeRow],
     offsets: @[u64],
     predecessors: @[u64],
     remaining: @mutable [u64],
@@ -610,41 +558,13 @@ machine drain_required_blocks(
             let top: u64 = depth - 1u64;
             let known: u64 = required[top];
             let update: WorklistUpdate = match {
-                offsets.length == 0u64 -> visit_predecessors(entry, known, edges, predecessors, 0u64, edges.length, remaining, required, top),
-                known >= offsets.length - 1u64 -> WorklistUpdate { .. },
+                offsets.length == 0u64 || known >= offsets.length - 1u64 -> WorklistUpdate { .. },
                 offsets[known] > offsets[known + 1u64] || offsets[known + 1u64] > predecessors.length -> WorklistUpdate { .. },
-                _ -> visit_predecessors(entry, known, edges, predecessors, offsets[known], offsets[known + 1u64], remaining, required, top)
+                _ -> visit_predecessors(entry, predecessors, offsets[known], offsets[known + 1u64], remaining, required, top)
             };
             transition update.found_entry {
                 true -> true,
-                false -> drain_required_blocks(entry, edges, offsets, predecessors, remaining, required, update.depth, steps - 1u64)
-            }
-        }
-    }
-}
-
-public machine necessary_block(
-    entry_block: u64,
-    target_block: u64,
-    edges: @[CfgEdgeRow],
-    remaining: @mutable [u64],
-    required: @mutable [u64]
-) -> bool8 {
-    transition {
-        entry_block >= remaining.length || target_block >= remaining.length -> false,
-        entry_block == target_block -> true,
-        required.length == 0u64 -> false,
-        _ -> {
-            clear_successor_counts(remaining, 0u64);
-            transition count_successors(edges, 0u64, remaining) {
-                false -> false,
-                true -> {
-                    let empty: [u64; 0] = [];
-                    let block_count: u64 = remaining.length;
-                    remaining[target_block] = 0u64;
-                    required[0u64] = target_block;
-                    drain_required_blocks(entry_block, edges, @empty[..], @empty[..], remaining, required, 1u64, block_count)
-                }
+                false -> drain_required_blocks(entry, offsets, predecessors, remaining, required, update.depth, steps - 1u64)
             }
         }
     }
@@ -666,19 +586,9 @@ public machine necessary_block_csr(
         entry_block == target_block -> true,
         block_count >= predecessor_offsets.length || block_count > remaining.length || required.length == 0u64 -> false,
         _ -> {
-            let edges: [CfgEdgeRow; 0] = [];
             remaining[target_block] = 0u64;
             required[0u64] = target_block;
-            drain_required_blocks(
-                entry_block,
-                @edges[..],
-                predecessor_offsets,
-                predecessor_slots,
-                @mutable remaining[..block_count],
-                required,
-                1u64,
-                block_count
-            )
+            drain_required_blocks(entry_block, predecessor_offsets, predecessor_slots, @mutable remaining[..block_count], required, 1u64, block_count)
         }
     }
 }
