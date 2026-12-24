@@ -286,19 +286,11 @@ machine check_predicate_work_checked(
                         },
                         |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                             let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
-                            let target: u32 = match root < resolved.expr_syms.length {
-                                true -> resolved.expr_syms[root],
-                                false -> 0u32
-                            };
+                            let target: u32 = resolved.expr_syms[root];
                             transition is_strict_predicate(resolved, typed, target) && check_predicate_call(tables, resolved, owner, target, value, typed) {
                                 true -> {
                                     typed.expr_types[root] = result;
-                                    match root < typed.call_targets.length {
-                                        true -> {
-                                            typed.call_targets[root] = target;
-                                        },
-                                        false -> {}
-                                    };
+                                    typed.call_targets[root] = target;
                                     check_predicate_work_checked(tables, resolved, owner, result, typed, work, top - 1u64, fuel - 1u64)
                                 },
                                 false -> PredicateWorkOutcome::Rejected
@@ -388,19 +380,11 @@ machine check_predicate_work(
                         },
                         |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                             let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
-                            let target: u32 = match root < resolved.expr_syms.length {
-                                true -> resolved.expr_syms[root],
-                                false -> 0u32
-                            };
+                            let target: u32 = resolved.expr_syms[root];
                             transition is_strict_predicate(resolved, typed, target) && check_predicate_call(tables, resolved, owner, target, value, typed) {
                                 true -> {
                                     typed.expr_types[root] = result;
-                                    match root < typed.call_targets.length {
-                                        true -> {
-                                            typed.call_targets[root] = target;
-                                        },
-                                        false -> {}
-                                    };
+                                    typed.call_targets[root] = target;
                                     check_predicate_work(tables, resolved, owner, result, typed, work, top - 1u64, fuel - 1u64)
                                 },
                                 false -> false
@@ -1120,13 +1104,8 @@ public machine check_identity_term(
                                                                         transition value_type_matches(typed, field_ty, item.expected) {
                                                                             true -> {
                                                                                 typed.expr_types[recv_slot] = recv_ty;
-                                                                                match slot < typed.member_fields.length {
-                                                                                    true -> {
-                                                                                        typed.member_fields[slot] = field_sym;
-                                                                                        typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_MEMBER_FIELDS;
-                                                                                    },
-                                                                                    false -> {}
-                                                                                };
+                                                                                typed.member_fields[slot] = field_sym;
+                                                                                typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_MEMBER_FIELDS;
                                                                                 typed.expr_types[slot] = field_ty;
                                                                                 check_value_work(
                                                                                     source,
@@ -1188,12 +1167,7 @@ public machine check_identity_term(
                                                         );
                                                         transition next_top <= work.length {
                                                             true -> {
-                                                                match slot < typed.call_targets.length {
-                                                                    true -> {
-                                                                        typed.call_targets[slot] = callee;
-                                                                    },
-                                                                    false -> {}
-                                                                };
+                                                                typed.call_targets[slot] = callee;
                                                                 typed.expr_types[slot] = ret;
                                                                 check_value_work(source, tables, resolved, owner, typed, work, next_top, fuel - 1u64)
                                                             },
@@ -1228,26 +1202,21 @@ public machine check_identity_term(
                                             true -> {
                                                 let base_top: u64 = top - 1u64;
                                                 let field_span: |rel|::PageHandleSpan = value.fields;
-                                                transition 0u32 <= field_span.count && base_top <= work.length && work.length <= 64u64 {
+                                                let next_top: u64 = push_struct_fields(
+                                                    source,
+                                                    tables,
+                                                    resolved,
+                                                    ctor_sym,
+                                                    field_span,
+                                                    0u32,
+                                                    typed,
+                                                    work,
+                                                    base_top
+                                                );
+                                                transition next_top <= work.length {
                                                     true -> {
-                                                        let next_top: u64 = push_struct_fields(
-                                                            source,
-                                                            tables,
-                                                            resolved,
-                                                            ctor_sym,
-                                                            field_span,
-                                                            0u32,
-                                                            typed,
-                                                            work,
-                                                            base_top
-                                                        );
-                                                        transition next_top <= work.length {
-                                                            true -> {
-                                                                typed.expr_types[slot] = typed.sym_types[data_slot];
-                                                                check_value_work(source, tables, resolved, owner, typed, work, next_top, fuel - 1u64)
-                                                            },
-                                                            false -> false
-                                                        }
+                                                        typed.expr_types[slot] = typed.sym_types[data_slot];
+                                                        check_value_work(source, tables, resolved, owner, typed, work, next_top, fuel - 1u64)
                                                     },
                                                     false -> false
                                                 }

@@ -1017,81 +1017,58 @@ public machine plan_member_bindings(
             false -> {
                 let target_binder: u32 = reads[cursor].binder_sym;
                 let chunk_end: u64 = find_chunk_end(reads, read_count, target_binder, cursor + 1u64);
-                transition read_count - chunk_end < read_count - cursor {
-                    false -> BindPlanResult { status: DEFAULT_ARG_OK, action_count: action_count },
+                let bpos: u64 = find_binder_arg(trait_binders, target_binder, 0u64);
+                transition bpos < trait_binders.length {
+                    false -> BindPlanResult {
+                            status: DEFAULT_ARG_ERR_OUTSIDE_TELESCOPE,
+                            action_count: action_count
+                        },
                     true -> {
-                        let bpos: u64 = find_binder_arg(trait_binders, target_binder, 0u64);
-                        transition bpos < trait_binders.length {
+                        let aidx: u64 = trait_binders[bpos].arg_index as u64;
+                        transition aidx < arg_resolutions.length {
                             false -> BindPlanResult {
                                     status: DEFAULT_ARG_ERR_OUTSIDE_TELESCOPE,
                                     action_count: action_count
                                 },
                             true -> {
-                                let aidx: u64 = trait_binders[bpos].arg_index as u64;
-                                transition aidx < arg_resolutions.length {
-                                    false -> BindPlanResult {
-                                            status: DEFAULT_ARG_ERR_OUTSIDE_TELESCOPE,
-                                            action_count: action_count
-                                        },
-                                    true -> {
-                                        let op: OperandResolution = arg_resolutions[aidx];
-                                        transition {
-                                            op.kind == OPERAND_UNSERVED || op.kind == OPERAND_NOOP ->
-                                                walk_chunks(reads, read_count, trait_binders, arg_resolutions, out_actions, chunk_end, action_count),
-                                            op.kind == OPERAND_REJECTED -> BindPlanResult { status: DEFAULT_ARG_ERR_REJECTED, action_count: action_count },
-                                            op.kind == OPERAND_CLOSED_VALUE -> {
-                                                let step: BindPlanResult = emit_chunk(
-                                                    reads,
-                                                    chunk_end,
-                                                    cursor,
-                                                    BIND_ACTION_REPLACE_CLOSED,
-                                                    target_binder,
-                                                    op.closed_value_id,
-                                                    out_actions,
-                                                    action_count
-                                                );
-                                                transition step.status == DEFAULT_ARG_OK {
-                                                    true ->
-                                                        walk_chunks(
-                                                            reads,
-                                                            read_count,
-                                                            trait_binders,
-                                                            arg_resolutions,
-                                                            out_actions,
-                                                            chunk_end,
-                                                            step.action_count
-                                                        ),
-                                                    false -> step
-                                                }
-                                            },
-                                            op.kind == OPERAND_FORWARDED_DECL || op.kind == OPERAND_FORWARDED_CALLABLE -> {
-                                                let step: BindPlanResult = emit_chunk(
-                                                    reads,
-                                                    chunk_end,
-                                                    cursor,
-                                                    BIND_ACTION_REBIND_SYMBOL,
-                                                    target_binder,
-                                                    op.forwarded_sym,
-                                                    out_actions,
-                                                    action_count
-                                                );
-                                                transition step.status == DEFAULT_ARG_OK {
-                                                    true ->
-                                                        walk_chunks(
-                                                            reads,
-                                                            read_count,
-                                                            trait_binders,
-                                                            arg_resolutions,
-                                                            out_actions,
-                                                            chunk_end,
-                                                            step.action_count
-                                                        ),
-                                                    false -> step
-                                                }
-                                            },
-                                            _ -> BindPlanResult { status: DEFAULT_ARG_ERR_REJECTED, action_count: action_count }
+                                let op: OperandResolution = arg_resolutions[aidx];
+                                transition {
+                                    op.kind == OPERAND_UNSERVED || op.kind == OPERAND_NOOP ->
+                                        walk_chunks(reads, read_count, trait_binders, arg_resolutions, out_actions, chunk_end, action_count),
+                                    op.kind == OPERAND_REJECTED -> BindPlanResult { status: DEFAULT_ARG_ERR_REJECTED, action_count: action_count },
+                                    op.kind == OPERAND_CLOSED_VALUE -> {
+                                        let step: BindPlanResult = emit_chunk(
+                                            reads,
+                                            chunk_end,
+                                            cursor,
+                                            BIND_ACTION_REPLACE_CLOSED,
+                                            target_binder,
+                                            op.closed_value_id,
+                                            out_actions,
+                                            action_count
+                                        );
+                                        transition step.status == DEFAULT_ARG_OK {
+                                            true -> walk_chunks(reads, read_count, trait_binders, arg_resolutions, out_actions, chunk_end, step.action_count),
+                                            false -> step
                                         }
-                                    }
+                                    },
+                                    op.kind == OPERAND_FORWARDED_DECL || op.kind == OPERAND_FORWARDED_CALLABLE -> {
+                                        let step: BindPlanResult = emit_chunk(
+                                            reads,
+                                            chunk_end,
+                                            cursor,
+                                            BIND_ACTION_REBIND_SYMBOL,
+                                            target_binder,
+                                            op.forwarded_sym,
+                                            out_actions,
+                                            action_count
+                                        );
+                                        transition step.status == DEFAULT_ARG_OK {
+                                            true -> walk_chunks(reads, read_count, trait_binders, arg_resolutions, out_actions, chunk_end, step.action_count),
+                                            false -> step
+                                        }
+                                    },
+                                    _ -> BindPlanResult { status: DEFAULT_ARG_ERR_REJECTED, action_count: action_count }
                                 }
                             }
                         }

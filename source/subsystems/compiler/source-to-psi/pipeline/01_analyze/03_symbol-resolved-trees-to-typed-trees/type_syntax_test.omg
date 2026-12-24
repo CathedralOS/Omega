@@ -2971,15 +2971,8 @@ public machine test_build_prelude_types_seeded_only_for_build_scope()
     require_ok(|type_declarations|::get_sym_type(@build_typed, app_variant) == product_ty);
     let app_slot: u64 = (app_variant -| 1u32) as u64;
     require_ok(app_variant > 0u32 && app_slot < build_typed.variant_owner.length);
-    match app_slot < build_typed.variant_owner.length && app_slot < build_typed.variant_arity.length {
-        true -> {
-            require_ok(build_typed.variant_owner[app_slot] == product_sym);
-            require_ok(build_typed.variant_arity[app_slot] == 1u32);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    require_ok(build_typed.variant_owner[app_slot] == product_sym);
+    require_ok(build_typed.variant_arity[app_slot] == 1u32);
 
     let target_sym: u32 = |rside|::find_direct_child_in_namespace(
         @build_resolved,

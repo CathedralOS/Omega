@@ -439,12 +439,7 @@ public machine test_signed_difference_and_named_operands()
     require_ok(|pside|::get_sym_const(@prepared, first).kind == |pside|::CONST_NONE);
 
     // Neither forming MIN nor reusing it may negate it in i64.
-    match first > 0 && first as u64 <= typed.sym_types.length {
-        false -> require_ok(false),
-        true -> {
-            typed.sym_types[(first - 1) as u64] = |tside|::TYPE_I64;
-        }
-    };
+    typed.sym_types[(first - 1) as u64] = |tside|::TYPE_I64;
     tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 9223372036854775808u64);
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Integer {
         slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(-1), |rel|::SyntaxSpan { .. }, 0)
@@ -2497,12 +2492,7 @@ public machine test_const_callable_param_and_machine_static_arg()
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET && prepared.closed_count == 0);
 
     // Negative twin: calling a non-callable generic parameter fails closed with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
-    match observe_sym > 0u32 && (observe_sym as u64) <= typed.sym_types.length {
-        false -> require_ok(false),
-        true -> {
-            typed.sym_types[(observe_sym - 1u32) as u64] = |tside|::TYPE_U64;
-        }
-    };
+    typed.sym_types[(observe_sym - 1u32) as u64] = |tside|::TYPE_U64;
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 0u32, @mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, apply_decl, apply_sym, @mutable prepared);
@@ -2912,18 +2902,13 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     tables.expressions.static_arguments[0] = local_argument;
 
     // A different carrier cannot occupy the same trailing parameter.
-    match index > 0 && (index as u64) <= typed.sym_types.length {
-        true -> {
-            typed.sym_types[(index - 1) as u64] = |tside|::TYPE_U8;
-            |prep|::init_prepared_side_table(@mutable prepared);
-            |prep|::prepare_machine_spec(@tables, @resolved, @typed, read_at_decl, read_at_sym, 2u32, @mutable prepared);
-            |prep|::prepare_machine_spec(@tables, @resolved, @typed, take_const_decl, take_const_sym, 3u32, @mutable prepared);
-            |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
-            require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT);
-            typed.sym_types[(index - 1) as u64] = |tside|::TYPE_U64;
-        },
-        false -> require_ok(false)
-    };
+    typed.sym_types[(index - 1) as u64] = |tside|::TYPE_U8;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, read_at_decl, read_at_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, take_const_decl, take_const_sym, 3u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT);
+    typed.sym_types[(index - 1) as u64] = |tside|::TYPE_U64;
 
     // Negative twin 1: runtime callable called with wrong arity (0 != 1) fails closed with CALL_ARITY_MISMATCH.
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
@@ -3078,13 +3063,8 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
     let nullary_u64_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64);
-    match bound_sym > 0u32 && (bound_sym as u64) <= typed.boundary_owner.length && (bound_sym as u64) <= typed.sym_types.length {
-        false -> require_ok(false),
-        true -> {
-            typed.boundary_owner[(bound_sym - 1u32) as u64] = btrait_sym;
-            typed.sym_types[(bound_sym - 1u32) as u64] = nullary_u64_sig;
-        }
-    };
+    typed.boundary_owner[(bound_sym - 1u32) as u64] = btrait_sym;
+    typed.sym_types[(bound_sym - 1u32) as u64] = nullary_u64_sig;
     let app_id: u32 = |tside|::retain_boundary_application(@mutable typed, bound_sym, |tside|::TYPE_NONE, 0u32, nullary_u64_sig, 0u64, 0u64);
     require_ok(app_id != 0u32);
 
@@ -3254,15 +3234,8 @@ public machine test_build_prelude_machine_and_selection_preparation_twins()
     );
     let mod_slot: u64 = (build_mod -| 1u32) as u64;
     require_ok(build_mod > 0u32 && mod_slot < resolved.module_is_toolchain.length);
-    match mod_slot < resolved.module_is_toolchain.length && mod_slot < resolved.module_in_build_scope.length {
-        true -> {
-            resolved.module_is_toolchain[mod_slot] = true;
-            resolved.module_in_build_scope[mod_slot] = true;
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    resolved.module_is_toolchain[mod_slot] = true;
+    resolved.module_in_build_scope[mod_slot] = true;
     let art_name: u32 = |rside|::intern_name(@mutable resolved.names, "artifact_only");
     let art_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, build_mod, art_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
 
@@ -3797,12 +3770,7 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
     // Positive + negative twin 3: runtime predicate-bearing data domain addition (`facts.count > 0`)
     // prepares without folding (leaving the predicate to Stage 06), while const-context addition still fails closed.
     tables.expressions.fields[0] = |exprs|::TableStructLiteralField { value: make_handle(1u64), .. };
-    match issued_sym > 0u32 && (issued_sym as u64) <= typed.domain_predicates.length {
-        false -> require_ok(false),
-        true -> {
-            typed.domain_predicates[(issued_sym - 1u32) as u64].facts = make_span(0u64, 1u64);
-        }
-    };
+    typed.domain_predicates[(issued_sym - 1u32) as u64].facts = make_span(0u64, 1u64);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(
         @tables,
