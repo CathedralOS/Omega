@@ -98,6 +98,8 @@ machine projection_depth(
             let kind: u8 = |lowered_types|::type_kind(@program.types.pool, row.type_id as u32);
             let parent: u64 = row.arg_a as u64;
             transition {
+                count == 0 && row.op == |lpir|::OP_FIELD_WRITE && parent > 0 && parent < (value as u64) && parent <= program.insts.length ->
+                    projection_depth(program, root, row.arg_a, 1u64, remaining - 1),
                 row.imm_u64 != 0 || parent == 0 || parent >= (value as u64) || parent > program.insts.length -> 0,
                 count > 0 && kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE && kind != |lowered_types|::TY_KIND_ARRAY ->
                     0,
@@ -131,11 +133,21 @@ machine different_fields(
         _ -> {
             let x: |lpir|::LoweredInst = program.insts[left - 1];
             let y: |lpir|::LoweredInst = program.insts[right - 1];
+            let x_field: bool8 = x.op == |lpir|::OP_FIELD_READ || x.op == |lpir|::OP_FIELD_WRITE;
+            let y_field: bool8 = y.op == |lpir|::OP_FIELD_READ || y.op == |lpir|::OP_FIELD_WRITE;
+            let x_off: u64 = match x.op == |lpir|::OP_FIELD_WRITE {
+                true -> x.imm_u64,
+                false -> x.arg_b as u64
+            };
+            let y_off: u64 = match y.op == |lpir|::OP_FIELD_WRITE {
+                true -> y.imm_u64,
+                false -> y.arg_b as u64
+            };
             transition {
                 a > b -> different_fields(program, x.arg_a, a - 1, right, b),
                 b > a -> different_fields(program, left, a, y.arg_a, b - 1),
-                x.op != y.op -> false,
-                x.op == |lpir|::OP_FIELD_READ && x.arg_b != y.arg_b -> true,
+                x_field && y_field && x_off != y_off -> true,
+                !(x_field && y_field) && x.op != y.op -> false,
                 _ -> different_fields(program, x.arg_a, a - 1, y.arg_a, b - 1)
             }
         }
@@ -171,8 +183,8 @@ machine matches_loan(
     match query {
         LoanQuery::Inherited { incoming } ->
             !separate && a == b && access == incoming && existing.field == requested.field && (!existing.field || existing.offset == requested.offset),
-        LoanQuery::Write -> |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
-        LoanQuery::WriteThrough { .. } -> |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
+        LoanQuery::Write -> !separate && |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
+        LoanQuery::WriteThrough { .. } -> !separate && |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
         LoanQuery::Borrow { incoming } ->
             !separate && |s6_loans|::competing_borrows(access, region(existing, 0), incoming, region(requested, 1), @segments[..]) != |s6_loans|::CONFLICT_NONE
     }
@@ -2322,7 +2334,15 @@ machine check_projected_write(
                         true -> |check_workspace|::val_origin_field_offset_at(workspace, slot),
                         false -> instruction.imm_u64
                     };
-                    let write_place: Projection = Projection { root: root, field: field || nested, offset: offset, .. };
+                    let write_place: Projection = Projection {
+                        root: root,
+                        field: field || nested,
+                        offset: offset,
+                        value: match field {
+                            true -> instruction_id,
+                            false -> 0u32
+                        }
+                    };
                     check_access_against_active_loans(
                         program,
                         write_place,
