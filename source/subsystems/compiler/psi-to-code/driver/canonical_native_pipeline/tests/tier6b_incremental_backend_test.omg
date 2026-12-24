@@ -1,0 +1,619 @@
+// Positive and negative twin tests for Tier 6B incremental native compilation
+// (`OMGNTV01` v1 + Stage 07 `PSIALN\0\0` summaries -> bit-exact Mach-O ARM64).
+
+use canonical_native_pipeline.omg as driver;
+use tier6b_incremental_backend.omg as t6b;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {wire}/hashes/digest_encoder.omg as de;
+
+const TEST_MACHINES: u64 = 24u64;
+
+public data Tier6bTestBufs {
+    input: |abstract_ir|::AdmittedNativeInputProgram;
+    native_ws: |driver|::CanonicalNativeWorkspace;
+    t6b_ws: |t6b|::Tier6bWorkspace;
+    summaries: [|sec6|::MachineSummary; TEST_MACHINES];
+    content_digests: [[u8; 32]; TEST_MACHINES];
+    caller_dirty: [bool8; TEST_MACHINES];
+    image_cold: [u8; 65536];
+    image_run: [u8; 65536];
+    snap_cold: [u8; 65536];
+    snap_tampered: [u8; 65536];
+    snap_out: [u8; 65536];
+    digest_enc: |de|::DomainDigestEncoder;
+}
+
+public data Tier6bTestFn = machine(bufs: @mutable Tier6bTestBufs) crashes? Trap;
+
+public machine with_tier6b_bufs<const Test: Tier6bTestFn>()
+    crashes? Trap {
+    mutable bufs: Tier6bTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait Tier6bIncrementalBackendTests {
+    machine run(
+        bufs: @mutable Tier6bTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine all_opts(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
+}
+
+machine bytes32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool8 {
+    loop (a, b, 0u64)
+
+    machine loop(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        idx: u64
+    ) -> bool8
+        requires idx <= 32u64
+        terminates by 32u64 - idx {
+        transition idx >= 32u64 {
+            true -> true,
+            false ->
+                match left[idx] != right[idx] {
+                    true -> false,
+                    false -> loop (left, right, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine image_sha256(
+    enc: @mutable |de|::DomainDigestEncoder,
+    image: @[u8],
+    len: u64
+) -> [u8; 32]
+    crashes? Trap {
+    match len <= image.length {
+        true -> |de|::dde_content(enc, "omega-tier6b-test-image-sha\0", @image[..len]),
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine compiler_id(
+    byte: u8
+) -> [u8; 32] {
+    [
+        byte,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8
+    ]
+}
+
+machine seed_24_machine_program(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    summaries: @mutable [|sec6|::MachineSummary; TEST_MACHINES],
+    digests: @mutable [[u8; 32]; TEST_MACHINES],
+    dirty: @mutable [bool8; TEST_MACHINES],
+    edited_leaf_val: u64
+) {
+    input.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
+    input.entry_machine_id = 1u64;
+    input.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |abstract_ir|::AdmittedEntryCustodyInput {
+            custody_kind: 1u32,
+            custody_package_id: 0u32,
+            trait_has_package: false,
+            trait_package_id: 0u32,
+            slot_has_boundary_schema: true,
+            slot_boundary_schema_id: 10u32,
+            trait_name_id: 10u32,
+            boundary_kind: 2u64,
+            execution_kind: 1u64,
+            semantic_declaration_hash: 1001u64,
+            machine_identity_hash: 2002u64,
+            callable_identity_hash: 3003u64
+        },
+        policy: |abstract_ir|::AdmittedCallingPolicyInput {
+            has_declaration: true,
+            declaration_identifier: 42u64,
+            instance_count: 1u64,
+            declared_default_eligible: true,
+            abi_identifier: 7u64,
+            declaring_application_identifier: 100u64,
+            owner_application_identifier: 100u64,
+            has_owner_filter: false,
+            binding_kind: 0u8,
+            entry_control: 0u8,
+            syscall_immediate: 0u32,
+            settled_count: 1u64,
+            settled_abi_0: 7u64,
+            settled_target_0: (|abstract_ir|::TARGET_ARCH_AARCH64 as u64) + 1u64,
+            settled_owner_0: 100u64,
+            settled_app_0: 700u64,
+            settled_abi_1: 0u64,
+            settled_target_1: 0u64,
+            settled_owner_1: 0u64,
+            settled_app_1: 0u64,
+            policy_instance_count: 0u64,
+            policy_declaring_app_0: 0u64
+        }
+    };
+    input.function_count = TEST_MACHINES;
+    input.block_count = TEST_MACHINES;
+    input.operation_count = TEST_MACHINES * 3u64;
+    seed_loop(input, summaries, digests, dirty, edited_leaf_val, 0u64);
+
+    machine seed_loop(
+        prog: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        sums: @mutable [|sec6|::MachineSummary; TEST_MACHINES],
+        digs: @mutable [[u8; 32]; TEST_MACHINES],
+        drt: @mutable [bool8; TEST_MACHINES],
+        leaf_val: u64,
+        idx: u64
+    )
+        requires idx <= TEST_MACHINES
+        terminates by TEST_MACHINES - idx {
+        transition idx >= TEST_MACHINES {
+            true -> {},
+            false -> {
+                let mid: u64 = idx + 1u64;
+                let op_base: u64 = idx * 3u64;
+                let const_a: u64 = match idx == (TEST_MACHINES - 1u64) {
+                    true -> leaf_val,
+                    false -> 10u64 + idx
+                };
+                prog.functions[idx] = |abstract_ir|::AdmittedFunctionInput {
+                    machine_id: mid,
+                    entry_block_id: 1u64,
+                    assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+                    parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+                    result_kind: 1u8,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    blocks_start: idx,
+                    blocks_len: 1u64,
+                    ..
+                };
+                prog.blocks[idx] = |abstract_ir|::AdmittedBlockInput {
+                    block_id: 1u64,
+                    scalar_param_count: 0u64,
+                    structural_param_count: 0u64,
+                    operations_start: op_base as u32,
+                    operations_len: 3u32,
+                    terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                    terminator_value_id: 3u32,
+                    terminator_return_kind: 1u8,
+                    true_target_block: 0u64,
+                    false_target_block: 0u64,
+                    scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
+                    edge_structural_arg_count: 0u32,
+                    ..
+                };
+                prog.operations[op_base] = |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+                    result_value_id: 1u64,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    has_immediate: true,
+                    immediate_magnitude: const_a,
+                    ..
+                };
+                prog.operations[op_base + 1u64] = |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+                    result_value_id: 2u64,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    has_immediate: true,
+                    immediate_magnitude: 23u64,
+                    ..
+                };
+                prog.operations[op_base + 2u64] = |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+                    psi_operation: (op_base + 3u64) as u64,
+                    result_value_id: 3u64,
+                    left_value_id: 1u64,
+                    right_value_id: 2u64,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    overflow_policy: 0u8,
+                    ..
+                };
+                sums[idx] = |sec6|::MachineSummary { decl_id: mid, abi_hash: 1000u64 + mid, .. };
+                digs[idx] = [
+                    (const_a & 255u64) as u8,
+                    mid as u8,
+                    0x5au8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8,
+                    0u8
+                ];
+                drt[idx] = false;
+                seed_loop(prog, sums, digs, drt, leaf_val, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_snap(
+    src: @[u8],
+    dst: @mutable [u8],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len && len <= src.length && len <= dst.length
+    terminates by len - idx {
+    transition idx >= len {
+        true -> {},
+        false -> {
+            dst[idx] = src[idx];
+            copy_snap(src, dst, len, idx + 1u64)
+        }
+    }
+}
+
+public machine test_tier6b_cold_compile(
+    bufs: @mutable Tier6bTestBufs
+)
+    satisfies Tier6bIncrementalBackendTests::run
+    crashes? Trap {
+    let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
+    let opts: |selections|::OptimizationSelections = all_opts();
+    let comp_a: [u8; 32] = compiler_id(0x11u8);
+    let empty: [u8; 0] = [];
+    seed_24_machine_program(@mutable bufs.input, @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
+        @bufs.input,
+        profile,
+        opts,
+        comp_a,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @empty[..],
+        @mutable bufs.t6b_ws,
+        @mutable bufs.native_ws,
+        @mutable bufs.image_cold[..],
+        @mutable bufs.snap_cold[..]
+    );
+    require_ok(cold.native.admitted);
+    require_ok(cold.snapshot.status == |t6b|::TIER6B_OK);
+    require_ok(cold.snapshot.written_bytes > 0u64);
+    require_ok(cold.plan.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE && cold.plan.reused_machines == 0u64 && cold.plan.recompiled_machines == TEST_MACHINES);
+}
+
+public machine test_tier6b_reuse_all(
+    bufs: @mutable Tier6bTestBufs
+)
+    satisfies Tier6bIncrementalBackendTests::run
+    crashes? Trap {
+    let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
+    let opts: |selections|::OptimizationSelections = all_opts();
+    let comp_a: [u8; 32] = compiler_id(0x11u8);
+    let empty: [u8; 0] = [];
+    seed_24_machine_program(@mutable bufs.input, @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
+        @bufs.input,
+        profile,
+        opts,
+        comp_a,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @empty[..],
+        @mutable bufs.t6b_ws,
+        @mutable bufs.native_ws,
+        @mutable bufs.image_cold[..],
+        @mutable bufs.snap_cold[..]
+    );
+    require_ok(cold.native.admitted && cold.snapshot.status == |t6b|::TIER6B_OK && cold.snapshot.written_bytes <= bufs.snap_cold.length);
+    let cold_sha: [u8; 32] = image_sha256(@mutable bufs.digest_enc, @bufs.image_cold[..], cold.native.image_byte_length);
+    let snap_len: u64 = cold.snapshot.written_bytes;
+    let reuse: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
+        @bufs.input,
+        profile,
+        opts,
+        comp_a,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @bufs.snap_cold[..snap_len],
+        @mutable bufs.t6b_ws,
+        @mutable bufs.native_ws,
+        @mutable bufs.image_run[..],
+        @mutable bufs.snap_out[..]
+    );
+    require_ok(reuse.plan.prior_status == |t6b|::TIER6B_OK);
+    require_ok(reuse.plan.decision == |t6b|::TIER6B_DECISION_REUSE_ALL && reuse.plan.reused_machines == TEST_MACHINES && reuse.plan.recompiled_machines == 0u64);
+    require_ok(reuse.native.admitted);
+    let reuse_sha: [u8; 32] = image_sha256(@mutable bufs.digest_enc, @bufs.image_run[..], reuse.native.image_byte_length);
+    require_ok(reuse.native.image_byte_length == cold.native.image_byte_length && bytes32_eq(@reuse_sha, @cold_sha));
+}
+
+public machine test_tier6b_leaf_edit_skips_95_pct(
+    bufs: @mutable Tier6bTestBufs
+)
+    satisfies Tier6bIncrementalBackendTests::run
+    crashes? Trap {
+    let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
+    let opts: |selections|::OptimizationSelections = all_opts();
+    let comp_a: [u8; 32] = compiler_id(0x11u8);
+    let empty: [u8; 0] = [];
+    seed_24_machine_program(@mutable bufs.input, @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
+        @bufs.input,
+        profile,
+        opts,
+        comp_a,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @empty[..],
+        @mutable bufs.t6b_ws,
+        @mutable bufs.native_ws,
+        @mutable bufs.image_cold[..],
+        @mutable bufs.snap_cold[..]
+    );
+    require_ok(cold.native.admitted && cold.snapshot.status == |t6b|::TIER6B_OK && cold.snapshot.written_bytes <= bufs.snap_cold.length);
+    let cold_sha: [u8; 32] = image_sha256(@mutable bufs.digest_enc, @bufs.image_cold[..], cold.native.image_byte_length);
+    let snap_len: u64 = cold.snapshot.written_bytes;
+
+    seed_24_machine_program(@mutable bufs.input, @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 20u64);
+    let edited_cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
+        @bufs.input,
+        profile,
+        opts,
+        comp_a,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @empty[..],
+        @mutable bufs.t6b_ws,
+        @mutable bufs.native_ws,
+        @mutable bufs.image_cold[..],
+        @mutable bufs.snap_out[..]
+    );
+    require_ok(edited_cold.native.admitted);
+    let edited_cold_sha: [u8; 32] = image_sha256(@mutable bufs.digest_enc, @bufs.image_cold[..], edited_cold.native.image_byte_length);
+    require_ok(!bytes32_eq(@edited_cold_sha, @cold_sha));
+
+    let edited_inc: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
+        @bufs.input,
+        profile,
+        opts,
+        comp_a,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @bufs.snap_cold[..snap_len],
+        @mutable bufs.t6b_ws,
+        @mutable bufs.native_ws,
+        @mutable bufs.image_run[..],
+        @mutable bufs.snap_out[..]
+    );
+    require_ok(edited_inc.native.admitted && edited_inc.plan.prior_status == |t6b|::TIER6B_OK);
+    require_ok(edited_inc.plan.decision == |t6b|::TIER6B_DECISION_PARTIAL_RECOMPILE);
+    require_ok(edited_inc.plan.reused_machines == TEST_MACHINES - 1u64 && edited_inc.plan.recompiled_machines == 1u64);
+    let edited_inc_sha: [u8; 32] = image_sha256(@mutable bufs.digest_enc, @bufs.image_run[..], edited_inc.native.image_byte_length);
+    require_ok(edited_inc.native.image_byte_length == edited_cold.native.image_byte_length && bytes32_eq(@edited_inc_sha, @edited_cold_sha));
+}
+
+public machine test_tier6b_fail_closed_twins(
+    bufs: @mutable Tier6bTestBufs
+)
+    satisfies Tier6bIncrementalBackendTests::run
+    crashes? Trap {
+    let profile: u8 = |target_profile_mod|::PROFILE_MACOS_ARM64;
+    let opts: |selections|::OptimizationSelections = all_opts();
+    let comp_a: [u8; 32] = compiler_id(0x11u8);
+    let comp_b: [u8; 32] = compiler_id(0x22u8);
+    let empty: [u8; 0] = [];
+    seed_24_machine_program(@mutable bufs.input, @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
+        @bufs.input,
+        profile,
+        opts,
+        comp_a,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @empty[..],
+        @mutable bufs.t6b_ws,
+        @mutable bufs.native_ws,
+        @mutable bufs.image_cold[..],
+        @mutable bufs.snap_cold[..]
+    );
+    require_ok(cold.native.admitted && cold.snapshot.status == |t6b|::TIER6B_OK);
+    let snap_len: u64 = cold.snapshot.written_bytes;
+    require_ok(snap_len < bufs.snap_tampered.length && snap_len < bufs.snap_cold.length && snap_len > 160u64);
+
+    // 4a. 1-bit flip -> DIGEST_MISMATCH
+    copy_snap(@bufs.snap_cold[..], @mutable bufs.snap_tampered[..], snap_len, 0u64);
+    bufs.snap_tampered[snap_len - 1u64] = bufs.snap_tampered[snap_len - 1u64] ^ 1u8;
+    let sel_ok: [u8; 32] = |t6b|::tier6b_compute_selections_digest(
+        @mutable bufs.digest_enc,
+        profile,
+        opts,
+        bufs.input.entry_machine_id,
+        @bufs.input.external_imports
+    );
+    let bad_dig: |t6b|::Tier6bPlanSummary = |t6b|::tier6b_verify_and_plan(
+        @bufs.snap_tampered[..snap_len],
+        profile,
+        comp_a,
+        sel_ok,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @mutable bufs.t6b_ws
+    );
+    require_ok(bad_dig.prior_status == |t6b|::TIER6B_ERR_DIGEST_MISMATCH && bad_dig.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE && bad_dig.reused_machines == 0u64);
+
+    // 4b. compiler_identity mismatch -> COMPILER_IDENTITY
+    let bad_comp: |t6b|::Tier6bPlanSummary = |t6b|::tier6b_verify_and_plan(
+        @bufs.snap_cold[..snap_len],
+        profile,
+        comp_b,
+        sel_ok,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @mutable bufs.t6b_ws
+    );
+    require_ok(bad_comp.prior_status == |t6b|::TIER6B_ERR_COMPILER_IDENTITY && bad_comp.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE);
+
+    // 4c. selections mismatch -> SELECTIONS_MISMATCH
+    let sel_bad: [u8; 32] = |t6b|::tier6b_compute_selections_digest(
+        @mutable bufs.digest_enc,
+        profile,
+        |selections|::OptimizationSelections { mask: 0u128 },
+        bufs.input.entry_machine_id,
+        @bufs.input.external_imports
+    );
+    let bad_sel: |t6b|::Tier6bPlanSummary = |t6b|::tier6b_verify_and_plan(
+        @bufs.snap_cold[..snap_len],
+        profile,
+        comp_a,
+        sel_bad,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @mutable bufs.t6b_ws
+    );
+    require_ok(bad_sel.prior_status == |t6b|::TIER6B_ERR_SELECTIONS_MISMATCH && bad_sel.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE);
+
+    // 4d. target_profile mismatch -> TARGET_MISMATCH
+    let sel_lin: [u8; 32] = |t6b|::tier6b_compute_selections_digest(
+        @mutable bufs.digest_enc,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        opts,
+        bufs.input.entry_machine_id,
+        @bufs.input.external_imports
+    );
+    let bad_prof: |t6b|::Tier6bPlanSummary = |t6b|::tier6b_verify_and_plan(
+        @bufs.snap_cold[..snap_len],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        comp_a,
+        sel_lin,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @mutable bufs.t6b_ws
+    );
+    require_ok(bad_prof.prior_status == |t6b|::TIER6B_ERR_TARGET_MISMATCH && bad_prof.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE);
+
+    // 4e. truncated & trailing byte
+    let trunc_p: |t6b|::Tier6bPlanSummary = |t6b|::tier6b_verify_and_plan(
+        @bufs.snap_cold[..(snap_len - 1u64)],
+        profile,
+        comp_a,
+        sel_ok,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @mutable bufs.t6b_ws
+    );
+    require_ok(trunc_p.prior_status == |t6b|::TIER6B_ERR_TRUNCATED && trunc_p.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE);
+
+    copy_snap(@bufs.snap_cold[..], @mutable bufs.snap_tampered[..], snap_len, 0u64);
+    bufs.snap_tampered[snap_len] = 0u8;
+    let trail_p: |t6b|::Tier6bPlanSummary = |t6b|::tier6b_verify_and_plan(
+        @bufs.snap_tampered[..(snap_len + 1u64)],
+        profile,
+        comp_a,
+        sel_ok,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @mutable bufs.t6b_ws
+    );
+    require_ok(trail_p.prior_status == |t6b|::TIER6B_ERR_TRAILING_BYTES && trail_p.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE);
+
+    // 4f. ABI change + reverse-caller invalidation (Tier 6A `abi_rev`/`body_rev`): callee (23) + caller (5) -> 22/24 reused.
+    bufs.summaries[TEST_MACHINES - 1u64].abi_hash = bufs.summaries[TEST_MACHINES - 1u64].abi_hash +| 99u64;
+    bufs.caller_dirty[5u64] = true;
+    let abi_p: |t6b|::Tier6bPlanSummary = |t6b|::tier6b_verify_and_plan(
+        @bufs.snap_cold[..snap_len],
+        profile,
+        comp_a,
+        sel_ok,
+        @bufs.summaries[..],
+        @bufs.content_digests[..],
+        @bufs.caller_dirty[..],
+        @mutable bufs.t6b_ws
+    );
+    require_ok(abi_p.prior_status == |t6b|::TIER6B_OK && abi_p.decision == |t6b|::TIER6B_DECISION_PARTIAL_RECOMPILE);
+    require_ok(abi_p.reused_machines == TEST_MACHINES - 2u64 && abi_p.recompiled_machines == 2u64);
+}

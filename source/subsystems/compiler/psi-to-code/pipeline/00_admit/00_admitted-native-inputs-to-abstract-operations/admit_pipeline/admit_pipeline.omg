@@ -1858,6 +1858,13 @@ public machine validate_input_for_batches(
         scope_arch == 255 || policy_arch == 255 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
         _ -> admit_entry(input, policy_arch, @mutable out_batch.scalar_types, @mutable state)
     };
+    match status == |abstract_ir|::ADMIT_OK {
+        true -> {
+            |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
+            out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
+        },
+        false -> {}
+    };
     sync_to_batch(state, out_batch);
     status
 }

@@ -5,6 +5,7 @@ use tests/saved_psi_pipeline_test.omg as saved_test;
 use tests/zeroed_record_fields_test.omg as record_test;
 use tests/trapping_integer_test.omg as integer_test;
 use tests/psiart_multifunc_bridge_test.omg as multifunc_test;
+use tests/tier6b_incremental_backend_test.omg as tier6b_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -27,6 +28,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/selected-instructions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/bound-framed-machine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-code/stack-demand" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
     _ = Build::dependency(
         builder,
@@ -65,4 +67,5 @@ machine build(
     _ = builder.tests.group::<|test|::CanonicalNativeEntrypointsTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|saved_test|::SavedPsiPipelineTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|multifunc_test|::PsiartMultifuncBridgeTests::run, |multifunc_test|::with_psiart_multifunc_bufs>();
+    _ = builder.tests.group::<|tier6b_test|::Tier6bIncrementalBackendTests::run, |tier6b_test|::with_tier6b_bufs>();
 }

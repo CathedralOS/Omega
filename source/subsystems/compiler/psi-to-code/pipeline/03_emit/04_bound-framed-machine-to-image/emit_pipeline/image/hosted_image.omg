@@ -14,6 +14,7 @@ use lowering/terminators.omg;
 use image/container.omg;
 use x86/x86_flags.omg;
 use image/hosted_stack.omg;
+use {native_machine_forms}/entry.omg as publication;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -39,6 +40,172 @@ machine emit_hosted_image(
     first: u64,
     total: u64
 ) -> |pipeline|::EmittedNativeImage {
+    emit_hosted_image_impl(
+        text_store,
+        bound,
+        selected_profile,
+        workspace,
+        functions,
+        function_offsets,
+        slot_calls,
+        call_patch_offsets,
+        calls,
+        nodes,
+        stack,
+        path,
+        contributors,
+        image_output,
+        first,
+        total,
+        false,
+        first == 0u64
+    )
+}
+
+machine emit_single_function_raw(
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable |pipeline|::EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|thk|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    image_output: @mutable [u8],
+    fn_slot: u64,
+    total_fns: u64,
+    text_start: u64,
+    encoded_start: u64
+) -> |pipeline|::EmittedNativeImage {
+    workspace.pending_length = text_start;
+    workspace.pending_encoded = encoded_start;
+    emit_hosted_image_impl(
+        text_store,
+        bound,
+        selected_profile,
+        workspace,
+        functions,
+        function_offsets,
+        slot_calls,
+        call_patch_offsets,
+        calls,
+        nodes,
+        stack,
+        path,
+        contributors,
+        image_output,
+        fn_slot,
+        total_fns,
+        true,
+        false
+    )
+}
+
+machine link_hosted_image(
+    text_store: @mutable [u8],
+    text_len: u64,
+    total_fns: u64,
+    encoded_count: u64,
+    entry_machine_id: u64,
+    external_imports: @|publication|::ExternalImportTable,
+    selected_profile: u8,
+    workspace: @mutable |pipeline|::EmitScratch,
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    slot_calls: @[|thk|::SlotCallSite],
+    call_patch_offsets: @[u32],
+    calls: @[|physical|::PhysicalStackCall],
+    call_patch_count: u64,
+    slot_call_count: u64,
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    image_output: @mutable [u8]
+) -> |pipeline|::EmittedNativeImage {
+    let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
+        selected_profile,
+        |target_profile_mod|::target_linux_x64()
+    );
+    transition text_len == 0u64 || text_len > text_store.length || total_fns == 0u64 || total_fns > functions.length || total_fns > function_offsets.length
+            || total_fns > nodes.length || total_fns > stack.length || total_fns > path.length || total_fns > contributors.length || call_patch_count > call_patch_offsets.length
+            || call_patch_count > calls.length || slot_call_count > slot_calls.length {
+        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, total_fns, selected_profile),
+        false -> {
+            workspace.call_patch_count = call_patch_count;
+            workspace.slot_call_count = slot_call_count;
+            let calls_ok: bool8 = |patches|::apply_call_patches(
+                @mutable text_store[..text_len],
+                workspace,
+                @functions[..total_fns],
+                @function_offsets[..total_fns],
+                call_patch_offsets,
+                calls,
+                total_fns,
+                native_target.architecture
+            );
+            let entry_offset: u64 = |patches|::find_function_text_offset(@functions[..total_fns], @function_offsets[..total_fns], total_fns, entry_machine_id);
+            let entry: |hosted_stack|::Entry = |hosted_stack|::finish(
+                functions,
+                calls,
+                nodes,
+                stack,
+                path,
+                contributors,
+                total_fns,
+                call_patch_count,
+                entry_machine_id,
+                selected_profile,
+                text_store,
+                text_len,
+                entry_offset
+            );
+            transition !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length {
+                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
+                false ->
+                    |container|::emit_container(
+                        slot_calls,
+                        external_imports,
+                        text_store,
+                        selected_profile,
+                        native_target,
+                        encoded_count,
+                        entry.length,
+                        entry.offset,
+                        entry.reserve,
+                        workspace,
+                        image_output
+                    )
+            }
+        }
+    }
+}
+
+machine emit_hosted_image_impl(
+    text_store: @mutable [u8],
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable |pipeline|::EmitScratch,
+    functions: @mutable [|physical|::PhysicalStackFunction],
+    function_offsets: @mutable [u32],
+    slot_calls: @mutable [|thk|::SlotCallSite],
+    call_patch_offsets: @mutable [u32],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
+    image_output: @mutable [u8],
+    first: u64,
+    total: u64,
+    stop_after_encode: bool8,
+    reset_counters: bool8
+) -> |pipeline|::EmittedNativeImage {
     let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
         selected_profile,
         |target_profile_mod|::target_linux_x64()
@@ -59,7 +226,7 @@ machine emit_hosted_image(
                     || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
                 false -> {
-                    match first == 0 {
+                    match reset_counters {
                         true -> {
                             workspace.call_patch_count = 0;
                             workspace.slot_call_count = 0;
@@ -104,66 +271,82 @@ machine emit_hosted_image(
                                 selected_profile
                             ),
                         false -> {
-                            transition bound.function_count < total - first {
-                                true -> {
-                                    workspace.pending_functions = first + bound.function_count;
-                                    workspace.pending_total = total;
-                                    workspace.pending_profile = selected_profile;
-                                    workspace.pending_entry = bound.entry_machine_id;
-                                    workspace.pending_facts = bound.entry;
-                                    workspace.pending_length = after_fns.text_len;
-                                    workspace.pending_encoded = after_fns.encoded_count;
-                                    |pipeline|::failed_emit(|pipeline|::EMIT_BATCH_PENDING, first, selected_profile)
-                                },
+                            transition stop_after_encode {
+                                true ->
+                                    |pipeline|::EmittedNativeImage {
+                                        admitted: true,
+                                        status: |pipeline|::EMIT_OK,
+                                        target_profile: selected_profile,
+                                        object_format: native_target.object_format,
+                                        architecture: native_target.architecture,
+                                        encoded_instruction_count: after_fns.encoded_count,
+                                        text_byte_length: after_fns.text_len,
+                                        ..
+                                    },
                                 false -> {
-                                    let calls_ok: bool8 = |patches|::apply_call_patches(
-                                        @mutable text_store[..after_fns.text_len],
-                                        workspace,
-                                        @functions[..total],
-                                        @function_offsets[..total],
-                                        @call_patch_offsets[..],
-                                        @calls[..],
-                                        total,
-                                        native_target.architecture
-                                    );
-                                    let entry_offset: u64 = |patches|::find_function_text_offset(
-                                        @functions[..total],
-                                        @function_offsets[..total],
-                                        total,
-                                        bound.entry_machine_id
-                                    );
-                                    let entry: |hosted_stack|::Entry = |hosted_stack|::finish(
-                                        @functions[..],
-                                        @calls[..],
-                                        nodes,
-                                        stack,
-                                        path,
-                                        contributors,
-
-                                        total,
-                                        workspace.call_patch_count,
-                                        bound.entry_machine_id,
-                                        selected_profile,
-                                        text_store,
-                                        after_fns.text_len,
-                                        entry_offset
-                                    );
-                                    transition !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length {
-                                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
-                                        false ->
-                                            |container|::emit_container(
-                                                @slot_calls[..],
-                                                @bound.external_imports,
-                                                text_store,
-                                                selected_profile,
-                                                native_target,
-                                                after_fns.encoded_count,
-                                                entry.length,
-                                                entry.offset,
-                                                entry.reserve,
+                                    transition bound.function_count < total - first {
+                                        true -> {
+                                            workspace.pending_functions = first + bound.function_count;
+                                            workspace.pending_total = total;
+                                            workspace.pending_profile = selected_profile;
+                                            workspace.pending_entry = bound.entry_machine_id;
+                                            workspace.pending_facts = bound.entry;
+                                            workspace.pending_length = after_fns.text_len;
+                                            workspace.pending_encoded = after_fns.encoded_count;
+                                            |pipeline|::failed_emit(|pipeline|::EMIT_BATCH_PENDING, first, selected_profile)
+                                        },
+                                        false -> {
+                                            let calls_ok: bool8 = |patches|::apply_call_patches(
+                                                @mutable text_store[..after_fns.text_len],
                                                 workspace,
-                                                image_output
-                                            )
+                                                @functions[..total],
+                                                @function_offsets[..total],
+                                                @call_patch_offsets[..],
+                                                @calls[..],
+                                                total,
+                                                native_target.architecture
+                                            );
+                                            let entry_offset: u64 = |patches|::find_function_text_offset(
+                                                @functions[..total],
+                                                @function_offsets[..total],
+                                                total,
+                                                bound.entry_machine_id
+                                            );
+                                            let entry: |hosted_stack|::Entry = |hosted_stack|::finish(
+                                                @functions[..],
+                                                @calls[..],
+                                                nodes,
+                                                stack,
+                                                path,
+                                                contributors,
+
+                                                total,
+                                                workspace.call_patch_count,
+                                                bound.entry_machine_id,
+                                                selected_profile,
+                                                text_store,
+                                                after_fns.text_len,
+                                                entry_offset
+                                            );
+                                            transition !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length {
+                                                true ->
+                                                    |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
+                                                false ->
+                                                    |container|::emit_container(
+                                                        @slot_calls[..],
+                                                        @bound.external_imports,
+                                                        text_store,
+                                                        selected_profile,
+                                                        native_target,
+                                                        after_fns.encoded_count,
+                                                        entry.length,
+                                                        entry.offset,
+                                                        entry.reserve,
+                                                        workspace,
+                                                        image_output
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
