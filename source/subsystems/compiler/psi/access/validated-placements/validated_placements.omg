@@ -129,3 +129,43 @@ public machine vp_stable_permits(
 ) -> bool8 {
     |res|::stable_permits(stable_capability, read, write)
 }
+
+public machine vp_validate_auto_cleanup_selection(
+    sel: |pl|::AutoCleanupSelection
+) -> u8 {
+    |pl|::validate_auto_cleanup_selection(sel)
+}
+
+public machine vp_validate_dma_transfer_confinement(
+    receipt: |pl|::DmaConfinementReceipt,
+    direction: u8,
+    space_id: u64,
+    addr_start: u64,
+    addr_len: u64,
+    mapping_era: u64,
+    lineage_id: u64,
+    required_rights_mask: u32
+) -> u8 {
+    |pl|::validate_dma_transfer_confinement(receipt, direction, space_id, addr_start, addr_len, mapping_era, lineage_id, required_rights_mask)
+}
+
+public machine vp_validate_dma_completion_release(
+    loan_id: u64,
+    receipt_ok: bool8,
+    borrower_released: bool8,
+    ordering_satisfied: bool8,
+    device_succeeded: bool8
+) -> u8 {
+    |pl|::validate_dma_completion_release(loan_id, receipt_ok, borrower_released, ordering_satisfied, device_succeeded)
+}
+
+public machine vp_validate_dma_ordering_event(
+    event: |pl|::DmaOrderingEvent,
+    expected_role: u8,
+    expected_device_id: u64,
+    expected_scope_id: u64,
+    expected_mapping_era: u64,
+    publication_invalidated: bool8
+) -> u8 {
+    |pl|::validate_dma_ordering_event(event, expected_role, expected_device_id, expected_scope_id, expected_mapping_era, publication_invalidated)
+}

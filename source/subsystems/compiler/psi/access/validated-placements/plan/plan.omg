@@ -355,3 +355,204 @@ public machine validated_placement_snapshot(
         reach_mask: validated.reach_mask
     }
 }
+
+// ---------------------------------------------------------------------------
+// `auto_cleanup` package-ownership & consumer-authorization check
+// (`wiki/spec/resources/access.md:211-228`).
+// ---------------------------------------------------------------------------
+
+public const AUTO_CLEANUP_OK: u8 = 0u8;
+public const AUTO_CLEANUP_ERR_MISSING_OWNER: u8 = 1u8;
+public const AUTO_CLEANUP_ERR_PACKAGE_MISMATCH: u8 = 2u8;
+public const AUTO_CLEANUP_ERR_MISSING_CALLABLE: u8 = 3u8;
+public const AUTO_CLEANUP_ERR_UNLISTED_CONSUMER: u8 = 4u8;
+public const AUTO_CLEANUP_ERR_CONFLICTING_SELECTION: u8 = 5u8;
+
+public data AutoCleanupSelection [copy] {
+    has_auto_cleanup: bool8;
+    domain_package_id: u64;
+    carrier_package_id: u64;
+    cleanup_callable_id: u64;
+    authorized_in_allow_consumers: bool8;
+    existing_cleanup_callable_id: u64;
+}
+
+public machine validate_auto_cleanup_selection(
+    sel: AutoCleanupSelection
+) -> u8
+    reaches none {
+    match !sel.has_auto_cleanup {
+        true -> AUTO_CLEANUP_OK,
+        false ->
+            match sel.domain_package_id == 0u64 || sel.carrier_package_id == 0u64 {
+                true -> AUTO_CLEANUP_ERR_MISSING_OWNER,
+                false ->
+                    match sel.domain_package_id != sel.carrier_package_id {
+                        true -> AUTO_CLEANUP_ERR_PACKAGE_MISMATCH,
+                        false ->
+                            match sel.cleanup_callable_id == 0u64 {
+                                true -> AUTO_CLEANUP_ERR_MISSING_CALLABLE,
+                                false ->
+                                    match !sel.authorized_in_allow_consumers {
+                                        true -> AUTO_CLEANUP_ERR_UNLISTED_CONSUMER,
+                                        false ->
+                                            match sel.existing_cleanup_callable_id != 0u64 && sel.existing_cleanup_callable_id != sel.cleanup_callable_id {
+                                                true -> AUTO_CLEANUP_ERR_CONFLICTING_SELECTION,
+                                                false -> AUTO_CLEANUP_OK
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DMA external-loan confinement receipts and scoped ordering roles
+// (`wiki/spec/resources/device_access.md:10-75`).
+// ---------------------------------------------------------------------------
+
+public const DMA_DIR_DEVICE_READ: u8 = 0u8;
+public const DMA_DIR_DEVICE_WRITE: u8 = 1u8;
+public const DMA_DIR_BIDIRECTIONAL: u8 = 2u8;
+
+public const DMA_ROLE_PUBLICATION: u8 = 0u8;
+public const DMA_ROLE_CACHE_MAINTENANCE: u8 = 1u8;
+public const DMA_ROLE_NOTIFICATION: u8 = 2u8;
+public const DMA_ROLE_COMPLETION: u8 = 3u8;
+public const DMA_ROLE_ACQUISITION: u8 = 4u8;
+
+public const DMA_OK: u8 = 0u8;
+public const DMA_ERR_INVALID_DIRECTION: u8 = 1u8;
+public const DMA_ERR_MISSING_RECEIPT: u8 = 2u8;
+public const DMA_ERR_DIRECTION_MISMATCH: u8 = 3u8;
+public const DMA_ERR_BIDIR_REQUIRES_COHERENCE: u8 = 4u8;
+public const DMA_ERR_RANGE_OVERBROAD: u8 = 5u8;
+public const DMA_ERR_ERA_OR_LINEAGE_MISMATCH: u8 = 6u8;
+public const DMA_ERR_RIGHTS_INSUFFICIENT: u8 = 7u8;
+public const DMA_ERR_NOT_RELEASED: u8 = 8u8;
+public const DMA_ERR_ORDERING_INCOMPLETE: u8 = 9u8;
+public const DMA_ERR_ROLE_MISMATCH: u8 = 10u8;
+public const DMA_ERR_DEVICE_OR_SCOPE_MISMATCH: u8 = 11u8;
+public const DMA_ERR_PUBLICATION_INVALIDATED: u8 = 12u8;
+public const DMA_ERR_INVALID_ROLE: u8 = 13u8;
+
+public data DmaConfinementReceipt [copy] {
+    receipt_id: u64;
+    borrower_id: u64;
+    direction: u8;
+    space_id: u64;
+    confined_start: u64;
+    confined_len: u64;
+    mapping_era: u64;
+    lineage_id: u64;
+    granted_rights_mask: u32;
+    has_coherence_protocol: bool8;
+    hardware_isolated: bool8;
+}
+
+public data DmaOrderingEvent [copy] {
+    role: u8;
+    device_instance_id: u64;
+    scope_id: u64;
+    request_id: u64;
+    range_start: u64;
+    range_len: u64;
+    mapping_era: u64;
+}
+
+public machine validate_dma_transfer_confinement(
+    receipt: DmaConfinementReceipt,
+    direction: u8,
+    space_id: u64,
+    addr_start: u64,
+    addr_len: u64,
+    mapping_era: u64,
+    lineage_id: u64,
+    required_rights_mask: u32
+) -> u8
+    reaches none {
+    match direction > DMA_DIR_BIDIRECTIONAL {
+        true -> DMA_ERR_INVALID_DIRECTION,
+        false ->
+            match receipt.receipt_id == 0u64 || receipt.borrower_id == 0u64 {
+                true -> DMA_ERR_MISSING_RECEIPT,
+                false ->
+                    match receipt.direction != direction {
+                        true -> DMA_ERR_DIRECTION_MISMATCH,
+                        false ->
+                            match direction == DMA_DIR_BIDIRECTIONAL && !receipt.has_coherence_protocol {
+                                true -> DMA_ERR_BIDIR_REQUIRES_COHERENCE,
+                                false ->
+                                    match receipt.space_id != space_id || receipt.mapping_era != mapping_era || receipt.lineage_id != lineage_id {
+                                        true -> DMA_ERR_ERA_OR_LINEAGE_MISMATCH,
+                                        false ->
+                                            match (receipt.granted_rights_mask & required_rights_mask) != required_rights_mask {
+                                                true -> DMA_ERR_RIGHTS_INSUFFICIENT,
+                                                false ->
+                                                    match addr_start < receipt.confined_start || addr_len > receipt.confined_len || (addr_start - receipt.confined_start) >(receipt.confined_len - addr_len) {
+                                                        true -> DMA_ERR_RANGE_OVERBROAD,
+                                                        false -> DMA_OK
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+/// Restores CPU custody strictly when confinement, borrower release, and all
+/// ordering/coherence obligations are proved â€” independent of `device_succeeded`.
+public machine validate_dma_completion_release(
+    loan_id: u64,
+    receipt_ok: bool8,
+    borrower_released: bool8,
+    ordering_satisfied: bool8,
+    _device_succeeded: bool8
+) -> u8
+    reaches none {
+    match loan_id == 0u64 || !receipt_ok {
+        true -> DMA_ERR_MISSING_RECEIPT,
+        false ->
+            match !borrower_released {
+                true -> DMA_ERR_NOT_RELEASED,
+                false ->
+                    match !ordering_satisfied {
+                        true -> DMA_ERR_ORDERING_INCOMPLETE,
+                        false -> DMA_OK
+                    }
+            }
+    }
+}
+
+/// Enforces strict role discriminant identity (`Publication`, `CacheMaintenance`,
+/// `Notification`, `Completion`, `Acquisition`) and invalidates `Publication`
+/// after an intersecting write.
+public machine validate_dma_ordering_event(
+    event: DmaOrderingEvent,
+    expected_role: u8,
+    expected_device_id: u64,
+    expected_scope_id: u64,
+    expected_mapping_era: u64,
+    publication_invalidated: bool8
+) -> u8
+    reaches none {
+    match event.role > DMA_ROLE_ACQUISITION || expected_role > DMA_ROLE_ACQUISITION {
+        true -> DMA_ERR_INVALID_ROLE,
+        false ->
+            match event.role != expected_role {
+                true -> DMA_ERR_ROLE_MISMATCH,
+                false ->
+                    match event.device_instance_id == 0u64 || event.device_instance_id != expected_device_id || event.scope_id == 0u64 || event.scope_id != expected_scope_id
+                            || event.mapping_era != expected_mapping_era {
+                        true -> DMA_ERR_DEVICE_OR_SCOPE_MISMATCH,
+                        false ->
+                            match event.role == DMA_ROLE_PUBLICATION && publication_invalidated {
+                                true -> DMA_ERR_PUBLICATION_INVALIDATED,
+                                false -> DMA_OK
+                            }
+                    }
+            }
+    }
+}

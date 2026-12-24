@@ -282,3 +282,169 @@ public machine linear_memory_signatures_test()
     assert_true(|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_ATOMIC_CELL_NOTIFY, notify_sig));
     assert_true(!|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_ATOMIC_WAIT32, notify_sig));
 }
+
+public machine test_executable_installation_and_interruption_fence()
+    satisfies PsiSemanticsFixedImageTests::run
+    crashes? Trap {
+    // 1. BA1-14: AdmittedExecutable, linear CodePlacement, W^X & audience gates
+    let rec: |fi|::AdmittedExecutableRecord = |fi|::AdmittedExecutableRecord {
+        content_digest: 11u64,
+        proof_digest: 22u64,
+        final_bytes_digest: 33u64,
+        footprint_bytes: 4096u64,
+        relocations_valid: true,
+        sealed_by_receiver: true,
+        mutated_since_admission: false
+    };
+    assert_true(|fi|::qualify_admitted_executable(rec) == |fi|::EXEC_INST_OK);
+    mutable bad_rec: |fi|::AdmittedExecutableRecord = rec;
+    bad_rec.mutated_since_admission = true;
+    assert_true(|fi|::qualify_admitted_executable(bad_rec) == |fi|::EXEC_INST_ERR_UNSEALED_OR_MUTATED);
+    bad_rec = rec;
+    bad_rec.sealed_by_receiver = false;
+    assert_true(|fi|::qualify_admitted_executable(bad_rec) == |fi|::EXEC_INST_ERR_UNSEALED_OR_MUTATED);
+
+    let s_decoded: |fi|::CodePlacementState = |fi|::CodePlacementState {
+        phase: |fi|::PLACEMENT_DECODED_ADMITTED,
+        content_digest: 11u64,
+        final_bytes_digest: 33u64,
+        writable: false,
+        executable: false,
+        spent: false
+    };
+    let s_rw: |fi|::CodePlacementState = |fi|::CodePlacementState {
+        phase: |fi|::PLACEMENT_MATERIALIZED_RW_NO_EXEC,
+        content_digest: 11u64,
+        final_bytes_digest: 33u64,
+        writable: true,
+        executable: false,
+        spent: false
+    };
+    let s_ro: |fi|::CodePlacementState = |fi|::CodePlacementState {
+        phase: |fi|::PLACEMENT_FROZEN_RO_NO_EXEC,
+        content_digest: 11u64,
+        final_bytes_digest: 33u64,
+        writable: false,
+        executable: false,
+        spent: false
+    };
+    let s_val: |fi|::CodePlacementState = |fi|::CodePlacementState {
+        phase: |fi|::PLACEMENT_VALIDATED_FINAL_BYTES,
+        content_digest: 11u64,
+        final_bytes_digest: 33u64,
+        writable: false,
+        executable: false,
+        spent: false
+    };
+    let s_rx: |fi|::CodePlacementState = |fi|::CodePlacementState {
+        phase: |fi|::PLACEMENT_INSTALLED_RX,
+        content_digest: 11u64,
+        final_bytes_digest: 33u64,
+        writable: false,
+        executable: true,
+        spent: false
+    };
+    assert_true(|fi|::advance_code_placement(
+        s_decoded,
+        |fi|::PLACEMENT_MATERIALIZED_RW_NO_EXEC,
+        33u64,
+        |fi|::WX_HARDWARE_ENFORCED,
+        |fi|::AUDIENCE_DORMANT_OR_LOCAL,
+        true,
+        true
+    ) == |fi|::EXEC_INST_OK);
+    // Cannot skip straight from decoded to installed RX!
+    assert_true(|fi|::advance_code_placement(
+        s_decoded,
+        |fi|::PLACEMENT_INSTALLED_RX,
+        33u64,
+        |fi|::WX_HARDWARE_ENFORCED,
+        |fi|::AUDIENCE_DORMANT_OR_LOCAL,
+        true,
+        true
+    ) == |fi|::EXEC_INST_ERR_INVALID_TRANSITION);
+    assert_true(|fi|::advance_code_placement(
+        s_rw,
+        |fi|::PLACEMENT_FROZEN_RO_NO_EXEC,
+        33u64,
+        |fi|::WX_HARDWARE_ENFORCED,
+        |fi|::AUDIENCE_DORMANT_OR_LOCAL,
+        true,
+        true
+    ) == |fi|::EXEC_INST_OK);
+    assert_true(|fi|::advance_code_placement(
+        s_ro,
+        |fi|::PLACEMENT_VALIDATED_FINAL_BYTES,
+        33u64,
+        |fi|::WX_HARDWARE_ENFORCED,
+        |fi|::AUDIENCE_DORMANT_OR_LOCAL,
+        true,
+        true
+    ) == |fi|::EXEC_INST_OK);
+    assert_true(|fi|::advance_code_placement(
+        s_ro,
+        |fi|::PLACEMENT_VALIDATED_FINAL_BYTES,
+        99u64,
+        |fi|::WX_HARDWARE_ENFORCED,
+        |fi|::AUDIENCE_DORMANT_OR_LOCAL,
+        true,
+        true
+    ) == |fi|::EXEC_INST_ERR_MISSING_COMMITMENT);
+    assert_true(|fi|::advance_code_placement(s_val, |fi|::PLACEMENT_INSTALLED_RX, 33u64, |fi|::WX_UNSUPPORTED, |fi|::AUDIENCE_DORMANT_OR_LOCAL, true, true) == |fi|::EXEC_INST_ERR_WX_UNSUPPORTED);
+    assert_true(|fi|::advance_code_placement(
+        s_val,
+        |fi|::PLACEMENT_INSTALLED_RX,
+        33u64,
+        |fi|::WX_CONVENTION_ONLY,
+        |fi|::AUDIENCE_FUTURE_REMOTE_FETCHER,
+        false,
+        false
+    ) == |fi|::EXEC_INST_ERR_VISIBILITY_REQUIRED);
+    assert_true(|fi|::advance_code_placement(
+        s_val,
+        |fi|::PLACEMENT_INSTALLED_RX,
+        33u64,
+        |fi|::WX_CONVENTION_ONLY,
+        |fi|::AUDIENCE_FUTURE_REMOTE_FETCHER,
+        true,
+        false
+    ) == |fi|::EXEC_INST_OK);
+    assert_true(|fi|::advance_code_placement(
+        s_rx,
+        |fi|::PLACEMENT_RETIRED_RW,
+        33u64,
+        |fi|::WX_HARDWARE_ENFORCED,
+        |fi|::AUDIENCE_POSSIBLE_ACTIVE_EXECUTOR,
+        true,
+        false
+    ) == |fi|::EXEC_INST_ERR_QUIESCENCE_REQUIRED);
+    assert_true(|fi|::advance_code_placement(
+        s_rx,
+        |fi|::PLACEMENT_RETIRED_RW,
+        33u64,
+        |fi|::WX_HARDWARE_ENFORCED,
+        |fi|::AUDIENCE_POSSIBLE_ACTIVE_EXECUTOR,
+        true,
+        true
+    ) == |fi|::EXEC_INST_OK);
+
+    // 2. BA1-15 / LANG-05: InterruptionFenceEvidence
+    let ok_ev: |fi|::InterruptionFenceEvidence = |fi|::InterruptionFenceEvidence {
+        root_route_id: 1u64,
+        handler_id: 2u64,
+        async_source_id: 3u64,
+        execution_context_id: 4u64,
+        interrupted_context_id: 4u64,
+        same_context_proved_by_root: true
+    };
+    assert_true(|fi|::validate_interruption_fence_evidence(ok_ev) == |fi|::INT_FENCE_OK);
+    mutable bad_ev: |fi|::InterruptionFenceEvidence = ok_ev;
+    bad_ev.root_route_id = 0u64;
+    assert_true(|fi|::validate_interruption_fence_evidence(bad_ev) == |fi|::INT_FENCE_ERR_MISSING_ROOT_ROUTE);
+    bad_ev = ok_ev;
+    bad_ev.interrupted_context_id = 9u64;
+    assert_true(|fi|::validate_interruption_fence_evidence(bad_ev) == |fi|::INT_FENCE_ERR_CROSS_CONTEXT);
+    bad_ev = ok_ev;
+    bad_ev.same_context_proved_by_root = false;
+    assert_true(|fi|::validate_interruption_fence_evidence(bad_ev) == |fi|::INT_FENCE_ERR_CROSS_CONTEXT);
+}

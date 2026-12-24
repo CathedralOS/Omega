@@ -787,3 +787,24 @@ public machine test_core_resident_and_core_each_intrinsics()
         && |sealed_intrinsics|::core_each_is_merge(|sealed_intrinsics|::CORE_EACH_SPARSE_MERGE) && !bad_each.found;
     require_true(ok);
 }
+
+public machine test_vector_control_register_invalidation()
+    satisfies LanguageCoreCatalogsTests::run
+    crashes? Trap {
+    require_true(|inline_asm|::invalidates_vector_state(|inline_asm|::ASM_CTRL_REG_CR0));
+    require_true(|inline_asm|::invalidates_vector_state(|inline_asm|::ASM_CTRL_REG_CR4));
+    require_true(|inline_asm|::invalidates_vector_state(|inline_asm|::ASM_CTRL_REG_XCR0));
+    require_true(|inline_asm|::invalidates_vector_state(|inline_asm|::ASM_CTRL_REG_CPACR_EL1));
+    require_true(!|inline_asm|::invalidates_vector_state(|inline_asm|::ASM_CTRL_REG_CR2));
+    require_true(!|inline_asm|::invalidates_vector_state(|inline_asm|::ASM_CTRL_REG_CR3));
+    require_true(!|inline_asm|::invalidates_vector_state(99u8));
+
+    let xset: |inline_asm|::AsmCodeResult = |inline_asm|::asm_vector_control_reg_from_write_mnemonic("xsetbv");
+    let cpacr: |inline_asm|::AsmCodeResult = |inline_asm|::asm_vector_control_reg_from_write_mnemonic("write_cpacr_el1");
+    let bad: |inline_asm|::AsmCodeResult = |inline_asm|::asm_vector_control_reg_from_write_mnemonic("nop");
+    require_true(xset.found && xset.code == |inline_asm|::ASM_CTRL_REG_XCR0);
+    require_true(cpacr.found && cpacr.code == |inline_asm|::ASM_CTRL_REG_CPACR_EL1);
+    require_true(!bad.found);
+    require_true(bytes_equal(|inline_asm|::asm_vector_control_reg_name(|inline_asm|::ASM_CTRL_REG_XCR0), "xcr0"));
+    require_true(bytes_equal(|inline_asm|::asm_vector_control_reg_name(|inline_asm|::ASM_CTRL_REG_CPACR_EL1), "cpacr_el1"));
+}

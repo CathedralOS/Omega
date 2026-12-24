@@ -48,7 +48,10 @@ public const ASM_CTRL_REG_CR0: u8 = 0u8;
 public const ASM_CTRL_REG_CR2: u8 = 1u8;
 public const ASM_CTRL_REG_CR3: u8 = 2u8;
 public const ASM_CTRL_REG_CR4: u8 = 3u8;
+public const ASM_CTRL_REG_XCR0: u8 = 4u8;
+public const ASM_CTRL_REG_CPACR_EL1: u8 = 5u8;
 public const ASM_CTRL_REG_COUNT: u64 = 4u64;
+public const ASM_VEC_CTRL_REG_COUNT: u64 = 6u64;
 
 public const ASM_FENCE_COUNT: u64 = 6u64;
 public const ASM_INT_CTRL_COUNT: u64 = 2u64;
@@ -3015,5 +3018,50 @@ public machine x86_flags_env_restore_arithmetic_bits(
     reaches none {
     X86FlagsEnvironment {
         rflags: (environment.rflags & ~X86_FLAGS_ARITHMETIC_MASK) | (image & X86_FLAGS_ARITHMETIC_MASK)
+    }
+}
+
+// Vector-state control-register classification (`wiki/spec/language/assembly.md:353-357`).
+// In freestanding or kernel code, writes to x86-64 `CR0`/`CR4`/`XCR0` or AArch64
+// `CPACR_EL1` invalidate previously established `cpu_supports(...)` vector facts.
+public machine invalidates_vector_state(
+    ctrl_reg: u8
+) -> bool8
+    reaches none {
+    match ctrl_reg {
+        0u8 -> true, // CR0
+        3u8 -> true, // CR4
+        4u8 -> true, // XCR0
+        5u8 -> true, // CPACR_EL1
+        _ -> false
+    }
+}
+
+public machine asm_vector_control_reg_name(
+    ctrl_reg: u8
+) -> @[u8]
+    reaches none {
+    match ctrl_reg {
+        0u8 -> "cr0",
+        1u8 -> "cr2",
+        2u8 -> "cr3",
+        3u8 -> "cr4",
+        4u8 -> "xcr0",
+        5u8 -> "cpacr_el1",
+        _ -> ""
+    }
+}
+
+public machine asm_vector_control_reg_from_write_mnemonic(
+    mnemonic: @[u8]
+) -> AsmCodeResult
+    reaches none {
+    transition {
+        bytes_equal(mnemonic, "write_cr0") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR0 },
+        bytes_equal(mnemonic, "write_cr3") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR3 },
+        bytes_equal(mnemonic, "write_cr4") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR4 },
+        bytes_equal(mnemonic, "write_xcr0") || bytes_equal(mnemonic, "xsetbv") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_XCR0 },
+        bytes_equal(mnemonic, "write_cpacr_el1") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CPACR_EL1 },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
     }
 }
