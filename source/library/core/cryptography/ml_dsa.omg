@@ -5,6 +5,7 @@
 // Note: This implementation has not undergone an independent side-channel or
 // memory-erasure audit. Callers must supply cryptographically secure random
 // bytes for `seed` (and `rnd` when using hedged signing) from an OS CSPRNG.
+use collections/byte_observation.omg as byte_obs;
 use cryptography/sha3.omg;
 use math/nat.omg;
 
@@ -1238,12 +1239,29 @@ machine copy_bytes(
             && byte_index <= count
         reaches none
         terminates by count - byte_index {
-        transition byte_index < count {
+        transition count - byte_index >= 8u64 {
             true -> {
-                destination[dst_offset + byte_index] = source[src_offset + byte_index];
-                copy_loop(source, src_offset, destination, dst_offset, count, byte_index + 1u64)
+                let src_pos: u64 = src_offset + byte_index;
+                let dst_pos: u64 = dst_offset + byte_index;
+                let word_ok: bool8 = source.length >= 8u64 && src_pos <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64;
+                transition word_ok {
+                    true -> {
+                        let word: u64 = |byte_obs|::load_u64_le(source, src_pos);
+                        |byte_obs|::store_u64_le(destination, dst_pos, word);
+                        copy_loop(source, src_offset, destination, dst_offset, count, byte_index + 8u64)
+                    },
+                    _ -> {}
+                }
             },
-            _ -> {}
+            _ -> {
+                transition byte_index < count {
+                    true -> {
+                        destination[dst_offset + byte_index] = source[src_offset + byte_index];
+                        copy_loop(source, src_offset, destination, dst_offset, count, byte_index + 1u64)
+                    },
+                    _ -> {}
+                }
+            }
         }
     }
 }

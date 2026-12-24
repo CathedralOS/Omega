@@ -816,10 +816,7 @@ public machine digest_slice(
                 },
                 _ -> {}
             };
-            transition sha256.bad {
-                true -> clear_refused(sha256, 0u64),
-                _ -> write_digest(sha256, 0u64)
-            }
+            write_digest(sha256, 0u64)
         }
     }
 
