@@ -569,10 +569,7 @@ public machine seed_provider_sources_fixed_point(
                 transition r.added && next_q <= cap && next_q <= queued.length && next_l <= loaded.length && next_q > queued_len {
                     true -> {
                         let next_rem: u64 = cap - next_q;
-                        transition next_rem < remaining_slots {
-                            true -> step(rules, rule_len, loaded, next_l, queued, cap, next_q, next_rem, rounds + 1u64),
-                            _ -> ProviderSeedOutcome { status: ASM_OK, queued_count: next_q, rounds: rounds }
-                        }
+                        step(rules, rule_len, loaded, next_l, queued, cap, next_q, next_rem, rounds + 1u64)
                     },
                     _ -> ProviderSeedOutcome { status: ASM_OK, queued_count: next_q, rounds: rounds }
                 }
