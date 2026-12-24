@@ -2,7 +2,6 @@
 
 use crate::component_description::StackDemandFacts;
 use provider_admission::AdmittedNativeCallableAuthority;
-use std::path::PathBuf;
 use std::sync::Arc;
 use target_bound_proposal::AdmittedNativeComponentCall;
 
@@ -123,10 +122,14 @@ impl NativeComponentProduct {
 #[derive(Debug, Clone)]
 pub struct NativeComponentPublicationReceipt {
     product: Arc<NativeComponentProduct>,
-    path: PathBuf, // On-disk path whose filename must match `product.locator().image_filename()`.
+    path: Arc<std::path::Path>, // On-disk path whose filename must match `product.locator().image_filename()`.
 }
 impl NativeComponentPublicationReceipt {
-    pub fn verify(product: Arc<NativeComponentProduct>, path: PathBuf) -> Result<Self, String> {
+    pub fn verify(
+        product: Arc<NativeComponentProduct>,
+        path: impl Into<Arc<std::path::Path>>,
+    ) -> Result<Self, String> {
+        let path = path.into();
         if path.file_name().and_then(|name| name.to_str())
             != Some(product.locator().image_filename().as_str())
         {
@@ -142,7 +145,7 @@ impl NativeComponentPublicationReceipt {
     pub const fn product(&self) -> &Arc<NativeComponentProduct> {
         &self.product
     }
-    pub const fn path(&self) -> &PathBuf {
+    pub fn path(&self) -> &std::path::Path {
         &self.path
     }
     pub fn revalidate(&self) -> Result<(), String> {

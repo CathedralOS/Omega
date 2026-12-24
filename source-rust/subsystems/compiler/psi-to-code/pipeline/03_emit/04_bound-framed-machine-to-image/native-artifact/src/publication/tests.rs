@@ -78,7 +78,7 @@ fn publication_digests_without_recheck_reports_detect_substitution() {
     }
     assert!(receipt.has_consistent_installation_identity());
     let mut substituted = receipt.clone();
-    substituted.output_path = PathBuf::from("other");
+    substituted.output_path = PathBuf::from("other").into();
     assert!(!substituted.has_consistent_installation_identity());
     let mut substituted = receipt.clone();
     substituted.container_byte_count += 1;

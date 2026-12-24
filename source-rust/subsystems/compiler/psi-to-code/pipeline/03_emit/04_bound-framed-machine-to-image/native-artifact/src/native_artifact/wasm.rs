@@ -38,10 +38,10 @@ pub struct WasmArtifactInput {
     pub psi: Arc<terminal_codec::CanonicalTerminalArtifact>,
     pub target_profile: target::TargetProfile,
     pub target: target::NativeTarget,
-    pub file_name: String,
+    pub file_name: Arc<str>,
     pub wasm_bytes: Vec<u8>,
-    pub wit_text: Option<String>,
-    pub exported_symbols: Vec<String>,
+    pub wit_text: Option<Arc<str>>,
+    pub exported_symbols: Vec<Arc<str>>,
     pub is_memory64: bool,
     pub providers: NativeImageProviders,
 }
@@ -54,10 +54,10 @@ pub struct RetainedWasmArtifact {
     psi: Arc<terminal_codec::CanonicalTerminalArtifact>,
     target_profile: target::TargetProfile, // Must satisfy `is_wasm()`; selects the expected `\0asm` version header.
     target: target::NativeTarget,
-    file_name: String,   // Must be non-empty; bound into `identity`.
+    file_name: Arc<str>, // Must be non-empty; bound into `identity`.
     wasm_bytes: Vec<u8>, // Must start with `\0asm\x0d\0\x01\0` for WASI P2 components or `\0asm\x01\0\0\0` for core modules.
-    wit_text: Option<String>,
-    exported_symbols: Vec<String>,
+    wit_text: Option<Arc<str>>,
+    exported_symbols: Vec<Arc<str>>,
     is_memory64: bool,
     providers: NativeImageProviders,
     identity: WasmNativeArtifactIdentity, // Domain-separated BLAKE3 over target name, file name, and `wasm_bytes`.
@@ -173,7 +173,7 @@ impl RetainedWasmArtifact {
         self.wit_text.as_deref()
     }
 
-    pub fn exported_symbols(&self) -> &[String] {
+    pub fn exported_symbols(&self) -> &[Arc<str>] {
         &self.exported_symbols
     }
 

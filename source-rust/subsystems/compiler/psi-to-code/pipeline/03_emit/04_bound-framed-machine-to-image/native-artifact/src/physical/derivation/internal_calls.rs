@@ -336,24 +336,24 @@ pub(super) fn derive_boundary_internal_call_child(
         );
         let role = BoundaryTraitSettlementRole::InstalledProviderInternalCall {
             boundary: *boundary,
-            provider_declaration: provider_declaration.to_owned(),
+            provider_declaration: provider_declaration.into(),
             provider_identity: admission
                 .entry_facts()
                 .identities
                 .text(conformance.provider_identity)
                 .unwrap_or_default()
-                .to_string(),
+                .into(),
             candidate_identity: admission
                 .entry_facts()
                 .identities
                 .text(conformance.candidate_identity)
                 .unwrap_or_default()
-                .to_string(),
+                .into(),
             call: custody,
         };
         PhysicalChildParent::BoundaryTraitSettlement(crate::physical::BoundaryTraitSettlement {
             occurrence: *occurrence,
-            requirement_identity: requirement_identity.to_owned(),
+            requirement_identity: requirement_identity.into(),
             selected_supply: plan.plan_digest().into(),
             target,
             role,

@@ -1030,7 +1030,7 @@ pub(super) fn derive_normalized_foreign_child(
     let parent =
         PhysicalChildParent::BoundaryTraitSettlement(crate::physical::BoundaryTraitSettlement {
             occurrence: *occurrence,
-            requirement_identity: requirement_identity.to_owned(),
+            requirement_identity: requirement_identity.into(),
             selected_supply,
             target,
             role,

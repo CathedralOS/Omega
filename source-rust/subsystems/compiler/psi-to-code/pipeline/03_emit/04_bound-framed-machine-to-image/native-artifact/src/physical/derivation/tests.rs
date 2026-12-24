@@ -1397,7 +1397,7 @@ fn physical_child_identity_binds_every_retained_field() {
                     b"boundary settlement occurrence",
                 ),
             ),
-            requirement_identity: "Process::exit".to_owned(),
+            requirement_identity: "Process::exit".into(),
             selected_supply: NativeSelectedProviderPlanDigest::from_digest([7; 32]).into(),
             target: NativeTarget::linux_x64(),
             role: BoundaryTraitSettlementRole::CompilerBuiltin {
@@ -1658,7 +1658,7 @@ fn physical_child_identity_binds_the_normalized_foreign_relocation() {
     let parent =
         PhysicalChildParent::BoundaryTraitSettlement(crate::physical::BoundaryTraitSettlement {
             occurrence: projection.boundary_occurrences()[0],
-            requirement_identity: "Process::exit".to_owned(),
+            requirement_identity: "Process::exit".into(),
             selected_supply: NativeSelectedProviderPlanDigest::from_digest([7; 32]).into(),
             target: NativeTarget::linux_x64(),
             role: BoundaryTraitSettlementRole::CompilerBuiltin {

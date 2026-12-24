@@ -19,6 +19,7 @@
 // installation via `PublicationObservers`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::ExecutableContainerDigest;
 use crate::digest_encoder::DomainDigestEncoder;
@@ -64,7 +65,7 @@ fn native_package_evidence_digest(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePublicationComponent {
-    relative_path: PathBuf,
+    relative_path: Arc<Path>,
     byte_count: usize,
     digest: PackageComponentDigest,
 }
@@ -81,8 +82,8 @@ impl PackagePublicationComponent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativePackagePublicationReceipt {
-    package_root: PathBuf,    // Must end in `<application_name>.app`.
-    application_name: String, // Local ASCII `[A-Za-z0-9_-]+`; prevents path traversal and XML escaping hazards in `Info.plist`.
+    package_root: Arc<Path>,    // Must end in `<application_name>.app`.
+    application_name: Arc<str>, // Local ASCII `[A-Za-z0-9_-]+`; prevents path traversal and XML escaping hazards in `Info.plist`.
     application_identifier: target::ApplicationIdentifier, // Must match both `CFBundleIdentifier` in `Info.plist` and the Mach-O `CodeDirectory` identifier.
     executable_container_digest: ExecutableContainerDigest,
     executable_byte_count: usize, // Must equal `components[1].byte_count`.
@@ -92,13 +93,15 @@ pub struct NativePackagePublicationReceipt {
 
 impl NativePackagePublicationReceipt {
     pub fn new(
-        package_root: PathBuf,
-        application_name: String,
+        package_root: impl Into<Arc<Path>>,
+        application_name: impl Into<Arc<str>>,
         application_identifier: target::ApplicationIdentifier,
         executable_container_digest: ExecutableContainerDigest,
         executable_byte_count: usize,
         components: Vec<PackagePublicationComponent>,
     ) -> Self {
+        let package_root = package_root.into();
+        let application_name = application_name.into();
         let package_evidence_digest = native_package_evidence_digest(
             &package_root,
             &application_name,
@@ -148,10 +151,11 @@ impl NativePackagePublicationReceipt {
     pub(crate) fn executable_component(&self) -> Option<&PackagePublicationComponent> {
         let macos_expected = Path::new("Contents")
             .join("MacOS")
-            .join(&self.application_name);
-        let ios_expected = PathBuf::from(&self.application_name);
+            .join(self.application_name.as_ref());
+        let ios_expected = PathBuf::from(self.application_name.as_ref());
         let mut matching = self.components.iter().filter(|component| {
-            component.relative_path == macos_expected || component.relative_path == ios_expected
+            component.relative_path.as_ref() == macos_expected.as_path()
+                || component.relative_path.as_ref() == ios_expected.as_path()
         });
         let component = matching.next()?;
         matching.next().is_none().then_some(component)
@@ -165,11 +169,11 @@ impl NativePackagePublicationReceipt {
             Path::new("Contents").join("Info.plist"),
             Path::new("Contents")
                 .join("MacOS")
-                .join(&self.application_name),
+                .join(self.application_name.as_ref()),
         ];
         let ios_members = [
             PathBuf::from("Info.plist"),
-            PathBuf::from(&self.application_name),
+            PathBuf::from(self.application_name.as_ref()),
         ];
         let matches_layout = |contract_members: &[PathBuf; 2]| {
             self.components.len() == contract_members.len()
@@ -177,7 +181,9 @@ impl NativePackagePublicationReceipt {
                     .components
                     .iter()
                     .zip(contract_members)
-                    .all(|(component, expected)| component.relative_path == *expected)
+                    .all(|(component, expected)| {
+                        component.relative_path.as_ref() == expected.as_path()
+                    })
         };
         let members_match = matches_layout(&macos_members) || matches_layout(&ios_members);
         let root_matches = self
@@ -185,7 +191,7 @@ impl NativePackagePublicationReceipt {
             .file_name()
             .and_then(|file_name| file_name.to_str())
             .and_then(|file_name| file_name.strip_suffix(".app"))
-            == Some(self.application_name.as_str());
+            == Some(self.application_name.as_ref());
         let executable_matches =
             members_match && self.components[1].byte_count == self.executable_byte_count;
         members_match
@@ -521,14 +527,14 @@ fn publish_package_with_observers(
     let components = members
         .iter()
         .map(|(relative, bytes)| PackagePublicationComponent {
-            relative_path: relative.clone(),
+            relative_path: Arc::from(relative.as_path()),
             byte_count: bytes.len(),
             digest: package_component_digest(bytes),
         })
         .collect();
     Ok(NativePackagePublicationReceipt::new(
         app_root,
-        application_name.to_owned(),
+        application_name,
         application_identifier.clone(),
         executable_container_digest,
         executable_bytes.len(),

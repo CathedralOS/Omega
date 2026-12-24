@@ -344,7 +344,8 @@ fn driver_produce_branches_to_wasm_and_runs_in_wasmtime() {
     assert!(
         wasm_artifact
             .exported_symbols()
-            .contains(&"fact".to_owned())
+            .iter()
+            .any(|symbol| symbol.as_ref() == "fact")
     );
     assert!(!wasm_artifact.is_memory64());
 
