@@ -1767,21 +1767,47 @@ pub(crate) fn decide_indexed_with_arrivals(
             // (`Falsehood` -> `ex_falso`), avoiding a redundant full search over
             // the same connected component on weakenable join arrivals.
             if let Some(disconnected) = knowledge.disconnected_from_last_narrow(graph, point)? {
-                let mut disjoint_activity = activity.continuation();
-                let disjoint_absurd = search_proof_evidence(
-                    context,
-                    &tables.values,
-                    id,
-                    obligation,
-                    &Proposition::Falsehood,
-                    prove::PropositionSlice::Borrowed(&disconnected.assumptions),
-                    &disconnected.axioms,
-                    unreached,
-                    &mut disjoint_activity,
-                    None,
-                    false,
-                );
-                activity.record_continuation_work(&mut disjoint_activity);
+                let disjoint_absurd = if !diagnose {
+                    super::knowledge_index::try_direct_proof(
+                        context,
+                        &Proposition::Falsehood,
+                        prove::PropositionSlice::Borrowed(&disconnected.assumptions),
+                        &disconnected.axioms,
+                        0,
+                    )
+                    .and_then(|proof| {
+                        semantic_vocabulary::EvidenceIdentity::new(obligation.get()).map(
+                            |identity| ProofEvidenceEnvelope {
+                                identity,
+                                proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                                proof,
+                            },
+                        )
+                    })
+                    .ok_or_else(|| {
+                        narrowed_result
+                            .as_ref()
+                            .expect_err("checked Ok above")
+                            .clone()
+                    })
+                } else {
+                    let mut disjoint_activity = activity.continuation();
+                    let result = search_proof_evidence(
+                        context,
+                        &tables.values,
+                        id,
+                        obligation,
+                        &Proposition::Falsehood,
+                        prove::PropositionSlice::Borrowed(&disconnected.assumptions),
+                        &disconnected.axioms,
+                        unreached,
+                        &mut disjoint_activity,
+                        None,
+                        false,
+                    );
+                    activity.record_continuation_work(&mut disjoint_activity);
+                    result
+                };
                 if let Ok(mut absurd) = disjoint_absurd {
                     let both = proof_admission::ProofNode {
                         conclusion: Proposition::Conjunction(vec![

@@ -2531,10 +2531,137 @@ fn argument_bounds(
 
 /// Builds the `ArrivalInvariant { edge }` goal by substituting edge arguments into the
 /// destination predicate (or `Truth` if none).
+fn is_pure_scalar_term(term: &ScalarTerm) -> bool {
+    match term {
+        ScalarTerm::Value { .. } | ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } => true,
+        ScalarTerm::BooleanNot { operand } => is_pure_scalar_term(operand),
+        ScalarTerm::BooleanEqual { left, right }
+        | ScalarTerm::IntegerEqual { left, right, .. }
+        | ScalarTerm::IntegerLessThan { left, right, .. }
+        | ScalarTerm::IntegerLessOrEqual { left, right, .. }
+        | ScalarTerm::IntegerBitwiseAnd { left, right, .. }
+        | ScalarTerm::IntegerBitwiseOr { left, right, .. }
+        | ScalarTerm::IntegerBitwiseXor { left, right, .. } => {
+            is_pure_scalar_term(left) && is_pure_scalar_term(right)
+        }
+        ScalarTerm::WrappingIntegerShiftLeft { value, count, .. }
+        | ScalarTerm::WrappingIntegerShiftRight { value, count, .. }
+        | ScalarTerm::ExactIntegerShiftLeft { value, count, .. }
+        | ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
+            is_pure_scalar_term(value) && is_pure_scalar_term(count)
+        }
+        ScalarTerm::ExactIntegerAdd { left, right, .. }
+        | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+        | ScalarTerm::ExactIntegerMultiply { left, right, .. }
+        | ScalarTerm::ExactIntegerDivide { left, right, .. }
+        | ScalarTerm::ExactIntegerRemainder { left, right, .. }
+        | ScalarTerm::WrappingIntegerDivide { left, right, .. }
+        | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
+        | ScalarTerm::SaturatingIntegerDivide { left, right, .. }
+        | ScalarTerm::SaturatingIntegerRemainder { left, right, .. }
+        | ScalarTerm::WrappingIntegerAdd { left, right, .. }
+        | ScalarTerm::SaturatingIntegerAdd { left, right, .. }
+        | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
+        | ScalarTerm::SaturatingIntegerSubtract { left, right, .. }
+        | ScalarTerm::WrappingIntegerMultiply { left, right, .. }
+        | ScalarTerm::SaturatingIntegerMultiply { left, right, .. } => {
+            is_pure_scalar_term(left) && is_pure_scalar_term(right)
+        }
+        ScalarTerm::IntegerBitwiseNot { operand, .. }
+        | ScalarTerm::IntegerWiden { operand, .. }
+        | ScalarTerm::IntegerExactCast { operand, .. } => is_pure_scalar_term(operand),
+        ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::Application { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::IeeeFloatBits { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. } => false,
+    }
+}
+
+fn is_pure_scalar_renameable(proposition: &Proposition, tables: &MachineTables) -> bool {
+    let mut ok = true;
+    fn check_prop(proposition: &Proposition, ok: &mut bool) {
+        if !*ok {
+            return;
+        }
+        match proposition {
+            Proposition::Truth | Proposition::Falsehood | Proposition::CpuSupports(_) => {}
+            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                for part in parts {
+                    check_prop(part, ok);
+                }
+            }
+            Proposition::Equal(left, right) => {
+                if matches!(left, ScalarTerm::Boolean(_))
+                    || matches!(right, ScalarTerm::Boolean(_))
+                    || !is_pure_scalar_term(left)
+                    || !is_pure_scalar_term(right)
+                {
+                    *ok = false;
+                }
+            }
+            Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
+                if !is_pure_scalar_term(left) || !is_pure_scalar_term(right) {
+                    *ok = false;
+                }
+            }
+            Proposition::IntegerMathLessThan(..) | Proposition::IntegerMathLessOrEqual(..) => {
+                proposition.visit_scalar_terms(|term| {
+                    if *ok && !is_pure_scalar_term(term) {
+                        *ok = false;
+                    }
+                });
+            }
+            Proposition::Atom(_)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => *ok = false,
+        }
+    }
+    check_prop(proposition, &mut ok);
+    if !ok {
+        return false;
+    }
+    proposition.visit_value_ids(|value| {
+        if ok
+            && matches!(
+                tables.values.get(value).map(|row| row.origin),
+                Some(terminal_check_tables::values::ValueOrigin::StorageContent {
+                    after: None,
+                    ..
+                }) | None
+            )
+        {
+            ok = false;
+        }
+    });
+    ok
+}
+
 pub(super) struct PreparedTargetPredicate {
     fact: terminal_check_tables::FactId,
     predicate: Proposition,
     has_structural_term: bool,
+    pure_scalar_renameable: bool,
     entry_reads: Vec<crate::places::bindings::join::EntryRead>,
 }
 
@@ -2638,6 +2765,7 @@ fn arrival_goal_inner<'a>(
             })?;
             let mut has_structural_term = false;
             let mut entry_reads = Vec::new();
+            let pure_scalar_renameable = is_pure_scalar_renameable(&predicate, tables);
             if !matches!(predicate, Proposition::Truth) {
                 predicate.visit_scalar_terms(|term| {
                     if matches!(term, ScalarTerm::StructuralRead { .. }) {
@@ -2654,6 +2782,7 @@ fn arrival_goal_inner<'a>(
                 fact,
                 predicate,
                 has_structural_term,
+                pure_scalar_renameable,
                 entry_reads,
             });
         }
@@ -2669,6 +2798,7 @@ fn arrival_goal_inner<'a>(
         })?;
         let mut has_structural_term = false;
         let mut entry_reads = Vec::new();
+        let pure_scalar_renameable = is_pure_scalar_renameable(&predicate, tables);
         if !matches!(predicate, Proposition::Truth) {
             predicate.visit_scalar_terms(|term| {
                 if matches!(term, ScalarTerm::StructuralRead { .. }) {
@@ -2685,6 +2815,7 @@ fn arrival_goal_inner<'a>(
             fact,
             predicate,
             has_structural_term,
+            pure_scalar_renameable,
             entry_reads,
         };
         &owned_target
@@ -2745,8 +2876,25 @@ fn arrival_goal_inner<'a>(
         && erased_bindings.is_empty()
         && entry_reads.is_empty()
         && !prepared.has_structural_term
-        && join.structural_parameters.is_empty()
-        && structural.is_empty()
+        && ((join.structural_parameters.is_empty() && structural.is_empty())
+            || (prepared.pure_scalar_renameable
+                && join
+                    .parameters
+                    .iter()
+                    .zip(arguments)
+                    .all(|(formal, &actual)| {
+                        formal.id == actual
+                            || tables.values.get(actual).is_some_and(|row| {
+                                row.scalar_type == formal.scalar_type
+                                    && !matches!(
+                                        row.origin,
+                                        terminal_check_tables::values::ValueOrigin::StorageContent {
+                                            after: None,
+                                            ..
+                                        }
+                                    )
+                            })
+                    })))
     {
         return rename(predicate.clone(), &renaming)
             .map_err(|detail| refusal(RefusalReason::ForeignIdentity, id, concerns, detail));
