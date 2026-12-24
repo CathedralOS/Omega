@@ -49,39 +49,6 @@ public machine seg_extent(
     PathSeg { kind: 5u64, a: 0u64, b: 0u64 }
 }
 
-public data Loc4 [copy] {
-    root: u64;
-    len: u64;
-    segs: [PathSeg; 4];
-}
-
-public machine loc_empty(
-    root: u64
-) -> Loc4
-    ensures result.len == 0u64 {
-    let z: PathSeg = seg_field(0u64);
-    Loc4 { root: root, len: 0u64, segs: [z, z, z, z] }
-}
-
-public machine loc_1(
-    root: u64,
-    s0: PathSeg
-) -> Loc4
-    ensures result.len == 1u64 {
-    let z: PathSeg = seg_field(0u64);
-    Loc4 { root: root, len: 1u64, segs: [s0, z, z, z] }
-}
-
-public machine loc_2(
-    root: u64,
-    s0: PathSeg,
-    s1: PathSeg
-) -> Loc4
-    ensures result.len == 2u64 {
-    let z: PathSeg = seg_field(0u64);
-    Loc4 { root: root, len: 2u64, segs: [s0, s1, z, z] }
-}
-
 public machine seg_equal(
     x: PathSeg,
     y: PathSeg
@@ -173,15 +140,6 @@ public machine loc_equal_slices(
     }
 }
 
-public machine loc_equal(
-    a: Loc4,
-    b: Loc4
-) -> bool8
-    requires a.len <= 4u64
-    requires b.len <= 4u64 {
-    loc_equal_slices(a.root, @a.segs[..], a.len, b.root, @b.segs[..], b.len)
-}
-
 machine loc_overlaps_slice_loop(
     a_segs: @[PathSeg],
     b_segs: @[PathSeg],
@@ -224,20 +182,6 @@ public machine loc_overlaps_slices(
     }
 }
 
-public machine loc_overlaps(
-    a: Loc4,
-    b: Loc4
-) -> bool8
-    requires a.len <= 4u64
-    requires b.len <= 4u64 {
-    loc_overlaps_slices(a.root, @a.segs[..], a.len, b.root, @b.segs[..], b.len)
-}
-
-public data DerivationPair [copy] {
-    source: Loc4;
-    dest: Loc4;
-}
-
 // Flat CSR derivation record referencing arbitrary-length segment slices in a shared `segs` pool.
 public data DerivationSpan [copy] {
     source_root: u64;
@@ -246,11 +190,6 @@ public data DerivationSpan [copy] {
     dest_root: u64;
     dest_start: u64;
     dest_len: u64;
-}
-
-public machine empty_derivation(
-) -> DerivationPair {
-    DerivationPair { source: loc_empty(0u64), dest: loc_empty(0u64) }
 }
 
 machine derivation_has_conflict_csr_scan(
@@ -307,54 +246,4 @@ public machine derivation_is_disjoint_csr(
     requires len <= pairs.length
     requires index < len {
     !derivation_has_conflict_csr_scan(pairs, len, segs, index, 0u64)
-}
-
-machine derivation_has_conflict_slice_scan(
-    pairs: @[DerivationPair],
-    len: u64,
-    target_idx: u64,
-    other_idx: u64
-) -> bool8
-    requires len <= pairs.length
-    requires target_idx < len
-    requires other_idx <= len
-    terminates by len - other_idx {
-    transition (other_idx < len) {
-        false -> false,
-        true -> {
-            let a: DerivationPair = pairs[target_idx];
-            let b: DerivationPair = pairs[other_idx];
-            transition (a.source.len <= 4u64 && a.dest.len <= 4u64 && b.source.len <= 4u64 && b.dest.len <= 4u64) {
-                false -> true,
-                true -> {
-                    let identical: bool8 = loc_equal(a.source, b.source) && loc_equal(a.dest, b.dest);
-                    let conflicts: bool8 = (!identical) && loc_overlaps(a.dest, b.dest);
-                    transition (conflicts) {
-                        true -> true,
-                        false -> derivation_has_conflict_slice_scan(pairs, len, target_idx, other_idx + 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine derivation_is_disjoint_slice(
-    pairs: @[DerivationPair],
-    len: u64,
-    index: u64
-) -> bool8
-    requires len <= pairs.length
-    requires index < len {
-    !derivation_has_conflict_slice_scan(pairs, len, index, 0u64)
-}
-
-public machine derivation_is_disjoint(
-    pairs: [DerivationPair; 8],
-    len: u64,
-    index: u64
-) -> bool8
-    requires len <= 8u64
-    requires index < len {
-    derivation_is_disjoint_slice(@pairs[..], len, index)
 }

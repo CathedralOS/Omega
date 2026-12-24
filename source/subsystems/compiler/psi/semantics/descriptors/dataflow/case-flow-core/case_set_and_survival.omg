@@ -1,11 +1,6 @@
 // 1:1 Omega port of `CaseSet`, `Survival`, `FlowFeasibility`, and `join`
 // unowned-fact tracking from `descriptors/dataflow/case_flow/case_flow.rs`.
 
-public data CaseSet8 [copy] {
-    len: u64;
-    items: [u64; 8];
-}
-
 public data UniqueCase [copy] {
     has_unique: bool8;
     case_id: u64;
@@ -14,25 +9,6 @@ public data UniqueCase [copy] {
 public data CaseSetUnionResult [copy] {
     len: u64;
     overflowed: bool8;
-}
-
-public machine case_set_empty(
-) -> CaseSet8
-    ensures result.len == 0u64 {
-    CaseSet8 {
-        len: 0u64,
-        items: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    }
-}
-
-public machine case_set_singleton(
-    id: u64
-) -> CaseSet8
-    ensures result.len == 1u64 {
-    CaseSet8 {
-        len: 1u64,
-        items: [id, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    }
 }
 
 machine case_set_bsearch(
@@ -78,14 +54,6 @@ public machine case_set_contains_slice(
     case_set_bsearch(items, 0u64, len, target)
 }
 
-public machine case_set_contains(
-    cs: CaseSet8,
-    target: u64
-) -> bool8
-    requires cs.len <= 8u64 {
-    case_set_contains_slice(@cs.items[..], cs.len, target)
-}
-
 public machine case_set_unique_slice(
     items: @[u64],
     len: u64
@@ -95,13 +63,6 @@ public machine case_set_unique_slice(
         true -> UniqueCase { has_unique: true, case_id: items[0u64] },
         false -> UniqueCase { has_unique: false, case_id: 0u64 }
     }
-}
-
-public machine case_set_unique(
-    cs: CaseSet8
-) -> UniqueCase
-    requires cs.len <= 8u64 {
-    case_set_unique_slice(@cs.items[..], cs.len)
 }
 
 machine merge_case_sets_slice(
@@ -184,18 +145,6 @@ public machine case_set_union_slices(
     merge_case_sets_slice(a, a_len, b, b_len, 0u64, 0u64, out, 0u64)
 }
 
-public machine case_set_union(
-    a: CaseSet8,
-    b: CaseSet8
-) -> CaseSet8
-    requires a.len <= 8u64
-    requires b.len <= 8u64
-    ensures result.len <= 8u64 {
-    mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let res: CaseSetUnionResult = case_set_union_slices(@a.items[..], a.len, @b.items[..], b.len, @mutable out[..]);
-    CaseSet8 { len: res.len, items: out }
-}
-
 // Survival modes: 0 = All, 1 = Nothing, 2 = Disjoint
 public machine classify_survival(
     writes_known: bool8,
@@ -253,15 +202,6 @@ public machine membership_feasibility_slice(
             }
         }
     }
-}
-
-public machine membership_feasibility(
-    has_known_cases: bool8,
-    cases: CaseSet8,
-    predicate_case: u64
-) -> u64
-    requires cases.len <= 8u64 {
-    membership_feasibility_slice(has_known_cases, @cases.items[..], cases.len, predicate_case)
 }
 
 public machine join_may_have_unowned(
