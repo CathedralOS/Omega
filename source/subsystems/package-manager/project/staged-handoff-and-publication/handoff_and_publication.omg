@@ -71,10 +71,6 @@ public const ERR_MULTIPLE_ENCLOSING_BUILDS: u8 = 41;
 public const ERR_NO_ENCLOSING_BUILD: u8 = 42;
 public const ERR_DUPLICATE_WORKSPACE_ITEM: u8 = 43;
 
-public const MAX_SETTLED: u64 = 16;
-public const MAX_PREPARED: u64 = 16;
-public const MAX_TARGETS: u64 = 8;
-
 // =========================================================================
 // 1. Settled dependency registration & join (`dependency_executions.rs`)
 // =========================================================================
@@ -207,15 +203,6 @@ public machine remember_settled_slice(
             }
         }
     }
-}
-
-public machine remember_settled(
-    settled: @mutable [SettledSourceEntry; 16],
-    len: u64,
-    incoming: SettledSourceEntry
-) -> RememberSettledResult
-    requires len <= MAX_SETTLED {
-    remember_settled_slice(@mutable settled[..], len, incoming)
 }
 
 // =========================================================================
@@ -1285,6 +1272,43 @@ machine check_no_dropped_targets_indexed_loop(
     }
 }
 
+machine check_review_targets_unique_and_complete(
+    accepted_targets: @[u32],
+    accepted_count: u64,
+    reviews: @[ReviewTargetRecord],
+    review_count: u64
+) -> u8
+    requires accepted_count <= accepted_targets.length, review_count <= reviews.length {
+    transition review_count > 12u64 && review_count <= PROBE_CAP {
+        true -> {
+            mutable review_slots: [u16; PROBE_SLOTS];
+            let has_dup: bool8 = reviews_index_and_dup_check_loop(reviews, review_count, @mutable review_slots, 0u64);
+            let keeps_all: bool8 = !has_dup && check_no_dropped_targets_indexed_loop(
+                accepted_targets,
+                accepted_count,
+                reviews,
+                review_count,
+                @review_slots,
+                0u64
+            );
+            transition {
+                has_dup -> ERR_DUPLICATE_REVIEW_TARGET,
+                !keeps_all -> ERR_WOULD_DROP_ACCEPTED_TARGET,
+                _ -> STATUS_OK
+            }
+        },
+        false -> {
+            let has_dup: bool8 = reviews_have_duplicate_target_loop(reviews, review_count, 0u64);
+            let keeps_all: bool8 = !has_dup && check_no_dropped_targets_loop(accepted_targets, accepted_count, reviews, review_count, 0u64);
+            transition {
+                has_dup -> ERR_DUPLICATE_REVIEW_TARGET,
+                !keeps_all -> ERR_WOULD_DROP_ACCEPTED_TARGET,
+                _ -> STATUS_OK
+            }
+        }
+    }
+}
+
 public machine verify_reviewed_package_publication(
     inp: PublicationCheckInput,
     accepted_targets: @[u32],
@@ -1295,75 +1319,23 @@ public machine verify_reviewed_package_publication(
     requires accepted_count <= accepted_targets.length, review_count <= reviews.length {
     let assoc_ok: bool8 = inp.tx_project_root_id == inp.stage_live_root_id && inp.stage_replacement_is_build_omg && inp.stage_expected_digest == inp.replacement_expected_digest
         && inp.stage_replacement_digest == inp.replacement_actual_digest;
-    transition !assoc_ok {
-        true -> ERR_ASSOCIATION_MISMATCH,
-        false -> {
-            match inp.planned_root_id != inp.stage_live_root_id {
-                true -> ERR_PLAN_OTHER_PROJECT,
+    transition {
+        !assoc_ok -> ERR_ASSOCIATION_MISMATCH,
+        inp.planned_root_id != inp.stage_live_root_id -> ERR_PLAN_OTHER_PROJECT,
+        !inp.before_lock_matches_accepted -> ERR_LOCK_CHANGED_DURING_REVIEW,
+        inp.before_build_digest != inp.replacement_expected_digest -> ERR_BUILD_CHANGED_DURING_REVIEW,
+        review_count == 0u64 || review_count > inp.maximum_targets -> ERR_EMPTY_OR_OVERBOUND_TARGETS,
+        _ -> {
+            let dup_or_drop: u8 = check_review_targets_unique_and_complete(accepted_targets, accepted_count, reviews, review_count);
+            transition dup_or_drop != STATUS_OK {
+                true -> dup_or_drop,
                 false -> {
-                    match !inp.before_lock_matches_accepted {
-                        true -> ERR_LOCK_CHANGED_DURING_REVIEW,
-                        false -> {
-                            match inp.before_build_digest != inp.replacement_expected_digest {
-                                true -> ERR_BUILD_CHANGED_DURING_REVIEW,
-                                false -> {
-                                    match review_count == 0u64 || review_count > inp.maximum_targets {
-                                        true -> ERR_EMPTY_OR_OVERBOUND_TARGETS,
-                                        false -> {
-                                            let dup_or_drop: u8 = match review_count > 12u64 && review_count <= PROBE_CAP {
-                                                true -> {
-                                                    mutable review_slots: [u16; PROBE_SLOTS];
-                                                    match reviews_index_and_dup_check_loop(reviews, review_count, @mutable review_slots, 0u64) {
-                                                        true -> ERR_DUPLICATE_REVIEW_TARGET,
-                                                        false ->
-                                                            match !check_no_dropped_targets_indexed_loop(
-                                                                    accepted_targets,
-                                                                    accepted_count,
-                                                                    reviews,
-                                                                    review_count,
-                                                                    @review_slots,
-                                                                    0u64
-                                                                ) {
-                                                                true -> ERR_WOULD_DROP_ACCEPTED_TARGET,
-                                                                false -> STATUS_OK
-                                                            }
-                                                    }
-                                                },
-                                                false ->
-                                                    match reviews_have_duplicate_target_loop(reviews, review_count, 0u64) {
-                                                        true -> ERR_DUPLICATE_REVIEW_TARGET,
-                                                        false ->
-                                                            match !check_no_dropped_targets_loop(accepted_targets, accepted_count, reviews, review_count, 0u64) {
-                                                                true -> ERR_WOULD_DROP_ACCEPTED_TARGET,
-                                                                false -> STATUS_OK
-                                                            }
-                                                    }
-                                            };
-                                            match dup_or_drop != STATUS_OK {
-                                                true -> dup_or_drop,
-                                                false -> {
-                                                    let rev_err: u8 = verify_reviews_loop(inp, reviews, review_count, 0u64);
-                                                    match rev_err != STATUS_OK {
-                                                        true -> rev_err,
-                                                        false -> {
-                                                            match !inp.live_dependencies_unchanged {
-                                                                true -> ERR_LIVE_DEPENDENCY_CHANGED,
-                                                                false -> {
-                                                                    match !inp.live_root_unchanged {
-                                                                        true -> ERR_LIVE_ROOT_CHANGED,
-                                                                        false -> STATUS_OK
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let rev_err: u8 = verify_reviews_loop(inp, reviews, review_count, 0u64);
+                    transition {
+                        rev_err != STATUS_OK -> rev_err,
+                        !inp.live_dependencies_unchanged -> ERR_LIVE_DEPENDENCY_CHANGED,
+                        !inp.live_root_unchanged -> ERR_LIVE_ROOT_CHANGED,
+                        _ -> STATUS_OK
                     }
                 }
             }
@@ -1512,13 +1484,4 @@ public machine insert_sorted_unique_id_slice(
             }
         }
     }
-}
-
-public machine insert_sorted_unique_id(
-    buf: @mutable [u64; 16],
-    len: u64,
-    key: u64
-) -> SortedInsertResult
-    requires len <= MAX_PREPARED {
-    insert_sorted_unique_id_slice(@mutable buf[..], len, key)
 }
