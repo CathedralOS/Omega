@@ -1,8 +1,8 @@
-use declaration_lookup.omg;
-use demand_storage.omg;
-use demanded.omg;
-use domain_classification.omg;
-use live_candidates.omg;
+use scan/declaration_lookup.omg;
+use demand/demand_storage.omg;
+use demand/demanded.omg;
+use types/domain_classification.omg;
+use demand/live_candidates.omg;
 use reflection.omg;
 
 machine demand_proof_facts_loop(

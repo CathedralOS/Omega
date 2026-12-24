@@ -1,4 +1,4 @@
-use demanded.omg;
+use demand/demanded.omg;
 use reflection.omg;
 
 // Mirrors `demanded.rs::membership_root_symbol`.

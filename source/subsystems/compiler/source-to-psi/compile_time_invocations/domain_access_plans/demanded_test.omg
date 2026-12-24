@@ -15,7 +15,7 @@ Positive and negative twin tests for `demanded.omg` covering Rust `tests.rs` sce
 */
 
 use reflection.omg;
-use demanded.omg;
+use demand/demanded.omg;
 
 public trait DemandedPolicyDomainsTests {
     machine run()
