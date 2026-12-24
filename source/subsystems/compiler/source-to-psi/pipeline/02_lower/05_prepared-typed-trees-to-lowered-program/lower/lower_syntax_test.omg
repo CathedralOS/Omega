@@ -8453,3 +8453,117 @@ public machine test_mutual_and_generic_positivity_twins()
         };
     }
 }
+
+public trait CallbackAndMathBindingTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_mathematical_binding_executable_use_refused()
+    satisfies CallbackAndMathBindingTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.active_module = |rside|::ROOT_SYMBOL;
+    let fname: u32 = |rside|::intern_name(@mutable resolved.names, "f");
+    let mname: u32 = |rside|::intern_name(@mutable resolved.names, "axiom_val");
+    let func_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fname, true, 0u32, 0u64, 1u64);
+    let math_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MATHEMATICAL_DEFINITION,
+        |rside|::ROOT_SYMBOL,
+        mname,
+        true,
+        0u32,
+        1u64,
+        2u64
+    );
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let u64_ty: u32 = |tside|::TYPE_U64;
+    let sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, u64_ty, 0u32, 0u32);
+    set_sym_type(@mutable typed, func_sym, sig);
+    set_sym_type(@mutable typed, math_sym, u64_ty);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, func_sym, 0u32, false) != |pside|::SPEC_NONE);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.count = 1u64;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            |ids|::ident_missing(),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    tables.expressions.spans[0].span = |rel|::SyntaxSpan { start: 0u32, end: 9u32 };
+    typed.expr_types[0] = u64_ty;
+    resolved.expr_syms[0] = math_sym;
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0) };
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "axiom_val");
+    |lowerer|::lower_machine("axiom_val", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, func_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_MATHEMATICAL_BINDING && program.refusal.related_symbol == math_sym);
+}
+
+public machine test_callback_delegation_lowering_and_refusal_twins()
+    satisfies CallbackAndMathBindingTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.active_module = |rside|::ROOT_SYMBOL;
+    let fname: u32 = |rside|::intern_name(@mutable resolved.names, "run");
+    let func_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fname, true, 0u32, 0u64, 1u64);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, |tside|::TYPE_UNIT, 0u32, 0u32);
+    set_sym_type(@mutable typed, func_sym, sig);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, func_sym, 0u32, false) != |pside|::SPEC_NONE);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    clauses.used = 1u32;
+    clauses.items[0] = |machines|::OperationalClause {
+        kind: |machines|::ClauseKind::CallbackDelegation { axis: |machines|::DELEGATED_AXIS_SUSPENDS, mapped: false },
+        binding: |ids|::Identifier {
+            kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+            source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0u32, end: 2u32 }, .. },
+            ..
+        },
+        ..
+    };
+    let declaration: |machines|::Machine = |machines|::Machine { clauses: make_span(0, 1), .. };
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "cb");
+    |lowerer|::lower_machine("cb", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, func_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.callback_delegation_count == 1u64);
+    let lowered: |lpir|::LoweredCallbackDelegation = program.callback_delegations[0];
+    require_ok(lowered.machine_id == 1u32 && lowered.axis == |machines|::DELEGATED_AXIS_SUSPENDS && !lowered.mapped && lowered.binding_len == 2u32);
+
+    // Negative twin 1: unknown axis tag fails closed with LOWER_REFUSAL_INVALID_POLICY.
+    clauses.items[0].kind = |machines|::ClauseKind::CallbackDelegation { axis: 99u8, mapped: false };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("cb", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, func_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_POLICY);
+
+    // Negative twin 2: missing binding fails closed with LOWER_REFUSAL_INVALID_HANDLE.
+    clauses.items[0].kind = |machines|::ClauseKind::CallbackDelegation { axis: |machines|::DELEGATED_AXIS_BLOCKS, mapped: false };
+    clauses.items[0].binding = |ids|::Identifier { .. };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("cb", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, func_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+}
