@@ -1,7 +1,7 @@
 /*
 Stage 00_ingest/00_source-files-to-tokens/simd_masks/simd_masks.omg:
 1:1 Omega port of Wave-5 branchless 64-byte string/escape bitmask helpers from
-`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/simd.rs`:
+`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/simd/simd.rs`:
 - `prefix_xor_u64` (carry-less prefix XOR parity in 6 shift-XOR ops)
 - `find_escaped` (branchless `simdjson` escaped-character detector with chunk carry)
 - `classify_string_chunk` (Sub-path A unescaped-quote, string-interior, and start-bit classification)

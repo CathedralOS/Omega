@@ -12,7 +12,9 @@ use {source_lexer_literals}/numbers.omg;
 use {omega}/language/core/hardware/aarch64.omg as arm;
 use {omega}/language/core/hardware/x86_64.omg as x86;
 use {source_lexer_literals}/lexer.omg as lex;
-use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as scan;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/tables_and_masks.omg as scan_tm;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/chunk_classify.omg as scan_cc;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/delimiters_and_bitmask.omg as scan_db;
 use {psi_tokens}/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as cur00;
 use pipeline/00_ingest/00_source-files-to-tokens/parallel_lex.omg as par00;
@@ -239,7 +241,7 @@ machine simd_lexer_operator_lookahead_across_vectors(
         true -> {}
     };
     let source: [u8; 72] = "               ==              ..=             /*              ..=      ";
-    let masks: |scan|::ChunkMasks = |scan|::classify_chunk64(@source[..], 0u64);
+    let masks: |scan_tm|::ChunkMasks = |scan_cc|::classify_chunk64(@source[..], 0u64);
     require_true((masks.operators.pairs & (1u64 <<% 15u64)) != 0u64);
     require_true(masks.operators.triples == ((1u64 <<% 31u64) | (1u64 <<% 63u64)));
     require_true(masks.operators.comments == (1u64 <<% 47u64));
@@ -261,11 +263,11 @@ machine simd_lexer_reuses_chunk_masks(
     };
     let mixed: [u8; 72] = "0b1 .9 == ..= // e+ :&7 ; 0b1 .9 == ..= // e+ :&7 ; 0b1 .9 == ..= // e+ ";
     let blank: [u8; 72] = "                                                                        ";
-    mutable masks: |scan|::ChunkMasks = |scan|::classify_chunk64(@mixed[..], 0u64);
+    mutable masks: |scan_tm|::ChunkMasks = |scan_cc|::classify_chunk64(@mixed[..], 0u64);
     require_true(masks.ws != 0u64 && masks.ident_cont != 0u64 && masks.digit != 0u64 && masks.simple_punct != 0u64 && masks.maybe_multi != 0u64
         && masks.colon != 0u64 && masks.amp != 0u64 && masks.operators.pairs != 0u64 && masks.operators.triples != 0u64 && masks.operators.comments != 0u64
         && masks.operators.leading_float != 0u64 && masks.operators.short_radix != 0u64 && masks.operators.exponents != 0u64);
-    |scan|::classify_chunk64_into(@blank[..], 0u64, @mutable masks);
+    |scan_cc|::classify_chunk64_into(@blank[..], 0u64, @mutable masks);
     require_true(masks.ws == (~0u64) && (masks.ident_cont | masks.digit | masks.simple_punct | masks.maybe_multi | masks.colon | masks.amp | masks.operators.pairs | masks.operators.triples | masks.operators.comments | masks.operators.leading_float | masks.operators.short_radix | masks.operators.exponents) == 0u64);
 }
 
@@ -635,7 +637,7 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
     buf[71u64] = 110u8;
     buf[72u64] = 100u8;
 
-    let step0: |scan|::ChunkBitmaskStep = |scan|::index_chunk_token_starts(@buf[..], 0u64, 0u64, 0u64, 20u64, 30u64, 0u64);
+    let step0: |scan_db|::ChunkBitmaskStep = |scan_db|::index_chunk_token_starts(@buf[..], 0u64, 0u64, 0u64, 20u64, 30u64, 0u64);
     // Chunk 0 carries both `next_prev_escaped == 1` (backslash at 63) and `next_prev_in_string != 0` (open quote at 62).
     require_true(step0.string_masks.next_prev_escaped == 1u64);
     require_true(step0.string_masks.next_prev_in_string != 0u64);
@@ -654,7 +656,7 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
     require_true((step0.starts_mask & (1u64 << 32u64)) != 0u64);
     require_true((step0.starts_mask & (1u64 << 62u64)) != 0u64);
 
-    let step1: |scan|::ChunkBitmaskStep = |scan|::index_chunk_token_starts(
+    let step1: |scan_db|::ChunkBitmaskStep = |scan_db|::index_chunk_token_starts(
         @buf[..],
         64u64,
         step0.string_masks.next_prev_escaped,
@@ -675,7 +677,7 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
     let masks: [u64; 2] = [step0.starts_mask, step1.starts_mask];
     mutable span_starts: [u64; 16];
     mutable span_ends: [u64; 16];
-    let span_count: u64 = |scan|::extract_bitmask_spans(@masks[..], 128u64, @mutable span_starts[..], @mutable span_ends[..]);
+    let span_count: u64 = |scan_db|::extract_bitmask_spans(@masks[..], 128u64, @mutable span_starts[..], @mutable span_ends[..]);
     require_true(span_count == 6u64);
     require_true(span_starts[0u64] == 0u64 && span_starts[1u64] == 4u64 && span_starts[2u64] == 6u64);
     require_true(span_starts[3u64] == 32u64 && span_starts[4u64] == 62u64 && span_starts[5u64] == 70u64);
@@ -684,12 +686,12 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
     // Byte-balanced worker partitioning: positive multi-worker split and negative empty/zero-cap fail-closed cases.
     let lengths: [u64; 4] = [100u64, 200u64, 300u64, 400u64];
     mutable ranges: [|bitmask_index|::SourceRange; 4];
-    let active_workers: u64 = |scan|::plan_parallel_source_ranges(@lengths[..], 2u64, @mutable ranges[..]);
+    let active_workers: u64 = |scan_db|::plan_parallel_source_ranges(@lengths[..], 2u64, @mutable ranges[..]);
     require_true(active_workers == 2u64);
     require_true(ranges[0u64].first_source_index == 0u64 && ranges[0u64].end_source_index == ranges[1u64].first_source_index && ranges[1u64].end_source_index == 4u64);
     let empty_lengths: [u64; 0] = [];
-    require_true(|scan|::plan_parallel_source_ranges(@empty_lengths[..], 4u64, @mutable ranges[..]) == 0u64);
-    require_true(|scan|::plan_parallel_source_ranges(@lengths[..], 4u64, @mutable ranges[0u64..0u64]) == 0u64);
+    require_true(|scan_db|::plan_parallel_source_ranges(@empty_lengths[..], 4u64, @mutable ranges[..]) == 0u64);
+    require_true(|scan_db|::plan_parallel_source_ranges(@lengths[..], 4u64, @mutable ranges[0u64..0u64]) == 0u64);
 
     // Keep fixture parameters referenced cleanly.
     require_true(ts.count == 0u64 && kinds.length == 512u64 && starts.length == 512u64 && lens.length == 512u64);
@@ -718,10 +720,10 @@ machine simd_lexer_neon_fixed64_and_run_ends_twins(
 
     transition |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
         true -> {
-            let run_tables: |scan|::RunEndsTables = |scan|::run_ends_tables();
-            require_true(|scan|::run_ends(@s_split[..], 0u64) == |scan|::run_ends_with_tables(@s_split[..], 0u64, @run_tables));
-            require_true(|scan|::run_ends(@s_edge_colon[..], 0u64) == |scan|::run_ends_with_tables(@s_edge_colon[..], 0u64, @run_tables));
-            require_true(|scan|::run_ends(@s_edge_eq[..], 0u64) == |scan|::run_ends_with_tables(@s_edge_eq[..], 0u64, @run_tables));
+            let run_tables: |scan_tm|::RunEndsTables = |scan_tm|::run_ends_tables();
+            require_true(|scan_tm|::run_ends(@s_split[..], 0u64) == |scan_tm|::run_ends_with_tables(@s_split[..], 0u64, @run_tables));
+            require_true(|scan_tm|::run_ends(@s_edge_colon[..], 0u64) == |scan_tm|::run_ends_with_tables(@s_edge_colon[..], 0u64, @run_tables));
+            require_true(|scan_tm|::run_ends(@s_edge_eq[..], 0u64) == |scan_tm|::run_ends_with_tables(@s_edge_eq[..], 0u64, @run_tables));
         },
         _ -> require_true(false)
     }
@@ -843,7 +845,7 @@ machine scalar_token_index_64b(
     $out_next_esc = str_masks.next_prev_escaped & 1u64;
     $out_next_in = str_masks.next_prev_in_string;
     $out_next_nws = (non_ws >> 63u64) & 1u64;
-    |scan|::mask_token_starts_in_register(run_starts, str_masks.string_interior, str_masks.string_starts)
+    |scan_db|::mask_token_starts_in_register(run_starts, str_masks.string_interior, str_masks.string_starts)
 
     machine scan_eq_mask(
         src: @[u8],
@@ -966,8 +968,8 @@ machine simd_lexer_avx2_u8x32_torture_twins(
             // Verify build_bitmask_token_index_64b and count_bitmask_token_starts_64b
             // match the independent scalar byte-by-byte oracle bit-for-bit!
             mutable idx_masks: [u64; 3];
-            let built_count: u64 = |scan|::build_bitmask_token_index_64b(@tort[0u64..192u64], @mutable idx_masks[..]);
-            let streamed_count: u64 = |scan|::count_bitmask_token_starts_64b(@tort[0u64..192u64]);
+            let built_count: u64 = |scan_db|::build_bitmask_token_index_64b(@tort[0u64..192u64], @mutable idx_masks[..]);
+            let streamed_count: u64 = |scan_db|::count_bitmask_token_starts_64b(@tort[0u64..192u64]);
             mutable s_esc: u64 = 0u64;
             mutable s_in: u64 = 0u64;
             mutable s_nws: u64 = 0u64;
@@ -980,56 +982,61 @@ machine simd_lexer_avx2_u8x32_torture_twins(
             let s_e2: u64 = s_esc & 1u64;
             let s_n2: u64 = s_nws & 1u64;
             let ref2: u64 = scalar_token_index_64b(@tort[..], 128u64, s_e2, s_in, s_n2, @mutable s_esc, @mutable s_in, @mutable s_nws);
-            let ref_total: u64 = |scan|::popcount_u64(ref0) +% |scan|::popcount_u64(ref1) +% |scan|::popcount_u64(ref2);
+            let ref_total: u64 = |scan_tm|::popcount_u64(ref0) +% |scan_tm|::popcount_u64(ref1) +% |scan_tm|::popcount_u64(ref2);
             require_true(idx_masks[0u64] == ref0 && idx_masks[1u64] == ref1 && idx_masks[2u64] == ref2);
             require_true(built_count == ref_total && streamed_count == ref_total);
 
             // Fail-closed 63-byte short input yields 0 chunks / 0 starts.
             mutable empty_out: [u64; 1];
-            require_true(|scan|::build_bitmask_token_index_64b(@tort[0u64..63u64], @mutable empty_out[..]) == 0u64);
-            require_true(|scan|::count_bitmask_token_starts_64b(@tort[0u64..63u64]) == 0u64);
+            require_true(|scan_db|::build_bitmask_token_index_64b(@tort[0u64..63u64], @mutable empty_out[..]) == 0u64);
+            require_true(|scan_db|::count_bitmask_token_starts_64b(@tort[0u64..63u64]) == 0u64);
 
             // Exact 64-byte and 65-byte inputs index exactly 1 chunk.
             mutable one_out: [u64; 2];
-            require_true(|scan|::build_bitmask_token_index_64b(@tort[0u64..64u64], @mutable one_out[..]) == |scan|::popcount_u64(ref0));
-            require_true(|scan|::build_bitmask_token_index_64b(@tort[0u64..65u64], @mutable one_out[..]) == |scan|::popcount_u64(ref0));
+            require_true(|scan_db|::build_bitmask_token_index_64b(@tort[0u64..64u64], @mutable one_out[..]) == |scan_tm|::popcount_u64(ref0));
+            require_true(|scan_db|::build_bitmask_token_index_64b(@tort[0u64..65u64], @mutable one_out[..]) == |scan_tm|::popcount_u64(ref0));
             require_true(one_out[0u64] == ref0);
 
             // Verify classify_string_window_64_avx2 matches scalar across all 3 chunks.
-            let sm0: |simd_masks|::StringChunkMasks = |scan|::classify_string_window_64_avx2(@tort[..], 0u64, 0u64, 0u64);
-            let sm1: |simd_masks|::StringChunkMasks = |scan|::classify_string_window_64_avx2(@tort[..], 64u64, sm0.next_prev_escaped, sm0.next_prev_in_string);
+            let sm0: |simd_masks|::StringChunkMasks = |scan_db|::classify_string_window_64_avx2(@tort[..], 0u64, 0u64, 0u64);
+            let sm1: |simd_masks|::StringChunkMasks = |scan_db|::classify_string_window_64_avx2(
+                @tort[..],
+                64u64,
+                sm0.next_prev_escaped,
+                sm0.next_prev_in_string
+            );
             require_true(sm0.next_prev_escaped == 1u64 && sm0.next_prev_in_string != 0u64);
             require_true(sm1.next_prev_escaped == 0u64 && sm1.next_prev_in_string == 0u64);
             require_true((sm1.escaped & 1u64) != 0u64 && (sm1.unescaped_quotes & (1u64 << 2u64)) != 0u64);
 
             // Verify classify_chunk64_fast_avx2 and classify_chunk64_into_avx2 agree on all 5 shared masks
             // and operator masks across chunks 0, 1, and 2.
-            mutable cm0: |scan|::ChunkMasks;
-            |scan|::classify_chunk64_into_avx2(@tort[..], 0u64, @mutable cm0);
-            let fm0: |scan|::FastChunkMasks = |scan|::classify_chunk64_fast_avx2(@tort[..], 0u64, true);
+            mutable cm0: |scan_tm|::ChunkMasks;
+            |scan_cc|::classify_chunk64_into_avx2(@tort[..], 0u64, @mutable cm0);
+            let fm0: |scan_cc|::FastChunkMasks = |scan_cc|::classify_chunk64_fast_avx2(@tort[..], 0u64, true);
             require_true(cm0.ws == fm0.ws && cm0.ident_cont == fm0.ident_cont && cm0.digit == fm0.digit);
             require_true(cm0.operators.pairs == fm0.operators.pairs && cm0.operators.triples == fm0.operators.triples && cm0.operators.comments == fm0.operators.comments);
             require_true((cm0.operators.triples & (1u64 << 19u64)) != 0u64 && (cm0.operators.triples & (1u64 << 23u64)) != 0u64);
 
-            mutable cm2: |scan|::ChunkMasks;
-            |scan|::classify_chunk64_into_avx2(@tort[..], 128u64, @mutable cm2);
-            let fm2: |scan|::FastChunkMasks = |scan|::classify_chunk64_fast_avx2(@tort[..], 128u64, true);
+            mutable cm2: |scan_tm|::ChunkMasks;
+            |scan_cc|::classify_chunk64_into_avx2(@tort[..], 128u64, @mutable cm2);
+            let fm2: |scan_cc|::FastChunkMasks = |scan_cc|::classify_chunk64_fast_avx2(@tort[..], 128u64, true);
             require_true(cm2.ws == fm2.ws && cm2.ident_cont == fm2.ident_cont && cm2.digit == fm2.digit);
             require_true(cm2.operators.pairs == fm2.operators.pairs && cm2.operators.triples == fm2.operators.triples && cm2.operators.comments == fm2.operators.comments);
             require_true(cm2.operators.leading_float == fm2.operators.leading_float && cm2.operators.short_radix == fm2.operators.short_radix
                 && cm2.operators.exponents == fm2.operators.exponents);
 
             // Verify run_ends_avx2 agrees with full run_ends and count_fast_run_avx2 matches count_fast_run.
-            let run_tables: |scan|::RunEndsTables = |scan|::run_ends_tables();
-            require_true(|scan|::run_ends_avx2(@tort[..], 0u64) == |scan|::run_ends_with_tables(@tort[..], 0u64, @run_tables));
-            require_true(|scan|::run_ends_avx2(@tort[..], 64u64) == |scan|::run_ends_with_tables(@tort[..], 64u64, @run_tables));
-            require_true(|scan|::run_ends_avx2(@tort[..], 128u64) == |scan|::run_ends_with_tables(@tort[..], 128u64, @run_tables));
+            let run_tables: |scan_tm|::RunEndsTables = |scan_tm|::run_ends_tables();
+            require_true(|scan_tm|::run_ends_avx2(@tort[..], 0u64) == |scan_tm|::run_ends_with_tables(@tort[..], 0u64, @run_tables));
+            require_true(|scan_tm|::run_ends_avx2(@tort[..], 64u64) == |scan_tm|::run_ends_with_tables(@tort[..], 64u64, @run_tables));
+            require_true(|scan_tm|::run_ends_avx2(@tort[..], 128u64) == |scan_tm|::run_ends_with_tables(@tort[..], 128u64, @run_tables));
             mutable a1: u64 = 0u64;
             mutable r1: bool8 = false;
             mutable a2: u64 = 0u64;
             mutable r2: bool8 = false;
-            let p1: u64 = |scan|::count_fast_run_avx2(@tort[..], 0u64, 200u64, @mutable a1, @mutable r1);
-            let p2: u64 = |scan|::count_fast_run(@tort[..], 0u64, 200u64, @mutable a2, @mutable r2);
+            let p1: u64 = |scan_cc|::count_fast_run_avx2(@tort[..], 0u64, 200u64, @mutable a1, @mutable r1);
+            let p2: u64 = |scan_cc|::count_fast_run(@tort[..], 0u64, 200u64, @mutable a2, @mutable r2);
             require_true(p1 == p2 && a1 == a2 && r1 == r2);
         }
     }
@@ -1063,15 +1070,15 @@ machine simd_lexer_avx2_u8x32_torture_twins(
                 transition p < 160u64 {
                     true -> {
                         buf[p] = 10u8;
-                        require_true(|scan|::find_nl_simd(@buf[..], 0u64, 160u64) == scalar_find_byte1(@buf[..], 0u64, 160u64, 10u8));
+                        require_true(|scan_db|::find_nl_simd(@buf[..], 0u64, 160u64) == scalar_find_byte1(@buf[..], 0u64, 160u64, 10u8));
                         buf[p] = 34u8;
-                        require_true(|scan|::find_str_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte3(@buf[..], 0u64, 160u64, 34u8, 92u8, 10u8));
+                        require_true(|scan_db|::find_str_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte3(@buf[..], 0u64, 160u64, 34u8, 92u8, 10u8));
                         buf[p] = 92u8;
-                        require_true(|scan|::find_str_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte3(@buf[..], 0u64, 160u64, 34u8, 92u8, 10u8));
+                        require_true(|scan_db|::find_str_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte3(@buf[..], 0u64, 160u64, 34u8, 92u8, 10u8));
                         buf[p] = 47u8;
-                        require_true(|scan|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte2(@buf[..], 0u64, 160u64, 47u8, 42u8));
+                        require_true(|scan_db|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte2(@buf[..], 0u64, 160u64, 47u8, 42u8));
                         buf[p] = 42u8;
-                        require_true(|scan|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte2(@buf[..], 0u64, 160u64, 47u8, 42u8));
+                        require_true(|scan_db|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte2(@buf[..], 0u64, 160u64, 47u8, 42u8));
                         buf[p] = 32u8;
                         check_delims(buf, positions, idx + 1u64)
                     },
@@ -1079,9 +1086,9 @@ machine simd_lexer_avx2_u8x32_torture_twins(
                 }
             },
             false -> {
-                require_true(|scan|::find_nl_simd(@buf[..], 0u64, 160u64) == 160u64);
-                require_true(|scan|::find_str_stop_simd(@buf[..], 0u64, 160u64) == 160u64);
-                require_true(|scan|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == 160u64);
+                require_true(|scan_db|::find_nl_simd(@buf[..], 0u64, 160u64) == 160u64);
+                require_true(|scan_db|::find_str_stop_simd(@buf[..], 0u64, 160u64) == 160u64);
+                require_true(|scan_db|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == 160u64);
             }
         }
     }

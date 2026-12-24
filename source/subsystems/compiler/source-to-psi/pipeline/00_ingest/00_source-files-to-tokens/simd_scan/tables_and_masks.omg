@@ -1,0 +1,655 @@
+/*
+Stage 00_ingest/00_source-files-to-tokens/simd_scan/tables_and_masks.omg:
+Shared SIMD lookup tables, chunk mask records, movemask primitives, and run-end
+scanners in pure, proof-checked Omega.
+*/
+
+use {omega}/language/core/numeric/integer.omg as int_ops;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/mask.omg;
+use {hardware}/simd/u8x16.omg;
+use {hardware}/simd/u16x8.omg;
+use {hardware}/simd/u8x32.omg;
+use {hardware}/aarch64/aarch64.omg as arm_reg;
+use {hardware}/aarch64/neon.omg as arm_neon;
+use {hardware}/aarch64/dotprod.omg as arm_dot;
+
+public data OperatorMasks [copy] {
+    pairs: u64;
+    triples: u64;
+    comments: u64;
+    leading_float: u64;
+    short_radix: u64;
+    exponents: u64;
+}
+
+public data ChunkMasks [copy] {
+    ws: u64;
+    ident_cont: u64;
+    digit: u64;
+    simple_punct: u64;
+    maybe_multi: u64;
+    colon: u64;
+    amp: u64;
+    operators: OperatorMasks;
+}
+
+public const LO1_BYTES: [u8; 16] = [
+    50u8, 56u8, 56u8, 56u8, 56u8, 56u8, 184u8, 56u8, 56u8, 57u8, 89u8, 8u8, 8u8, 9u8, 8u8, 12u8
+];
+
+// Shared fast nibble tables (verified 256/256):
+// C1_FAST: ws = bits 0..1 (0x03), ident_cont = bits 2..4 | bit 7 (0x9C), digit = bit 7 (0x80).
+// C2_FAST: simple_punct = bits 0..4 (0x1F), possible_first (maybe_multi|colon|amp) = bits 5..7 (0xE0).
+public const C1_FAST_LO_BYTES: [u8; 16] = [
+    146u8, 152u8, 152u8, 152u8, 152u8, 152u8, 152u8, 152u8, 152u8, 153u8, 25u8, 8u8, 8u8, 9u8, 8u8, 12u8
+];
+
+public const HI1_BYTES: [u8; 16] = [
+    1u8, 0u8, 130u8, 96u8, 8u8, 20u8, 8u8, 16u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+public const C1_FAST_HI_BYTES: [u8; 16] = [
+    1u8, 0u8, 2u8, 128u8, 8u8, 20u8, 8u8, 16u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+public const C2_FAST_LO_BYTES: [u8; 16] = [
+    4u8, 32u8, 0u8, 1u8, 1u8, 32u8, 32u8, 0u8, 1u8, 1u8, 96u8, 58u8, 193u8, 120u8, 120u8, 34u8
+];
+
+public const C2_FAST_HI_BYTES: [u8; 16] = [
+    0u8, 0u8, 33u8, 66u8, 4u8, 8u8, 0u8, 144u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+public const LO2_BYTES: [u8; 16] = [
+    4u8, 32u8, 0u8, 1u8, 1u8, 32u8, 0u8, 0u8, 1u8, 1u8, 32u8, 58u8, 193u8, 120u8, 120u8, 34u8
+];
+
+public const HI2_BYTES: [u8; 16] = [
+    0u8, 0u8, 33u8, 66u8, 4u8, 8u8, 0u8, 144u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+public const V_ZERO_BYTES: [u8; 16] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+public const V_WS_BITS: [u8; 16] = [
+    3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8
+];
+
+public const V_IDENT_BITS: [u8; 16] = [
+    60u8, 60u8, 60u8, 60u8, 60u8, 60u8, 60u8, 60u8, 60u8, 60u8, 60u8, 60u8, 60u8, 60u8, 60u8, 60u8
+];
+
+public const V_MULTI_BITS: [u8; 16] = [
+    224u8, 224u8, 224u8, 224u8, 224u8, 224u8, 224u8, 224u8, 224u8, 224u8, 224u8, 224u8, 224u8, 224u8, 224u8, 224u8
+];
+
+public const V_NL_BYTES: [u8; 16] = [
+    10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8
+];
+
+public const V_QUOTE_BYTES: [u8; 16] = [
+    34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8, 34u8
+];
+
+public const V_BSLASH_BYTES: [u8; 16] = [
+    92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8, 92u8
+];
+
+public const V_SLASH_BYTES: [u8; 16] = [
+    47u8, 47u8, 47u8, 47u8, 47u8, 47u8, 47u8, 47u8, 47u8, 47u8, 47u8, 47u8, 47u8, 47u8, 47u8, 47u8
+];
+
+public const V_STAR_BYTES: [u8; 16] = [
+    42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8
+];
+
+public const BIT_WEIGHTS_BYTES: [u8; 16] = [
+    1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8, 1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8
+];
+
+public const DOT_NIBBLE_LO_BYTES: [u8; 16] = [
+    1u8, 2u8, 4u8, 8u8, 1u8, 2u8, 4u8, 8u8, 1u8, 2u8, 4u8, 8u8, 1u8, 2u8, 4u8, 8u8
+];
+
+public const DOT_NIBBLE_HI_BYTES: [u8; 16] = [
+    16u8, 32u8, 64u8, 128u8, 16u8, 32u8, 64u8, 128u8, 16u8, 32u8, 64u8, 128u8, 16u8, 32u8, 64u8, 128u8
+];
+
+public const DOT_SHUFFLE_BYTES: [u8; 16] = [
+    0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
+];
+
+public const RUN_CLASS_MAP_BYTES: [u8; 16] = [
+    0u8, 1u8, 1u8, 1u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+public const OP_FIRST_BYTE: [u8; 256] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 3u8, 64u8, 0u8, 0u8, 0u8, 3u8, 3u8, 0u8, 7u8, 32u8, 3u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 16u8, 0u8, 9u8,
+    1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 128u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+public const OP_SECOND_BYTE: [u8; 256] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 2u8, 64u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 32u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 16u8, 0u8, 8u8,
+    1u8, 4u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 130u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+public const PAIR_ORDER_BYTES: [u8; 16] = [
+    0u8, 2u8, 4u8, 6u8, 8u8, 10u8, 12u8, 14u8, 1u8, 3u8, 5u8, 7u8, 9u8, 11u8, 13u8, 15u8
+];
+
+// 32-byte lane-replicated lookup tables for direct 256-bit AVX2 `vmovdqu` loads.
+
+public const LO1_BYTES_32: [u8; 32] = [
+    50u8, 56u8, 56u8, 56u8, 56u8, 56u8, 184u8, 56u8, 56u8, 57u8, 89u8, 8u8, 8u8, 9u8, 8u8, 12u8, 50u8, 56u8, 56u8, 56u8, 56u8, 56u8, 184u8, 56u8, 56u8, 57u8,
+    89u8, 8u8, 8u8, 9u8, 8u8, 12u8
+];
+
+public const HI1_BYTES_32: [u8; 32] = [
+    1u8, 0u8, 130u8, 96u8, 8u8, 20u8, 8u8, 16u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 130u8, 96u8, 8u8, 20u8, 8u8, 16u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8
+];
+
+public const LO2_BYTES_32: [u8; 32] = [
+    4u8, 32u8, 0u8, 1u8, 1u8, 32u8, 0u8, 0u8, 1u8, 1u8, 32u8, 58u8, 193u8, 120u8, 120u8, 34u8, 4u8, 32u8, 0u8, 1u8, 1u8, 32u8, 0u8, 0u8, 1u8, 1u8, 32u8, 58u8,
+    193u8, 120u8, 120u8, 34u8
+];
+
+public const HI2_BYTES_32: [u8; 32] = [
+    0u8, 0u8, 33u8, 66u8, 4u8, 8u8, 0u8, 144u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 33u8, 66u8, 4u8, 8u8, 0u8, 144u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8
+];
+
+public const C1_FAST_LO_BYTES_32: [u8; 32] = [
+    146u8, 152u8, 152u8, 152u8, 152u8, 152u8, 152u8, 152u8, 152u8, 153u8, 25u8, 8u8, 8u8, 9u8, 8u8, 12u8, 146u8, 152u8, 152u8, 152u8, 152u8, 152u8, 152u8,
+    152u8, 152u8, 153u8, 25u8, 8u8, 8u8, 9u8, 8u8, 12u8
+];
+
+public const C1_FAST_HI_BYTES_32: [u8; 32] = [
+    1u8, 0u8, 2u8, 128u8, 8u8, 20u8, 8u8, 16u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 2u8, 128u8, 8u8, 20u8, 8u8, 16u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8
+];
+
+public const C2_FAST_LO_BYTES_32: [u8; 32] = [
+    4u8, 32u8, 0u8, 1u8, 1u8, 32u8, 32u8, 0u8, 1u8, 1u8, 96u8, 58u8, 193u8, 120u8, 120u8, 34u8, 4u8, 32u8, 0u8, 1u8, 1u8, 32u8, 32u8, 0u8, 1u8, 1u8, 96u8, 58u8,
+    193u8, 120u8, 120u8, 34u8
+];
+
+public const C2_FAST_HI_BYTES_32: [u8; 32] = [
+    0u8, 0u8, 33u8, 66u8, 4u8, 8u8, 0u8, 144u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 33u8, 66u8, 4u8, 8u8, 0u8, 144u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8
+];
+
+public const RUN_CLASS_MAP_BYTES_32: [u8; 32] = [
+    0u8, 1u8, 1u8, 1u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 1u8, 1u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8
+];
+
+// Four-vector 64-byte NEON movemask from pre-weighted byte lanes (each lane 0
+// or bit weight 1..128). Packs 64 lane bits into one u64 via 7 single-reg `tbl`
+// + `zip` + `add` + `low_u64` (`fmov x, d`) with zero `addp` and zero stack spills.
+machine movemask64_weighted_neon(
+    w0: @|simd|::Lanes<u8, 16>,
+    w1: @|simd|::Lanes<u8, 16>,
+    w2: @|simd|::Lanes<u8, 16>,
+    w3: @|simd|::Lanes<u8, 16>,
+    order: @|simd|::Lanes<u8, 16>
+) -> u64
+    requires |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let p01: |simd|::Lanes<u8, 16> = pair_sums(w0, w1, order);
+    let p23: |simd|::Lanes<u8, 16> = pair_sums(w2, w3, order);
+    let q0123: |simd|::Lanes<u8, 16> = pair_sums(@p01, @p23, order);
+    let grouped: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@q0123, order);
+    let odd: |simd|::Lanes<u8, 16> = |u8x16|::zip_hi_u64(@grouped, @grouped);
+    let packed: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@grouped, @odd);
+    |u8x16|::low_u64(@packed)
+}
+
+machine movemask64_from_masks_neon(
+    m0: @|mask|::Mask<u8, 16>,
+    m1: @|mask|::Mask<u8, 16>,
+    m2: @|mask|::Mask<u8, 16>,
+    m3: @|mask|::Mask<u8, 16>,
+    weights: @|simd|::Lanes<u8, 16>,
+    order: @|simd|::Lanes<u8, 16>
+) -> u64
+    requires |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let l0: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m0.lanes };
+    let l1: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m1.lanes };
+    let l2: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m2.lanes };
+    let l3: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m3.lanes };
+    let w0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@l0, weights);
+    let w1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@l1, weights);
+    let w2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@l2, weights);
+    let w3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@l3, weights);
+    movemask64_weighted_neon(@w0, @w1, @w2, @w3, order)
+}
+
+public machine test_nonzero_mask16(
+    cls: @|simd|::Lanes<u8, 16>,
+    bits: @|simd|::Lanes<u8, 16>,
+    zero: @|simd|::Lanes<u8, 16>
+) -> u64 {
+    let masked: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(cls, bits);
+    let eq0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@masked, zero);
+    (|mask|::to_bitmask_u8x16(@eq0) & 65535u64) ^ 65535u64
+}
+
+// Hardware byte-table shuffle over low nibbles (SSSE3 PSHUFB / NEON TBL).
+// No silent scalar fallback: callers must prove SSSE3 or NEON support.
+public machine lookup_nibbles(
+    table: @|simd|::Lanes<u8, 16>,
+    indices: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16>
+    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+    |u8x16|::shuffle_bytes(table, indices)
+}
+
+// Group the even and odd bytes of two vectors, then sum adjacent
+// lanes. Disjoint bit weights mean the additions cannot carry.
+machine pair_sums(
+    a: @|simd|::Lanes<u8, 16>,
+    b: @|simd|::Lanes<u8, 16>,
+    order: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16>
+    requires |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let x: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(a, order);
+    let y: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(b, order);
+    let even: |simd|::Lanes<u8, 16> = |u8x16|::zip_lo_u64(@x, @y);
+    let odd: |simd|::Lanes<u8, 16> = |u8x16|::zip_hi_u64(@x, @y);
+    |u8x16|::wrapping_add(@even, @odd)
+}
+
+// AArch64 DotProd 64-byte mask extraction via 2x accumulating `udot.4s` pairs (17 insns, 1 `tbl`).
+// `w_lo` = [1,2,4,8,...], `w_hi` = [16,32,64,128,...], `ones` = splat(1), `sixteens` = splat(16).
+// Lane k of acc0 holds nibble(m0, k) in bits 0..3 and nibble(m1, k) in bits 8..11.
+machine movemask64_from_masks_dotprod(
+    m0: @|mask|::Mask<u8, 16>,
+    m1: @|mask|::Mask<u8, 16>,
+    m2: @|mask|::Mask<u8, 16>,
+    m3: @|mask|::Mask<u8, 16>,
+    w_lo: @|simd|::Lanes<u8, 16>,
+    w_hi: @|simd|::Lanes<u8, 16>,
+    ones: @|simd|::Lanes<u8, 16>,
+    sixteens: @|simd|::Lanes<u8, 16>,
+    dot_shuffle: @|simd|::Lanes<u8, 16>
+) -> u64
+    requires |arm|::cpu_supports(|arm|::Feature::DotProd) {
+    let wlo_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: w_lo.values };
+    let whi_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: w_hi.values };
+    let b0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|simd|::Lanes { values: m0.lanes }, ones);
+    let b1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|simd|::Lanes { values: m1.lanes }, sixteens);
+    let b2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|simd|::Lanes { values: m2.lanes }, ones);
+    let b3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|simd|::Lanes { values: m3.lanes }, sixteens);
+    let a0: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_zero_u32(@|arm_reg|::Uint8x16 { lanes: b0.values }, @wlo_r);
+    let a01: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_u32(@a0, @|arm_reg|::Uint8x16 { lanes: b1.values }, @whi_r);
+    let a2: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_zero_u32(@|arm_reg|::Uint8x16 { lanes: b2.values }, @wlo_r);
+    let a23: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_u32(@a2, @|arm_reg|::Uint8x16 { lanes: b3.values }, @whi_r);
+    let all_u32: |arm_reg|::Uint32x4 = |arm_neon|::vorrq_u32(@a01, @|arm_neon|::vshlq_n_u32::<16u64>(@a23));
+    let hi_u32: |arm_reg|::Uint32x4 = |arm_neon|::vshlq_n_u32::<4u64>(@all_u32);
+    let all_u8: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u32(@all_u32);
+    let hi_u8: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u32(@hi_u32);
+    let shifted_hi: |arm_reg|::Uint8x16 = |arm_neon|::vextq_u8::<4u64>(@hi_u8, @hi_u8);
+    let merged: |arm_reg|::Uint8x16 = |arm_neon|::vorrq_u8(@all_u8, @shifted_hi);
+    let packed: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@|simd|::Lanes { values: merged.lanes }, dot_shuffle);
+    |u8x16|::low_u64(@packed)
+}
+
+// Arch-leaf 64-byte mask extraction: single compile-time target dispatch inlined
+// straight into unified `run_ends_with_tables`, `always_complex64`, and `count_fast_run`.
+public machine movemask64(
+    m0: @|mask|::Mask<u8, 16>,
+    m1: @|mask|::Mask<u8, 16>,
+    m2: @|mask|::Mask<u8, 16>,
+    m3: @|mask|::Mask<u8, 16>,
+    weights: @|simd|::Lanes<u8, 16>,
+    order: @|simd|::Lanes<u8, 16>,
+    ones: @|simd|::Lanes<u8, 16>,
+    sixteens: @|simd|::Lanes<u8, 16>,
+    w_hi: @|simd|::Lanes<u8, 16>
+) -> u64
+    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+    transition {
+        |arm|::cpu_supports(|arm|::Feature::DotProd) -> movemask64_from_masks_dotprod(m0, m1, m2, m3, weights, w_hi, ones, sixteens, order),
+        |arm|::cpu_supports(|arm|::Feature::Neon) -> movemask64_from_masks_neon(m0, m1, m2, m3, weights, order),
+        _ ->
+            |mask|::to_bitmask_u8x16(m0) | (|mask|::to_bitmask_u8x16(m1) <<% 16u64) | (|mask|::to_bitmask_u8x16(m2) <<% 32u64) | (|mask|::to_bitmask_u8x16(m3) <<% 48u64)
+    }
+}
+
+// Arch-leaf high-bit (bit 7 = digit) 64-byte mask extraction:
+// x86-64 uses `pmovmskb` directly on raw bytes; ARM64 DotProd extracts bit 7 directly via u16 shift + mask
+// (`(c >> 7) & 1` and `(c >> 3) & 16`) saving 4 `cmeq` instructions; baseline NEON tests bit 7 and folds.
+public machine movemask64_high_bit(
+    c0: @|simd|::Lanes<u8, 16>,
+    c1: @|simd|::Lanes<u8, 16>,
+    c2: @|simd|::Lanes<u8, 16>,
+    c3: @|simd|::Lanes<u8, 16>,
+    v_dig: @|simd|::Lanes<u8, 16>,
+    weights: @|simd|::Lanes<u8, 16>,
+    order: @|simd|::Lanes<u8, 16>,
+    ones: @|simd|::Lanes<u8, 16>,
+    sixteens: @|simd|::Lanes<u8, 16>,
+    w_hi: @|simd|::Lanes<u8, 16>
+) -> u64
+    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+    transition {
+        |arm|::cpu_supports(|arm|::Feature::DotProd) -> {
+            let wlo_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: weights.values };
+            let whi_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: w_hi.values };
+            let s0: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<7u64>(@|u16x8|::from_le_bytes(@c0.values[..], 0u64)));
+            let s1: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<3u64>(@|u16x8|::from_le_bytes(@c1.values[..], 0u64)));
+            let s2: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<7u64>(@|u16x8|::from_le_bytes(@c2.values[..], 0u64)));
+            let s3: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<3u64>(@|u16x8|::from_le_bytes(@c3.values[..], 0u64)));
+            let b0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@s0, ones);
+            let b1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@s1, sixteens);
+            let b2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@s2, ones);
+            let b3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@s3, sixteens);
+            let a0: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_zero_u32(@|arm_reg|::Uint8x16 { lanes: b0.values }, @wlo_r);
+            let a01: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_u32(@a0, @|arm_reg|::Uint8x16 { lanes: b1.values }, @whi_r);
+            let a2: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_zero_u32(@|arm_reg|::Uint8x16 { lanes: b2.values }, @wlo_r);
+            let a23: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_u32(@a2, @|arm_reg|::Uint8x16 { lanes: b3.values }, @whi_r);
+            let all_u32: |arm_reg|::Uint32x4 = |arm_neon|::vorrq_u32(@a01, @|arm_neon|::vshlq_n_u32::<16u64>(@a23));
+            let hi_u32: |arm_reg|::Uint32x4 = |arm_neon|::vshlq_n_u32::<4u64>(@all_u32);
+            let all_u8: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u32(@all_u32);
+            let hi_u8: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u32(@hi_u32);
+            let shifted_hi: |arm_reg|::Uint8x16 = |arm_neon|::vextq_u8::<4u64>(@hi_u8, @hi_u8);
+            let merged: |arm_reg|::Uint8x16 = |arm_neon|::vorrq_u8(@all_u8, @shifted_hi);
+            let packed: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@|simd|::Lanes { values: merged.lanes }, order);
+            |u8x16|::low_u64(@packed)
+        },
+        |arm|::cpu_supports(|arm|::Feature::Neon) -> {
+            let d0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(c0, v_dig), v_dig);
+            let d1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(c1, v_dig), v_dig);
+            let d2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(c2, v_dig), v_dig);
+            let d3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(c3, v_dig), v_dig);
+            movemask64_from_masks_neon(@d0, @d1, @d2, @d3, weights, order)
+        },
+        _ ->
+            |mask|::to_bitmask_u8x16(@|mask|::from_raw_u8x16(c0)) | (|mask|::to_bitmask_u8x16(@|mask|::from_raw_u8x16(c1)) <<% 16u64) | (|mask|::to_bitmask_u8x16(@|mask|::from_raw_u8x16(c2)) <<% 32u64) | (|mask|::to_bitmask_u8x16(@|mask|::from_raw_u8x16(c3)) <<% 48u64)
+    }
+}
+
+// Arch-leaf zero-lane test over a 16-byte min-reduced vector: returns 1 if any lane is 0, else 0.
+public machine has_zero_lane(
+    v: @|simd|::Lanes<u8, 16>,
+    zero: @|simd|::Lanes<u8, 16>
+) -> u64
+    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+    transition |arm|::cpu_supports(|arm|::Feature::Neon) {
+        true ->
+            match |u8x16|::reduce_min(v) == 0u8 {
+                true -> 1u64,
+                false -> 0u64
+            },
+        false ->
+            match |mask|::to_bitmask_u8x16(@|u8x16|::cmp_eq(v, zero)) != 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            }
+    }
+}
+
+// Collapse whitespace and identifier runs to their last byte. Other
+// bytes are single candidates until the scanner checks their kind.
+// The last lane is unresolved and is handled by the ordinary scanner.
+
+public data RunEndsTables [copy] {
+    lo1: |simd|::Lanes<u8, 16>;
+    hi1: |simd|::Lanes<u8, 16>;
+    mask0f: |simd|::Lanes<u8, 16>;
+    zero: |simd|::Lanes<u8, 16>;
+    v_four: |simd|::Lanes<u8, 16>;
+    cls_map: |simd|::Lanes<u8, 16>;
+    weights: |simd|::Lanes<u8, 16>;
+    order: |simd|::Lanes<u8, 16>;
+    ones: |simd|::Lanes<u8, 16>;
+    sixteens: |simd|::Lanes<u8, 16>;
+    w_hi: |simd|::Lanes<u8, 16>;
+}
+
+public machine run_ends_tables(
+) -> RunEndsTables {
+    let w: |simd|::Lanes<u8, 16> = match |arm|::cpu_supports(|arm|::Feature::DotProd) {
+        true -> |u8x16|::load(@DOT_NIBBLE_LO_BYTES),
+        false -> |u8x16|::load(@BIT_WEIGHTS_BYTES)
+    };
+    let ord: |simd|::Lanes<u8, 16> = match |arm|::cpu_supports(|arm|::Feature::DotProd) {
+        true -> |u8x16|::load(@DOT_SHUFFLE_BYTES),
+        false -> |u8x16|::load(@PAIR_ORDER_BYTES)
+    };
+    RunEndsTables {
+        lo1: |u8x16|::load(@C1_FAST_LO_BYTES),
+        hi1: |u8x16|::load(@C1_FAST_HI_BYTES),
+        mask0f: |u8x16|::splat(15u8),
+        zero: |u8x16|::splat(0u8),
+        v_four: |u8x16|::splat(4u8),
+        cls_map: |u8x16|::load(@RUN_CLASS_MAP_BYTES),
+        weights: w,
+        order: ord,
+        ones: |u8x16|::splat(1u8),
+        sixteens: |u8x16|::splat(16u8),
+        w_hi: |u8x16|::load(@DOT_NIBBLE_HI_BYTES)
+    }
+}
+
+// 256-bit AVX2 64-byte run-ends classifier: processes bytes [pos..pos+64] in two
+// `u8x32` vectors using `vpalignr` for in-register +1 lookahead with zero OOB reads.
+public machine run_ends_avx2(
+    src: @[u8],
+    pos: u64
+) -> u64
+    requires src.length >= 64u64 && pos <= src.length - 64u64 && |x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let lo1: |simd|::Lanes<u8, 32> = |u8x32|::load(@C1_FAST_LO_BYTES_32);
+    let hi1: |simd|::Lanes<u8, 32> = |u8x32|::load(@C1_FAST_HI_BYTES_32);
+    let mask0f: |simd|::Lanes<u8, 32> = |u8x32|::splat(15u8);
+    let zero: |simd|::Lanes<u8, 32> = |u8x32|::splat(0u8);
+    let v_four: |simd|::Lanes<u8, 32> = |u8x32|::splat(4u8);
+    let cls_map: |simd|::Lanes<u8, 32> = |u8x32|::load(@RUN_CLASS_MAP_BYTES_32);
+
+    let v0: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(src, pos);
+    let v0_hr: |simd|::Lanes<u8, 32> = |u8x32|::shift_right_words::<4u64>(@v0);
+    let a_raw: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(
+        @|u8x32|::shuffle_bytes(@lo1, @|u8x32|::bit_and(@v0, @mask0f)),
+        @|u8x32|::shuffle_bytes(@hi1, @|u8x32|::bit_and(@v0_hr, @mask0f))
+    );
+    let c0: |simd|::Lanes<u8, 32> = |u8x32|::shuffle_bytes(@cls_map, @|u8x32|::min(@a_raw, @v_four));
+
+    let v1: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(src, pos + 32u64);
+    let v1_hr: |simd|::Lanes<u8, 32> = |u8x32|::shift_right_words::<4u64>(@v1);
+    let b_raw: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(
+        @|u8x32|::shuffle_bytes(@lo1, @|u8x32|::bit_and(@v1, @mask0f)),
+        @|u8x32|::shuffle_bytes(@hi1, @|u8x32|::bit_and(@v1_hr, @mask0f))
+    );
+    let c1: |simd|::Lanes<u8, 32> = |u8x32|::shuffle_bytes(@cls_map, @|u8x32|::min(@b_raw, @v_four));
+
+    let c0_hi: |simd|::Lanes<u8, 16> = |u8x32|::high_lane(@c0);
+    let c1_lo: |simd|::Lanes<u8, 16> = |u8x32|::low_lane(@c1);
+    let c1_hi: |simd|::Lanes<u8, 16> = |u8x32|::high_lane(@c1);
+    let zero16: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
+    let c0_mid: |simd|::Lanes<u8, 32> = |u8x32|::concat_pair(@c0_hi.values, @c1_lo.values);
+    let c1_mid: |simd|::Lanes<u8, 32> = |u8x32|::concat_pair(@c1_hi.values, @zero16.values);
+    let c0_next: |simd|::Lanes<u8, 32> = |u8x32|::align_right_const::<1u64>(@c0_mid, @c0);
+    let c1_next: |simd|::Lanes<u8, 32> = |u8x32|::align_right_const::<1u64>(@c1_mid, @c1);
+
+    let e0: u32 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c0, @c0_next), @zero));
+    let e1: u32 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1, @c1_next), @zero));
+    ((e0 as u64) | ((e1 as u64) <<% 32u64)) & 9223372036854775807u64
+}
+
+public machine run_ends_with_tables(
+    src: @[u8],
+    pos: u64,
+    tables: @RunEndsTables
+) -> u64
+    requires src.length >= 64u64 && pos <= src.length - 64u64, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+    transition {
+        |x86|::cpu_supports(|x86|::Feature::Avx2) -> run_ends_avx2(src, pos),
+        |arm|::cpu_supports(|arm|::Feature::DotProd) -> run_ends_64_dotprod(src, pos, tables),
+        _ -> run_ends_with_tables_16(src, pos, tables)
+    }
+}
+
+// Fused zero-call, zero-spill ARM64 NEON+DotProd 64-byte run-ends classifier.
+// Avoids `u16x8::from_le_bytes` calls (`m2566`) and the separate `movemask64` call
+// (`m874`) so all 4 vectors stay in NEON registers from `vld1q_u8` through `udot`.
+machine run_ends_64_dotprod(
+    src: @[u8],
+    pos: u64,
+    tables: @RunEndsTables
+) -> u64
+    requires src.length >= 64u64 && pos <= src.length - 64u64, |arm|::cpu_supports(|arm|::Feature::DotProd) {
+    let lo1: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.lo1.values };
+    let hi1: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.hi1.values };
+    let mask0f: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.mask0f.values };
+    let zero: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.zero.values };
+    let v_four: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.v_four.values };
+    let cls_map: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.cls_map.values };
+    let wlo_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.weights.values };
+    let whi_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.w_hi.values };
+    let ones: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.ones.values };
+    let sixteens: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.sixteens.values };
+    let dot_shuffle: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.order.values };
+
+    let v0: |arm_reg|::Uint8x16 = |arm_reg|::vld1q_u8(src, pos);
+    let v0_hr: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u16(@|arm_neon|::vshrq_n_u16::<4u64>(@|arm_reg|::vreinterpretq_u16_u8(@v0)));
+    let a_raw: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vqtbl1q_u8(@lo1, @|arm_neon|::vandq_u8(@v0, @mask0f)),
+        @|arm_neon|::vqtbl1q_u8(@hi1, @|arm_neon|::vandq_u8(@v0_hr, @mask0f))
+    );
+    let ca: |arm_reg|::Uint8x16 = |arm_neon|::vqtbl1q_u8(@cls_map, @|arm_neon|::vminq_u8(@a_raw, @v_four));
+
+    let v1: |arm_reg|::Uint8x16 = |arm_reg|::vld1q_u8(src, pos + 16u64);
+    let v1_hr: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u16(@|arm_neon|::vshrq_n_u16::<4u64>(@|arm_reg|::vreinterpretq_u16_u8(@v1)));
+    let b_raw: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vqtbl1q_u8(@lo1, @|arm_neon|::vandq_u8(@v1, @mask0f)),
+        @|arm_neon|::vqtbl1q_u8(@hi1, @|arm_neon|::vandq_u8(@v1_hr, @mask0f))
+    );
+    let cb: |arm_reg|::Uint8x16 = |arm_neon|::vqtbl1q_u8(@cls_map, @|arm_neon|::vminq_u8(@b_raw, @v_four));
+
+    let v2: |arm_reg|::Uint8x16 = |arm_reg|::vld1q_u8(src, pos + 32u64);
+    let v2_hr: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u16(@|arm_neon|::vshrq_n_u16::<4u64>(@|arm_reg|::vreinterpretq_u16_u8(@v2)));
+    let c_raw: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vqtbl1q_u8(@lo1, @|arm_neon|::vandq_u8(@v2, @mask0f)),
+        @|arm_neon|::vqtbl1q_u8(@hi1, @|arm_neon|::vandq_u8(@v2_hr, @mask0f))
+    );
+    let cc: |arm_reg|::Uint8x16 = |arm_neon|::vqtbl1q_u8(@cls_map, @|arm_neon|::vminq_u8(@c_raw, @v_four));
+
+    let v3: |arm_reg|::Uint8x16 = |arm_reg|::vld1q_u8(src, pos + 48u64);
+    let v3_hr: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u16(@|arm_neon|::vshrq_n_u16::<4u64>(@|arm_reg|::vreinterpretq_u16_u8(@v3)));
+    let d_raw: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vqtbl1q_u8(@lo1, @|arm_neon|::vandq_u8(@v3, @mask0f)),
+        @|arm_neon|::vqtbl1q_u8(@hi1, @|arm_neon|::vandq_u8(@v3_hr, @mask0f))
+    );
+    let cd: |arm_reg|::Uint8x16 = |arm_neon|::vqtbl1q_u8(@cls_map, @|arm_neon|::vminq_u8(@d_raw, @v_four));
+
+    let b0: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(@|arm_neon|::vceqq_u8(@|arm_neon|::vandq_u8(@ca, @|arm_neon|::vextq_u8::<1u64>(@ca, @cb)), @zero), @ones);
+    let b1: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vceqq_u8(@|arm_neon|::vandq_u8(@cb, @|arm_neon|::vextq_u8::<1u64>(@cb, @cc)), @zero),
+        @sixteens
+    );
+    let b2: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(@|arm_neon|::vceqq_u8(@|arm_neon|::vandq_u8(@cc, @|arm_neon|::vextq_u8::<1u64>(@cc, @cd)), @zero), @ones);
+    let b3: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vceqq_u8(@|arm_neon|::vandq_u8(@cd, @|arm_neon|::vextq_u8::<1u64>(@cd, @zero)), @zero),
+        @sixteens
+    );
+
+    let a0: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_zero_u32(@b0, @wlo_r);
+    let a01: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_u32(@a0, @b1, @whi_r);
+    let a2: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_zero_u32(@b2, @wlo_r);
+    let a23: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_u32(@a2, @b3, @whi_r);
+    let all_u32: |arm_reg|::Uint32x4 = |arm_neon|::vorrq_u32(@a01, @|arm_neon|::vshlq_n_u32::<16u64>(@a23));
+    let hi_u32: |arm_reg|::Uint32x4 = |arm_neon|::vshlq_n_u32::<4u64>(@all_u32);
+    let all_u8: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u32(@all_u32);
+    let hi_u8: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u32(@hi_u32);
+    let shifted_hi: |arm_reg|::Uint8x16 = |arm_neon|::vextq_u8::<4u64>(@hi_u8, @hi_u8);
+    let merged: |arm_reg|::Uint8x16 = |arm_neon|::vorrq_u8(@all_u8, @shifted_hi);
+    let packed: |arm_reg|::Uint8x16 = |arm_neon|::vqtbl1q_u8(@merged, @dot_shuffle);
+    |u8x16|::low_u64(@|simd|::Lanes { values: packed.lanes }) & 9223372036854775807u64
+}
+
+machine run_ends_with_tables_16(
+    src: @[u8],
+    pos: u64,
+    tables: @RunEndsTables
+) -> u64
+    requires src.length >= 64u64 && pos <= src.length - 64u64, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let lo1: |simd|::Lanes<u8, 16> = tables.lo1;
+    let hi1: |simd|::Lanes<u8, 16> = tables.hi1;
+    let mask0f: |simd|::Lanes<u8, 16> = tables.mask0f;
+    let zero: |simd|::Lanes<u8, 16> = tables.zero;
+    let v_four: |simd|::Lanes<u8, 16> = tables.v_four;
+    let cls_map: |simd|::Lanes<u8, 16> = tables.cls_map;
+
+    let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos);
+    let v0_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v0.values[..], 0u64)));
+    let a_raw: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo1, @|u8x16|::bit_and(@v0, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi1, @|u8x16|::bit_and(@v0_hr, @mask0f))
+    );
+    let ca: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@cls_map, @|u8x16|::min(@a_raw, @v_four));
+
+    let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 16u64);
+    let v1_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v1.values[..], 0u64)));
+    let b_raw: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo1, @|u8x16|::bit_and(@v1, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi1, @|u8x16|::bit_and(@v1_hr, @mask0f))
+    );
+    let cb: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@cls_map, @|u8x16|::min(@b_raw, @v_four));
+
+    let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 32u64);
+    let v2_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v2.values[..], 0u64)));
+    let c_raw: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo1, @|u8x16|::bit_and(@v2, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi1, @|u8x16|::bit_and(@v2_hr, @mask0f))
+    );
+    let cc: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@cls_map, @|u8x16|::min(@c_raw, @v_four));
+
+    let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 48u64);
+    let v3_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v3.values[..], 0u64)));
+    let d_raw: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo1, @|u8x16|::bit_and(@v3, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi1, @|u8x16|::bit_and(@v3_hr, @mask0f))
+    );
+    let cd: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@cls_map, @|u8x16|::min(@d_raw, @v_four));
+
+    let e0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(@ca, @|u8x16|::ext::<1u64>(@ca, @cb)), @zero);
+    let e1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(@cb, @|u8x16|::ext::<1u64>(@cb, @cc)), @zero);
+    let e2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(@cc, @|u8x16|::ext::<1u64>(@cc, @cd)), @zero);
+    let e3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(@cd, @|u8x16|::ext::<1u64>(@cd, @zero)), @zero);
+
+    movemask64(@e0, @e1, @e2, @e3, @tables.weights, @tables.order, @tables.ones, @tables.sixteens, @tables.w_hi) & 9223372036854775807u64
+}
+
+public machine run_ends(
+    src: @[u8],
+    pos: u64
+) -> u64
+    requires src.length >= 64u64 && pos <= src.length - 64u64, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let tables: RunEndsTables = run_ends_tables();
+    run_ends_with_tables(src, pos, @tables)
+}
+
+// Hardware population count for 64-bit bitmasks (ARM64 NEON cnt+addv, x86-64 popcnt, Wasm i64.popcnt).
+public machine popcount_u64(
+    x: u64
+) -> u64 {
+    |int_ops|::count_ones_u64(x)
+}
