@@ -316,8 +316,7 @@ machine sequence(
                     sequence(source, stream, generation, table, stack, first, remaining - 1u64)
                 },
                 stack.step_tag == STEP_NEED -> {
-                    let operand: Operand = stack.step_operand;
-                    let _next: u8 = read_operand(source, stream, generation, table, stack, operand);
+                    let _next: u8 = read_operand(source, stream, generation, table, stack);
                     sequence(source, stream, generation, table, stack, first, remaining - 1u64)
                 },
                 stack.step_tag == STEP_PARSED -> {
@@ -416,20 +415,19 @@ machine read_operand(
     stream: @|tokens|::CompactTokenStream,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable SequenceStack,
-    operand: Operand
+    stack: @mutable SequenceStack
 ) -> u8
     crashes? Trap {
-    let start: |input|::ParserCursor = match operand.form {
-        Assignment::Statement -> operand.site,
-        Assignment::Target { .. } -> operand.site,
-        Assignment::Header { .. } -> operand.site,
-        _ -> |input|::cursor_advance(stream, operand.site)
+    let start: |input|::ParserCursor = match stack.step_operand.form {
+        Assignment::Statement -> stack.step_operand.site,
+        Assignment::Target { .. } -> stack.step_operand.site,
+        Assignment::Header { .. } -> stack.step_operand.site,
+        _ -> |input|::cursor_advance(stream, stack.step_operand.site)
     };
-    transition (operand.form in Assignment::Target) && |input|::cursor_code(stream, start) == |input|::PUNCT_LEFT_BRACE {
+    transition (stack.step_operand.form in Assignment::Target) && |input|::cursor_code(stream, start) == |input|::PUNCT_LEFT_BRACE {
         true -> {
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, start);
-            transition operand.form {
+            transition stack.step_operand.form {
                 Assignment::Target { frame } -> {
                     transition |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_BRACE {
                         true ->
@@ -455,7 +453,7 @@ machine read_operand(
         },
         false -> {
             let goal: |expressions|::Goal = stack.parser.expressions.goal;
-            stack.parser.expressions.goal = operand_goal(operand.form, goal);
+            stack.parser.expressions.goal = operand_goal(stack.step_operand.form, goal);
             let status: u8 = |expressions|::parse_expr_fast(
                 source,
                 stream,
@@ -466,7 +464,7 @@ machine read_operand(
                 @mutable stack.parser.expressions,
                 stack.parser.expressions.base
             );
-            finish_fast_operand(source, stream, start, generation, table, stack, operand, goal, status)
+            finish_fast_operand(source, stream, start, generation, table, stack, goal, status)
         }
     }
 }
@@ -478,7 +476,6 @@ machine finish_fast_operand(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    operand: Operand,
     goal: |expressions|::Goal,
     status: u8
 ) -> u8
@@ -488,9 +485,9 @@ machine finish_fast_operand(
             stack.parser.expressions.goal = goal;
             mutable rest: |input|::ParserCursor = start;
             rest.pos = stack.parser.expressions.fast_pos;
-            dispatch_parsed_operand(source, stream, generation, table, stack, operand, stack.parser.expressions.fast_handle, rest)
+            dispatch_parsed_operand(source, stream, generation, table, stack, stack.parser.expressions.fast_handle, rest)
         },
-        false -> handle_non_parsed_operand_with_goal(source, stream, start, generation, table, stack, operand, goal, status)
+        false -> handle_non_parsed_operand_with_goal(source, stream, start, generation, table, stack, goal, status)
     }
 }
 
@@ -500,23 +497,23 @@ machine dispatch_parsed_operand(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    operand: Operand,
     handle: |spans|::PageHandle,
     rest: |input|::ParserCursor
 ) -> u8
     crashes? Trap {
-    transition operand.form {
+    let site: |input|::ParserCursor = stack.step_operand.site;
+    transition stack.step_operand.form {
         Assignment::Header { frame, header } ->
             dispatch_step(
                 stack,
                 |blocks|::resume_header(source, stream, rest, generation, table, @mutable stack.pending, @mutable stack.parser, frame, header, handle)
             ),
         Assignment::Target { frame } -> {
-            let node: |flow|::TransitionTargetNode = |construction|::target_node(source, stream, operand.site, @table.expressions, handle);
+            let node: |flow|::TransitionTargetNode = |construction|::target_node(source, stream, site, @table.expressions, handle);
             dispatch_step(stack, |blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.pending, @mutable stack.parser, frame, node))
         },
-        Assignment::Statement -> expression_statement(source, stream, operand.site, generation, table, stack, handle, rest),
-        _ -> assignment(stream, operand.site, generation, table, stack, operand.target, operand.form, handle, rest)
+        Assignment::Statement -> expression_statement(source, stream, site, generation, table, stack, handle, rest),
+        _ -> assignment(stream, site, generation, table, stack, stack.step_operand.target, stack.step_operand.form, handle, rest)
     }
 }
 
@@ -527,7 +524,6 @@ machine handle_non_parsed_operand_with_goal(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    operand: Operand,
     goal: |expressions|::Goal,
     status: u8
 ) -> u8
@@ -549,7 +545,7 @@ machine handle_non_parsed_operand_with_goal(
             stack.parser.expressions.goal = goal;
             set_incomplete(stack)
         },
-        _ -> handle_operand_handoff(source, stream, start, generation, table, stack, operand, goal, status)
+        _ -> handle_operand_handoff(source, stream, start, generation, table, stack, goal, status)
     }
 }
 
@@ -560,7 +556,6 @@ machine handle_operand_handoff(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    operand: Operand,
     goal: |expressions|::Goal,
     status: u8
 ) -> u8
@@ -570,7 +565,10 @@ machine handle_operand_handoff(
             stack.parser.expressions.goal = goal;
             match stack.parser.expressions.handoff {
                 |expressions|::Step::Block { opening, depth } -> {
-                    let resume: Continuation = Continuation::Match { operand: operand, root: stack.parser.expressions.base };
+                    let resume: Continuation = Continuation::Match {
+                        operand: stack.step_operand,
+                        root: stack.parser.expressions.base
+                    };
                     stack.parser.expressions.base = depth;
                     open_block(stream, table.statements.handle_count, stack, opening, resume)
                 },
@@ -590,7 +588,7 @@ machine handle_operand_handoff(
                 }
             };
             stack.parser.expressions.goal = goal;
-            continue_operand(source, stream, generation, table, stack, operand, progress)
+            continue_operand(source, stream, generation, table, stack, stack.step_operand, progress)
         }
     }
 }
@@ -877,7 +875,8 @@ machine resume_match_block(
         handle,
         rest
     );
-    finish_fast_operand(source, stream, rest, generation, table, stack, operand, goal, status)
+    stack.step_operand = operand;
+    finish_fast_operand(source, stream, rest, generation, table, stack, goal, status)
 }
 
 machine finish_block(
@@ -1035,22 +1034,14 @@ machine parse_expression_statement_fast(
             rest.pos = stack.parser.expressions.fast_pos;
             finish_fast_expression_statement(source, stream, cursor, generation, table, stack, stack.parser.expressions.fast_handle, rest)
         },
-        false ->
-            handle_non_parsed_operand_with_goal(
-                source,
-                stream,
-                cursor,
-                generation,
-                table,
-                stack,
-                Operand {
-                    site: cursor,
-                    target: |spans|::PageHandle { .. },
-                    form: Assignment::Statement
-                },
-                stack.parser.expressions.goal,
-                status
-            )
+        false -> {
+            stack.step_operand = Operand {
+                site: cursor,
+                target: |spans|::PageHandle { .. },
+                form: Assignment::Statement
+            };
+            handle_non_parsed_operand_with_goal(source, stream, cursor, generation, table, stack, stack.parser.expressions.goal, status)
+        }
     }
 }
 
@@ -1159,18 +1150,10 @@ machine fast_emit_assign_statement(
                 false -> assignment(stream, equal_site, generation, table, stack, target, Assignment::Direct, rhs_handle, rhs_rest)
             }
         },
-        false ->
-            handle_non_parsed_operand_with_goal(
-                source,
-                stream,
-                rhs_start,
-                generation,
-                table,
-                stack,
-                Operand { site: equal_site, target: target, form: Assignment::Direct },
-                stack.parser.expressions.goal,
-                rhs_status
-            )
+        false -> {
+            stack.step_operand = Operand { site: equal_site, target: target, form: Assignment::Direct };
+            handle_non_parsed_operand_with_goal(source, stream, rhs_start, generation, table, stack, stack.parser.expressions.goal, rhs_status)
+        }
     }
 }
 
@@ -1354,22 +1337,14 @@ machine fast_init_local(
                 }
             }
         },
-        false ->
-            handle_non_parsed_operand_with_goal(
-                source,
-                stream,
-                init_start,
-                generation,
-                table,
-                stack,
-                Operand {
-                    site: equal_site,
-                    target: |spans|::PageHandle { .. },
-                    form: Assignment::Initialize { binding: binding }
-                },
-                stack.parser.expressions.goal,
-                init_status
-            )
+        false -> {
+            stack.step_operand = Operand {
+                site: equal_site,
+                target: |spans|::PageHandle { .. },
+                form: Assignment::Initialize { binding: binding }
+            };
+            handle_non_parsed_operand_with_goal(source, stream, init_start, generation, table, stack, stack.parser.expressions.goal, init_status)
+        }
     }
 }
 

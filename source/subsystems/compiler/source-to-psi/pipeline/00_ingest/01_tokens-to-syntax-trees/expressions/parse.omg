@@ -2530,7 +2530,6 @@ machine fast_dispatch_step(
     table: @mutable |values|::ExpressionTable,
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable ExpressionStack,
-    step: Step,
     remaining: u64
 ) -> u8
     requires limit <= |tokens|::COMPACT_MAX_TOKENS
@@ -2538,7 +2537,7 @@ machine fast_dispatch_step(
     transition remaining == 0u64 {
         true -> FAST_INCOMPLETE,
         false -> {
-            transition step {
+            transition stack.handoff {
                 Step::Operand { cursor, depth } -> {
                     let next_pos: u64 = match cursor.pos <= limit {
                         true -> cursor.pos,
@@ -2607,60 +2606,34 @@ machine fast_dispatch_step(
                     transition membership_action {
                         |membership|::Action::Path { test } -> {
                             stack.pending_membership = |membership|::read_path(source, stream, table, test);
-                            fast_dispatch_step(
-                                source,
-                                stream,
-                                limit,
-                                source_id,
-                                constant_position,
-                                generation,
-                                table,
-                                types,
-                                stack,
-                                Step::Membership,
-                                remaining - 1u64
-                            )
+                            fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         },
                         |membership|::Action::Arguments { .. } -> {
-                            stack.handoff = step;
                             FAST_HANDOFF
                         },
                         |membership|::Action::Publish { test, rest } -> {
                             transition test.form in |membership|::Form::Conjunct {
                                 true -> {
-                                    stack.handoff = step;
                                     FAST_HANDOFF
                                 },
                                 false -> {
                                     stack.base = test.base;
                                     stack.pending_membership = |membership|::publish(stream, table, test, rest);
-                                    fast_dispatch_step(
-                                        source,
-                                        stream,
-                                        limit,
-                                        source_id,
-                                        constant_position,
-                                        generation,
-                                        table,
-                                        types,
-                                        stack,
-                                        Step::Membership,
-                                        remaining - 1u64
-                                    )
+                                    fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 }
                             }
                         },
                         |membership|::Action::Complete { value, rest, depth } -> {
                             transition (stack.goal in Goal::ProofFact) && depth == 0u64 {
                                 true -> {
-                                    stack.handoff = step;
                                     FAST_HANDOFF
                                 },
                                 false -> {
                                     let next: |operators|::Operator = |operators|::next_operator(stream, rest);
                                     transition |operators|::is_arithmetic(next.infix) {
                                         true -> FAST_INCOMPLETE,
-                                        false ->
+                                        false -> {
+                                            stack.handoff = chain_operand(source, stream, generation, table, stack, depth, value, rest);
                                             fast_dispatch_step(
                                                 source,
                                                 stream,
@@ -2671,9 +2644,9 @@ machine fast_dispatch_step(
                                                 table,
                                                 types,
                                                 stack,
-                                                chain_operand(source, stream, generation, table, stack, depth, value, rest),
                                                 remaining - 1u64
                                             )
+                                        }
                                     }
                                 }
                             }
@@ -2687,7 +2660,6 @@ machine fast_dispatch_step(
                     }
                 },
                 _ -> {
-                    stack.handoff = step;
                     FAST_HANDOFF
                 }
             }
@@ -2793,19 +2765,8 @@ machine fast_operand(
                         _ -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
                             cursor.pos = pos;
-                            fast_dispatch_step(
-                                source,
-                                stream,
-                                limit,
-                                source_id,
-                                constant_position,
-                                generation,
-                                table,
-                                types,
-                                stack,
-                                begin_primary(source, stream, cursor, generation, table, stack, depth),
-                                remaining - 1u64
-                            )
+                            stack.handoff = begin_primary(source, stream, cursor, generation, table, stack, depth);
+                            fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
                     }
                 },
@@ -2848,19 +2809,8 @@ machine fast_operand(
                         _ -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
                             cursor.pos = pos;
-                            fast_dispatch_step(
-                                source,
-                                stream,
-                                limit,
-                                source_id,
-                                constant_position,
-                                generation,
-                                table,
-                                types,
-                                stack,
-                                begin_primary(source, stream, cursor, generation, table, stack, depth),
-                                remaining - 1u64
-                            )
+                            stack.handoff = begin_primary(source, stream, cursor, generation, table, stack, depth);
+                            fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
                     }
                 },
@@ -2958,19 +2908,8 @@ machine fast_operand(
                         _ -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
                             cursor.pos = pos;
-                            fast_dispatch_step(
-                                source,
-                                stream,
-                                limit,
-                                source_id,
-                                constant_position,
-                                generation,
-                                table,
-                                types,
-                                stack,
-                                begin_primary(source, stream, cursor, generation, table, stack, depth),
-                                remaining - 1u64
-                            )
+                            stack.handoff = begin_primary(source, stream, cursor, generation, table, stack, depth);
+                            fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
                     }
                 },
@@ -3111,55 +3050,22 @@ machine fast_operand(
                         false -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
                             cursor.pos = pos;
-                            fast_dispatch_step(
-                                source,
-                                stream,
-                                limit,
-                                source_id,
-                                constant_position,
-                                generation,
-                                table,
-                                types,
-                                stack,
-                                begin_match(source, stream, generation, table, stack, depth, cursor),
-                                remaining - 1u64
-                            )
+                            stack.handoff = begin_match(source, stream, generation, table, stack, depth, cursor);
+                            fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
                     }
                 },
                 code == |input|::PUNCT_LEFT_BRACKET -> {
                     mutable cursor: |input|::ParserCursor = stack.fast_cursor;
                     cursor.pos = pos;
-                    fast_dispatch_step(
-                        source,
-                        stream,
-                        limit,
-                        source_id,
-                        constant_position,
-                        generation,
-                        table,
-                        types,
-                        stack,
-                        begin_array(stream, generation, table, stack, depth, cursor),
-                        remaining - 1u64
-                    )
+                    stack.handoff = begin_array(stream, generation, table, stack, depth, cursor);
+                    fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                 },
                 _ -> {
                     mutable cursor: |input|::ParserCursor = stack.fast_cursor;
                     cursor.pos = pos;
-                    fast_dispatch_step(
-                        source,
-                        stream,
-                        limit,
-                        source_id,
-                        constant_position,
-                        generation,
-                        table,
-                        types,
-                        stack,
-                        begin_primary(source, stream, cursor, generation, table, stack, depth),
-                        remaining - 1u64
-                    )
+                    stack.handoff = begin_primary(source, stream, cursor, generation, table, stack, depth);
+                    fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                 }
             }
         }
@@ -3307,29 +3213,18 @@ machine fast_value(
                         _ -> {
                             mutable arg_cursor: |input|::ParserCursor = stack.fast_cursor;
                             arg_cursor.pos = first_arg;
-                            fast_dispatch_step(
+                            stack.handoff = finish_arguments(
                                 source,
                                 stream,
-                                limit,
-                                source_id,
-                                constant_position,
-                                generation,
                                 table,
-                                types,
                                 stack,
-                                finish_arguments(
-                                    source,
-                                    stream,
-                                    table,
-                                    stack,
-                                    depth,
-                                    ArgumentsPurpose::Call { callee: handle },
-                                    |generic|::StaticCallArguments { .. },
-                                    arg_base,
-                                    arg_cursor
-                                ),
-                                remaining - 1u64
-                            )
+                                depth,
+                                ArgumentsPurpose::Call { callee: handle },
+                                |generic|::StaticCallArguments { .. },
+                                arg_base,
+                                arg_cursor
+                            );
+                            fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
                     }
                 },
@@ -3379,19 +3274,8 @@ machine fast_value(
                         false -> {
                             mutable open_cursor: |input|::ParserCursor = stack.fast_cursor;
                             open_cursor.pos = pos;
-                            fast_dispatch_step(
-                                source,
-                                stream,
-                                limit,
-                                source_id,
-                                constant_position,
-                                generation,
-                                table,
-                                types,
-                                stack,
-                                begin_index(stream, table, stack, depth, handle, open_cursor),
-                                remaining - 1u64
-                            )
+                            stack.handoff = begin_index(stream, table, stack, depth, handle, open_cursor);
+                            fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
                     }
                 },
@@ -3435,19 +3319,8 @@ machine fast_value(
                         false -> {
                             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
                             rest_cursor.pos = pos;
-                            fast_dispatch_step(
-                                source,
-                                stream,
-                                limit,
-                                source_id,
-                                constant_position,
-                                generation,
-                                table,
-                                types,
-                                stack,
-                                begin_named_pattern(source, stream, rest_cursor, table, types, stack, depth, handle),
-                                remaining - 1u64
-                            )
+                            stack.handoff = begin_named_pattern(source, stream, rest_cursor, table, types, stack, depth, handle);
+                            fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
                     },
                 code == |input|::PUNCT_COLON_COLON && pos < limit && fast_has_generic_arguments(stream, pos, limit) -> {
@@ -3462,30 +3335,19 @@ machine fast_value(
                         table,
                         handle
                     );
-                    fast_dispatch_step(
+                    stack.handoff = finish_static_arguments(
                         source,
                         stream,
-                        limit,
-                        source_id,
-                        constant_position,
                         generation,
                         table,
                         types,
                         stack,
-                        finish_static_arguments(
-                            source,
-                            stream,
-                            generation,
-                            table,
-                            types,
-                            stack,
-                            depth,
-                            StaticHead::Published { purpose: ArgumentsPurpose::Call { callee: handle } },
-                            rest_cursor,
-                            parsed
-                        ),
-                        remaining - 1u64
-                    )
+                        depth,
+                        StaticHead::Published { purpose: ArgumentsPurpose::Call { callee: handle } },
+                        rest_cursor,
+                        parsed
+                    );
+                    fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                 },
                 // Inline unified Pratt reduction/shift and frame completion without `Step` copies.
                 _ -> {
@@ -3649,91 +3511,36 @@ machine fast_value(
                                             )
                                         }
                                     };
-                                    fast_dispatch_step(
-                                        source,
-                                        stream,
-                                        limit,
-                                        source_id,
-                                        constant_position,
-                                        generation,
-                                        table,
-                                        types,
-                                        stack,
-                                        fb_step,
-                                        remaining - 1u64
-                                    )
+                                    stack.handoff = fb_step;
+                                    fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 },
                                 enc_status == FAST_LEAF_FALLBACK_STRUCT -> {
                                     let literal_frame: |constructors|::StructLiteralFrame = stack.struct_frames[depth - 1u64];
                                     mutable nf_cursor: |input|::ParserCursor = stack.fast_cursor;
                                     nf_cursor.pos = stack.fast_pos;
-                                    fast_dispatch_step(
-                                        source,
-                                        stream,
-                                        limit,
-                                        source_id,
-                                        constant_position,
-                                        generation,
-                                        table,
-                                        types,
-                                        stack,
-                                        constructor_fields(source, stream, nf_cursor, generation, table, stack, depth - 1u64, literal_frame),
-                                        remaining - 1u64
-                                    )
+                                    stack.handoff = constructor_fields(source, stream, nf_cursor, generation, table, stack, depth - 1u64, literal_frame);
+                                    fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 },
                                 enc_status == FAST_LEAF_FALLBACK_MATCH -> {
                                     let m_frame: |arms|::Frame = stack.match_frames[depth - 1u64];
                                     mutable next_arm_cursor: |input|::ParserCursor = stack.fast_cursor;
                                     next_arm_cursor.pos = stack.fast_pos;
-                                    fast_dispatch_step(
-                                        source,
-                                        stream,
-                                        limit,
-                                        source_id,
-                                        constant_position,
-                                        generation,
-                                        table,
-                                        types,
-                                        stack,
-                                        match_arms(source, stream, generation, table, stack, depth - 1u64, m_frame, next_arm_cursor),
-                                        remaining - 1u64
-                                    )
+                                    stack.handoff = match_arms(source, stream, generation, table, stack, depth - 1u64, m_frame, next_arm_cursor);
+                                    fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 },
                                 _ -> {
                                     mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
                                     rest_cursor.pos = pos;
-                                    fast_dispatch_step(
-                                        source,
-                                        stream,
-                                        limit,
-                                        source_id,
-                                        constant_position,
-                                        generation,
-                                        table,
-                                        types,
-                                        stack,
-                                        chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor),
-                                        remaining - 1u64
-                                    )
+                                    stack.handoff = chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor);
+                                    fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 }
                             }
                         },
                         _ -> {
                             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
                             rest_cursor.pos = pos;
-                            fast_dispatch_step(
-                                source,
-                                stream,
-                                limit,
-                                source_id,
-                                constant_position,
-                                generation,
-                                table,
-                                types,
-                                stack,
-                                chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor),
-                                remaining - 1u64
-                            )
+                            stack.handoff = chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor);
+                            fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
                     }
                 }
@@ -6311,6 +6118,7 @@ public machine resume_match_fast(
                                 _ -> {
                                     mutable next_arm_cursor: |input|::ParserCursor = stack.fast_cursor;
                                     next_arm_cursor.pos = after_pos;
+                                    stack.handoff = match_arms(source, stream, generation, table, stack, depth - 1u64, m_frame, next_arm_cursor);
                                     fast_dispatch_step(
                                         source,
                                         stream,
@@ -6321,13 +6129,13 @@ public machine resume_match_fast(
                                         table,
                                         types,
                                         stack,
-                                        match_arms(source, stream, generation, table, stack, depth - 1u64, m_frame, next_arm_cursor),
                                         8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
                                     )
                                 }
                             }
                         },
-                        false ->
+                        false -> {
+                            stack.handoff = match_value(source, stream, generation, table, stack, depth - 1u64, m_frame, block, rest);
                             fast_dispatch_step(
                                 source,
                                 stream,
@@ -6338,9 +6146,9 @@ public machine resume_match_fast(
                                 table,
                                 types,
                                 stack,
-                                match_value(source, stream, generation, table, stack, depth - 1u64, m_frame, block, rest),
                                 8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
                             )
+                        }
                     }
                 },
                 _ -> FAST_INCOMPLETE
