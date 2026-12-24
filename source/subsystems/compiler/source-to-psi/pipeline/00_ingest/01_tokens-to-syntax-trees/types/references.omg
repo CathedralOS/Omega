@@ -455,7 +455,7 @@ machine enter_argument(
     let generic: bool8 = call.target in |args|::Target::Generic;
     let word: @[u8] = |text|::spelling(source, |input|::current_word_span(stream, cursor));
     let kind: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
-        true -> |dispatch|::classify_static_argument_head(@stream.kinds[cursor.pos..cursor.end]),
+        true -> |dispatch|::classify_static_argument_head(@stream.kinds[(cursor.pos as u64)..(cursor.end as u64)]),
         false -> |dispatch|::STATIC_ARGUMENT_ORDINARY_TYPE
     };
     transition {

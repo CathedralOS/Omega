@@ -600,7 +600,7 @@ machine state_contracts(
     let head: |rules|::CapabilityContractHead = |rules|::classify_capability_contract(|input|::cursor_code(stream, cursor), word);
     transition {
         cursor.pos > cursor.end || cursor.end > stream.kinds.length -> MemberResult::Incomplete,
-        |rules|::stops_capability_state(@stream.kinds[cursor.pos..cursor.end], word, braced) -> {
+        |rules|::stops_capability_state(@stream.kinds[(cursor.pos as u64)..(cursor.end as u64)], word, braced) -> {
             let rest: |input|::ParserCursor = match braced {
                 true -> |input|::cursor_advance(stream, cursor),
                 false -> cursor
