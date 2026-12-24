@@ -137,6 +137,11 @@ fn instruction(word: u32, offset: u32) -> Result<(Effects, Control), String> {
     } else if word & 0xffe0_ffe0 == 0xaa00_03e0 {
         effects.read(((word >> 16) & 31) as u8, false, false);
         effects.write(destination, false, false);
+    } else if word & 0xbfe0_fc00 == 0x8b20_6000 {
+        // 64-bit ADD/SUB (extended register, UXTX #0): `Rn` and `Rd` accept `SP`; `Rm` is a GPR.
+        effects.read(source, true, false);
+        effects.read(((word >> 16) & 31) as u8, false, false);
+        effects.write(destination, true, false);
     } else {
         return Err(format!(
             "unsupported generated AArch64 instruction {word:08x}"
