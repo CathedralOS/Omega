@@ -12,6 +12,10 @@ use {syntax_trees_text}/types/types.omg as references;
 
 const SMALL_MACHINES: u64 = 256u64;
 const SMALL_INSTS: u64 = 4096u64;
+const MEDIUM_MACHINES: u64 = 2048u64;
+const MEDIUM_INSTS: u64 = 32768u64;
+const WIDE_MACHINES: u64 = 8192u64;
+const WIDE_INSTS: u64 = 131072u64;
 
 public machine retain(
     types: @|references|::TypeReferenceTable,
@@ -24,12 +28,21 @@ public machine retain(
 )
     requires slot < |ir|::MAX_LOWERED_MACHINES {
     match (!|ir|::is_ok(program)) {
-    true -> {},
-    false -> match (!retain_row(types, resolved, typed, 0, declaration.service_reaches, slot, @mutable program.reach) || !retain_row(types, resolved, typed, machine_symbol, declaration.invokes, slot, @mutable program.entries)) {
-    true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-    false -> {}
-}
-};
+        true -> {},
+        false ->
+            match (!retain_row(types, resolved, typed, 0, declaration.service_reaches, slot, @mutable program.reach) || !retain_row(
+                    types,
+                    resolved,
+                    typed,
+                    machine_symbol,
+                    declaration.invokes,
+                    slot,
+                    @mutable program.entries
+                )) {
+                true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                false -> {}
+            }
+    };
 }
 
 machine retain_row(
@@ -190,6 +203,28 @@ data SmallCalls {
     boundary_calls: [u64; SMALL_INSTS];
 }
 
+data MediumCalls {
+    machines: [|reach|::MachineReachInput; MEDIUM_MACHINES];
+    offsets: [u32; MEDIUM_MACHINES + 1];
+    targets: [u32; MEDIUM_INSTS];
+    requirements: [|reach|::BoundaryReachInput; MEDIUM_MACHINES];
+    boundary_calls: [u64; MEDIUM_INSTS];
+}
+
+data WideCalls {
+    machines: [|reach|::MachineReachInput; WIDE_MACHINES];
+    offsets: [u32; WIDE_MACHINES + 1];
+    targets: [u32; WIDE_INSTS];
+    requirements: [|reach|::BoundaryReachInput; WIDE_MACHINES];
+    boundary_calls: [u64; WIDE_INSTS];
+}
+
+data CallCounts [copy] {
+    ok: bool8;
+    direct: u64;
+    boundary: u64;
+}
+
 // Check failure, service closure, and whether any graph work is needed BEFORE
 // allocating Calls or propagation scratch so pure/empty modules pay 0 B of frame.
 public machine finish(
@@ -206,7 +241,7 @@ public machine finish(
         !derive && program.requirement_count == 0 && !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
         n <= SMALL_MACHINES && program.requirement_count <= SMALL_MACHINES && (program.inst_count as u64) <= SMALL_INSTS ->
             finish_small(typed, program, n, derive),
-        n <= |ir|::MAX_LOWERED_MACHINES -> finish_large(typed, program, n, derive, 1u8),
+        n <= |ir|::MAX_LOWERED_MACHINES -> finish_sized(typed, program, n, derive),
         _ -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
     }
 }
@@ -217,7 +252,7 @@ machine finish_small(
     n: u64,
     derive: bool8
 )
-    requires n <= SMALL_MACHINES && (program.inst_count as u64) <= SMALL_INSTS && program.requirement_count <= SMALL_MACHINES {
+    requires n <= SMALL_MACHINES && program.requirement_count <= SMALL_MACHINES {
     mutable calls: SmallCalls;
     mutable links: [|reach|::ReachLink; SMALL_INSTS];
     mutable slots: [|reach|::ReachSlot; SMALL_MACHINES];
@@ -240,7 +275,181 @@ machine finish_small(
     );
 }
 
-// Keep the 48 MiB fallback out of finish's small-path prologue.
+machine finish_sized(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    n: u64,
+    derive: bool8
+)
+    requires n <= |ir|::MAX_LOWERED_MACHINES {
+    let counts: CallCounts = count_call_edges(program, n);
+    let req: u64 = program.requirement_count;
+    transition {
+        counts.ok && n <= SMALL_MACHINES && req <= SMALL_MACHINES && counts.direct <= SMALL_INSTS && counts.boundary <= SMALL_INSTS ->
+            finish_small(typed, program, n, derive),
+        counts.ok && n <= MEDIUM_MACHINES && req <= MEDIUM_MACHINES && counts.direct <= MEDIUM_INSTS && counts.boundary <= MEDIUM_INSTS ->
+            finish_medium(typed, program, n, derive, 1u8),
+        counts.ok && n <= WIDE_MACHINES && req <= WIDE_MACHINES && counts.direct <= WIDE_INSTS && counts.boundary <= WIDE_INSTS ->
+            finish_wide(typed, program, n, derive, 1u8),
+        _ -> finish_large(typed, program, n, derive, 1u8)
+    }
+}
+
+machine count_call_edges(
+    program: @|ir|::LoweredProgram,
+    n: u64
+) -> CallCounts {
+    mutable counts: CallCounts = CallCounts { ok: true, direct: 0u64, boundary: 0u64 };
+    counts.ok = scan_machines(program, @mutable counts, n, 0u64);
+    counts
+
+    machine scan_machines(
+        program: @|ir|::LoweredProgram,
+        counts: @mutable CallCounts,
+        n: u64,
+        slot: u64
+    ) -> bool8
+        requires slot <= n
+        terminates by n - slot {
+        transition {
+            slot == n -> true,
+            slot >= program.machines.length -> false,
+            _ -> {
+                let row: |ir|::LoweredMachine = program.machines[slot];
+                transition scan_blocks(program, counts, row.block_start as u64, row.block_count as u64) {
+                    false -> false,
+                    true -> scan_machines(program, counts, n, slot + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        program: @|ir|::LoweredProgram,
+        counts: @mutable CallCounts,
+        at: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0u64 -> true,
+            at >= program.blocks.length || at >= program.block_count as u64 -> false,
+            _ -> {
+                let block: |ir|::LoweredBlock = program.blocks[at];
+                transition scan_insts(program, counts, block.inst_start as u64, block.inst_start as u64, block.inst_count as u64) {
+                    false -> false,
+                    true -> scan_blocks(program, counts, at + 1u64, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_insts(
+        program: @|ir|::LoweredProgram,
+        counts: @mutable CallCounts,
+        start: u64,
+        at: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0u64 -> true,
+            at >= program.insts.length || at >= program.inst_count as u64 -> false,
+            _ -> {
+                let inst: |ir|::LoweredInst = program.insts[at];
+                match inst.op == |ir|::OP_BOUNDARY_CALL {
+                    true -> {
+                        counts.boundary = counts.boundary +| 1u64;
+                    },
+                    false -> {}
+                };
+                let is_direct: bool8 = inst.op == |ir|::OP_CALL || (inst.op == |ir|::OP_INDIRECT_CALL && |ir|::stored_callee(program, start, at) != |ir|::MACHINE_NONE);
+                match is_direct {
+                    true -> {
+                        counts.direct = counts.direct +| 1u64;
+                    },
+                    false -> {}
+                };
+                scan_insts(program, counts, start, at + 1u64, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// Keep medium, wide, and full-size frames out of finish's smaller-tier prologues.
+machine finish_medium(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    n: u64,
+    derive: bool8,
+    enter: u8
+)
+    requires n <= MEDIUM_MACHINES
+    terminates by enter as u64 {
+    transition enter > 1u8 {
+        true -> finish_medium(typed, program, n, derive, enter - 1u8),
+        false -> {
+            mutable calls: MediumCalls;
+            mutable links: [|reach|::ReachLink; MEDIUM_INSTS];
+            mutable slots: [|reach|::ReachSlot; MEDIUM_MACHINES];
+            mutable dense_rows: [u64; MEDIUM_MACHINES * |ir|::MAX_SERVICE_REACH];
+            mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
+            finish_with_buffers(
+                typed,
+                program,
+                n,
+                derive,
+                @mutable calls.machines[..],
+                @mutable calls.offsets[..],
+                @mutable calls.targets[..],
+                @mutable calls.requirements[..],
+                @mutable calls.boundary_calls[..],
+                @mutable links[..],
+                @mutable slots[..],
+                @mutable dense_rows[..],
+                @mutable scratch[..]
+            );
+        }
+    }
+}
+
+machine finish_wide(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    n: u64,
+    derive: bool8,
+    enter: u8
+)
+    requires n <= WIDE_MACHINES
+    terminates by enter as u64 {
+    transition enter > 1u8 {
+        true -> finish_wide(typed, program, n, derive, enter - 1u8),
+        false -> {
+            mutable calls: WideCalls;
+            mutable links: [|reach|::ReachLink; WIDE_INSTS];
+            mutable slots: [|reach|::ReachSlot; WIDE_MACHINES];
+            mutable dense_rows: [u64; WIDE_MACHINES * |ir|::MAX_SERVICE_REACH];
+            mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
+            finish_with_buffers(
+                typed,
+                program,
+                n,
+                derive,
+                @mutable calls.machines[..],
+                @mutable calls.offsets[..],
+                @mutable calls.targets[..],
+                @mutable calls.requirements[..],
+                @mutable calls.boundary_calls[..],
+                @mutable links[..],
+                @mutable slots[..],
+                @mutable dense_rows[..],
+                @mutable scratch[..]
+            );
+        }
+    }
+}
+
+// Keep the 64 MiB fallback out of finish's smaller-tier prologues.
 machine finish_large(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
@@ -317,16 +526,53 @@ machine finish_with_buffers(
                     let used: u64 = meta.used;
                     let b_used: u64 = meta.boundary_used;
                     let req_n: u64 = program.requirement_count;
-                    transition (n > program.progress.length || n >= offsets.length || used > targets.length || n > machines.length || req_n > requirements.length || b_used > boundary_calls.length) {
-    true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-    false -> { transition (derive && !|private_progress|::settle(@mutable program.progress[..n], @offsets[..n + 1], @targets[..used])) {
-    true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
-    false -> { transition (!propagate(machines, offsets, targets, boundary_calls, requirements, used, b_used, n, @mutable program.reach, @program.requirement_reach.symbols[..], req_n, links, slots, dense_rows, scratch) || !propagate(machines, offsets, targets, boundary_calls, requirements, used, b_used, n, @mutable program.entries, @program.requirement_reach.symbols[..], 0, links, slots, dense_rows, scratch)) {
-    true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-    false -> {}
-} }
-} }
-}
+                    transition (n > program.progress.length || n >= offsets.length || used > targets.length || n > machines.length || req_n > requirements.length
+                            || b_used > boundary_calls.length) {
+                        true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                        false -> {
+                            transition (derive && !|private_progress|::settle(@mutable program.progress[..n], @offsets[..n + 1], @targets[..used])) {
+                                true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
+                                false -> {
+                                    transition (!propagate(
+                                            machines,
+                                            offsets,
+                                            targets,
+                                            boundary_calls,
+                                            requirements,
+                                            used,
+                                            b_used,
+                                            n,
+                                            @mutable program.reach,
+                                            @program.requirement_reach.symbols[..],
+                                            req_n,
+                                            links,
+                                            slots,
+                                            dense_rows,
+                                            scratch
+                                        ) || !propagate(
+                                            machines,
+                                            offsets,
+                                            targets,
+                                            boundary_calls,
+                                            requirements,
+                                            used,
+                                            b_used,
+                                            n,
+                                            @mutable program.entries,
+                                            @program.requirement_reach.symbols[..],
+                                            0,
+                                            links,
+                                            slots,
+                                            dense_rows,
+                                            scratch
+                                        )) {
+                                        true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                                        false -> {}
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
