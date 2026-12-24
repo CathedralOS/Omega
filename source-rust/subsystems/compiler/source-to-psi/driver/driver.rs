@@ -33,6 +33,7 @@
 #[cfg(test)]
 use artifacts::compile_timings::source as stages;
 
+#[path = "analysis/advisories.rs"]
 mod advisories;
 #[path = "compile_build/compile_build.rs"]
 pub(crate) mod compile_build;
@@ -40,21 +41,32 @@ pub(crate) mod compile_build;
 pub mod compile_product;
 #[path = "../compile_time_invocations/compile_time_invocations.rs"]
 pub mod compile_time_invocations;
+#[path = "analysis/declaration_usage.rs"]
 pub(crate) mod declaration_usage;
+#[path = "stores/frontend_stats.rs"]
 pub mod frontend_stats;
+#[path = "stores/interface_summary_store.rs"]
 pub mod interface_summary_store;
+#[path = "preparation/package_handoff.rs"]
 pub(crate) mod package_handoff;
 #[path = "parse_source_batch/parse_source_batch.rs"]
 pub(crate) mod parse_source_batch;
+#[path = "preparation/prepare_typed_source.rs"]
 pub(crate) mod prepare_typed_source;
 #[cfg(feature = "publication-profile")]
+#[path = "analysis/profile.rs"]
 mod profile;
 #[cfg(test)]
 mod provider_publication_tests;
+#[path = "preparation/registered_tests.rs"]
 pub mod registered_tests;
+#[path = "analysis/rewrite_analysis.rs"]
 pub(crate) mod rewrite_analysis;
+#[path = "stores/side_table_core_store.rs"]
 pub mod side_table_core_store;
+#[path = "side_table_pipeline/side_table_pipeline.rs"]
 pub mod side_table_pipeline;
+#[path = "preparation/stage_sources.rs"]
 pub(crate) mod stage_sources;
 
 use crate::{CompileTimings, PublishedPsi, PublishedTargetProgram, StageSource};

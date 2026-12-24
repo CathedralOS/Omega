@@ -287,6 +287,8 @@
 2 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/side_table.rs
 1 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/side_table.rs
 1 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/side_table.rs
+2 source-rust/subsystems/compiler/source-to-psi/driver/analysis/declaration_usage.rs
+3 source-rust/subsystems/compiler/source-to-psi/driver/analysis/rewrite_analysis.rs
 8 source-rust/subsystems/compiler/source-to-psi/driver/compile_build/compile_build.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_binding_declarations.rs
 3 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_export_data.rs
@@ -307,14 +309,12 @@
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/provider_declarations.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/record.rs
 9 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/selection/product_members.rs
-2 source-rust/subsystems/compiler/source-to-psi/driver/declaration_usage.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/interface_summary_store.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/package_handoff.rs
 8 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_files.rs
 3 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_unit_table.rs
-3 source-rust/subsystems/compiler/source-to-psi/driver/rewrite_analysis.rs
-4 source-rust/subsystems/compiler/source-to-psi/driver/side_table_pipeline.rs
+1 source-rust/subsystems/compiler/source-to-psi/driver/preparation/package_handoff.rs
 3 source-rust/subsystems/compiler/source-to-psi/driver/side_table_pipeline/manifest.rs
+4 source-rust/subsystems/compiler/source-to-psi/driver/side_table_pipeline/side_table_pipeline.rs
+1 source-rust/subsystems/compiler/source-to-psi/driver/stores/interface_summary_store.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/errors/parse_error.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table/declarations/build_prelude.rs

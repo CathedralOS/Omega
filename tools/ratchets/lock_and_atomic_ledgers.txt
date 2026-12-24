@@ -54,12 +54,12 @@
 33 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/operation_permissions.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/supply/module_analyses/module_analyses.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_build/storage.rs
-2 source-rust/subsystems/compiler/source-to-psi/driver/interface_summary_store.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parse_source_batch.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_unit_table.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/toolchain_store.rs
-2 source-rust/subsystems/compiler/source-to-psi/driver/side_table_core_store.rs
-2 source-rust/subsystems/compiler/source-to-psi/driver/stage_sources.rs
+2 source-rust/subsystems/compiler/source-to-psi/driver/preparation/stage_sources.rs
+2 source-rust/subsystems/compiler/source-to-psi/driver/stores/interface_summary_store.rs
+2 source-rust/subsystems/compiler/source-to-psi/driver/stores/side_table_core_store.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/bitmask_index.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/simd_compact.rs
