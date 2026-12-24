@@ -449,6 +449,126 @@ public machine verify_library(
     }
 }
 
+public data VerifiedMember [copy] {
+    case Missing;
+    case Found(package_key: [u8; 32], directory: u64, count: u64, byte_count: u64, content: [u8; 32], entry: EntryPath);
+}
+
+// Collect the entries of one member matching `directory` without re-hashing
+// its contents. Callers reuse this when the member's content digest was
+// already computed from the exact same verified library snapshot.
+machine collect_entries(
+    bytes: @[u8],
+    entries: @[Entry],
+    directory: @[u8],
+    limits: Limits,
+    output: @mutable [Entry],
+    index: u64,
+    root: u64,
+    count: u64,
+    used: u64
+) -> u64
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition {
+        index == entries.length && root < entries.length && count <= output.length -> count,
+        index == entries.length -> entries.length +| 1u64,
+        _ -> {
+            mutable row: Entry = entries[index];
+            transition {
+                row.start >= row.end || row.end > bytes.length || row.body > row.limit -> entries.length +| 1u64,
+                row.directory && equal(@bytes[row.start..row.end], directory) ->
+                    collect_entries(bytes, entries, directory, limits, output, index + 1, index, count, used),
+                !select(@bytes[row.start..row.end], directory) -> collect_entries(bytes, entries, directory, limits, output, index + 1, root, count, used),
+                root >= entries.length -> entries.length +| 1u64,
+                count >= output.length || count >= limits.entries || used > limits.bytes || row.limit - row.body > limits.bytes - used -> entries.length +| 1u64,
+                _ -> {
+                    row.start = row.start +| directory.length +| 1;
+                    transition row.start < row.end && row.end <= bytes.length && fits(@bytes[row.start..row.end], limits.depth, 0) {
+                        false -> entries.length +| 1u64,
+                        true -> {
+                            output[count] = row;
+                            collect_entries(bytes, entries, directory, limits, output, index + 1, root, count + 1, used +| (row.limit - row.body))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_member_directory(
+    verified: @VerifiedLibrary,
+    bytes: @[u8],
+    entries: @[Entry],
+    catalog_index: @[|catalog|::Entry],
+    name: @[u8]
+) -> |views|::FieldSpan {
+    transition $verified {
+        VerifiedLibrary::Verified { catalog_slot, catalog_count,.. } ->
+            match catalog_slot < entries.length && catalog_count > 0 && catalog_count <= catalog_index.length {
+                false -> |views|::FieldSpan { .. },
+                true -> {
+                    let row: Entry = entries[catalog_slot];
+                    match row.body <= row.limit && row.limit <= bytes.length {
+                        false -> |views|::FieldSpan { .. },
+                        true -> |catalog|::directory_for(@bytes[row.body..row.limit], @catalog_index[..catalog_count], name)
+                    }
+                }
+            },
+        _ -> |views|::FieldSpan { .. }
+    }
+}
+
+public machine collect_retained_member(
+    verified: @VerifiedLibrary,
+    retained: VerifiedMember,
+    bytes: @[u8],
+    entries: @[Entry],
+    catalog_index: @[|catalog|::Entry],
+    name: @[u8],
+    limits: Limits,
+    output: @mutable [Entry]
+) -> Result {
+    transition retained {
+        VerifiedMember::Missing -> Result::MissingPackage,
+        VerifiedMember::Found { package_key, directory, count, byte_count, content, entry } -> {
+            let span: |views|::FieldSpan = lookup_member_directory(verified, bytes, entries, catalog_index, name);
+            transition $verified {
+                VerifiedLibrary::Verified { catalog_slot,.. } ->
+                    match catalog_slot < entries.length && entries[catalog_slot].body <= entries[catalog_slot].limit && entries[catalog_slot].limit <= bytes.length {
+                        false -> Result::InvalidLibrary,
+                        true -> {
+                            let text: @[u8] = @bytes[entries[catalog_slot].body..entries[catalog_slot].limit];
+                            let first: u64 = span.offset;
+                            let end: u64 = first +| span.length;
+                            transition first >= end || end > text.length || end - first != span.length {
+                                true -> Result::MissingPackage,
+                                false -> {
+                                    let dir_name: @[u8] = @text[first..end];
+                                    let collected: u64 = collect_entries(bytes, entries, dir_name, limits, output, 0, entries.length, 0, 0);
+                                    transition collected == count && collected <= output.length {
+                                        false -> Result::InvalidLibrary,
+                                        true ->
+                                            Result::Acquired {
+                                                package_key: package_key,
+                                                directory: directory,
+                                                count: count,
+                                                byte_count: byte_count,
+                                                content: content,
+                                                entry: entry
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ -> Result::InvalidLibrary
+            }
+        }
+    }
+}
+
 public machine acquire_verified(
     verified: @VerifiedLibrary,
     bytes: @[u8],

@@ -17,6 +17,13 @@ use {wire}/record_views.omg as views;
 use {backend_target}/target_profile.omg as targets;
 
 public const MAX_MEMBERS: u64 = 4096u64;
+public const MAX_RETAINED_MEMBERS: u64 = 32u64;
+
+public data RetainedMember [copy] {
+    name_offset: u64;
+    name_len: u64;
+    member: |member|::VerifiedMember;
+}
 
 public data Source [copy] {
     // Original receiver ordinal, independent of this batch's storage index.
@@ -35,6 +42,12 @@ public data Source [copy] {
 public data Workspace {
     opened: bool8;
     release: bool8;
+    verified_ready: bool8;
+    verified: |member|::VerifiedLibrary;
+    retained_member_count: u64;
+    retained_members: [RetainedMember; MAX_RETAINED_MEMBERS];
+    retained_name_used: u64;
+    retained_names: [u8; 1024];
     library: |snapshot|::Snapshot;
     audit: |packages|::PackageAuditScratch;
     bytes: [u8; 8388608];
@@ -70,9 +83,84 @@ public machine reset(
     workspace: @mutable Workspace
 ) {
     workspace.opened = false;
+    workspace.verified_ready = false;
+    workspace.verified = |member|::VerifiedLibrary::InvalidLibrary;
+    workspace.retained_member_count = 0u64;
+    workspace.retained_name_used = 0u64;
     workspace.library = |snapshot|::Snapshot::Unavailable;
     workspace.batch.count = 0;
     workspace.batch.used = 0;
+}
+
+machine name_bytes_equal(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    transition {
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> name_bytes_equal(left, right, index + 1u64)
+    }
+}
+
+public machine find_retained_member(
+    workspace: @Workspace,
+    name: @[u8],
+    index: u64
+) -> |member|::VerifiedMember
+    terminates by workspace.retained_member_count -| index {
+    transition {
+        !workspace.verified_ready || workspace.retained_member_count > workspace.retained_members.length || workspace.retained_name_used > workspace.retained_names.length ->
+            |member|::VerifiedMember::Missing,
+        index >= workspace.retained_member_count -> |member|::VerifiedMember::Missing,
+        _ -> {
+            let entry: RetainedMember = workspace.retained_members[index];
+            let matches: bool8 = entry.name_len == name.length && entry.name_offset <= workspace.retained_name_used && entry.name_len <= workspace.retained_name_used - entry.name_offset
+                && name_bytes_equal(@workspace.retained_names[entry.name_offset..entry.name_offset + entry.name_len], name, 0u64);
+            match matches {
+                true -> entry.member,
+                false -> find_retained_member(workspace, name, index + 1u64)
+            }
+        }
+    }
+}
+
+machine remember_retained_member(
+    workspace: @mutable Workspace,
+    name: @[u8],
+    found: |member|::VerifiedMember
+) {
+    let slot: u64 = workspace.retained_member_count;
+    let start: u64 = workspace.retained_name_used;
+    match slot < workspace.retained_members.length && start <= workspace.retained_names.length && name.length > 0u64 && name.length <= workspace.retained_names.length - start
+            && find_retained_member(workspace, name, 0u64) in |member|::VerifiedMember::Missing {
+        false -> {},
+        true -> {
+            copy_name(@mutable workspace.retained_names[start..start + name.length], name, 0u64);
+            workspace.retained_members[slot] = RetainedMember { name_offset: start, name_len: name.length, member: found };
+            workspace.retained_member_count = slot + 1u64;
+            workspace.retained_name_used = start + name.length;
+        }
+    }
+
+    machine copy_name(
+        dst: @mutable [u8],
+        src: @[u8],
+        index: u64
+    )
+        requires dst.length == src.length && index <= src.length
+        terminates by src.length - index {
+        transition index < src.length {
+            true -> {
+                dst[index] = src[index];
+                copy_name(dst, src, index + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine view<'library>(
@@ -163,13 +251,20 @@ machine collect_range(
                             Result::InvalidDigest,
                         entries > workspace.audit.records.length || used > workspace.bytes.length -> Result::LibraryUnavailable,
                         _ -> {
-                            let verified: |member|::VerifiedLibrary = |member|::verify_library(
-                                @identity,
-                                @workspace.bytes[..used],
-                                @workspace.audit.records[..entries],
-                                @mutable workspace.catalog[..]
-                            );
-                            stage(
+                            match workspace.verified_ready {
+                                false -> {
+                                    workspace.verified = |member|::verify_library(
+                                        @identity,
+                                        @workspace.bytes[..used],
+                                        @workspace.audit.records[..entries],
+                                        @mutable workspace.catalog[..]
+                                    );
+                                    workspace.verified_ready = true;
+                                },
+                                true -> {}
+                            };
+                            let verified: |member|::VerifiedLibrary = workspace.verified;
+                            let staged: Result = stage(
                                 host,
                                 first,
                                 end - first,
@@ -181,12 +276,53 @@ machine collect_range(
                                 @mutable workspace.batch,
                                 0,
                                 0
-                            )
+                            );
+                            match staged in Result::Captured {
+                                true -> retain_batch(host, workspace, 0u64),
+                                false -> {}
+                            };
+                            staged
                         }
                     }
                 },
                 _ -> Result::LibraryUnavailable
             }
+        }
+    }
+}
+
+machine retain_batch(
+    host: @|requests|::Host,
+    workspace: @mutable Workspace,
+    index: u64
+)
+    terminates by workspace.batch.count -| index {
+    transition index < workspace.batch.count && index < workspace.batch.sources.length {
+        false -> {},
+        true -> {
+            let source: Source = workspace.batch.sources[index];
+            let slot: u64 = source.slot;
+            match slot < host.dependencies.length && host.used <= host.text.length {
+                false -> {},
+                true -> {
+                    let name: |views|::FieldSpan = host.dependencies[slot].locator;
+                    match name.length > 0u64 && name.offset <= host.used && name.length <= host.used - name.offset {
+                        false -> {},
+                        true -> {
+                            let retained: |member|::VerifiedMember = |member|::VerifiedMember::Found {
+                                package_key: source.package_key,
+                                directory: source.directory,
+                                count: source.count,
+                                byte_count: source.byte_count,
+                                content: source.content,
+                                entry: source.entry
+                            };
+                            remember_retained_member(workspace, @host.text[name.offset..name.offset + name.length], retained);
+                        }
+                    }
+                }
+            };
+            retain_batch(host, workspace, index + 1u64)
         }
     }
 }

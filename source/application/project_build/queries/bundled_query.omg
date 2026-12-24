@@ -137,20 +137,29 @@ machine populate_deps<'bytes, 'members>(
                                 true -> false,
                                 false -> {
                                     mutable catalog_scratch: [|catalog|::Entry; 256];
-                                    let verified: |member|::VerifiedLibrary = |member|::verify_library(
-                                        @identity,
-                                        @library.bytes[..used],
-                                        @library.audit.records[..entries],
-                                        @mutable catalog_scratch[..]
-                                    );
+                                    let verified: |member|::VerifiedLibrary = match library.verified_ready {
+                                        true -> library.verified,
+                                        false ->
+                                            |member|::verify_library(
+                                                @identity,
+                                                @library.bytes[..used],
+                                                @library.audit.records[..entries],
+                                                @mutable catalog_scratch[..]
+                                            )
+                                    };
+                                    let catalog_slice: @[|catalog|::Entry] = match library.verified_ready {
+                                        true -> @library.catalog[..],
+                                        false -> @catalog_scratch[..]
+                                    };
                                     let ok: bool8 = acquire_deps(
+                                        library,
                                         @verified,
                                         @library.bytes[..used],
                                         @library.audit.records[..entries],
                                         host,
                                         dep_count,
                                         issuer_key,
-                                        @catalog_scratch[..],
+                                        catalog_slice,
                                         work,
                                         0
                                     );
@@ -284,6 +293,7 @@ machine populate_deps<'bytes, 'members>(
     }
 
     machine acquire_deps(
+        library: @|bundle|::Workspace,
         verified: @|member|::VerifiedLibrary,
         payload: @[u8],
         entries: @[|member|::Entry],
@@ -319,15 +329,23 @@ machine populate_deps<'bytes, 'members>(
                                 let name: @[u8] = @host.text[name_span.offset..name_span.offset + name_span.length];
                                 let alias: @[u8] = @host.text[alias_span.offset..alias_span.offset + alias_span.length];
                                 let limits: |member|::Limits = |member|::Limits { entries: 4096u64, bytes: 268435456u64, depth: 64u64 };
-                                transition |member|::acquire_verified(
-                                        verified,
-                                        payload,
-                                        entries,
-                                        catalog_index,
-                                        name,
-                                        limits,
-                                        @mutable work.dep_members[start..]
-                                    ) {
+                                let retained: |member|::VerifiedMember = |bundle|::find_retained_member(library, name, 0u64);
+                                let acquired: |member|::Result = match retained {
+                                    |member|::VerifiedMember::Found { .. } ->
+                                        |member|::collect_retained_member(
+                                            verified,
+                                            retained,
+                                            payload,
+                                            entries,
+                                            catalog_index,
+                                            name,
+                                            limits,
+                                            @mutable work.dep_members[start..]
+                                        ),
+                                    |member|::VerifiedMember::Missing ->
+                                        |member|::acquire_verified(verified, payload, entries, catalog_index, name, limits, @mutable work.dep_members[start..])
+                                };
+                                transition acquired {
                                     |member|::Result::Acquired { package_key, count,.. } -> {
                                         let dep_key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: package_key };
                                         let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.dep_packages.aliases[..], alias_start, alias);
@@ -350,7 +368,18 @@ machine populate_deps<'bytes, 'members>(
                                                     true -> false,
                                                     false -> {
                                                         work.dep_used = start + count;
-                                                        acquire_deps(verified, payload, entries, host, dep_count, issuer_key, catalog_index, work, slot + 1)
+                                                        acquire_deps(
+                                                            library,
+                                                            verified,
+                                                            payload,
+                                                            entries,
+                                                            host,
+                                                            dep_count,
+                                                            issuer_key,
+                                                            catalog_index,
+                                                            work,
+                                                            slot + 1
+                                                        )
                                                     }
                                                 }
                                             }
