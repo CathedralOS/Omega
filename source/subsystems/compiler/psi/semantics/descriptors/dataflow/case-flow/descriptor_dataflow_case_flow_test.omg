@@ -185,35 +185,22 @@ public machine test_copy_meet_interleaved_classes()
 public machine test_path_overwrites_tag_and_result_cases()
     satisfies DescriptorDataflowCaseFlowTests::run
     crashes? Trap {
-    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
-    let elem3_f2: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(3u64), |cr|::seg_field(2u64), z, z]
-    };
-    let payload_write: |cr|::CompactPath = |cr|::CompactPath {
-        len: 4u64,
-        segs: [
-            |cr|::seg_fixed_index(3u64),
-            |cr|::seg_field(2u64),
-            |cr|::seg_case(1u64),
-            |cr|::seg_field(10u64)
-        ]
-    };
-    let direct_write: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(3u64), |cr|::seg_field(2u64), z, z]
-    };
-    let sibling_write: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(3u64), |cr|::seg_field(1u64), z, z]
-    };
+    let elem3_f2: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(3u64), |cr|::seg_field(2u64)];
+    let payload_write: [|cr|::PathSeg; 4] = [
+        |cr|::seg_fixed_index(3u64),
+        |cr|::seg_field(2u64),
+        |cr|::seg_case(1u64),
+        |cr|::seg_field(10u64)
+    ];
+    let direct_write: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(3u64), |cr|::seg_field(2u64)];
+    let sibling_write: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(3u64), |cr|::seg_field(1u64)];
 
     // Writing a payload field inside Case(1) preserves the sum tag at elem[3].f2
-    assert_true(!|cr|::path_overwrites_tag(payload_write, elem3_f2));
+    assert_true(!|cr|::path_overwrites_tag_slices(@payload_write[..], @elem3_f2[..]));
     // Overwriting elem[3].f2 directly overwrites its tag
-    assert_true(|cr|::path_overwrites_tag(direct_write, elem3_f2));
+    assert_true(|cr|::path_overwrites_tag_slices(@direct_write[..], @elem3_f2[..]));
     // Writing sibling field f1 does not overwrite f2's tag
-    assert_true(!|cr|::path_overwrites_tag(sibling_write, elem3_f2));
+    assert_true(!|cr|::path_overwrites_tag_slices(@sibling_write[..], @elem3_f2[..]));
 
     // ResultCases join and payload exclusion
     let rc_left: |cr|::ResultCasesSummary = |cr|::ResultCasesSummary { root_type: 7u64, active_case_mask: 1u64, has_zeroed: true };
