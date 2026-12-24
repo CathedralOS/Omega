@@ -1059,15 +1059,11 @@ public data BoundedChildPolicyVerdict [copy] {
 public machine admit_bounded_child_capture_and_syscall_policy(
     req: BoundedChildPolicyRequest,
     capture_state: @mutable |cas|::StreamCaptureState,
-    allowed_syscalls: @[u32; 16],
-    allowed_syscall_count: u64,
-    retained_fds: @[u32; 16],
-    retained_fd_count: u64
+    allowed_syscalls: @[u32],
+    retained_fds: @[u32]
 ) -> BoundedChildPolicyVerdict
     requires capture_state.captured_bytes <= capture_state.stream_limit
     requires capture_state.aggregate_used <= capture_state.aggregate_ceiling
-    requires allowed_syscall_count <= |cas|::MAX_SYSCALLS
-    requires retained_fd_count <= |cas|::MAX_FDS
     ensures capture_state.captured_bytes <= capture_state.stream_limit
     ensures capture_state.aggregate_used <= capture_state.aggregate_ceiling {
     match !|cas|::validate_capture_limits(req.timeout_ns, req.cleanup_timeout_ns, req.poll_interval_ns) {
@@ -1120,13 +1116,7 @@ public machine admit_bounded_child_capture_and_syscall_policy(
                 false -> {
                     let req_seccomp: bool8 = |cas|::purpose_requires_seccomp(req.purpose);
                     let synth_argv0: bool8 = |cas|::purpose_uses_synthetic_argv0(req.purpose);
-                    let seccomp_verdict: u32 = |cas|::evaluate_seccomp_filter(
-                        req.expected_arch,
-                        req.actual_arch,
-                        allowed_syscalls,
-                        allowed_syscall_count,
-                        req.syscall_nr
-                    );
+                    let seccomp_verdict: u32 = |cas|::evaluate_seccomp_filter_slice(req.expected_arch, req.actual_arch, allowed_syscalls, req.syscall_nr);
                     match req_seccomp && seccomp_verdict != |cas|::SECCOMP_ALLOW {
                         true ->
                             BoundedChildPolicyVerdict {
@@ -1141,7 +1131,7 @@ public machine admit_bounded_child_capture_and_syscall_policy(
                                 probe_fd_survives: false
                             },
                         false -> {
-                            let survives: bool8 = |cas|::descriptor_survives_exec(req.probe_fd, retained_fds, retained_fd_count);
+                            let survives: bool8 = |cas|::descriptor_survives_exec_slice(req.probe_fd, retained_fds);
                             match req.expect_probe_fd_closed && survives {
                                 true ->
                                     BoundedChildPolicyVerdict {

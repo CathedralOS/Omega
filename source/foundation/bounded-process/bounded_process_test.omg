@@ -745,11 +745,8 @@ public machine test_host_launch_admission_and_outcome_classification()
 public machine test_wired_capture_and_syscalls_policy_twins()
     satisfies BoundedProcessTests::run
     crashes? Trap {
-    mutable allowed_syscalls: [u32; 16];
-    allowed_syscalls[0] = 1u32;
-    allowed_syscalls[1] = 60u32;
-    mutable retained_fds: [u32; 16];
-    retained_fds[0] = 5u32;
+    let allowed_syscalls: [u32; 2] = [1u32, 60u32];
+    let retained_fds: [u32; 1] = [5u32];
 
     let base_req: |bp|::BoundedChildPolicyRequest = |bp|::BoundedChildPolicyRequest {
         timeout_ns: 1000000000u64,
@@ -783,26 +780,47 @@ public machine test_wired_capture_and_syscalls_policy_twins()
     let ok_verdict: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
         base_req,
         @mutable ok_state,
-        @allowed_syscalls,
-        2u64,
-        @retained_fds,
-        1u64
+        @allowed_syscalls[..],
+        @retained_fds[..]
     );
     require_true(ok_verdict.status == |bp|::CHILD_POLICY_OK && ok_verdict.execution_budget_ns == 900000000u64 && ok_verdict.capture_code == |cas|::CAPTURE_OK
         && ok_verdict.kept_bytes == 128u64 && ok_verdict.poll_state == |cas|::POLL_COMPLETE && ok_verdict.requires_seccomp && ok_verdict.synthetic_argv0
         && ok_verdict.seccomp_verdict == |cas|::SECCOMP_ALLOW && !ok_verdict.probe_fd_survives);
 
+    // Positive (>16 syscalls & >16 retained FDs): unbounded slices admit directly without legacy fixed caps.
+    let large_syscalls: [u32; 20] = [
+        0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32, 14u32, 15u32, 16u32, 17u32, 60u32, 231u32
+    ];
+    let large_fds: [u32; 18] = [
+        10u32, 11u32, 12u32, 13u32, 14u32, 15u32, 16u32, 17u32, 18u32, 19u32, 20u32, 21u32, 22u32, 23u32, 24u32, 25u32, 26u32, 27u32
+    ];
+    mutable large_req: |bp|::BoundedChildPolicyRequest = base_req;
+    large_req.syscall_nr = 231u32;
+    large_req.probe_fd = 28u32;
+    mutable s_large_ok: |cas|::StreamCaptureState = ok_state;
+    let large_ok: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
+        large_req,
+        @mutable s_large_ok,
+        @large_syscalls[..],
+        @large_fds[..]
+    );
+    require_true(large_ok.status == |bp|::CHILD_POLICY_OK && large_ok.seccomp_verdict == |cas|::SECCOMP_ALLOW && !large_ok.probe_fd_survives);
+    mutable large_leak_req: |bp|::BoundedChildPolicyRequest = large_req;
+    large_leak_req.probe_fd = 27u32;
+    mutable s_large_leak: |cas|::StreamCaptureState = ok_state;
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(large_leak_req, @mutable s_large_leak, @large_syscalls[..], @large_fds[..]).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
+
     // Negative 1: zero timeout fails closed (`CHILD_POLICY_ERR_INVALID_LIMITS`).
     mutable bad_limits_req: |bp|::BoundedChildPolicyRequest = base_req;
     bad_limits_req.timeout_ns = 0u64;
     mutable s1: |cas|::StreamCaptureState = ok_state;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_limits_req, @mutable s1, @allowed_syscalls, 2u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_INVALID_LIMITS);
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_limits_req, @mutable s1, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_ERR_INVALID_LIMITS);
 
     // Negative 2: chunk exceeding remaining stream limit fails closed (`CHILD_POLICY_ERR_CAPTURE_OVERFLOW`).
     mutable bad_chunk_req: |bp|::BoundedChildPolicyRequest = base_req;
     bad_chunk_req.chunk_len = 500u64;
     mutable s2: |cas|::StreamCaptureState = ok_state;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_chunk_req, @mutable s2, @allowed_syscalls, 2u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_CAPTURE_OVERFLOW);
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_chunk_req, @mutable s2, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_ERR_CAPTURE_OVERFLOW);
 
     // Negative 3: disallowed syscall or architecture mismatch under reviewed purpose fails closed (`CHILD_POLICY_ERR_SECCOMP_DENIED`).
     mutable bad_sys_req: |bp|::BoundedChildPolicyRequest = base_req;
@@ -811,10 +829,8 @@ public machine test_wired_capture_and_syscalls_policy_twins()
     let denied_sys: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
         bad_sys_req,
         @mutable s3,
-        @allowed_syscalls,
-        2u64,
-        @retained_fds,
-        1u64
+        @allowed_syscalls[..],
+        @retained_fds[..]
     );
     require_true(denied_sys.status == |bp|::CHILD_POLICY_ERR_SECCOMP_DENIED && denied_sys.seccomp_verdict == |cas|::SECCOMP_ERRNO_ENOSYS);
 
@@ -824,10 +840,8 @@ public machine test_wired_capture_and_syscalls_policy_twins()
     let denied_arch: |bp|::BoundedChildPolicyVerdict = |bp|::admit_bounded_child_capture_and_syscall_policy(
         bad_arch_req,
         @mutable s4,
-        @allowed_syscalls,
-        2u64,
-        @retained_fds,
-        1u64
+        @allowed_syscalls[..],
+        @retained_fds[..]
     );
     require_true(denied_arch.status == |bp|::CHILD_POLICY_ERR_SECCOMP_DENIED && denied_arch.seccomp_verdict == |cas|::SECCOMP_KILL_PROCESS);
 
@@ -835,7 +849,7 @@ public machine test_wired_capture_and_syscalls_policy_twins()
     mutable bad_fd_req: |bp|::BoundedChildPolicyRequest = base_req;
     bad_fd_req.probe_fd = 5u32;
     mutable s5: |cas|::StreamCaptureState = ok_state;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_fd_req, @mutable s5, @allowed_syscalls, 2u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(bad_fd_req, @mutable s5, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
 }
 
 public machine test_bounded_process_entrypoints()
@@ -908,10 +922,8 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
     require_true(sentinel_rlimits[0u64].resource_id == 99i32 && sentinel_rlimits[0u64].soft_limit == 111u64 && sentinel_rlimits[1u64].resource_id == 88i32);
 
     // 2. Atomic `admit_bounded_child_capture_and_syscall_policy`: seccomp denial & ambient FD leak must NOT mutate `capture_state`.
-    mutable allowed_syscalls: [u32; 16];
-    allowed_syscalls[0u64] = 60u32;
-    mutable retained_fds: [u32; 16];
-    retained_fds[0u64] = 5u32;
+    let allowed_syscalls: [u32; 1] = [60u32];
+    let retained_fds: [u32; 1] = [5u32];
     let base_req: |bp|::BoundedChildPolicyRequest = |bp|::BoundedChildPolicyRequest {
         timeout_ns: 1000000000u64,
         cleanup_timeout_ns: 100000000u64,
@@ -939,18 +951,18 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
         truncate: false,
         truncated: false
     };
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(base_req, @mutable cap_state, @allowed_syscalls, 1u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_SECCOMP_DENIED);
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(base_req, @mutable cap_state, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_ERR_SECCOMP_DENIED);
     require_true(cap_state.captured_bytes == 16u64 && cap_state.aggregate_used == 32u64 && !cap_state.truncated);
 
     mutable leak_req: |bp|::BoundedChildPolicyRequest = base_req;
     leak_req.syscall_nr = 60u32;
     leak_req.probe_fd = 5u32;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(leak_req, @mutable cap_state, @allowed_syscalls, 1u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(leak_req, @mutable cap_state, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
     require_true(cap_state.captured_bytes == 16u64 && cap_state.aggregate_used == 32u64 && !cap_state.truncated);
 
     mutable ok_req: |bp|::BoundedChildPolicyRequest = leak_req;
     ok_req.probe_fd = 7u32;
-    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(ok_req, @mutable cap_state, @allowed_syscalls, 1u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_OK);
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(ok_req, @mutable cap_state, @allowed_syscalls[..], @retained_fds[..]).status == |bp|::CHILD_POLICY_OK);
     require_true(cap_state.captured_bytes == 144u64 && cap_state.aggregate_used == 160u64);
 
     // 3. `budget_charge` fails closed on corrupt pre-exceeded budget even for zero-byte charge.
