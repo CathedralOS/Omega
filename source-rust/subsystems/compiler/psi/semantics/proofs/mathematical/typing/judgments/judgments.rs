@@ -183,10 +183,22 @@ impl JudgmentStack {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct VerifyScratch {
     pub(crate) inferred: InferredTypes,
     pub(crate) stack: JudgmentStack,
+    pub(crate) verified_sort_tys: arena::EpochMarks,
+    pub(crate) delta_declarations: Vec<crate::signature::Declaration>,
+}
+
+impl Default for VerifyScratch {
+    fn default() -> Self {
+        Self {
+            inferred: InferredTypes::default(),
+            stack: JudgmentStack::default(),
+            verified_sort_tys: arena::EpochMarks::new(0),
+            delta_declarations: Vec::new(),
+        }
+    }
 }
 
 std::thread_local! {
@@ -292,7 +304,7 @@ pub(crate) fn check_formed_with_stack(
 
 pub(crate) fn check_proof_evidence_context(
     arena: &mut TermArena,
-    context: Context,
+    mut context: Context,
     bindings: &[TermHandle],
     term: TermHandle,
     expected: TermHandle,
@@ -302,7 +314,7 @@ pub(crate) fn check_proof_evidence_context(
     let scratch = pooled.get_mut();
     check_proof_evidence_context_with_stack(
         arena,
-        context,
+        &mut context,
         bindings,
         term,
         expected,
@@ -315,7 +327,7 @@ pub(crate) fn check_proof_evidence_context(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_proof_evidence_context_with_stack(
     arena: &mut TermArena,
-    mut context: Context,
+    context: &mut Context,
     bindings: &[TermHandle],
     term: TermHandle,
     expected: TermHandle,
@@ -330,7 +342,7 @@ pub(crate) fn check_proof_evidence_context_with_stack(
     for &binding in bindings {
         let ty = drive_in_mut_context(
             arena,
-            &mut context,
+            context,
             &mut stack.pending,
             &mut stack.spines,
             Operation::Infer(binding),
@@ -339,7 +351,7 @@ pub(crate) fn check_proof_evidence_context_with_stack(
             &|_| false,
         )?
         .require_inferred();
-        inferred_sort_handle(arena, &context, binding, ty, budget)?;
+        inferred_sort_handle(arena, context, binding, ty, budget)?;
         context.bindings.push(binding);
     }
     if !bindings.is_empty() {
@@ -347,7 +359,7 @@ pub(crate) fn check_proof_evidence_context_with_stack(
     }
     let result = drive_in_mut_context(
         arena,
-        &mut context,
+        context,
         &mut stack.pending,
         &mut stack.spines,
         Operation::Check { term, expected },

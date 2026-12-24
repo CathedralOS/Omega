@@ -182,7 +182,7 @@ mod tests;
 
 /// A recipe for an ordinary proof evidence, owned by this preparation only.
 /// Equations and derived facts cite fact positions instead of copying trees.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Origin {
     Assumption(usize),
     SemanticAxiom(usize),
@@ -329,6 +329,18 @@ impl Fact<'_> {
         match &self.proposition {
             FactProp::Shared(proposition) => Arc::clone(proposition),
             FactProp::Borrowed(proposition) => Arc::new((*proposition).clone()),
+        }
+    }
+
+    pub(crate) fn clone_shared(&self) -> Self {
+        Self {
+            proposition: self.proposition.clone(),
+            origin: self.origin.clone(),
+            proof_cell: self
+                .proof_cell
+                .clone_shared()
+                .unwrap_or_else(ProofCell::new),
+            axiom: self.axiom,
         }
     }
 
@@ -1090,6 +1102,11 @@ struct KnownScratch {
     user_nodes: Vec<(u32, u32)>,
     user_drain: Vec<usize>,
     undefined_ids: Vec<ValueId>,
+    deferred_storage_aliases: Vec<usize>,
+    application_equations: Vec<usize>,
+    selected_applications: Vec<(DefinitionSubject, usize)>,
+    bool_states: Vec<(ValueId, u8)>,
+    inactive_implications: Vec<bool>,
 }
 
 impl KnownScratch {
@@ -1159,6 +1176,31 @@ impl KnownScratch {
             self.undefined_ids = Vec::new();
         } else {
             self.undefined_ids.clear();
+        }
+        if self.deferred_storage_aliases.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.deferred_storage_aliases = Vec::new();
+        } else {
+            self.deferred_storage_aliases.clear();
+        }
+        if self.application_equations.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.application_equations = Vec::new();
+        } else {
+            self.application_equations.clear();
+        }
+        if self.selected_applications.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.selected_applications = Vec::new();
+        } else {
+            self.selected_applications.clear();
+        }
+        if self.bool_states.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.bool_states = Vec::new();
+        } else {
+            self.bool_states.clear();
+        }
+        if self.inactive_implications.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.inactive_implications = Vec::new();
+        } else {
+            self.inactive_implications.clear();
         }
         KNOWN_SCRATCH.with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
@@ -1261,6 +1303,32 @@ impl<'source> Known<'source> {
         values: impl Into<ProofValues<'v>>,
     ) -> Self {
         Self::prepare(context, assumptions.into_iter(), axioms, values, None)
+    }
+
+    /// Flattens `premises` onto the tail of `facts` with `Origin::Assumption`
+    /// indices starting at `base_assumption_index`.
+    pub(crate) fn append_branch_premises(
+        premises: &[&'source Proposition],
+        base_assumption_index: usize,
+        facts: &mut Vec<Fact<'source>>,
+    ) {
+        let mut scratch = KnownScratch::acquire();
+        scratch.conjuncts.clear();
+        for (offset, &premise) in premises.iter().enumerate() {
+            flatten(
+                premise,
+                FactProp::Borrowed,
+                Origin::Assumption(base_assumption_index + offset),
+                None,
+                facts,
+                &mut scratch.conjuncts,
+            );
+        }
+        scratch.release();
+    }
+
+    pub(crate) fn premise_needs_closed_normalization(proposition: &Proposition) -> bool {
+        needs_closed_normalization(proposition)
     }
 
     pub(crate) fn prepare<'v>(
@@ -1562,11 +1630,11 @@ impl<'source> Known<'source> {
                 axiom: None,
             });
         }
-        let mut deferred_storage_aliases = Vec::new();
+        scratch.deferred_storage_aliases.clear();
         let mut equations = Vec::with_capacity(facts.len() / 2);
         // An application's equation is selected only after the value
         // definitions are known, so it cannot close a cycle through them.
-        let mut application_equations = Vec::new();
+        scratch.application_equations.clear();
         for (index, fact) in facts.iter().enumerate() {
             match fact.proposition() {
                 Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition) => {
@@ -1588,7 +1656,7 @@ impl<'source> Known<'source> {
                                 && values.is_storage_content(*left)
                                 && !values.is_storage_content(*right)
                             {
-                                deferred_storage_aliases.push(index);
+                                scratch.deferred_storage_aliases.push(index);
                                 false
                             } else {
                                 true
@@ -1648,7 +1716,7 @@ impl<'source> Known<'source> {
                 Proposition::Equal(subject @ ScalarTerm::Application { .. }, definition)
                     if subject != definition =>
                 {
-                    application_equations.push(index);
+                    scratch.application_equations.push(index);
                 }
                 Proposition::Truth
                 | Proposition::Falsehood
@@ -1695,12 +1763,13 @@ impl<'source> Known<'source> {
         // fact (so normalizing them would only yield a tautology). Skipping
         // them avoids O(N^2) traversal and substitution over large sum-case
         // exclusion tables while leaving the original facts intact in `facts`.
-        let inactive_implications: Vec<bool> = if result
+        scratch.inactive_implications.clear();
+        if result
             .facts
             .iter()
             .any(|fact| matches!(fact.proposition(), Proposition::Implication { .. }))
         {
-            let mut bool_states: Vec<(ValueId, u8)> = Vec::new();
+            scratch.bool_states.clear();
             for fact in &result.facts {
                 if let Proposition::Equal(
                     ScalarTerm::Value {
@@ -1710,29 +1779,31 @@ impl<'source> Known<'source> {
                     ScalarTerm::Boolean(value),
                 ) = fact.proposition()
                 {
-                    bool_states.push((*id, if *value { 1u8 } else { 2u8 }));
+                    scratch
+                        .bool_states
+                        .push((*id, if *value { 1u8 } else { 2u8 }));
                 }
             }
-            if bool_states.len() > 1 {
-                bool_states.sort_unstable_by_key(|(id, _)| *id);
+            if scratch.bool_states.len() > 1 {
+                scratch.bool_states.sort_unstable_by_key(|(id, _)| *id);
                 let mut write = 0usize;
-                for read in 0..bool_states.len() {
-                    let (id, mask) = bool_states[read];
-                    if write > 0 && bool_states[write - 1].0 == id {
-                        bool_states[write - 1].1 |= mask;
+                for read in 0..scratch.bool_states.len() {
+                    let (id, mask) = scratch.bool_states[read];
+                    if write > 0 && scratch.bool_states[write - 1].0 == id {
+                        scratch.bool_states[write - 1].1 |= mask;
                     } else {
-                        bool_states[write] = (id, mask);
+                        scratch.bool_states[write] = (id, mask);
                         write += 1;
                     }
                 }
-                bool_states.truncate(write);
+                scratch.bool_states.truncate(write);
             }
-            result
-                .facts
-                .iter()
-                .enumerate()
-                .map(|(index, fact)| {
-                    if discharged_implications.get(index).copied().unwrap_or(false) {
+            let bool_states = &scratch.bool_states;
+            let discharged = &scratch.discharged_implications;
+            scratch
+                .inactive_implications
+                .extend(result.facts.iter().enumerate().map(|(index, fact)| {
+                    if discharged.get(index).copied().unwrap_or(false) {
                         return true;
                     }
                     if let Proposition::Implication { premise, .. } = fact.proposition()
@@ -1749,11 +1820,9 @@ impl<'source> Known<'source> {
                         return bool_states[position].1 == opposite_only;
                     }
                     false
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+                }));
+        }
+        let inactive_implications = std::mem::take(&mut scratch.inactive_implications);
         // Rows for the values these facts name; every other value of the
         // namespace reads as undefined (`ValueRows`). A branch reuses its
         // parent's Arc-backed family directly (any newly introduced value falls
@@ -1810,7 +1879,7 @@ impl<'source> Known<'source> {
         // Keep exact stored contents as the root when a join or contract
         // equates a storage snapshot to an undefined scalar value, while still
         // unfolding the snapshot when the scalar value has its own definition.
-        for index in deferred_storage_aliases {
+        for &index in &scratch.deferred_storage_aliases {
             let Proposition::Equal(
                 left @ ScalarTerm::Value { id: left_id, .. },
                 right @ ScalarTerm::Value { id: right_id, .. },
@@ -1851,15 +1920,16 @@ impl<'source> Known<'source> {
         // substitution. When `v` already unfolds to that application, as a
         // read the operation itself defines does, the pair would substitute
         // into each other and no fact naming either could be transported.
-        let mut selected_applications: Vec<(DefinitionSubject, usize)> = Vec::new();
-        for index in application_equations {
+        scratch.selected_applications.clear();
+        for &index in &scratch.application_equations {
             let Proposition::Equal(subject, definition) = result.facts[index].proposition() else {
                 continue;
             };
             let Some(subject) = DefinitionSubject::of(subject) else {
                 continue;
             };
-            if selected_applications
+            if scratch
+                .selected_applications
                 .iter()
                 .all(|(selected, _)| *selected != subject)
             {
@@ -1867,13 +1937,13 @@ impl<'source> Known<'source> {
                     &result.facts,
                     &result.equations,
                     &defined,
-                    &selected_applications,
+                    &scratch.selected_applications,
                     subject,
                     definition,
                 ) {
                     continue;
                 }
-                selected_applications.push((subject, index));
+                scratch.selected_applications.push((subject, index));
             }
             result.equations.push(index);
         }
@@ -1890,6 +1960,7 @@ impl<'source> Known<'source> {
             branch,
             &inactive_implications,
         );
+        scratch.inactive_implications = inactive_implications;
         result.arrival_definitions(&defined);
         result.definitions = defined;
         result

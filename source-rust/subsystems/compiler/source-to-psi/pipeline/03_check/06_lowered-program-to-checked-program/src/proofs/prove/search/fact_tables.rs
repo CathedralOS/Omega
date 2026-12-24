@@ -272,6 +272,59 @@ impl ExactFacts {
     pub(in crate::proofs::prove) fn new(facts: &[Fact]) -> Self {
         Self::with_hasher(facts, CandidateHash::default())
     }
+
+    /// Builds a child branch's `ExactFacts` by merging only `facts[parent_len..]`
+    /// into `parent.positions` in O(parent + tail) without re-hashing or
+    /// re-sorting parent facts.
+    pub(in crate::proofs::prove) fn extend_from_parent(
+        parent: &Self,
+        facts: &[Fact],
+        parent_len: usize,
+    ) -> Self {
+        let mut first_falsehood = parent.first_falsehood;
+        let tail_len = facts.len().saturating_sub(parent_len);
+        if tail_len == 0 {
+            return Self {
+                hash_builder: CandidateHash::default(),
+                positions: parent.positions.clone(),
+                first_falsehood,
+            };
+        }
+        let mut tail: Vec<(ExactKey, usize)> = Vec::with_capacity(tail_len);
+        for (offset, fact) in facts[parent_len..].iter().enumerate() {
+            let ordinal = parent_len + offset;
+            if matches!(fact.proposition(), Proposition::Falsehood) && first_falsehood.is_none() {
+                first_falsehood = Some(ordinal);
+            }
+            tail.push((parent.key(fact.proposition()), ordinal));
+        }
+        if tail.len() > 1 && !tail.is_sorted() {
+            tail.sort_unstable();
+        }
+        let mut merged = Vec::with_capacity(parent.positions.len() + tail.len());
+        let mut p_idx = 0usize;
+        let mut t_idx = 0usize;
+        while p_idx < parent.positions.len() && t_idx < tail.len() {
+            if parent.positions[p_idx] <= tail[t_idx] {
+                merged.push(parent.positions[p_idx]);
+                p_idx += 1;
+            } else {
+                merged.push(tail[t_idx]);
+                t_idx += 1;
+            }
+        }
+        if p_idx < parent.positions.len() {
+            merged.extend_from_slice(&parent.positions[p_idx..]);
+        }
+        if t_idx < tail.len() {
+            merged.extend_from_slice(&tail[t_idx..]);
+        }
+        Self {
+            hash_builder: CandidateHash::default(),
+            positions: merged,
+            first_falsehood,
+        }
+    }
 }
 
 impl<S: BuildHasher> ExactFacts<S> {

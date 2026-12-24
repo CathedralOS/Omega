@@ -74,7 +74,7 @@ pub(crate) fn verify_proof_evidence_judgment_with_signature(
     let mut stack = JudgmentStack::new();
     verify_proof_evidence_judgment_with_stack(
         arena,
-        signature,
+        signature.clone(),
         &mut stack,
         inferred,
         level_arity,
@@ -83,6 +83,7 @@ pub(crate) fn verify_proof_evidence_judgment_with_signature(
         expected,
         budget,
     )
+    .map(|_| ())
 }
 
 pub(crate) fn verify_proof_evidence_judgment_with_scratch(
@@ -97,6 +98,31 @@ pub(crate) fn verify_proof_evidence_judgment_with_scratch(
 ) -> Result<(), CoreError> {
     verify_proof_evidence_judgment_with_stack(
         arena,
+        signature.clone(),
+        &mut scratch.stack,
+        &mut scratch.inferred,
+        level_arity,
+        context_bindings,
+        term,
+        expected,
+        budget,
+    )
+    .map(|_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_proof_evidence_judgment_with_scratch_owned(
+    arena: &mut TermArena,
+    signature: Signature,
+    scratch: &mut VerifyScratch,
+    level_arity: u32,
+    context_bindings: &[TermHandle],
+    term: TermHandle,
+    expected: TermHandle,
+    budget: &mut Budget,
+) -> Result<Signature, CoreError> {
+    verify_proof_evidence_judgment_with_stack(
+        arena,
         signature,
         &mut scratch.stack,
         &mut scratch.inferred,
@@ -108,9 +134,10 @@ pub(crate) fn verify_proof_evidence_judgment_with_scratch(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_proof_evidence_judgment_with_stack(
     arena: &mut TermArena,
-    signature: &Signature,
+    signature: Signature,
     stack: &mut JudgmentStack,
     inferred: &mut InferredTypes,
     level_arity: u32,
@@ -118,34 +145,36 @@ fn verify_proof_evidence_judgment_with_stack(
     term: TermHandle,
     expected: TermHandle,
     budget: &mut Budget,
-) -> Result<(), CoreError> {
+) -> Result<Signature, CoreError> {
     for &binding in context_bindings {
         arena.try_node(binding).ok_or(CoreError::DummyTerm)?;
     }
     arena.try_node(term).ok_or(CoreError::DummyTerm)?;
     arena.try_node(expected).ok_or(CoreError::DummyTerm)?;
-    let context = Context::with_level_arity(level_arity).with_signature(signature.clone());
+    let mut context = Context::with_level_arity(level_arity).with_signature(signature);
     if level_arity == 0 {
         inferred.clear_scoped();
         crate::typing::check_proof_evidence_context_with_stack(
             arena,
-            context,
+            &mut context,
             context_bindings,
             term,
             expected,
             budget,
             stack,
             inferred,
-        )
+        )?;
+        Ok(context.into_signature())
     } else {
-        crate::typing::check_proof_evidence_context(
+        let result = crate::typing::check_proof_evidence_context(
             arena,
             context,
             context_bindings,
             term,
             expected,
             budget,
-        )
+        );
+        result.map(|()| Signature::new())
     }
 }
 
