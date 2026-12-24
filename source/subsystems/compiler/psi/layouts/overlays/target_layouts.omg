@@ -327,12 +327,7 @@ machine count_siblings_step(
         true -> acc,
         false -> {
             transition pairs[pair_index].a == field {
-                true -> {
-                    transition acc < len {
-                        true -> count_siblings_step(pairs, pair_index + 1u64, len, field, acc + 1u64),
-                        false -> acc
-                    }
-                },
+                true -> count_siblings_step(pairs, pair_index + 1u64, len, field, acc + 1u64),
                 false -> acc
             }
         }

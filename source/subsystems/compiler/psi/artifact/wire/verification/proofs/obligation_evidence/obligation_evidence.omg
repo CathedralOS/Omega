@@ -428,10 +428,7 @@ public machine weighted_seal_ranges_slice(
                 let end: u64 = advance_chunk(seals, seal_count, target_weight, start, start + 1, first_weight);
                 out_ranges[out_count] = SealRange { start: start, end: end };
                 let next_out: u64 = out_count + 1;
-                match end > start && end <= seal_count && next_out <= end && seal_count - end < seal_count - start {
-                    true -> build_ranges(seals, seal_count, target_weight, end, next_out, out_ranges),
-                    false -> next_out
-                }
+                build_ranges(seals, seal_count, target_weight, end, next_out, out_ranges)
             },
             false -> out_count
         }

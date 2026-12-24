@@ -613,12 +613,7 @@ machine count_live_fields_step(
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
             transition field_decl.erased {
                 true -> count_live_fields_step(fields, field_index + 1u64, end, live_count),
-                false -> {
-                    transition live_count < end {
-                        true -> count_live_fields_step(fields, field_index + 1u64, end, live_count + 1u64),
-                        false -> live_count
-                    }
-                }
+                false -> count_live_fields_step(fields, field_index + 1u64, end, live_count + 1u64)
             }
         }
     }

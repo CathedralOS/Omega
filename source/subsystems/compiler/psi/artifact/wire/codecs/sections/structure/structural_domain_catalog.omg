@@ -901,10 +901,9 @@ public machine encode_consumer_caller_rows(
         requires caller_cursor <= callers.length
         requires remaining_callers <= callers.length - caller_cursor
         terminates by remaining_callers {
-        transition {
-            remaining_callers == 0u64 -> |codec|::CODEC_OK,
-            caller_cursor >= callers.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-            _ -> {
+        transition remaining_callers == 0u64 {
+            true -> |codec|::CODEC_OK,
+            false -> {
                 let caller: DomainCallerWire = callers[caller_cursor];
                 transition {
                     caller.first_offset > payload.length || caller.first_length > payload.length - caller.first_offset ->
