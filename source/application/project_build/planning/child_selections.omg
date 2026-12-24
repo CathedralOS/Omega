@@ -148,23 +148,10 @@ machine span_bytes<'pool>(
 
 // Resolve an operand written in `source_id` of a Build workspace to its
 // package-relative file path and unqualified declaration suffix.
-machine resolve_operand_path(
-    inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
-    root_parsed: @|parser|::ParsedRootItems,
-    source_id: u64,
-    operand: |types|::ProductOperand,
-    names: @|symbols|::NamePool,
-    retained: @mutable Retained,
-    output: @mutable Operand
-) -> bool8 {
-    let additional: @[|batch|::ParsedSource] = @input_slabs.additional[..];
-    resolve_operand_path_with_additional(inputs, additional, root_parsed, source_id, operand, names, retained, output)
-}
-
 machine resolve_operand_path_with_additional(
     inputs: @|sources|::Workspace,
     additional: @[|batch|::ParsedSource],
+    restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     source_id: u64,
     operand: |types|::ProductOperand,
@@ -172,11 +159,10 @@ machine resolve_operand_path_with_additional(
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8 {
-    mutable restored: |syntax|::ParsedText;
     transition {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
         source_id == 0u64 -> resolve_operand_in_roots(inputs, root_parsed, source_id, operand, names, retained, output),
-        !|packed|::read(additional, source_id - 1u64, @mutable restored) -> false,
+        !|packed|::read(additional, source_id - 1u64, restored) -> false,
         _ -> resolve_operand_in_roots(inputs, @restored.roots, source_id, operand, names, retained, output)
     }
 }
@@ -753,7 +739,8 @@ public machine capture(
     package_key: |provenance|::PackageKeyIdentity,
     target_profile: u8,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed_providers: @|providers|::Executed,
     executed_natives: @|native|::Executed,
@@ -767,8 +754,8 @@ public machine capture(
         retained.package_count > retained.packages.length -> false,
         has_captured_package(retained, package_key, 0u64) -> true,
         retained.package_count >= retained.packages.length -> false,
-        !capture_providers(package_key, catalog_target, inputs, input_slabs, root_parsed, executed_providers, retained, 0u64) -> false,
-        !capture_natives(package_key, catalog_target, inputs, input_slabs, root_parsed, executed_natives, retained, 0u64) -> false,
+        !capture_providers(package_key, catalog_target, inputs, additional, restored, root_parsed, executed_providers, retained, 0u64) -> false,
+        !capture_natives(package_key, catalog_target, inputs, additional, restored, root_parsed, executed_natives, retained, 0u64) -> false,
         retained.package_count >= retained.packages.length -> false,
         _ -> {
             let slot: u64 = retained.package_count;
@@ -797,7 +784,8 @@ machine capture_providers(
     package_key: |provenance|::PackageKeyIdentity,
     catalog_target: u8,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|providers|::Executed,
     retained: @mutable Retained,
@@ -811,7 +799,7 @@ machine capture_providers(
         _ -> {
             let row: |providers|::Selection = executed.rows[row_index];
             transition !|providers|::applies(row, catalog_target) {
-                true -> capture_providers(package_key, catalog_target, inputs, input_slabs, root_parsed, executed, retained, row_index + 1u64),
+                true -> capture_providers(package_key, catalog_target, inputs, additional, restored, root_parsed, executed, retained, row_index + 1u64),
                 false -> {
                     transition {
                         row.mode != |catalog|::COMP_MODE_FUSED -> false,
@@ -820,18 +808,20 @@ machine capture_providers(
                             mutable subject: Operand;
                             mutable provider: Operand;
                             let source_id: u64 = row.request.source_span.source_id as u64;
-                            transition resolve_operand_path(
+                            transition resolve_operand_path_with_additional(
                                     inputs,
-                                    input_slabs,
+                                    additional,
+                                    restored,
                                     root_parsed,
                                     source_id,
                                     row.request.subject,
                                     @executed.names,
                                     retained,
                                     @mutable subject
-                                ) && resolve_operand_path(
+                                ) && resolve_operand_path_with_additional(
                                     inputs,
-                                    input_slabs,
+                                    additional,
+                                    restored,
                                     root_parsed,
                                     source_id,
                                     row.request.provider,
@@ -857,7 +847,8 @@ machine capture_providers(
                                                 package_key,
                                                 catalog_target,
                                                 inputs,
-                                                input_slabs,
+                                                additional,
+                                                restored,
                                                 root_parsed,
                                                 executed,
                                                 retained,
@@ -879,7 +870,8 @@ public machine capture_root_natives(
     package_key: |provenance|::PackageKeyIdentity,
     target_profile: u8,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|native|::Executed,
     retained: @mutable Retained
@@ -888,7 +880,7 @@ public machine capture_root_natives(
     transition {
         executed.count == 0u64 -> true,
         catalog_target >= |catalog|::TARGET_COUNT || executed.count > executed.rows.length -> false,
-        _ -> capture_natives(package_key, catalog_target, inputs, input_slabs, root_parsed, executed, retained, 0u64)
+        _ -> capture_natives(package_key, catalog_target, inputs, additional, restored, root_parsed, executed, retained, 0u64)
     }
 }
 
@@ -896,7 +888,8 @@ machine capture_natives(
     package_key: |provenance|::PackageKeyIdentity,
     catalog_target: u8,
     inputs: @|sources|::Workspace,
-    input_slabs: @|page_slabs|::PageSlabs,
+    additional: @[|batch|::ParsedSource],
+    restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|native|::Executed,
     retained: @mutable Retained,
@@ -910,7 +903,7 @@ machine capture_natives(
         _ -> {
             let row: |native|::Binding = executed.rows[row_index];
             transition row.target != catalog_target {
-                true -> capture_natives(package_key, catalog_target, inputs, input_slabs, root_parsed, executed, retained, row_index + 1u64),
+                true -> capture_natives(package_key, catalog_target, inputs, additional, restored, root_parsed, executed, retained, row_index + 1u64),
                 false -> {
                     transition row.locator {
                         |native_requests|::Locator::Import { value } -> {
@@ -919,9 +912,10 @@ machine capture_natives(
                                 false -> {
                                     mutable declaration: Operand;
                                     let source_id: u64 = row.declaration.operand.source_span.source_id as u64;
-                                    transition !resolve_operand_path(
+                                    transition !resolve_operand_path_with_additional(
                                             inputs,
-                                            input_slabs,
+                                            additional,
+                                            restored,
                                             root_parsed,
                                             source_id,
                                             row.declaration.operand.subject,
@@ -996,7 +990,8 @@ machine capture_natives(
                                                                         package_key,
                                                                         catalog_target,
                                                                         inputs,
-                                                                        input_slabs,
+                                                                        additional,
+                                                                        restored,
                                                                         root_parsed,
                                                                         executed,
                                                                         retained,
@@ -1014,7 +1009,7 @@ machine capture_natives(
                             }
                         },
                         |native_requests|::Locator::FunctionField { .. } ->
-                            capture_natives(package_key, catalog_target, inputs, input_slabs, root_parsed, executed, retained, row_index + 1u64),
+                            capture_natives(package_key, catalog_target, inputs, additional, restored, root_parsed, executed, retained, row_index + 1u64),
                         _ -> false
                     }
                 }

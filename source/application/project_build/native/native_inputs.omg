@@ -126,7 +126,7 @@ public machine capture(
                                     queue.failure_reason = 5u8;
                                     false
                                 },
-                                !visit(execution, build, inputs, input_slabs, scratch, queue, 0, count) -> {
+                                scratch_slabs.scratch.length == 0 || !visit(execution, build, inputs, input_slabs, @mutable scratch_slabs.scratch[0].parsed, scratch, queue, 0, count) -> {
                                     queue.failure_reason = 6u8;
                                     false
                                 },
@@ -205,6 +205,7 @@ machine visit(
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
     input_slabs: @|slab_views|::PageSlabs,
+    restored: @mutable |syntax|::ParsedText,
     scratch: @mutable |standalone_query|::Workspace,
     queue: @mutable Queue,
     cursor: u64,
@@ -213,7 +214,7 @@ machine visit(
     requires cursor <= count {
     let typed_pages: @[|typing|::TypedPage] = @input_slabs.typed_pages[..];
     let additional: @[|batch|::ParsedSource] = @input_slabs.additional[..];
-    visit_loop(execution, build, inputs, typed_pages, additional, scratch, queue, cursor, count)
+    visit_loop(execution, build, inputs, typed_pages, additional, restored, scratch, queue, cursor, count)
 }
 
 machine visit_loop(
@@ -222,6 +223,7 @@ machine visit_loop(
     inputs: @|sources|::Workspace,
     typed_pages: @[|typing|::TypedPage],
     additional: @[|batch|::ParsedSource],
+    restored: @mutable |syntax|::ParsedText,
     scratch: @mutable |standalone_query|::Workspace,
     queue: @mutable Queue,
     cursor: u64,
@@ -245,7 +247,17 @@ machine visit_loop(
                 inputs.prepared.byte_count > inputs.pool.length || !author(build, row) || inputs.files[id].source_id.index != id -> false,
                 _ -> {
                     let generation: u32 = owner.generation;
-                    let selected_page: |imports|::Selection = select_page(build, execution, inputs, additional, row, id, generation, @mutable scratch.selected);
+                    let selected_page: |imports|::Selection = select_page(
+                        build,
+                        execution,
+                        inputs,
+                        additional,
+                        restored,
+                        row,
+                        id,
+                        generation,
+                        @mutable scratch.selected
+                    );
                     transition selected_page {
                         |imports|::Selection::Local { ordinal } -> {
                             let page: u64 = lookup(queue, id, generation, ordinal, 0);
@@ -266,7 +278,7 @@ machine visit_loop(
                                         false -> {}
                                     };
                                     queue.by_formation[cursor] = page;
-                                    visit_loop(execution, build, inputs, typed_pages, additional, scratch, queue, cursor + 1, count)
+                                    visit_loop(execution, build, inputs, typed_pages, additional, restored, scratch, queue, cursor + 1, count)
                                 }
                             }
                         },
@@ -283,15 +295,15 @@ machine select_page(
     execution: @|activation|::InterpreterWorkspace,
     inputs: @|sources|::Workspace,
     additional: @[|batch|::ParsedSource],
+    restored: @mutable |syntax|::ParsedText,
     row: |sites|::Selection,
     id: u64,
     generation: u32,
     output: @mutable |authored|::EntryImports
 ) -> |imports|::Selection {
-    mutable restored: |syntax|::ParsedText;
     match {
         id == 0 -> from_page(@build.parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output),
-        !|packed|::read(additional, id - 1, @mutable restored) -> |imports|::Selection::Refused,
+        !|packed|::read(additional, id - 1, restored) -> |imports|::Selection::Refused,
         _ -> from_page(@restored.roots, row, @execution.dependencies.native.names, inputs, id, generation, output)
     }
 }
@@ -542,32 +554,46 @@ machine check_pages(
                 cursor >= queue.by_formation.length || queue.by_formation[cursor] != index -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
-                    transition select_page(build, execution, inputs, @input_slabs.additional[..], row, id, page.generation, @mutable scratch.selected) {
-                        |imports|::Selection::Local { ordinal } -> {
-                            transition {
-                                ordinal != page.ordinal -> false,
-                                !pin(slot, variant, name, library, inputs.files[id], @inputs.pool[..used], index, execution, scratch, scratch_slabs, product, queue) ->
-                                    false,
-                                _ ->
-                                    check_pages(
-                                        slot,
-                                        variant,
-                                        name,
-                                        library,
-                                        execution,
-                                        build,
-                                        inputs,
-                                        input_slabs,
-                                        scratch,
-                                        scratch_slabs,
-                                        product,
-                                        queue,
-                                        index + 1,
-                                        limit
-                                    )
+                    transition scratch_slabs.scratch.length != 0 {
+                        false -> false,
+                        true ->
+                            match select_page(
+                                    build,
+                                    execution,
+                                    inputs,
+                                    @input_slabs.additional[..],
+                                    @mutable scratch_slabs.scratch[0].parsed,
+                                    row,
+                                    id,
+                                    page.generation,
+                                    @mutable scratch.selected
+                                ) {
+                                |imports|::Selection::Local { ordinal } -> {
+                                    transition {
+                                        ordinal != page.ordinal -> false,
+                                        !pin(slot, variant, name, library, inputs.files[id], @inputs.pool[..used], index, execution, scratch, scratch_slabs, product, queue) ->
+                                            false,
+                                        _ ->
+                                            check_pages(
+                                                slot,
+                                                variant,
+                                                name,
+                                                library,
+                                                execution,
+                                                build,
+                                                inputs,
+                                                input_slabs,
+                                                scratch,
+                                                scratch_slabs,
+                                                product,
+                                                queue,
+                                                index + 1,
+                                                limit
+                                            )
+                                    }
+                                },
+                                _ -> false
                             }
-                        },
-                        _ -> false
                     }
                 }
             }

@@ -3218,7 +3218,7 @@ machine evaluate_and_accept_child(
     crashes? Abort {
     let outcome: |plan_core|::BuildInputResult = evaluate_selected(selected, slot, target, library, child, child_workspace, child_slabs, query_slabs);
     transition outcome in |plan_core|::BuildInputResult::Capacity && selected in |acquisition|::Result::Bundled {
-        false -> accept_child(command, path, target, host, outcome, child, child_workspace, child_slabs),
+        false -> accept_child(command, path, target, host, outcome, child, child_workspace, child_slabs, query_slabs),
         true ->
             retry_bundled_child_with_capacity(
                 |page_slabs|::next_product_capacity(child_slabs.additional_bindings.length),
@@ -3256,11 +3256,21 @@ machine retry_bundled_child_with_capacity(
     crashes? Trap
     crashes? Abort {
     transition capacity == 0u64 {
-        true -> accept_child(command, path, target, host, |plan_core|::BuildInputResult::Capacity, child, child_workspace, fallback_slabs),
+        true -> accept_child(command, path, target, host, |plan_core|::BuildInputResult::Capacity, child, child_workspace, fallback_slabs, query_slabs),
         false -> {
             transition |page_slabs|::allocate(capacity) {
                 |page_slabs|::Allocation::Failed ->
-                    accept_child(command, path, target, host, |plan_core|::BuildInputResult::PageAllocationFailed, child, child_workspace, fallback_slabs),
+                    accept_child(
+                        command,
+                        path,
+                        target,
+                        host,
+                        |plan_core|::BuildInputResult::PageAllocationFailed,
+                        child,
+                        child_workspace,
+                        fallback_slabs,
+                        query_slabs
+                    ),
                 |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                     mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
                     mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
@@ -3300,7 +3310,7 @@ machine retry_bundled_child_with_capacity(
                             )
                         },
                         false -> {
-                            let accepted: bool8 = accept_child(command, path, target, host, outcome, child, child_workspace, @scaled);
+                            let accepted: bool8 = accept_child(command, path, target, host, outcome, child, child_workspace, @scaled, query_slabs);
                             |page_slabs|::release(move owned_pages);
                             accepted
                         }
@@ -3319,7 +3329,8 @@ machine accept_child(
     outcome: |plan_core|::BuildInputResult,
     child: @mutable ChildWorkspace,
     child_workspace: @|frontend|::Stage06Workspace,
-    child_slabs: @|slab_views|::PageSlabs
+    child_slabs: @|slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
     reaches |process|::StandardError {
     let depth: u64 = child.scopes.depth;
@@ -3357,16 +3368,18 @@ machine accept_child(
                             // Retain this package's selections once, before visiting its dependencies.
                             let length: u64 = |children|::package_length(result);
                             match length > 0 && length <= child.execution.product_text.length && !child.query.inputs.packages.requires_admission
-                                    && (child.execution.dependencies.providers.count != 0 || child.execution.dependencies.native.count != 0) && !|child_selections|::capture(
+                                    && (child.execution.dependencies.providers.count != 0 || child.execution.dependencies.native.count != 0) && (query_slabs.scratch.length == 0
+                                    || !|child_selections|::capture(
                                     |acquisition|::package_identity(@child.cursors[depth], @child.execution.product_text[..length]),
                                     target,
                                     @child.inputs,
-                                    child_slabs,
+                                    @child_slabs.additional[..],
+                                    @mutable query_slabs.scratch[0].parsed,
                                     @child_workspace.parsed.roots,
                                     @child.execution.dependencies.providers,
                                     @child.execution.dependencies.native,
                                     @mutable child.selections
-                                ) {
+                                )) {
                                 true ->
                                     |packages|::record_admission_required(@mutable child.query.inputs.packages, |packages|::ADMISSION_CHILD_SELECTIONS_CAPTURE),
                                 false -> {}
@@ -4266,11 +4279,12 @@ machine prepare_after_admission(
                     };
                     let prior_natives: u64 = child.selections.native_count;
                     let prior_text: u64 = child.selections.used;
-                    let natives_ok: bool8 = |child_selections|::capture_root_natives(
+                    let natives_ok: bool8 = child_slabs.scratch.length != 0 && |child_selections|::capture_root_natives(
                         author.package_identity,
                         target,
                         inputs,
-                        root_slabs,
+                        @root_slabs.additional[..],
+                        @mutable child_slabs.scratch[0].parsed,
                         @parsed.roots,
                         @execution.dependencies.native,
                         @mutable child.selections
