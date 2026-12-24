@@ -84,13 +84,12 @@ machine bsearch_word(
     lo: u64,
     hi: u64,
     n: u64,
-    target: u32,
-    remaining: u64
+    target: u32
 ) -> WordAndRank
     requires lo <= hi && hi <= n && n <= words.length
     ensures result.word_index <= n
-    terminates by remaining {
-    transition lo < hi && remaining > 0u64 {
+    terminates by hi - lo {
+    transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let w: u32 = words[mid].word;
@@ -98,8 +97,8 @@ machine bsearch_word(
                 true -> WordAndRank { present: true, word_index: mid, rank: 0u64 },
                 false ->
                     match w < target {
-                        true -> bsearch_word(words, mid + 1u64, hi, n, target, remaining - 1u64),
-                        false -> bsearch_word(words, lo, mid, n, target, remaining - 1u64)
+                        true -> bsearch_word(words, mid + 1u64, hi, n, target),
+                        false -> bsearch_word(words, lo, mid, n, target)
                     }
             }
         },
@@ -154,7 +153,7 @@ public machine sparse_bitset_set_slice(
                                         false -> false
                                     },
                                 false -> {
-                                    let res: WordAndRank = bsearch_word(@words[..], 0u64, n, n, word, n);
+                                    let res: WordAndRank = bsearch_word(@words[..], 0u64, n, n, word);
                                     match res.present && res.word_index < n {
                                         true -> {
                                             words[res.word_index].bits = words[res.word_index].bits | mask;
@@ -216,7 +215,7 @@ public machine sparse_bitset_find_word_slice(
                             match words[dist].word == word {
                                 true -> OptionalU64 { present: true, value: dist },
                                 false -> {
-                                    let res: WordAndRank = bsearch_word(words, 0u64, len, len, word, len);
+                                    let res: WordAndRank = bsearch_word(words, 0u64, len, len, word);
                                     match res.present && res.word_index < len {
                                         true -> OptionalU64 { present: true, value: res.word_index },
                                         false -> OptionalU64 { present: false, value: 0u64 }
@@ -224,7 +223,7 @@ public machine sparse_bitset_find_word_slice(
                                 }
                             },
                         false -> {
-                            let res: WordAndRank = bsearch_word(words, 0u64, len, len, word, len);
+                            let res: WordAndRank = bsearch_word(words, 0u64, len, len, word);
                             match res.present && res.word_index < len {
                                 true -> OptionalU64 { present: true, value: res.word_index },
                                 false -> OptionalU64 { present: false, value: 0u64 }
