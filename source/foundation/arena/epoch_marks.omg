@@ -1,0 +1,138 @@
+// Dense membership flags with an O(1) reset.
+// Mirrors `source-rust/foundation/arena/src/epoch_marks.rs` 1:1.
+//
+// `marks[id] == epoch` means `id` is marked. `epoch_marks_clear` advances the
+// epoch so older stamps stop matching without touching the array. Stamp zero is
+// never a live epoch: fresh slots hold zero, and when the counter wraps past
+// `4294967295u32`, the active array is zeroed and `epoch` restarts at `1u32`.
+
+public data EpochMarksHeader [copy] {
+    active_len: u64;
+    epoch: u32; // Never zero when initialized.
+}
+
+public data EpochMarkOutcome [copy] {
+    ok: bool8;
+    newly_marked: bool8;
+}
+
+public machine epoch_marks_init(
+    marks: @mutable [u32],
+    active_len: u64
+) -> EpochMarksHeader
+    requires active_len <= marks.length {
+    zero_marks(marks, active_len, 0u64);
+    EpochMarksHeader { active_len: active_len, epoch: 1u32 }
+}
+
+public machine epoch_marks_new_zeroed(
+    active_len: u64
+) -> EpochMarksHeader {
+    EpochMarksHeader { active_len: active_len, epoch: 1u32 }
+}
+
+// Advances the epoch in O(1); zeroes active slots only when `epoch` wraps to 0.
+public machine epoch_marks_clear(
+    header: @mutable EpochMarksHeader,
+    marks: @mutable [u32]
+) {
+    let current_epoch: u32 = match header.epoch == 0u32 {
+        true -> 1u32,
+        false -> header.epoch
+    };
+    let next_epoch: u32 = current_epoch +% 1u32;
+    transition next_epoch == 0u32 {
+        true -> {
+            let clear_len: u64 = match header.active_len <= marks.length {
+                true -> header.active_len,
+                false -> marks.length
+            };
+            zero_marks(marks, clear_len, 0u64);
+            header.epoch = 1u32;
+        },
+        false -> {
+            header.epoch = next_epoch;
+        }
+    }
+}
+
+// Clears the set and updates `active_len` so one scratch array serves callers
+// of different sizes. Newly exposed slots beyond the previous length are zeroed.
+public machine epoch_marks_clear_and_resize(
+    header: @mutable EpochMarksHeader,
+    marks: @mutable [u32],
+    new_len: u64
+) -> bool8 {
+    transition new_len > marks.length {
+        true -> false,
+        false -> {
+            let previous_len: u64 = header.active_len;
+            epoch_marks_clear(header, marks);
+            match new_len > previous_len {
+                true -> {
+                    let start: u64 = match previous_len <= new_len {
+                        true -> previous_len,
+                        false -> new_len
+                    };
+                    zero_marks(marks, new_len, start);
+                },
+                false -> {}
+            };
+            header.active_len = new_len;
+            true
+        }
+    }
+}
+
+// Marks `id` and reports whether it was unmarked before.
+// Out-of-range IDs fail closed with `ok: false`.
+public machine epoch_marks_mark(
+    header: @mutable EpochMarksHeader,
+    marks: @mutable [u32],
+    id: u32
+) -> EpochMarkOutcome {
+    let slot_index: u64 = id as u64;
+    transition slot_index >= header.active_len || slot_index >= marks.length {
+        true -> EpochMarkOutcome { ok: false, newly_marked: false },
+        false -> {
+            let live_epoch: u32 = match header.epoch == 0u32 {
+                true -> 1u32,
+                false -> header.epoch
+            };
+            header.epoch = live_epoch;
+            let previous: u32 = marks[slot_index];
+            let newly_marked: bool8 = previous != live_epoch;
+            marks[slot_index] = live_epoch;
+            EpochMarkOutcome { ok: true, newly_marked: newly_marked }
+        }
+    }
+}
+
+// Whether `id` is marked in the current epoch. Out-of-range IDs report `false`.
+public machine epoch_marks_is_marked(
+    header: @EpochMarksHeader,
+    marks: @[u32],
+    id: u32
+) -> bool8 {
+    let slot_index: u64 = id as u64;
+    match header.epoch != 0u32 && slot_index < header.active_len && slot_index < marks.length {
+        true -> marks[slot_index] == header.epoch,
+        false -> false
+    }
+}
+
+machine zero_marks(
+    marks: @mutable [u32],
+    limit: u64,
+    index: u64
+)
+    requires limit <= marks.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
+        true -> {
+            marks[index] = 0u32;
+            zero_marks(marks, limit, index + 1u64)
+        },
+        false -> {}
+    }
+}
