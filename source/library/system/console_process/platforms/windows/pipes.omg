@@ -132,23 +132,23 @@ boundary trait PipeIo {
 
     machine read(
         handle: u64,
-        buffer: @mutable [u8; 16384],
+        buffer: @mutable [u8; 4096],
         length: u32,
         transferred: @mutable u32,
         operation: @mutable [u64; 4]
     ) -> i32
-        requires length <= 16384
+        requires length <= 4096
         blocks?
         reaches none;
 
     machine write(
         handle: u64,
-        buffer: @[u8; 16384],
+        buffer: @[u8; 4096],
         length: u32,
         transferred: @mutable u32,
         operation: @mutable [u64; 4]
     ) -> i32
-        requires length <= 16384
+        requires length <= 4096
         blocks?
         reaches none;
 
@@ -203,54 +203,8 @@ public machine pipe_pair(
     mutable stamp: u64;
     let ok: i32 = PipeIo::timestamp(@mutable stamp);
     mutable name: [u16; 48] = [
-        92,
-        92,
-        46,
-        92,
-        112,
-        105,
-        112,
-        101,
-        92,
-        111,
-        109,
-        101,
-        103,
-        97,
-        45,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0
+        92, 92, 46, 92, 112, 105, 112, 101, 92, 111, 109, 101, 103, 97, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0
     ];
     digits(@mutable name, process as u64, 15, 25);
     digits(@mutable name, stamp, 25, 45);
@@ -359,11 +313,11 @@ public machine set_mode(
 // returning. The caller has exclusive use of this endpoint for the call.
 public machine read(
     handle: u64,
-    buffer: @mutable [u8; 16384],
+    buffer: @mutable [u8; 4096],
     length: u32,
     transferred: @mutable u32
 ) -> i32
-    requires length <= 16384
+    requires length <= 4096
     blocks?
     reaches none {
     mutable operation: [u64; 4];
@@ -376,11 +330,11 @@ public machine read(
 
 public machine write(
     handle: u64,
-    buffer: @[u8; 16384],
+    buffer: @[u8; 4096],
     length: u32,
     transferred: @mutable u32
 ) -> i32
-    requires length <= 16384
+    requires length <= 4096
     blocks?
     reaches none {
     mutable operation: [u64; 4];

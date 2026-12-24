@@ -5,18 +5,18 @@ use {omega}/language/core/authority/process_authority.omg as process;
 // macOS (arm64 and x86_64) command-line provider over `libSystem.B.dylib`
 // (`_getpid` + `_sysctl` with `CTL_KERN = 1`, `KERN_PROCARGS2 = 49`).
 // `sysctl` copies `[argc: u32][exec_path\0][NUL padding][argv[0]\0...][env...]`
-// into a 64 KiB local scratch buffer so large environments do not truncate
-// `argv`, and this adapter compacts the `argc` tokens into `out_line`
-// separated by ASCII spaces.
+// into a tiered local scratch buffer (4 KiB fast path, escalating to 16 KiB /
+// 64 KiB only when `KERN_PROCARGS2` exceeds the smaller tier) so typical calls
+// stay within tight stack budgets while large environments never truncate `argv`.
 boundary trait MacosArm64CommandLineIo {
     machine getpid(
     ) -> i32
         reaches none;
 
-    machine sysctl(
+    machine sysctl<const Capacity: u64>(
         name: @[i32; 3],
         namelen: u32,
-        oldp: @mutable [u8; 65536],
+        oldp: @mutable [u8; Capacity],
         oldlenp: @mutable u64,
         newp: u64,
         newlen: u64
@@ -39,64 +39,108 @@ machine read_macos_cmdline(
 ) -> u64
     ensures result <= out_line.length
     reaches |process|::ProcessArguments {
-    let pid: i32 = MacosArm64CommandLineIo::getpid();
+    let cap: u64 = out_line.length;
+    transition cap > 0 {
+        true -> {
+            let pid: i32 = MacosArm64CommandLineIo::getpid();
+            let mib: [i32; 3] = [1, 49, pid];
+            mutable raw: [u8; 4096];
+            mutable size: u64 = 4096;
+            let rc: i32 = MacosArm64CommandLineIo::sysctl::<4096>(@mib, 3, @mutable raw, @mutable size, 0, 0);
+            // Require strict `< 4096`: when KERN_PROCARGS2 exceeds the buffer,
+            // XNU returns an error or fills the full buffer with a truncated tail.
+            transition rc == 0 && size >= 4 && size < 4096 {
+                true -> parse_procargs2_cmdline(@raw[0..size], out_line, cap),
+                false -> read_macos_cmdline_medium(out_line, pid)
+            }
+        },
+        false -> 0
+    }
+}
+
+machine read_macos_cmdline_medium(
+    out_line: @mutable [u8],
+    pid: i32
+) -> u64
+    ensures result <= out_line.length
+    reaches |process|::ProcessArguments {
+    let cap: u64 = out_line.length;
+    let mib: [i32; 3] = [1, 49, pid];
+    mutable raw: [u8; 16384];
+    mutable size: u64 = 16384;
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<16384>(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    transition rc == 0 && size >= 4 && size < 16384 && cap > 0 {
+        true -> parse_procargs2_cmdline(@raw[0..size], out_line, cap),
+        false -> read_macos_cmdline_large(out_line, pid)
+    }
+}
+
+machine read_macos_cmdline_large(
+    out_line: @mutable [u8],
+    pid: i32
+) -> u64
+    ensures result <= out_line.length
+    reaches |process|::ProcessArguments {
+    let cap: u64 = out_line.length;
     let mib: [i32; 3] = [1, 49, pid];
     mutable raw: [u8; 65536];
     mutable size: u64 = 65536;
-    let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, @mutable raw, @mutable size, 0, 0);
-    let cap: u64 = out_line.length;
-    // Require strict `< 65536`: when KERN_PROCARGS2 exceeds the buffer,
-    // XNU sysctl returns `size == 65536` with a truncated tail.
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<65536>(@mib, 3, @mutable raw, @mutable size, 0, 0);
     transition rc == 0 && size >= 4 && size < 65536 && cap > 0 {
-        true -> parse_procargs2(@raw, out_line, size, cap),
+        true -> parse_procargs2_cmdline(@raw[0..size], out_line, cap),
+        false -> 0
+    }
+}
+
+machine parse_procargs2_cmdline(
+    raw: @[u8],
+    out_line: @mutable [u8],
+    cap: u64
+) -> u64
+    requires raw.length >= 4 && raw.length < 65536 && cap == out_line.length && cap > 0
+    ensures result <= cap {
+    let b0: u64 = |numeric|::widen_u8_to_u64(raw[0]);
+    let b1: u64 = |numeric|::widen_u8_to_u64(raw[1]);
+    let b2: u64 = |numeric|::widen_u8_to_u64(raw[2]);
+    let b3: u64 = |numeric|::widen_u8_to_u64(raw[3]);
+    let argc: u64 = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
+    transition argc > 0 {
+        true -> skip_exec(raw, out_line, 4, raw.length - 4, argc, cap),
         false -> 0
     }
 
-    machine parse_procargs2(
-        raw: @[u8; 65536],
-        out_line: @mutable [u8],
-        size: u64,
-        cap: u64
-    ) -> u64
-        requires size >= 4 && size < 65536 && cap == out_line.length && cap > 0
-        ensures result <= cap {
-        let b0: u64 = |numeric|::widen_u8_to_u64(raw[0]);
-        let b1: u64 = |numeric|::widen_u8_to_u64(raw[1]);
-        let b2: u64 = |numeric|::widen_u8_to_u64(raw[2]);
-        let b3: u64 = |numeric|::widen_u8_to_u64(raw[3]);
-        let argc: u64 = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
-        transition argc > 0 {
-            true -> skip_exec(raw, out_line, 4, size - 4, argc, cap),
-            false -> 0
-        }
-    }
-
     machine skip_exec(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         pos: u64,
         remaining: u64,
         argc: u64,
         cap: u64
     ) -> u64
-        requires pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536 && argc > 0 && cap == out_line.length
+        requires pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536 && argc > 0 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
-        transition pos < 65536 && remaining > 0 {
+        transition pos < raw.length && remaining > 0 {
             true -> step_exec(raw, out_line, pos, remaining, argc, cap),
             false -> 0
         }
     }
 
     machine step_exec(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         pos: u64,
         remaining: u64,
         argc: u64,
         cap: u64
     ) -> u64
-        requires pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536 && argc > 0 && cap == out_line.length
+        requires pos < raw.length
+            && remaining > 0
+            && remaining <= raw.length
+            && pos + remaining <= raw.length
+            && raw.length < 65536
+            && argc > 0
+            && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
         transition raw[pos] == 0 {
@@ -106,31 +150,37 @@ machine read_macos_cmdline(
     }
 
     machine skip_pad(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         pos: u64,
         remaining: u64,
         argc: u64,
         cap: u64
     ) -> u64
-        requires pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536 && argc > 0 && cap == out_line.length
+        requires pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536 && argc > 0 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
-        transition pos < 65536 && remaining > 0 {
+        transition pos < raw.length && remaining > 0 {
             true -> step_pad(raw, out_line, pos, remaining, argc, cap),
             false -> 0
         }
     }
 
     machine step_pad(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         pos: u64,
         remaining: u64,
         argc: u64,
         cap: u64
     ) -> u64
-        requires pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536 && argc > 0 && cap == out_line.length
+        requires pos < raw.length
+            && remaining > 0
+            && remaining <= raw.length
+            && pos + remaining <= raw.length
+            && raw.length < 65536
+            && argc > 0
+            && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
         transition raw[pos] == 0 {
@@ -145,7 +195,7 @@ machine read_macos_cmdline(
     //   1 -> wrap in `"..."` (fits within `can_quote` / `rem_cap`)
     //   2 -> needs `"..."` but does not fit or was unterminated (stop cleanly)
     machine scan_token(
-        raw: @[u8; 65536],
+        raw: @[u8],
         p: u64,
         scan_rem: u64,
         len: u64,
@@ -155,17 +205,17 @@ machine read_macos_cmdline(
         can_quote: bool8,
         rem_cap: u64
     ) -> u64
-        requires p <= 65536 && scan_rem <= 65536 && len <= 65536
+        requires p <= raw.length && scan_rem <= raw.length && len <= 65536 && raw.length < 65536
         ensures result <= 2
         terminates by scan_rem {
-        transition p < 65536 && scan_rem > 0 {
+        transition p < raw.length && scan_rem > 0 {
             true -> scan_step(raw, p, scan_rem, len, has_ws, first_q, last_q, can_quote, rem_cap),
             false -> scan_eof(len, has_ws, first_q, last_q)
         }
     }
 
     machine scan_step(
-        raw: @[u8; 65536],
+        raw: @[u8],
         p: u64,
         scan_rem: u64,
         len: u64,
@@ -175,7 +225,7 @@ machine read_macos_cmdline(
         can_quote: bool8,
         rem_cap: u64
     ) -> u64
-        requires p < 65536 && scan_rem > 0 && scan_rem <= 65536 && len <= 65536
+        requires p < raw.length && scan_rem > 0 && scan_rem <= raw.length && len <= 65536 && raw.length < 65536
         ensures result <= 2
         terminates by scan_rem {
         let ch: u8 = raw[p];
@@ -240,7 +290,7 @@ machine read_macos_cmdline(
     // Compact `argc` NUL-terminated argv tokens into `out_line` with ASCII spaces,
     // wrapping tokens containing space/tab in `"..."` unless already quoted.
     machine copy_args(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         r: u64,
         w: u64,
@@ -249,17 +299,17 @@ machine read_macos_cmdline(
         need_space: bool8,
         cap: u64
     ) -> u64
-        requires r <= 65536 && w <= cap && remaining <= 65536 && cap == out_line.length
+        requires r <= raw.length && w <= cap && remaining <= raw.length && raw.length < 65536 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
-        transition rem_args > 0 && r < 65536 && w < cap && remaining > 0 {
+        transition rem_args > 0 && r < raw.length && w < cap && remaining > 0 {
             true -> start_token(raw, out_line, r, w, remaining, rem_args, need_space, cap),
             false -> w
         }
     }
 
     machine start_token(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         r: u64,
         w: u64,
@@ -268,7 +318,7 @@ machine read_macos_cmdline(
         need_space: bool8,
         cap: u64
     ) -> u64
-        requires r < 65536 && w < cap && remaining > 0 && remaining <= 65536 && rem_args > 0 && cap == out_line.length
+        requires r < raw.length && w < cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
         let avail: u64 = cap - w;
@@ -290,7 +340,7 @@ machine read_macos_cmdline(
     }
 
     machine begin_quoted(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         r: u64,
         w: u64,
@@ -299,7 +349,7 @@ machine read_macos_cmdline(
         need_space: bool8,
         cap: u64
     ) -> u64
-        requires r < 65536 && w < cap && remaining > 0 && remaining <= 65536 && rem_args > 0 && cap == out_line.length
+        requires r < raw.length && w < cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
         transition need_space {
@@ -312,7 +362,7 @@ machine read_macos_cmdline(
     }
 
     machine open_quote(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         r: u64,
         w: u64,
@@ -320,7 +370,7 @@ machine read_macos_cmdline(
         rem_args: u64,
         cap: u64
     ) -> u64
-        requires r < 65536 && w <= cap && remaining > 0 && remaining <= 65536 && rem_args > 0 && cap == out_line.length
+        requires r < raw.length && w <= cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
         transition w < cap {
@@ -333,7 +383,7 @@ machine read_macos_cmdline(
     }
 
     machine emit_quoted_bytes(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         r: u64,
         w: u64,
@@ -341,17 +391,17 @@ machine read_macos_cmdline(
         rem_args: u64,
         cap: u64
     ) -> u64
-        requires r <= 65536 && w <= cap && remaining <= 65536 && rem_args > 0 && cap == out_line.length
+        requires r <= raw.length && w <= cap && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
-        transition r < 65536 && w < cap && remaining > 0 {
+        transition r < raw.length && w < cap && remaining > 0 {
             true -> step_quoted_byte(raw, out_line, r, w, remaining, rem_args, cap),
             false -> w
         }
     }
 
     machine step_quoted_byte(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         r: u64,
         w: u64,
@@ -359,7 +409,7 @@ machine read_macos_cmdline(
         rem_args: u64,
         cap: u64
     ) -> u64
-        requires r < 65536 && w < cap && remaining > 0 && remaining <= 65536 && rem_args > 0 && cap == out_line.length
+        requires r < raw.length && w < cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
         let ch: u8 = raw[r];
@@ -376,7 +426,7 @@ machine read_macos_cmdline(
     }
 
     machine begin_unquoted(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         r: u64,
         w: u64,
@@ -385,7 +435,7 @@ machine read_macos_cmdline(
         need_space: bool8,
         cap: u64
     ) -> u64
-        requires r < 65536 && w < cap && remaining > 0 && remaining <= 65536 && rem_args > 0 && cap == out_line.length
+        requires r < raw.length && w < cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
         transition need_space {
@@ -398,7 +448,7 @@ machine read_macos_cmdline(
     }
 
     machine emit_unquoted_bytes(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         r: u64,
         w: u64,
@@ -406,17 +456,17 @@ machine read_macos_cmdline(
         rem_args: u64,
         cap: u64
     ) -> u64
-        requires r <= 65536 && w <= cap && remaining <= 65536 && rem_args > 0 && cap == out_line.length
+        requires r <= raw.length && w <= cap && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
-        transition r < 65536 && w < cap && remaining > 0 {
+        transition r < raw.length && w < cap && remaining > 0 {
             true -> step_unquoted_byte(raw, out_line, r, w, remaining, rem_args, cap),
             false -> w
         }
     }
 
     machine step_unquoted_byte(
-        raw: @[u8; 65536],
+        raw: @[u8],
         out_line: @mutable [u8],
         r: u64,
         w: u64,
@@ -424,7 +474,7 @@ machine read_macos_cmdline(
         rem_args: u64,
         cap: u64
     ) -> u64
-        requires r < 65536 && w < cap && remaining > 0 && remaining <= 65536 && rem_args > 0 && cap == out_line.length
+        requires r < raw.length && w < cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
         ensures result <= cap
         terminates by remaining {
         let ch: u8 = raw[r];
@@ -457,55 +507,86 @@ machine read_macos_argument(
     reaches |process|::ProcessArguments {
     let pid: i32 = MacosArm64CommandLineIo::getpid();
     let mib: [i32; 3] = [1, 49, pid];
+    mutable raw: [u8; 4096];
+    mutable size: u64 = 4096;
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<4096>(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    transition rc == 0 && size >= 4 && size < 4096 {
+        true -> parse_indexed_argument(@raw[0..size], index, output),
+        false -> read_macos_argument_medium(index, output, pid)
+    }
+}
+
+machine read_macos_argument_medium(
+    index: u64,
+    output: @mutable [u8],
+    pid: i32
+) -> |arguments|::ArgumentRead
+    reaches |process|::ProcessArguments {
+    let mib: [i32; 3] = [1, 49, pid];
+    mutable raw: [u8; 16384];
+    mutable size: u64 = 16384;
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<16384>(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    transition rc == 0 && size >= 4 && size < 16384 {
+        true -> parse_indexed_argument(@raw[0..size], index, output),
+        false -> read_macos_argument_large(index, output, pid)
+    }
+}
+
+machine read_macos_argument_large(
+    index: u64,
+    output: @mutable [u8],
+    pid: i32
+) -> |arguments|::ArgumentRead
+    reaches |process|::ProcessArguments {
+    let mib: [i32; 3] = [1, 49, pid];
     mutable raw: [u8; 65536];
     mutable size: u64 = 65536;
-    let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<65536>(@mib, 3, @mutable raw, @mutable size, 0, 0);
     transition rc == 0 && size >= 4 && size < 65536 {
-        true -> parse_indexed(@raw, index, output, size),
+        true -> parse_indexed_argument(@raw[0..size], index, output),
         false -> |arguments|::ArgumentRead::Error
     }
+}
 
-    machine parse_indexed(
-        raw: @[u8; 65536],
-        index: u64,
-        output: @mutable [u8],
-        size: u64
-    ) -> |arguments|::ArgumentRead
-        requires size >= 4 && size < 65536 {
-        let b0: u64 = |numeric|::widen_u8_to_u64(raw[0]);
-        let b1: u64 = |numeric|::widen_u8_to_u64(raw[1]);
-        let b2: u64 = |numeric|::widen_u8_to_u64(raw[2]);
-        let b3: u64 = |numeric|::widen_u8_to_u64(raw[3]);
-        let argc: u64 = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
-        transition index < argc {
-            true -> skip_exec(raw, index, output, 4, size - 4),
-            false -> |arguments|::ArgumentRead::End
-        }
+machine parse_indexed_argument(
+    raw: @[u8],
+    index: u64,
+    output: @mutable [u8]
+) -> |arguments|::ArgumentRead
+    requires raw.length >= 4 && raw.length < 65536 {
+    let b0: u64 = |numeric|::widen_u8_to_u64(raw[0]);
+    let b1: u64 = |numeric|::widen_u8_to_u64(raw[1]);
+    let b2: u64 = |numeric|::widen_u8_to_u64(raw[2]);
+    let b3: u64 = |numeric|::widen_u8_to_u64(raw[3]);
+    let argc: u64 = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
+    transition index < argc {
+        true -> skip_exec(raw, index, output, 4, raw.length - 4),
+        false -> |arguments|::ArgumentRead::End
     }
 
     machine skip_exec(
-        raw: @[u8; 65536],
+        raw: @[u8],
         index: u64,
         output: @mutable [u8],
         pos: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536
+        requires pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
-        transition pos < 65536 && remaining > 0 {
+        transition pos < raw.length && remaining > 0 {
             true -> step_exec(raw, index, output, pos, remaining),
             false -> |arguments|::ArgumentRead::Error
         }
     }
 
     machine step_exec(
-        raw: @[u8; 65536],
+        raw: @[u8],
         index: u64,
         output: @mutable [u8],
         pos: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536
+        requires pos < raw.length && remaining > 0 && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
         transition raw[pos] == 0 {
             true -> skip_pad(raw, index, output, pos + 1, remaining - 1),
@@ -514,28 +595,28 @@ machine read_macos_argument(
     }
 
     machine skip_pad(
-        raw: @[u8; 65536],
+        raw: @[u8],
         index: u64,
         output: @mutable [u8],
         pos: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536
+        requires pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
-        transition pos < 65536 && remaining > 0 {
+        transition pos < raw.length && remaining > 0 {
             true -> step_pad(raw, index, output, pos, remaining),
             false -> |arguments|::ArgumentRead::Error
         }
     }
 
     machine step_pad(
-        raw: @[u8; 65536],
+        raw: @[u8],
         index: u64,
         output: @mutable [u8],
         pos: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536
+        requires pos < raw.length && remaining > 0 && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
         transition raw[pos] == 0 {
             true -> skip_pad(raw, index, output, pos + 1, remaining - 1),
@@ -544,13 +625,13 @@ machine read_macos_argument(
     }
 
     machine locate_arg(
-        raw: @[u8; 65536],
+        raw: @[u8],
         skips: u64,
         output: @mutable [u8],
         pos: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536
+        requires pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
         transition skips == 0 {
             true -> measure_arg(raw, output, pos, pos, remaining, 0),
@@ -559,28 +640,28 @@ machine read_macos_argument(
     }
 
     machine skip_token(
-        raw: @[u8; 65536],
+        raw: @[u8],
         skips: u64,
         output: @mutable [u8],
         pos: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires skips > 0 && pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536
+        requires skips > 0 && pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
-        transition pos < 65536 && remaining > 0 {
+        transition pos < raw.length && remaining > 0 {
             true -> step_skip_token(raw, skips, output, pos, remaining),
             false -> |arguments|::ArgumentRead::Error
         }
     }
 
     machine step_skip_token(
-        raw: @[u8; 65536],
+        raw: @[u8],
         skips: u64,
         output: @mutable [u8],
         pos: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires skips > 0 && pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536
+        requires skips > 0 && pos < raw.length && remaining > 0 && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
         transition raw[pos] == 0 {
             true -> locate_arg(raw, skips - 1, output, pos + 1, remaining - 1),
@@ -589,30 +670,36 @@ machine read_macos_argument(
     }
 
     machine measure_arg(
-        raw: @[u8; 65536],
+        raw: @[u8],
         output: @mutable [u8],
         start: u64,
         pos: u64,
         remaining: u64,
         len: u64
     ) -> |arguments|::ArgumentRead
-        requires start <= pos && pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536 && len == pos - start
+        requires start <= pos && pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536 && len == pos - start
         terminates by remaining {
-        transition pos < 65536 && remaining > 0 {
+        transition pos < raw.length && remaining > 0 {
             true -> step_measure(raw, output, start, pos, remaining, len),
             false -> |arguments|::ArgumentRead::Error
         }
     }
 
     machine step_measure(
-        raw: @[u8; 65536],
+        raw: @[u8],
         output: @mutable [u8],
         start: u64,
         pos: u64,
         remaining: u64,
         len: u64
     ) -> |arguments|::ArgumentRead
-        requires start <= pos && pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536 && len == pos - start
+        requires start <= pos
+            && pos < raw.length
+            && remaining > 0
+            && remaining <= raw.length
+            && pos + remaining <= raw.length
+            && raw.length < 65536
+            && len == pos - start
         terminates by remaining {
         transition raw[pos] == 0 {
             true -> finish_arg(raw, output, start, len),
@@ -621,12 +708,12 @@ machine read_macos_argument(
     }
 
     machine finish_arg(
-        raw: @[u8; 65536],
+        raw: @[u8],
         output: @mutable [u8],
         start: u64,
         len: u64
     ) -> |arguments|::ArgumentRead
-        requires start <= 65536 && len <= 65536 && start + len <= 65536 {
+        requires raw.length < 65536 && start <= raw.length && len <= raw.length && start + len <= raw.length {
         transition len <= output.length {
             true -> copy_bytes(raw, output, start, 0, len),
             false -> |arguments|::ArgumentRead::InsufficientStorage { required: len }
@@ -634,13 +721,13 @@ machine read_macos_argument(
     }
 
     machine copy_bytes(
-        raw: @[u8; 65536],
+        raw: @[u8],
         output: @mutable [u8],
         start: u64,
         written: u64,
         len: u64
     ) -> |arguments|::ArgumentRead
-        requires start <= 65536 && len <= 65536 && start + len <= 65536 && written <= len && len <= output.length
+        requires raw.length < 65536 && start <= raw.length && len <= raw.length && start + len <= raw.length && written <= len && len <= output.length
         terminates by len - written {
         transition written < len {
             true -> {
@@ -686,25 +773,30 @@ machine contains_invalid_name_byte(
 }
 
 machine copy_environment_slice(
-    raw: @[u8; 65536],
+    raw: @[u8],
     output: @mutable [u8],
     start: u64,
     length: u64
 ) -> |arguments|::EnvironmentRead
-    requires start <= 65536 && length <= 65536 && start + length <= 65536 {
+    requires raw.length < 65536 && start <= raw.length && length <= raw.length && start + length <= raw.length {
     transition length <= output.length {
         true -> copy_environment_bytes(raw, output, start, 0, length),
         false -> |arguments|::EnvironmentRead::InsufficientStorage { required: length }
     }
 
     machine copy_environment_bytes(
-        raw: @[u8; 65536],
+        raw: @[u8],
         output: @mutable [u8],
         start: u64,
         written: u64,
         length: u64
     ) -> |arguments|::EnvironmentRead
-        requires start <= 65536 && length <= 65536 && start + length <= 65536 && written <= length && length <= output.length
+        requires raw.length < 65536
+            && start <= raw.length
+            && length <= raw.length
+            && start + length <= raw.length
+            && written <= length
+            && length <= output.length
         terminates by length - written {
         transition written < length {
             true -> {
@@ -722,25 +814,68 @@ machine read_macos_executable_path(
     reaches |process|::ProcessArguments {
     let pid: i32 = MacosArm64CommandLineIo::getpid();
     let mib: [i32; 3] = [1, 49, pid];
+    mutable raw: [u8; 4096];
+    mutable size: u64 = 4096;
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<4096>(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    transition rc == 0 && size >= 4 && size < 4096 {
+        true -> parse_exec_path(@raw[0..size], output),
+        false -> read_macos_executable_path_medium(output, pid)
+    }
+}
+
+machine read_macos_executable_path_medium(
+    output: @mutable [u8],
+    pid: i32
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments {
+    let mib: [i32; 3] = [1, 49, pid];
+    mutable raw: [u8; 16384];
+    mutable size: u64 = 16384;
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<16384>(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    transition rc == 0 && size >= 4 && size < 16384 {
+        true -> parse_exec_path(@raw[0..size], output),
+        false -> read_macos_executable_path_large(output, pid)
+    }
+}
+
+machine read_macos_executable_path_large(
+    output: @mutable [u8],
+    pid: i32
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments {
+    let mib: [i32; 3] = [1, 49, pid];
     mutable raw: [u8; 65536];
     mutable size: u64 = 65536;
-    let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<65536>(@mib, 3, @mutable raw, @mutable size, 0, 0);
     transition rc == 0 && size >= 4 && size < 65536 {
-        true -> measure_exec_path(@raw, output, 4, size - 4, 0),
+        true -> parse_exec_path(@raw[0..size], output),
         false -> |arguments|::EnvironmentRead::Missing
     }
+}
+
+machine parse_exec_path(
+    raw: @[u8],
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead
+    requires raw.length >= 4 && raw.length < 65536 {
+    measure_exec_path(raw, output, 4, raw.length - 4, 0)
 
     machine measure_exec_path(
-        raw: @[u8; 65536],
+        raw: @[u8],
         output: @mutable [u8],
         position: u64,
         remaining: u64,
         length: u64
     ) -> |arguments|::EnvironmentRead
-        requires position >= 4 && position <= 65536 && remaining <= 65536 && position + remaining <= 65536 && length == position - 4
+        requires position >= 4
+            && position <= raw.length
+            && remaining <= raw.length
+            && position + remaining <= raw.length
+            && raw.length < 65536
+            && length == position - 4
         terminates by remaining {
         transition {
-            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            position >= raw.length || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
             raw[position] == 0 && length == 0 -> |arguments|::EnvironmentRead::Missing,
             raw[position] == 0 -> copy_environment_slice(raw, output, 4, length),
             _ -> measure_exec_path(raw, output, position + 1, remaining - 1, length + 1)
@@ -755,99 +890,130 @@ machine read_macos_environment_variable(
     reaches |process|::ProcessArguments {
     let pid: i32 = MacosArm64CommandLineIo::getpid();
     let mib: [i32; 3] = [1, 49, pid];
+    mutable raw: [u8; 4096];
+    mutable size: u64 = 4096;
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<4096>(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    transition rc == 0 && size >= 4 && size < 4096 {
+        true -> parse_environment(@raw[0..size], name, output),
+        false -> read_macos_environment_variable_medium(name, output, pid)
+    }
+}
+
+machine read_macos_environment_variable_medium(
+    name: @[u8],
+    output: @mutable [u8],
+    pid: i32
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments {
+    let mib: [i32; 3] = [1, 49, pid];
+    mutable raw: [u8; 16384];
+    mutable size: u64 = 16384;
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<16384>(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    transition rc == 0 && size >= 4 && size < 16384 {
+        true -> parse_environment(@raw[0..size], name, output),
+        false -> read_macos_environment_variable_large(name, output, pid)
+    }
+}
+
+machine read_macos_environment_variable_large(
+    name: @[u8],
+    output: @mutable [u8],
+    pid: i32
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments {
+    let mib: [i32; 3] = [1, 49, pid];
     mutable raw: [u8; 65536];
     mutable size: u64 = 65536;
-    let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    let rc: i32 = MacosArm64CommandLineIo::sysctl::<65536>(@mib, 3, @mutable raw, @mutable size, 0, 0);
     transition rc == 0 && size >= 4 && size < 65536 {
-        true -> parse_environment(@raw, name, output, size),
+        true -> parse_environment(@raw[0..size], name, output),
         false -> |arguments|::EnvironmentRead::Missing
     }
+}
 
-    machine parse_environment(
-        raw: @[u8; 65536],
-        name: @[u8],
-        output: @mutable [u8],
-        size: u64
-    ) -> |arguments|::EnvironmentRead
-        requires size >= 4 && size < 65536 {
-        let b0: u64 = |numeric|::widen_u8_to_u64(raw[0]);
-        let b1: u64 = |numeric|::widen_u8_to_u64(raw[1]);
-        let b2: u64 = |numeric|::widen_u8_to_u64(raw[2]);
-        let b3: u64 = |numeric|::widen_u8_to_u64(raw[3]);
-        let argc: u64 = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
-        skip_exec(raw, name, output, 4, size - 4, argc)
-    }
+machine parse_environment(
+    raw: @[u8],
+    name: @[u8],
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead
+    requires raw.length >= 4 && raw.length < 65536 {
+    let b0: u64 = |numeric|::widen_u8_to_u64(raw[0]);
+    let b1: u64 = |numeric|::widen_u8_to_u64(raw[1]);
+    let b2: u64 = |numeric|::widen_u8_to_u64(raw[2]);
+    let b3: u64 = |numeric|::widen_u8_to_u64(raw[3]);
+    let argc: u64 = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
+    skip_exec(raw, name, output, 4, raw.length - 4, argc)
 
     machine skip_exec(
-        raw: @[u8; 65536],
+        raw: @[u8],
         name: @[u8],
         output: @mutable [u8],
         position: u64,
         remaining: u64,
         argc: u64
     ) -> |arguments|::EnvironmentRead
-        requires position <= 65536 && remaining <= 65536 && position + remaining <= 65536
+        requires position <= raw.length && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
         transition {
-            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            position >= raw.length || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
             raw[position] == 0 -> skip_pad(raw, name, output, position + 1, remaining - 1, argc),
             _ -> skip_exec(raw, name, output, position + 1, remaining - 1, argc)
         }
     }
 
     machine skip_pad(
-        raw: @[u8; 65536],
+        raw: @[u8],
         name: @[u8],
         output: @mutable [u8],
         position: u64,
         remaining: u64,
         argc: u64
     ) -> |arguments|::EnvironmentRead
-        requires position <= 65536 && remaining <= 65536 && position + remaining <= 65536
+        requires position <= raw.length && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
         transition {
-            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            position >= raw.length || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
             raw[position] == 0 -> skip_pad(raw, name, output, position + 1, remaining - 1, argc),
             _ -> skip_arguments(raw, name, output, position, remaining, argc)
         }
     }
 
     machine skip_arguments(
-        raw: @[u8; 65536],
+        raw: @[u8],
         name: @[u8],
         output: @mutable [u8],
         position: u64,
         remaining: u64,
         skips: u64
     ) -> |arguments|::EnvironmentRead
-        requires position <= 65536 && remaining <= 65536 && position + remaining <= 65536
+        requires position <= raw.length && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
         transition {
             skips == 0 -> scan_environment(raw, name, output, position, remaining),
-            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            position >= raw.length || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
             raw[position] == 0 -> skip_arguments(raw, name, output, position + 1, remaining - 1, skips - 1),
             _ -> skip_arguments(raw, name, output, position + 1, remaining - 1, skips)
         }
     }
 
     machine scan_environment(
-        raw: @[u8; 65536],
+        raw: @[u8],
         name: @[u8],
         output: @mutable [u8],
         position: u64,
         remaining: u64
     ) -> |arguments|::EnvironmentRead
-        requires position <= 65536 && remaining <= 65536 && position + remaining <= 65536
+        requires position <= raw.length && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
         transition {
-            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            position >= raw.length || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
             raw[position] == 0 -> |arguments|::EnvironmentRead::Missing,
             _ -> measure_entry(raw, name, output, position, position + 1, remaining - 1, 1)
         }
     }
 
     machine measure_entry(
-        raw: @[u8; 65536],
+        raw: @[u8],
         name: @[u8],
         output: @mutable [u8],
         start: u64,
@@ -855,10 +1021,15 @@ machine read_macos_environment_variable(
         remaining: u64,
         entry_length: u64
     ) -> |arguments|::EnvironmentRead
-        requires start <= position && position <= 65536 && remaining <= 65536 && position + remaining <= 65536 && entry_length == position - start
+        requires start <= position
+            && position <= raw.length
+            && remaining <= raw.length
+            && position + remaining <= raw.length
+            && raw.length < 65536
+            && entry_length == position - start
         terminates by remaining {
         transition {
-            position >= 65536 || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
+            position >= raw.length || remaining == 0 -> |arguments|::EnvironmentRead::Missing,
             raw[position] == 0 && entry_length > name.length && raw[start + name.length] == 61 && name_matches(raw, start, name, 0) ->
                 copy_environment_slice(raw, output, start + name.length + 1, entry_length - name.length - 1),
             raw[position] == 0 -> scan_environment(raw, name, output, position + 1, remaining - 1),
@@ -867,12 +1038,12 @@ machine read_macos_environment_variable(
     }
 
     machine name_matches(
-        raw: @[u8; 65536],
+        raw: @[u8],
         start: u64,
         name: @[u8],
         index: u64
     ) -> bool8
-        requires start <= 65536 && name.length <= 65536 && start + name.length <= 65536 && index <= name.length
+        requires raw.length < 65536 && start <= raw.length && name.length <= raw.length && start + name.length <= raw.length && index <= name.length
         terminates by name.length - index {
         transition {
             index == name.length -> true,

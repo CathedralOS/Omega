@@ -164,9 +164,51 @@ public CheckedTaskRuntimeAuthorityIssuer satisfies |task|::TaskRuntimeAuthorityI
     }
 }
 
+machine try_run_fixed_tiered<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    job: Arguments
+) -> FixedRunAttempt<T, Arguments>
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    mutable stack: [u8; 4096];
+    match blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]) {
+        FixedRunAttempt::Completed { value } -> FixedRunAttempt::<T,
+        Arguments>::Completed { value: move value }, FixedRunAttempt::Rejected { unconsumed } -> blocks? try_run_fixed_medium::<T,
+        Arguments, Target>(move unconsumed)
+    }
+}
+
+machine try_run_fixed_medium<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    job: Arguments
+) -> FixedRunAttempt<T, Arguments>
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    mutable stack: [u8; 16384];
+    match blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]) {
+        FixedRunAttempt::Completed { value } -> FixedRunAttempt::<T,
+        Arguments>::Completed { value: move value }, FixedRunAttempt::Rejected { unconsumed } -> blocks? try_run_fixed_large::<T,
+        Arguments, Target>(move unconsumed)
+    }
+}
+
+machine try_run_fixed_large<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
+    job: Arguments
+) -> FixedRunAttempt<T, Arguments>
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    mutable stack: [u8; 65536];
+    blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..])
+}
+
 // `TaskRuntime` provider backed by fixed-stack activations. Requires an
 // `Authorized` handle on every launch and rejects `ActivationStorage::Split`
 // instead of silently falling back to `Fixed`.
+//
+// Starts with a 4 KiB activation buffer and escalates to 16 KiB / 64 KiB only
+// when `prepare` rejects without running worker code, keeping typical calls
+// well within mobile/secondary-thread stack ceilings.
 public FixedTaskRuntime satisfies |task|::TaskRuntime {
     machine start<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>, const Plan: |task|::ActivationStorage>(
         authority: |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized,
@@ -181,14 +223,16 @@ public FixedTaskRuntime satisfies |task|::TaskRuntime {
         let activation_id: u64 = authority.context;
         let task: |task|::Task<T> = match Plan {
             |task|::ActivationStorage::Fixed -> {
-                mutable stack: [u8; 65536];
-                let result: T = blocks? run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]);
-                |task|::Task::<T> {
-                    provider: provider,
-                    activation: activation_id,
-                    outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some {
-                        value: |task|::TaskOutcome::<T>::Returned { value: move result }
-                    }
+                match blocks? try_run_fixed_tiered::<T, Arguments, Target>(move job) {
+                    FixedRunAttempt::Completed { value } ->
+                        |task|::Task::<T> {
+                            provider: provider,
+                            activation: activation_id,
+                            outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some {
+                                value: |task|::TaskOutcome::<T>::Returned { value: move value }
+                            }
+                        },
+                    FixedRunAttempt::Rejected { unconsumed } -> trap_task_runtime()
                 }
             },
             |task|::ActivationStorage::Split -> trap_task_runtime()
@@ -209,8 +253,7 @@ public FixedTaskRuntime satisfies |task|::TaskRuntime {
         let activation_id: u64 = authority.context;
         match Plan {
             |task|::ActivationStorage::Fixed -> {
-                mutable stack: [u8; 65536];
-                let attempt: FixedRunAttempt<T, Arguments> = blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]);
+                let attempt: FixedRunAttempt<T, Arguments> = blocks? try_run_fixed_tiered::<T, Arguments, Target>(move job);
                 match move attempt {
                     FixedRunAttempt::Completed { value } -> |task|::StartOutcome::<T,
                     Arguments>::Started { task: (|task|::Task::<T> { provider: provider, activation: activation_id, outcome: |option|::Optional::<|task|::TaskOutcome<T>>::Some { value: |task|::TaskOutcome::<T>::Returned { value: move value } } }) as + Live<T> }, FixedRunAttempt::Rejected { unconsumed } ->

@@ -4,12 +4,12 @@ use filesystem/filesystem_host.omg as paths;
 use loader/loader.omg;
 use text/platforms/windows/utf8.omg;
 boundary trait Imports {
-    machine open(
-        path: @[u16; 32768],
+    machine open<const PathUnits: u64>(
+        path: @[u16; PathUnits],
         file: u64,
         flags: u32
     ) -> u64
-        requires file == 0 && flags == 2304
+        requires PathUnits > 0 && path[PathUnits - 1] == 0 && file == 0 && flags == 2304
         blocks?
         reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
 
@@ -27,17 +27,48 @@ boundary trait Imports {
         reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
 }
 
+machine load_small(
+    raw_path: @[u8]
+) -> u64
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    mutable wide: [u16; 2048];
+    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
+    wide[2047] = 0;
+    transition count > 0 {
+        true -> blocks? Imports::open::<2048>(@wide, 0, 2304),
+        false -> 0
+    }
+}
+
+machine load_large(
+    raw_path: @[u8]
+) -> u64
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    mutable wide: [u16; 32768];
+    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
+    wide[32767] = 0;
+    transition count > 0 {
+        true -> blocks? Imports::open::<32768>(@wide, 0, 2304),
+        false -> 0
+    }
+}
+
 WindowsLoader satisfies |loader|::NativeLoader {
     machine load(
         path: @[u8] in |paths|::Path
     ) -> u64
         blocks?
         reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
-        mutable wide: [u16; 32768];
-        let count: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
-        transition count > 0 && path.length >= 3 && ((path[0] >= 65 && path[0] <= 90) || (path[0] >= 97 && path[0] <= 122)) && path[1] == 58 && (path[2] == 92
-                || path[2] == 47) {
-            true -> blocks? Imports::open(@wide, 0, 2304),
+        let raw_path: @[u8] = path as - |paths|::Path;
+        transition raw_path.length >= 3 && ((raw_path[0] >= 65 && raw_path[0] <= 90) || (raw_path[0] >= 97 && raw_path[0] <= 122)) && raw_path[1] == 58
+                && (raw_path[2] == 92 || raw_path[2] == 47) {
+            true ->
+                match raw_path.length < 2048 {
+                    true -> blocks? load_small(raw_path),
+                    false -> blocks? load_large(raw_path)
+                },
             false -> 0
         }
     }

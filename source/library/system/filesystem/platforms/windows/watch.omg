@@ -3,14 +3,13 @@ use filesystem/watch.omg;
 use filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use text/platforms/windows/utf8.omg;
-use filesystem/platforms/windows/raw/native.omg as win_io;
 
 // One outstanding request per directory. Only the OS-owned fixed allocation
 // is retained across wait/advance; neither the Watch nor user slices are pinned.
 // The first 32 bytes hold OVERLAPPED, then 16 KiB of FILE_NOTIFY_INFORMATION.
 boundary trait Events {
-    machine open(
-        path: @[u16; 32768] in |win_io|::WindowsNativePath,
+    machine open<const PathUnits: u64>(
+        path: @[u16; PathUnits],
         access: u32,
         sharing: u32,
         security: u64,
@@ -18,7 +17,14 @@ boundary trait Events {
         flags: u32,
         template: u64
     ) -> u64
-        requires access == 1 && sharing == 7 && disposition == 3 && flags == 1107296256 && security == 0 && template == 0
+        requires PathUnits > 0
+            && path[PathUnits - 1] == 0
+            && access == 1
+            && sharing == 7
+            && disposition == 3
+            && flags == 1107296256
+            && security == 0
+            && template == 0
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
 
@@ -189,20 +195,48 @@ machine translate(
     }
 }
 
+machine open_watch_dir_small(
+    raw_path: @[u8]
+) -> u64
+    blocks?
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+    mutable wide: [u16; 2048];
+    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
+    wide[2047] = 0;
+    transition count > 0 {
+        // FILE_LIST_DIRECTORY, share all, OPEN_EXISTING, BACKUP_SEMANTICS | OVERLAPPED.
+        true -> blocks? Events::open::<2048>(@wide, 1, 7, 0, 3, 1107296256, 0),
+        false -> 0
+    }
+}
+
+machine open_watch_dir_large(
+    raw_path: @[u8]
+) -> u64
+    blocks?
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+    mutable wide: [u16; 32768];
+    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
+    wide[32767] = 0;
+    transition count > 0 {
+        true -> blocks? Events::open::<32768>(@wide, 1, 7, 0, 3, 1107296256, 0),
+        false -> 0
+    }
+}
+
 public Notifications satisfies |watch|::DirectoryChanges {
     machine arm(
         path: @[u8] in |paths|::Path
     ) -> |watch|::ArmResult
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        mutable wide: [u16; 32768];
-        let count: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
-        wide[32767] = 0;
-        let native_path: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
-        transition count > 0 && path.length != 0 {
+        let raw_path: @[u8] = path as - |paths|::Path;
+        transition raw_path.length != 0 {
             true -> {
-                // FILE_LIST_DIRECTORY, share all, OPEN_EXISTING, BACKUP_SEMANTICS | OVERLAPPED.
-                let handle: u64 = blocks? Events::open(@native_path, 1, 7, 0, 3, 1107296256, 0);
+                let handle: u64 = match raw_path.length < 2048 {
+                    true -> blocks? open_watch_dir_small(raw_path),
+                    false -> blocks? open_watch_dir_large(raw_path)
+                };
                 transition handle != 0 && handle != 18446744073709551615u64 {
                     true -> {
                         let request: u64 = Events::allocate(64, 16416);

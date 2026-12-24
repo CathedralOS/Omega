@@ -9,13 +9,13 @@
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 boundary trait WindowsFilesystemPathIo {
-    machine final_path(
+    machine final_path<const Capacity: u64>(
         handle: i64,
-        output: @mutable [u16; 32768],
+        output: @mutable [u16; Capacity],
         capacity: u32,
         flags: u32
     ) -> u32
-        requires handle != 0 && handle != -1 && capacity == 32768 && flags == 0
+        requires handle != 0 && handle != -1 && capacity > 0 && (capacity as u64) == Capacity && flags == 0
         reaches |authority|::FilesystemMetadataQuery
         blocks?;
 }

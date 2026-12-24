@@ -28,35 +28,63 @@ machine windows_removal_acquire_root(
     ensures result != -1
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks? {
+    let raw_path: @[u8] = path as - |paths|::Path;
+    transition raw_path.length < 2048 {
+        true -> blocks? windows_removal_acquire_root_small(raw_path),
+        false -> blocks? windows_removal_acquire_root_large(raw_path)
+    }
+}
+
+machine windows_removal_acquire_root_invalid(
+) -> i64
+    ensures result != -1 {
+    |win_io|::WindowsFilesystemIo::c_set_last_error(87);
+    0
+}
+
+machine windows_removal_acquire_root_small(
+    raw_path: @[u8]
+) -> i64
+    ensures result != -1
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks? {
+    mutable wide: [u16; 2048];
+    let units: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
+    wide[2047] = 0;
+    transition units > 0 {
+        true -> {
+            // SYNCHRONIZE|DELETE|READ_ATTRIBUTES|LIST_DIRECTORY; shared delete;
+            // OPEN_EXISTING; BACKUP_SEMANTICS|OPEN_REPARSE_POINT; no inheritance,
+            // overlap or DELETE_ON_CLOSE. Anonymous SQOS does not grant a server
+            // the caller's identity. This private object has no mode setter.
+            let handle: i64 = blocks? |win_io|::WindowsFilesystemIo::c_create_file::<2048>(@wide, 1114241, 7, 0, 3, 36700160, 0);
+            transition handle != 0 && handle != -1 {
+                true -> (handle),
+                false -> 0
+            }
+        },
+        false -> windows_removal_acquire_root_invalid()
+    }
+}
+
+machine windows_removal_acquire_root_large(
+    raw_path: @[u8]
+) -> i64
+    ensures result != -1
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks? {
     mutable wide: [u16; 32768];
-    let units: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
+    let units: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[32767] = 0;
     transition units > 0 {
-        true -> blocks? open(wide as + |win_io|::WindowsNativePath),
-        false -> invalid()
-    }
-
-    machine invalid(
-    ) -> i64
-        ensures result != -1 {
-        |win_io|::WindowsFilesystemIo::c_set_last_error(87);
-        0
-    }
-
-    machine open(
-        path: [u16; 32768] in |win_io|::WindowsNativePath
-    ) -> i64
-        ensures result != -1
-        blocks? {
-        // SYNCHRONIZE|DELETE|READ_ATTRIBUTES|LIST_DIRECTORY; shared delete;
-        // OPEN_EXISTING; BACKUP_SEMANTICS|OPEN_REPARSE_POINT; no inheritance,
-        // overlap or DELETE_ON_CLOSE. Anonymous SQOS does not grant a server
-        // the caller's identity. This private object has no mode setter.
-        let handle: i64 = blocks? |win_io|::WindowsFilesystemIo::c_create_file(@path, 1114241, 7, 0, 3, 36700160, 0);
-        transition handle != 0 && handle != -1 {
-            true -> (handle),
-            false -> 0
-        }
+        true -> {
+            let handle: i64 = blocks? |win_io|::WindowsFilesystemIo::c_create_file::<32768>(@wide, 1114241, 7, 0, 3, 36700160, 0);
+            transition handle != 0 && handle != -1 {
+                true -> (handle),
+                false -> 0
+            }
+        },
+        false -> windows_removal_acquire_root_invalid()
     }
 }
 

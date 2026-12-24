@@ -1,9 +1,13 @@
 // Both Windows targets expose the same pointer/scalar Kernel32 signatures.
-// Only the acquisition touches the Win32 command line. Parsing owns its copy.
+// Command-line parsing streams UTF-16 code units in 4 KiB (`[u16; 2048]`)
+// chunks directly into the caller's UTF-8 output slice without staging a
+// 64 KiB command-line buffer on the stack. Environment and module-path queries
+// start on compact buffers and escalate only when Win32 reports a larger value.
 use arguments/arguments.omg;
 use text/platforms/windows/utf8.omg;
 use arguments/platforms/windows/arguments.omg as parser;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 boundary trait WindowsWideCommandLine {
     machine get(
@@ -11,11 +15,11 @@ boundary trait WindowsWideCommandLine {
         reaches |process|::ProcessArguments;
 
     machine copy(
-        destination: @mutable [u16; 32768],
+        destination: @mutable [u16; 2048],
         source: u64,
         capacity: i32
     ) -> u64
-        requires source != 0 && capacity == 32768
+        requires source != 0 && capacity == 2048
         reaches |process|::ProcessArguments;
 }
 
@@ -27,48 +31,388 @@ public WindowsProcessArguments satisfies |arguments|::ProcessArgumentReader {
         reaches |process|::ProcessArguments {
         let address: u64 = WindowsWideCommandLine::get();
         transition address != 0 {
-            true -> read_copy(address, index, output),
+            true -> read_streamed(address, index, output),
             false -> |arguments|::ArgumentRead::Error
         }
     }
 }
 
-machine read_copy(
+// Streaming state for Win32 wide command-line tokenization (matches
+// `windows/arguments.omg` verbatim without a 64 KiB local buffer).
+// phase: 0 = in_word, 1 = skipping_space, 2 = done_ok, 3 = done_end, 4 = invalid_encoding, 5 = error
+data WideArgScan {
+    phase: u64;
+    remaining: u64;
+    program: bool8;
+    quoted: bool8;
+    pending_quote: bool8;
+    slashes: u64;
+    high_surrogate: u32;
+    written: u64;
+    total_units: u64;
+    started: bool8;
+}
+
+machine put_utf8_byte(
+    output: @mutable [u8],
+    pos: u64,
+    byte: u32
+) {
+    transition pos < output.length {
+        true -> {
+            output[pos] = |numeric|::narrow_u32_to_u8_wrapping(byte);
+        },
+        false -> {}
+    }
+}
+
+machine emit_scalar(
+    output: @mutable [u8],
+    scan: @mutable WideArgScan,
+    point: u32
+) {
+    let pos: u64 = scan.written;
+    transition pos <= 18446744073709551611u64 {
+        true -> {
+            transition {
+                point < 128 -> {
+                    put_utf8_byte(output, pos, point);
+                    scan.written = pos + 1;
+                },
+                point < 2048 -> {
+                    put_utf8_byte(output, pos, 192 + point / 64);
+                    put_utf8_byte(output, pos + 1, 128 + point % 64);
+                    scan.written = pos + 2;
+                },
+                point < 65536 -> {
+                    put_utf8_byte(output, pos, 224 + point / 4096);
+                    put_utf8_byte(output, pos + 1, 128 + (point / 64) % 64);
+                    put_utf8_byte(output, pos + 2, 128 + point % 64);
+                    scan.written = pos + 3;
+                },
+                _ -> {
+                    put_utf8_byte(output, pos, 240 + point / 262144);
+                    put_utf8_byte(output, pos + 1, 128 + (point / 4096) % 64);
+                    put_utf8_byte(output, pos + 2, 128 + (point / 64) % 64);
+                    put_utf8_byte(output, pos + 3, 128 + point % 64);
+                    scan.written = pos + 4;
+                }
+            }
+        },
+        false -> {
+            scan.phase = 5;
+        }
+    }
+}
+
+machine emit_target_unit(
+    output: @mutable [u8],
+    scan: @mutable WideArgScan,
+    unit: u16
+) {
+    transition scan.remaining == 0 && scan.phase == 0 {
+        true -> {
+            let code: u32 = unit as u32;
+            let hi: u32 = scan.high_surrogate;
+            transition {
+                hi != 0 -> {
+                    scan.high_surrogate = 0;
+                    transition hi >= 55296 && hi <= 56319 && code >= 56320 && code <= 57343 {
+                        true -> {
+                            let scalar: u32 = 65536 + (hi - 55296) * 1024 + (code - 56320);
+                            emit_scalar(output, scan, scalar);
+                        },
+                        false -> {
+                            scan.phase = 4;
+                        }
+                    }
+                },
+                code < 55296 || code > 57343 -> emit_scalar(output, scan, code),
+                code <= 56319 -> {
+                    scan.high_surrogate = code;
+                },
+                _ -> {
+                    scan.phase = 4;
+                }
+            }
+        },
+        false -> {}
+    }
+}
+
+machine flush_slashes(
+    output: @mutable [u8],
+    scan: @mutable WideArgScan,
+    count: u64
+)
+    terminates by count {
+    transition count > 0 {
+        true -> {
+            emit_target_unit(output, scan, 92);
+            flush_slashes(output, scan, count - 1)
+        },
+        false -> {}
+    }
+}
+
+machine finish_current_word(
+    output: @mutable [u8],
+    scan: @mutable WideArgScan
+) {
+    let pending: u64 = scan.slashes;
+    scan.slashes = 0;
+    flush_slashes(output, scan, pending);
+    transition {
+        scan.phase != 0 -> {},
+        scan.remaining == 0 -> {
+            transition scan.high_surrogate == 0 {
+                true -> {
+                    scan.phase = 2;
+                },
+                false -> {
+                    scan.phase = 4;
+                }
+            }
+        },
+        _ -> {
+            scan.remaining = scan.remaining - 1;
+            scan.program = false;
+            scan.quoted = false;
+            scan.pending_quote = false;
+            scan.phase = 1;
+        }
+    }
+}
+
+machine feed_word_unit(
+    output: @mutable [u8],
+    scan: @mutable WideArgScan,
+    unit: u16
+) {
+    transition scan.pending_quote {
+        true -> {
+            scan.pending_quote = false;
+            transition unit == 34 {
+                true -> emit_target_unit(output, scan, 34),
+                false -> {
+                    scan.quoted = false;
+                    feed_normal_unit(output, scan, unit);
+                }
+            }
+        },
+        false -> feed_normal_unit(output, scan, unit)
+    }
+
+    machine feed_normal_unit(
+        output: @mutable [u8],
+        scan: @mutable WideArgScan,
+        unit: u16
+    ) {
+        transition {
+            unit == 34 -> {
+                let slashes: u64 = scan.slashes;
+                scan.slashes = 0;
+                transition scan.program {
+                    true -> {
+                        scan.quoted = !scan.quoted;
+                    },
+                    false -> {
+                        flush_slashes(output, scan, slashes / 2);
+                        transition slashes % 2 == 1 {
+                            true -> emit_target_unit(output, scan, 34),
+                            false -> {
+                                transition scan.quoted {
+                                    true -> {
+                                        scan.pending_quote = true;
+                                    },
+                                    false -> {
+                                        scan.quoted = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            !scan.program && unit == 92 -> {
+                transition scan.slashes < 32768 {
+                    true -> {
+                        scan.slashes = scan.slashes + 1;
+                    },
+                    false -> {
+                        scan.phase = 5;
+                    }
+                }
+            },
+            !scan.quoted && (unit == 32 || unit == 9) -> finish_current_word(output, scan),
+            _ -> {
+                let slashes: u64 = scan.slashes;
+                scan.slashes = 0;
+                flush_slashes(output, scan, slashes);
+                emit_target_unit(output, scan, unit);
+            }
+        }
+    }
+}
+
+machine feed_unit(
+    output: @mutable [u8],
+    scan: @mutable WideArgScan,
+    unit: u16
+) {
+    scan.started = true;
+    transition {
+        scan.phase == 0 -> feed_word_unit(output, scan, unit),
+        scan.phase == 1 -> {
+            transition unit == 32 || unit == 9 {
+                true -> {},
+                false -> {
+                    scan.phase = 0;
+                    feed_word_unit(output, scan, unit);
+                }
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine read_streamed(
     address: u64,
     index: u64,
     output: @mutable [u8]
 ) -> |arguments|::ArgumentRead
     requires address != 0
     reaches |process|::ProcessArguments {
-    mutable raw: [u16; 32768];
-    let copied: u64 = WindowsWideCommandLine::copy(@mutable raw, address, 32768);
-    transition copied != 0 {
-        true -> {
-            let length: u64 = terminator(@raw[..], 0, 32768);
-            transition length < 32768 {
-                true -> (|parser|::read_argument(@mutable raw[0..length], index, output)),
-                false -> |arguments|::ArgumentRead::Error
-            }
-        },
-        false -> |arguments|::ArgumentRead::Error
+    mutable scan: WideArgScan = WideArgScan {
+        phase: 0,
+        remaining: index,
+        program: true,
+        quoted: false,
+        pending_quote: false,
+        slashes: 0,
+        high_surrogate: 0,
+        written: 0,
+        total_units: 0,
+        started: false
+    };
+    // At most 17 chunks of 2047 UTF-16 units cover the 32,767-unit Win32 limit.
+    chunk_loop(address, index, output, @mutable scan, 0, 17)
+
+    machine chunk_loop(
+        address: u64,
+        index: u64,
+        output: @mutable [u8],
+        scan: @mutable WideArgScan,
+        offset_units: u64,
+        chunks_remaining: u64
+    ) -> |arguments|::ArgumentRead
+        requires address != 0 && offset_units <= 32768
+        reaches |process|::ProcessArguments
+        terminates by chunks_remaining {
+        let byte_offset: u64 = offset_units * 2;
+        transition chunks_remaining > 0 && offset_units < 32768 && byte_offset <= 18446744073709551615u64 - address {
+            true -> {
+                mutable chunk: [u16; 2048];
+                let copied: u64 = WindowsWideCommandLine::copy(@mutable chunk, address + byte_offset, 2048);
+                transition copied != 0 {
+                    true -> {
+                        let len: u64 = terminator(@chunk[..], 0, 2048);
+                        let reached_nul: bool8 = len < 2047;
+                        let step_len: u64 = match len <= 2047 {
+                            true -> len,
+                            false -> 2047
+                        };
+                        transition offset_units + step_len >= 32768 {
+                            true -> |arguments|::ArgumentRead::Error,
+                            false -> {
+                                consume_chunk(@chunk[0..step_len], output, scan, 0, step_len);
+                                transition {
+                                    scan.phase == 2 -> complete_ok(scan.written, output.length),
+                                    scan.phase == 3 -> |arguments|::ArgumentRead::End,
+                                    scan.phase == 4 -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
+                                    scan.phase == 5 -> |arguments|::ArgumentRead::Error,
+                                    reached_nul -> finish_eof(index, output, scan),
+                                    _ -> chunk_loop(address, index, output, scan, offset_units + step_len, chunks_remaining - 1)
+                                }
+                            }
+                        }
+                    },
+                    false -> |arguments|::ArgumentRead::Error
+                }
+            },
+            false -> |arguments|::ArgumentRead::Error
+        }
+    }
+
+    machine consume_chunk(
+        chunk: @[u16],
+        output: @mutable [u8],
+        scan: @mutable WideArgScan,
+        pos: u64,
+        remaining: u64
+    )
+        requires chunk.length <= 2048 && pos <= chunk.length && remaining <= chunk.length && pos + remaining <= chunk.length
+        terminates by remaining {
+        transition pos < chunk.length && remaining > 0 && (scan.phase == 0 || scan.phase == 1) {
+            true -> {
+                feed_unit(output, scan, chunk[pos]);
+                consume_chunk(chunk, output, scan, pos + 1, remaining - 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine finish_eof(
+        index: u64,
+        output: @mutable [u8],
+        scan: @mutable WideArgScan
+    ) -> |arguments|::ArgumentRead {
+        transition {
+            !scan.started -> |arguments|::ArgumentRead::End,
+            scan.phase == 1 -> |arguments|::ArgumentRead::End,
+            scan.phase == 0 -> {
+                scan.pending_quote = false;
+                finish_current_word(output, scan);
+                transition scan.phase {
+                    2 -> complete_ok(scan.written, output.length),
+                    4 -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
+                    5 -> |arguments|::ArgumentRead::Error,
+                    _ -> |arguments|::ArgumentRead::End
+                }
+            },
+            scan.phase == 2 -> complete_ok(scan.written, output.length),
+            scan.phase == 4 -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
+            scan.phase == 3 -> |arguments|::ArgumentRead::End,
+            _ -> |arguments|::ArgumentRead::Error
+        }
+    }
+
+    machine complete_ok(
+        written: u64,
+        cap: u64
+    ) -> |arguments|::ArgumentRead {
+        transition written <= cap {
+            true -> |arguments|::ArgumentRead::Ok { length: written },
+            false -> |arguments|::ArgumentRead::InsufficientStorage { required: written }
+        }
     }
 }
 
 boundary trait WindowsWideEnvironment {
-    machine get_variable(
-        name: @[u16; 32768],
-        output: @mutable [u16; 32768],
+    machine get_variable<const NameCap: u64, const ValCap: u64>(
+        name: @[u16; NameCap],
+        output: @mutable [u16; ValCap],
         capacity: u32
     ) -> u32
-        requires capacity == 32768
+        requires NameCap > 0 && ValCap > 0 && capacity > 0 && (capacity as u64) == ValCap
         reaches |process|::ProcessArguments;
 
-    machine get_module_file_name(
+    machine get_module_file_name<const Cap: u64>(
         module: u64,
-        output: @mutable [u16; 32768],
+        output: @mutable [u16; Cap],
         capacity: u32
     ) -> u32
-        requires module == 0 && capacity == 32768
+        requires module == 0 && Cap > 0 && capacity > 0 && (capacity as u64) == Cap
         reaches |process|::ProcessArguments;
 
     machine set_last_error(
@@ -88,11 +432,13 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
         output: @mutable [u8]
     ) -> |arguments|::EnvironmentRead
         reaches |process|::ProcessArguments {
-        mutable wide_name: [u16; 32768];
-        let units: i64 = |utf8|::to_terminated_utf16(name, @mutable wide_name[..]);
-        transition units <= 1 || contains_separator(name, 0) {
+        transition name.length == 0 || contains_separator(name, 0) {
             true -> |arguments|::EnvironmentRead::InvalidEncoding,
-            false -> read_named(@wide_name, output)
+            false ->
+                match name.length < 512 {
+                    true -> read_variable_small(name, output),
+                    false -> read_variable_large(name, output)
+                }
         }
     }
 
@@ -100,14 +446,54 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
         output: @mutable [u8]
     ) -> |arguments|::EnvironmentRead
         reaches |process|::ProcessArguments {
-        mutable wide_path: [u16; 32768];
-        let written: u32 = WindowsWideEnvironment::get_module_file_name(0, @mutable wide_path, 32768);
+        mutable wide_path: [u16; 2048];
+        let written: u32 = WindowsWideEnvironment::get_module_file_name::<2048>(0, @mutable wide_path, 2048);
         let count: u64 = written as u64;
         transition {
             count == 0 -> |arguments|::EnvironmentRead::Missing,
-            count >= 32768 -> |arguments|::EnvironmentRead::Unsupported,
+            count >= 2048 -> read_executable_path_large(output),
             _ -> |parser|::encode_utf16(@wide_path[0..count], output)
         }
+    }
+}
+
+machine read_executable_path_large(
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments {
+    mutable wide_path: [u16; 32768];
+    let written: u32 = WindowsWideEnvironment::get_module_file_name::<32768>(0, @mutable wide_path, 32768);
+    let count: u64 = written as u64;
+    transition {
+        count == 0 -> |arguments|::EnvironmentRead::Missing,
+        count >= 32768 -> |arguments|::EnvironmentRead::Unsupported,
+        _ -> |parser|::encode_utf16(@wide_path[0..count], output)
+    }
+}
+
+machine read_variable_small(
+    name: @[u8],
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments {
+    mutable wide_name: [u16; 512];
+    let units: i64 = |utf8|::to_terminated_utf16(name, @mutable wide_name[..]);
+    transition units <= 1 {
+        true -> |arguments|::EnvironmentRead::InvalidEncoding,
+        false -> read_named_tiered::<512>(@wide_name, output)
+    }
+}
+
+machine read_variable_large(
+    name: @[u8],
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments {
+    mutable wide_name: [u16; 32768];
+    let units: i64 = |utf8|::to_terminated_utf16(name, @mutable wide_name[..]);
+    transition units <= 1 {
+        true -> |arguments|::EnvironmentRead::InvalidEncoding,
+        false -> read_named_tiered::<32768>(@wide_name, output)
     }
 }
 
@@ -124,16 +510,41 @@ machine contains_separator(
     }
 }
 
-machine read_named(
-    name: @[u16; 32768],
+machine read_named_tiered<const NameCap: u64>(
+    name: @[u16; NameCap],
     output: @mutable [u8]
 ) -> |arguments|::EnvironmentRead
+    requires NameCap > 0
     reaches |process|::ProcessArguments {
-    mutable value: [u16; 32768];
+    mutable value: [u16; 2048];
     // An empty value and a failed lookup both return zero. Clear stale
     // errors first, then check the thread's error before any other API call.
     WindowsWideEnvironment::set_last_error(0);
-    let written: u32 = WindowsWideEnvironment::get_variable(name, @mutable value, 32768);
+    let written: u32 = WindowsWideEnvironment::get_variable::<NameCap, 2048>(name, @mutable value, 2048);
+    let count: u64 = written as u64;
+    transition {
+        count == 0 -> {
+            let error: u32 = WindowsWideEnvironment::get_last_error();
+            transition error {
+                0 -> |arguments|::EnvironmentRead::Ok { length: 0 },
+                203 -> |arguments|::EnvironmentRead::Missing,
+                _ -> |arguments|::EnvironmentRead::Unsupported
+            }
+        },
+        count >= 2048 -> read_named_large::<NameCap>(name, output),
+        _ -> |parser|::encode_utf16(@value[0..count], output)
+    }
+}
+
+machine read_named_large<const NameCap: u64>(
+    name: @[u16; NameCap],
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead
+    requires NameCap > 0
+    reaches |process|::ProcessArguments {
+    mutable value: [u16; 32768];
+    WindowsWideEnvironment::set_last_error(0);
+    let written: u32 = WindowsWideEnvironment::get_variable::<NameCap, 32768>(name, @mutable value, 32768);
     let count: u64 = written as u64;
     transition {
         count == 0 -> {
