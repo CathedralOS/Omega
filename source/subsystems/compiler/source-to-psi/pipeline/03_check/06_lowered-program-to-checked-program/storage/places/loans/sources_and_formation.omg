@@ -2648,12 +2648,33 @@ machine collect_call_loans_step(
                                                 true -> retained_index + 1u64,
                                                 false -> retained_index
                                             };
-                                            match after_whole_retained <= retained_count {
-                                                false -> CallLoansResult { status: STATUS_FOREIGN_IDENTITY, formed_count: formed_count },
-                                                true -> {
-                                                    let narrower_result: NarrowerRetainedStepResult = collect_narrower_retained_loans_step(
-                                                        argument_spec,
-                                                        ref_access,
+                                            let narrower_result: NarrowerRetainedStepResult = collect_narrower_retained_loans_step(
+                                                argument_spec,
+                                                ref_access,
+                                                invocation_identifier,
+                                                point_block,
+                                                point_position,
+                                                loan_position_value,
+                                                segments,
+                                                retained_loans,
+                                                retained_count,
+                                                after_whole_retained,
+                                                occurrence_rows,
+                                                occurrence_next,
+                                                occurrence_count,
+                                                out_formed,
+                                                formed_count + 1u64
+                                            );
+                                            match narrower_result.status != STATUS_OK {
+                                                true -> CallLoansResult {
+                                                        status: narrower_result.status,
+                                                        formed_count: narrower_result.next_formed_count
+                                                    },
+                                                false ->
+                                                    collect_call_loans_step(
+                                                        arguments,
+                                                        argument_count,
+                                                        argument_index + 1u64,
                                                         invocation_identifier,
                                                         point_block,
                                                         point_position,
@@ -2661,40 +2682,13 @@ machine collect_call_loans_step(
                                                         segments,
                                                         retained_loans,
                                                         retained_count,
-                                                        after_whole_retained,
+                                                        narrower_result.next_retained_index,
                                                         occurrence_rows,
                                                         occurrence_next,
                                                         occurrence_count,
                                                         out_formed,
-                                                        formed_count + 1u64
-                                                    );
-                                                    match narrower_result.status != STATUS_OK {
-                                                        true ->
-                                                            CallLoansResult {
-                                                                status: narrower_result.status,
-                                                                formed_count: narrower_result.next_formed_count
-                                                            },
-                                                        false ->
-                                                            collect_call_loans_step(
-                                                                arguments,
-                                                                argument_count,
-                                                                argument_index + 1u64,
-                                                                invocation_identifier,
-                                                                point_block,
-                                                                point_position,
-                                                                loan_position_value,
-                                                                segments,
-                                                                retained_loans,
-                                                                retained_count,
-                                                                narrower_result.next_retained_index,
-                                                                occurrence_rows,
-                                                                occurrence_next,
-                                                                occurrence_count,
-                                                                out_formed,
-                                                                narrower_result.next_formed_count
-                                                            )
-                                                    }
-                                                }
+                                                        narrower_result.next_formed_count
+                                                    )
                                             }
                                         }
                                     }

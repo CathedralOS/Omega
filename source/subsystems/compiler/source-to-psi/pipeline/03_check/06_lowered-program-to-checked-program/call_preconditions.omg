@@ -2007,16 +2007,17 @@ machine inherited_then_guarded(
         index: u64,
         pcount: u64
     ) -> bool8
-        requires block < workspace.dominators.length && index <= pcount && pstart <= program.locals.length && pcount <= program.locals.length - pstart
+        requires block < workspace.dominators.length
+            && index <= pcount
+            && pstart <= |lpir|::MAX_LOWERED_LOCALS
+            && pcount <= |lpir|::MAX_LOWERED_LOCALS
+            && pcount <= |lpir|::MAX_LOWERED_LOCALS - pstart
         terminates by pcount - index {
         transition index >= pcount {
             true -> false,
             false -> {
                 let slot: u64 = pstart + index;
-                let param_local: u32 = match slot < 4294967295u64 {
-                    true -> (slot + 1u64) as u32,
-                    false -> |lpir|::LOCAL_NONE
-                };
+                let param_local: u32 = (slot + 1u64) as u32;
                 let local_row: |lpir|::LoweredLocal = program.locals[slot];
                 let scalar_ok: bool8 = !local_row.is_mutable && local_row.type_id == carrier && try_pivot(
                     program,

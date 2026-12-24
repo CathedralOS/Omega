@@ -763,10 +763,7 @@ machine proves_result_lower_bound(
                         ),
                     _ -> {
                         let jump: |lpir|::LoweredBlock = program.blocks[src_abs];
-                        let src_bid: u32 = match src_abs < 4294967295u64 {
-                            true -> (src_abs + 1u64) as u32,
-                            false -> block_id
-                        };
+                        let src_bid: u32 = (src_abs + 1u64) as u32;
                         let arm_ok: bool8 = jump.terminator_kind == |lpir|::TERM_JUMP && jump.term_val_a != 0u32 && (jump.term_val_a as u64) < pid
                             && (lower_leaf_ok(
                             program,

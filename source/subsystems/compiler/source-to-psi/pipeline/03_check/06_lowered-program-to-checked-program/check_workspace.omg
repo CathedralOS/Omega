@@ -10,7 +10,6 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
 use {stage06_effects}/crashes.omg as s6_crash;
-use {stage06_verdict_checks}/verdict.omg as s6_verdict;
 
 // Per-machine CFG limit; decoupled from the program-wide block pool so
 // `MachineCheckWorkspace` stays compact when scaling `MAX_LOWERED_BLOCKS`.
