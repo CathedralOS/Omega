@@ -11,16 +11,9 @@ public const SITE_EXTERNAL_COMPLETION: u8 = 1u8;
 public const SITE_INVOKE_NO_NORMAL: u8 = 2u8;
 public const SITE_CLEANUP: u8 = 3u8;
 
-public const MAX_SEALED_REQS: u64 = 32u64;
-
 public data SealedProviderEntry [copy] {
     req_hash: u64;
     plan_digest: [u8; 32];
-}
-
-public data SealedProviderTable {
-    count: u64;
-    entries: [SealedProviderEntry; 32];
 }
 
 public data SealLookup [copy] {
@@ -64,53 +57,9 @@ public machine executable_container_digest(
     container_bytes: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 47] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        112u8,
-        117u8,
-        98u8,
-        108u8,
-        105u8,
-        115u8,
-        104u8,
-        101u8,
-        100u8,
-        45u8,
-        101u8,
-        120u8,
-        101u8,
-        99u8,
-        117u8,
-        116u8,
-        97u8,
-        98u8,
-        108u8,
-        101u8,
-        45u8,
-        99u8,
-        111u8,
-        110u8,
-        116u8,
-        97u8,
-        105u8,
-        110u8,
-        101u8,
-        114u8,
-        46u8,
-        98u8,
-        108u8,
-        97u8,
-        107u8,
-        101u8,
-        51u8,
-        46u8,
-        118u8,
-        49u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 112u8, 117u8, 98u8, 108u8, 105u8, 115u8, 104u8, 101u8, 100u8, 45u8, 101u8, 120u8, 101u8, 99u8, 117u8, 116u8,
+        97u8, 98u8, 108u8, 101u8, 45u8, 99u8, 111u8, 110u8, 116u8, 97u8, 105u8, 110u8, 101u8, 114u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8,
+        49u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_bytes(enc, container_bytes);
@@ -131,48 +80,8 @@ public machine native_publication_inputs_digest(
     inventory_report_fp: u64
 ) -> [u8; 32] {
     let domain: [u8; 42] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        110u8,
-        97u8,
-        116u8,
-        105u8,
-        118u8,
-        101u8,
-        45u8,
-        112u8,
-        117u8,
-        98u8,
-        108u8,
-        105u8,
-        99u8,
-        97u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        45u8,
-        105u8,
-        110u8,
-        112u8,
-        117u8,
-        116u8,
-        115u8,
-        46u8,
-        98u8,
-        108u8,
-        97u8,
-        107u8,
-        101u8,
-        51u8,
-        46u8,
-        118u8,
-        50u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 110u8, 97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 112u8, 117u8, 98u8, 108u8, 105u8, 99u8, 97u8, 116u8, 105u8,
+        111u8, 110u8, 45u8, 105u8, 110u8, 112u8, 117u8, 116u8, 115u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 50u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_raw(enc, @native_artifact_id[..]);
@@ -212,50 +121,8 @@ public machine native_publication_evidence_digest(
     container_digest: [u8; 32]
 ) -> [u8; 32] {
     let domain: [u8; 44] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        110u8,
-        97u8,
-        116u8,
-        105u8,
-        118u8,
-        101u8,
-        45u8,
-        112u8,
-        117u8,
-        98u8,
-        108u8,
-        105u8,
-        99u8,
-        97u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        45u8,
-        101u8,
-        118u8,
-        105u8,
-        100u8,
-        101u8,
-        110u8,
-        99u8,
-        101u8,
-        46u8,
-        98u8,
-        108u8,
-        97u8,
-        107u8,
-        101u8,
-        51u8,
-        46u8,
-        118u8,
-        50u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 110u8, 97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 112u8, 117u8, 98u8, 108u8, 105u8, 99u8, 97u8, 116u8, 105u8,
+        111u8, 110u8, 45u8, 101u8, 118u8, 105u8, 100u8, 101u8, 110u8, 99u8, 101u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 50u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_raw(enc, @native_artifact_id[..]);
@@ -279,64 +146,9 @@ public machine executable_installation_evidence_digest(
     container_digest: [u8; 32]
 ) -> [u8; 32] {
     let domain: [u8; 58] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        105u8,
-        110u8,
-        115u8,
-        116u8,
-        97u8,
-        108u8,
-        108u8,
-        101u8,
-        100u8,
-        45u8,
-        101u8,
-        120u8,
-        101u8,
-        99u8,
-        117u8,
-        116u8,
-        97u8,
-        98u8,
-        108u8,
-        101u8,
-        45u8,
-        112u8,
-        117u8,
-        98u8,
-        108u8,
-        105u8,
-        99u8,
-        97u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        45u8,
-        101u8,
-        118u8,
-        105u8,
-        100u8,
-        101u8,
-        110u8,
-        99u8,
-        101u8,
-        46u8,
-        98u8,
-        108u8,
-        97u8,
-        107u8,
-        101u8,
-        51u8,
-        46u8,
-        118u8,
-        49u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 105u8, 110u8, 115u8, 116u8, 97u8, 108u8, 108u8, 101u8, 100u8, 45u8, 101u8, 120u8, 101u8, 99u8, 117u8, 116u8,
+        97u8, 98u8, 108u8, 101u8, 45u8, 112u8, 117u8, 98u8, 108u8, 105u8, 99u8, 97u8, 116u8, 105u8, 111u8, 110u8, 45u8, 101u8, 118u8, 105u8, 100u8, 101u8,
+        110u8, 99u8, 101u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 49u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_raw(enc, @publication_evidence_digest[..]);
@@ -721,20 +533,6 @@ public machine build_sealed_provider_table_slice_with_scratch(
     }
 }
 
-public machine build_sealed_provider_table(
-    src: @[SealedProviderEntry],
-    table: @mutable SealedProviderTable
-) -> bool8 {
-    let res: SealedTableBuildResult = build_sealed_provider_table_slice(src, @mutable table.entries[..]);
-    match res.ok {
-        true -> {
-            table.count = res.count;
-            true
-        },
-        _ -> false
-    }
-}
-
 machine lookup_seal_slice_loop(
     entries: @[SealedProviderEntry],
     req_hash: u64,
@@ -804,11 +602,4 @@ public machine lookup_sealed_provider_slice(
             SealLookup { found: false, plan_digest: zero }
         }
     }
-}
-
-public machine lookup_sealed_provider(
-    table: @SealedProviderTable,
-    req_hash: u64
-) -> SealLookup {
-    lookup_sealed_provider_slice(@table.entries[..], table.count, req_hash)
 }

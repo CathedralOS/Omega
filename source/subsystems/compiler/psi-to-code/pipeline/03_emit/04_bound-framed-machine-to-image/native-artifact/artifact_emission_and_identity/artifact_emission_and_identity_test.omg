@@ -45,66 +45,89 @@ public machine test_coverage_and_external_requirements()
     let dup_ops: [u64; 4] = [10u64, 40u64, 10u64, 25u64];
     let missing_ops: [u64; 2] = [10u64, 40u64];
 
+    mutable counts: [u8; 4];
+
     // No coverage allowed only when demands empty and scope is Unavailable.
-    require_true(|aeai|::validate_boundary_application_coverage(true, false, |aeai|::SCOPE_UNAVAILABLE, true, true, @ref_targets[0u64..0u64], @good_ops[..]) == |aeai|::ERR_OK);
-    require_true(|aeai|::validate_boundary_application_coverage(
+    require_true(|aeai|::validate_boundary_application_coverage_with_scratch(
+        true,
+        false,
+        |aeai|::SCOPE_UNAVAILABLE,
+        true,
+        true,
+        @ref_targets[0u64..0u64],
+        @good_ops[..],
+        @mutable counts[..]
+    ) == |aeai|::ERR_OK);
+    require_true(|aeai|::validate_boundary_application_coverage_with_scratch(
         true,
         false,
         |aeai|::SCOPE_VALIDATED_OPTIMIZED,
         true,
         true,
         @ref_targets[0u64..0u64],
-        @good_ops[..]
+        @good_ops[..],
+        @mutable counts[..]
     ) == |aeai|::ERR_MISSING_COVERAGE);
-    require_true(|aeai|::validate_boundary_application_coverage(false, true, |aeai|::SCOPE_VALIDATED_OPTIMIZED, true, true, @ref_targets[..], @good_ops[..]) == |aeai|::ERR_OK);
-    require_true(|aeai|::validate_boundary_application_coverage(false, true, |aeai|::SCOPE_VALIDATED_OPTIMIZED, true, true, @ref_targets[..], @dup_ops[..]) == |aeai|::ERR_OP_REJOIN_NON_UNIQUE);
-    require_true(|aeai|::validate_boundary_application_coverage(false, true, |aeai|::SCOPE_VALIDATED_OPTIMIZED, true, true, @ref_targets[..], @missing_ops[..]) == |aeai|::ERR_OP_REJOIN_NON_UNIQUE);
+    require_true(|aeai|::validate_boundary_application_coverage_with_scratch(
+        false,
+        true,
+        |aeai|::SCOPE_VALIDATED_OPTIMIZED,
+        true,
+        true,
+        @ref_targets[..],
+        @good_ops[..],
+        @mutable counts[..]
+    ) == |aeai|::ERR_OK);
+    require_true(|aeai|::validate_boundary_application_coverage_with_scratch(
+        false,
+        true,
+        |aeai|::SCOPE_VALIDATED_OPTIMIZED,
+        true,
+        true,
+        @ref_targets[..],
+        @dup_ops[..],
+        @mutable counts[..]
+    ) == |aeai|::ERR_OP_REJOIN_NON_UNIQUE);
+    require_true(|aeai|::validate_boundary_application_coverage_with_scratch(
+        false,
+        true,
+        |aeai|::SCOPE_VALIDATED_OPTIMIZED,
+        true,
+        true,
+        @ref_targets[..],
+        @missing_ops[..],
+        @mutable counts[..]
+    ) == |aeai|::ERR_OP_REJOIN_NON_UNIQUE);
     require_true(|aeai|::is_valid_evidence_scope_tag(|aeai|::SCOPE_UNAVAILABLE));
     require_true(|aeai|::is_valid_evidence_scope_tag(|aeai|::SCOPE_VALIDATED_OPTIMIZED));
     require_true(!|aeai|::is_valid_evidence_scope_tag(3u8));
-    require_true(|aeai|::validate_boundary_application_coverage(true, false, 3u8, true, true, @ref_targets[0u64..0u64], @good_ops[..]) == |aeai|::ERR_MISSING_COVERAGE);
-    require_true(|aeai|::validate_boundary_application_coverage(false, true, 99u8, true, true, @ref_targets[..], @good_ops[..]) == |aeai|::ERR_MISSING_COVERAGE);
+    require_true(|aeai|::validate_boundary_application_coverage_with_scratch(
+        true,
+        false,
+        3u8,
+        true,
+        true,
+        @ref_targets[0u64..0u64],
+        @good_ops[..],
+        @mutable counts[..]
+    ) == |aeai|::ERR_MISSING_COVERAGE);
+    require_true(|aeai|::validate_boundary_application_coverage_with_scratch(
+        false,
+        true,
+        99u8,
+        true,
+        true,
+        @ref_targets[..],
+        @good_ops[..],
+        @mutable counts[..]
+    ) == |aeai|::ERR_MISSING_COVERAGE);
 
-    // >16 targets & ops work via caller-provided reusable scratch and fail closed with ERR_CAPACITY on the 16-element wrapper.
+    // >16 targets & ops work via caller-provided reusable scratch and fail closed with ERR_CAPACITY on undersized scratch.
     let wide_targets: [u64; 18] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64,
-        18u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64
     ];
     let wide_ops: [u64; 18] = [
-        18u64,
-        17u64,
-        16u64,
-        15u64,
-        14u64,
-        13u64,
-        12u64,
-        11u64,
-        10u64,
-        9u64,
-        8u64,
-        7u64,
-        6u64,
-        5u64,
-        4u64,
-        3u64,
-        2u64,
-        1u64
+        18u64, 17u64, 16u64, 15u64, 14u64, 13u64, 12u64, 11u64, 10u64, 9u64, 8u64, 7u64, 6u64, 5u64, 4u64, 3u64, 2u64, 1u64
     ];
     mutable wide_counts: [u8; 18];
     wide_counts[0u64] = 99u8;
@@ -118,7 +141,16 @@ public machine test_coverage_and_external_requirements()
         @wide_ops[..],
         @mutable wide_counts[..]
     ) == |aeai|::ERR_OK);
-    require_true(|aeai|::validate_boundary_application_coverage(false, true, |aeai|::SCOPE_VALIDATED_OPTIMIZED, true, true, @wide_targets[..], @wide_ops[..]) == |aeai|::ERR_CAPACITY);
+    require_true(|aeai|::validate_boundary_application_coverage_with_scratch(
+        false,
+        true,
+        |aeai|::SCOPE_VALIDATED_OPTIMIZED,
+        true,
+        true,
+        @wide_targets[..],
+        @wide_ops[..],
+        @mutable wide_counts[0u64..16u64]
+    ) == |aeai|::ERR_CAPACITY);
 
     // Selected provider plan external requirement validation.
     let good_ext: [|aeai|::ExternalRequirementRow; 2] = [
@@ -155,14 +187,15 @@ public machine test_coverage_and_external_requirements()
     mutable unsorted_targets: [u64; 3] = ref_targets;
     unsorted_targets[0u64] = 40u64;
     unsorted_targets[2u64] = 10u64;
-    require_true(|aeai|::validate_boundary_application_coverage(
+    require_true(|aeai|::validate_boundary_application_coverage_with_scratch(
         false,
         true,
         |aeai|::SCOPE_VALIDATED_OPTIMIZED,
         true,
         true,
         @unsorted_targets[..],
-        @good_ops[..]
+        @good_ops[..],
+        @mutable counts[..]
     ) == |aeai|::ERR_OP_REJOIN_NON_UNIQUE);
 
     // Unsorted sorted_req_ids roster and invalid/contradictory closed_rows fail closed.
