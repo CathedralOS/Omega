@@ -2,7 +2,7 @@
 //! Reuse their memory instructions, including the exact byte tail and YMM0 setup.
 
 use super::{
-    Family, MachineAlternativeKey, append_self_clear, copy_bytes, modrm, rex64, zero_bytes,
+    Family, MachineAlternativeKey, append_self_clear, copy_bytes, modrm, rex, rex64, zero_bytes,
 };
 
 #[cfg(test)]
@@ -88,7 +88,11 @@ impl VectorLoop<'_> {
         // CMP r64, imm32 sign extends. This bound also proves every cursor
         // increment fits in u64, so neither stride needs a carry branch.
         let count_index = usize::from(self.count);
-        let length @ 32..=0x7fff_ffff = constants[count_index]? else {
+        let length = constants[count_index]?;
+        if length < 32 && self.setup.is_empty() && self.words.len() == 10 {
+            return self.specialize_small_copy(bytes, length as u8, count_index);
+        }
+        let 32..=0x7fff_ffff = length else {
             return None;
         };
         let length = length as u32;
@@ -175,6 +179,142 @@ impl VectorLoop<'_> {
             bytes.extend_from_slice(self.byte_loop);
         }
         // All paths finish with the original CMP cursor, count at equality.
+        Some(count_index)
+    }
+
+    /// Straight-line `0..=31`-byte copy for `VectorCopyBytes`, avoiding the
+    /// 94-byte runtime-count loop. Encodes SIB `0x24` when `src`/`dst` is `r12`,
+    /// and loads all registers (`xmm0`, `tmp`, `cursor`) before storing so
+    /// arbitrary overlaps in `0..=31` copy cleanly.
+    fn specialize_small_copy(
+        &self,
+        bytes: &mut Vec<u8>,
+        length: u8,
+        count_index: usize,
+    ) -> Option<usize> {
+        if length == 0 {
+            bytes.clear();
+            return Some(count_index);
+        }
+        let vector_base = |prefix: u8, sib: u8| ((!prefix & 0x20) >> 2) | (sib & 7);
+        let src = vector_base(self.vectors[1], self.vectors[5]);
+        let dst = vector_base(self.vectors[8], self.vectors[12]);
+        let tmp = ((self.words[0] & 4) << 1) | ((self.words[2] >> 3) & 7);
+        let cursor = self.cursor;
+        let emit_addr = |out: &mut Vec<u8>, reg_field: u8, base: u8, off: u8| {
+            out.push(modrm(1, reg_field, base));
+            if (base & 7) == 4 {
+                out.push(0x24);
+            }
+            out.push(off);
+        };
+        let emit_vmovdqu_xmm0 = |out: &mut Vec<u8>, is_store: bool, base: u8, off: u8| {
+            let b_inv = if (base & 8) != 0 { 0x00 } else { 0x20 };
+            out.extend([0xc4, 0xc1 | b_inv, 0x7a, if is_store { 0x7f } else { 0x6f }]);
+            emit_addr(out, 0, base, off);
+        };
+        let emit_gpr_load = |out: &mut Vec<u8>, size: u8, reg: u8, base: u8, off: u8| match size {
+            8 => {
+                out.extend([rex64(reg, 0, base), 0x8b]);
+                emit_addr(out, reg, base, off);
+            }
+            4 => {
+                let p = rex(false, reg, 0, base);
+                if p != 0 {
+                    out.push(p);
+                }
+                out.push(0x8b);
+                emit_addr(out, reg, base, off);
+            }
+            2 => {
+                out.push(0x66);
+                let p = rex(false, reg, 0, base);
+                if p != 0 {
+                    out.push(p);
+                }
+                out.push(0x8b);
+                emit_addr(out, reg, base, off);
+            }
+            1 => {
+                let p = rex(false, reg, 0, base);
+                if p != 0 {
+                    out.push(p);
+                }
+                out.extend([0x0f, 0xb6]);
+                emit_addr(out, reg, base, off);
+            }
+            _ => unreachable!(),
+        };
+        let emit_gpr_store = |out: &mut Vec<u8>, size: u8, reg: u8, base: u8, off: u8| match size {
+            8 => {
+                out.extend([rex64(reg, 0, base), 0x89]);
+                emit_addr(out, reg, base, off);
+            }
+            4 => {
+                let p = rex(false, reg, 0, base);
+                if p != 0 {
+                    out.push(p);
+                }
+                out.push(0x89);
+                emit_addr(out, reg, base, off);
+            }
+            2 => {
+                out.push(0x66);
+                let p = rex(false, reg, 0, base);
+                if p != 0 {
+                    out.push(p);
+                }
+                out.push(0x89);
+                emit_addr(out, reg, base, off);
+            }
+            1 => {
+                let p = rex(false, reg, 0, base);
+                if p != 0 {
+                    out.push(p);
+                }
+                out.push(0x88);
+                emit_addr(out, reg, base, off);
+            }
+            _ => unreachable!(),
+        };
+        let mut out = Vec::with_capacity(40);
+        let mut offset = 0u8;
+        let mut left = length;
+        let has_16 = left >= 16;
+        if has_16 {
+            emit_vmovdqu_xmm0(&mut out, false, src, 0);
+            offset = 16;
+            left -= 16;
+        }
+        // Cover remaining `0..=15` bytes with at most 2 overlapping GPR loads/stores.
+        let plan: [(u8, u8, u8); 2] = match left {
+            0 => [(0, 0, 0), (0, 0, 0)],
+            1 => [(1, tmp, offset), (0, 0, 0)],
+            2 => [(2, tmp, offset), (0, 0, 0)],
+            3 => [(2, tmp, offset), (1, cursor, offset + 2)],
+            4 => [(4, tmp, offset), (0, 0, 0)],
+            5..=7 => [(4, tmp, offset), (4, cursor, offset + left - 4)],
+            8 => [(8, tmp, offset), (0, 0, 0)],
+            9..=15 => [(8, tmp, offset), (8, cursor, offset + left - 8)],
+            _ => unreachable!(),
+        };
+        for &(size, reg, off) in &plan {
+            if size != 0 {
+                emit_gpr_load(&mut out, size, reg, src, off);
+            }
+        }
+        if has_16 {
+            emit_vmovdqu_xmm0(&mut out, true, dst, 0);
+        }
+        for &(size, reg, off) in &plan {
+            if size != 0 {
+                emit_gpr_store(&mut out, size, reg, dst, off);
+            }
+        }
+        if out.len() >= bytes.len() {
+            return None;
+        }
+        *bytes = out;
         Some(count_index)
     }
 }
