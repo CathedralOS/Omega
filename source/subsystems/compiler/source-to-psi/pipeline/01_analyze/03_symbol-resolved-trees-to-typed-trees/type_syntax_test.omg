@@ -71,6 +71,8 @@ use {stage03_type_reference_lowering}/alias_and_operand_unification.omg as ref_a
 use {stage03_typing_queries}/projection_spine_and_fields.omg as tq_proj;
 use {stage03_typing_queries}/result_types.omg as tq_res;
 use expressions/calls/builtin_operators.omg as builtin_ops;
+use expressions/calls/build_selections.omg as build_sel;
+use {compiler_foundation}/language-core/build_ops.omg;
 use expressions/walk/work_stack.omg as work;
 use {stage03_local_types}/local_types.omg as local_ty;
 use {stage03_undeclared_type_names}/undeclared_type_names.omg as undecl;
@@ -7660,4 +7662,161 @@ public machine test_direct_signature_instantiates_unqualified_generic_boundary_r
     typed.expr_types[0] = raw_sig;
     let non_boundary_sig: u32 = |calls|::direct_signature(@tables, @resolved, call_node, plain_state_sym, |tside|::TYPE_I32, 1u64, 0u64, 10u64, @mutable typed);
     require_ok(|tside|::is_ok(@typed) && non_boundary_sig == raw_sig && typed.inferred_calls[1] == |tside|::TYPE_NONE);
+}
+
+public trait AuditServiceSelectionTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_audit_service_selection_twins()
+    satisfies AuditServiceSelectionTests::run
+    crashes? Trap {
+    mutable source: |strings|::StringPool;
+    |fixtures|::prepare(@mutable source, "Build::audit_service::<Console>(builder)");
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    seed_minimal_build_prelude_resolved(@mutable resolved, true);
+    let sel_name: u32 = |rside|::intern_name(@mutable resolved.names, "select");
+    let p_select: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_STATE,
+        resolved.selection_protocol,
+        sel_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let p_prepare: u32 = |rside|::find_child_by_name_and_kind(
+        @resolved,
+        resolved.selection_protocol,
+        |rside|::lookup_name_id(@resolved.names, "prepare"),
+        |rside|::KIND_MACHINE
+    );
+
+    let svc_ok: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_TRAIT,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Console"),
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let svc_ord: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_TRAIT,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Ord"),
+        true,
+        1u32,
+        0u64,
+        0u64
+    );
+    let svc_gen: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_TRAIT,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Gen"),
+        true,
+        2u32,
+        0u64,
+        0u64
+    );
+    mark_boundary_trait(@mutable resolved, svc_ok);
+    mark_boundary_trait(@mutable resolved, svc_gen);
+    match svc_gen > 0u32 && (svc_gen as u64) <= resolved.type_parameters.length {
+        true -> {
+            resolved.type_parameters[(svc_gen - 1u32) as u64] = make_span(0u64, 1u64);
+        },
+        false -> {}
+    };
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    tables.expressions.path_members[0] = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_gen: 1u32,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 23u32, end: 30u32 }
+        },
+        ..
+    };
+    tables.expressions.path_count = 1u32;
+    tables.expressions.static_argument_ends[0] = 30u32;
+    tables.expressions.static_count = 1u32;
+    tables.expressions.expression_handles[0] = make_handle(0u64);
+    tables.expressions.handle_count = 1u32;
+    tables.expressions.count = 2u64;
+    resolved.call_routes[1] = |rside|::CallRoute {
+        kind: |rside|::CALL_PRODUCT,
+        operation: |build_ops|::BUILD_OP_SERVICE_AUDIT
+    };
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let plan_ty: u32 = |type_declarations|::get_sym_type(@typed, resolved.build_plan);
+    let mut_plan: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, plan_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let sh_plan: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, plan_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+    let recv_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, mut_plan);
+    let recv_sig: u32 = |tside|::finish_signature(@mutable typed.pool, recv_start, 1u32, mut_plan);
+    let prep_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, sh_plan);
+    let prep_sig: u32 = |tside|::finish_signature(@mutable typed.pool, prep_start, 1u32, |tside|::TYPE_U64);
+    let sel_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U64);
+    let sel_sig: u32 = |tside|::finish_signature(@mutable typed.pool, sel_start, 1u32, |tside|::TYPE_UNIT);
+    |type_declarations|::set_sym_type(@mutable typed, resolved.selection_receiver, recv_sig);
+    |type_declarations|::set_sym_type(@mutable typed, p_prepare, prep_sig);
+    |type_declarations|::set_sym_type(@mutable typed, p_select, sel_sig);
+    typed.expr_types[0] = mut_plan;
+
+    let plain_app: |exprs|::StaticSymbolApplication = |exprs|::StaticSymbolApplication { .. };
+    let applied_app: |exprs|::StaticSymbolApplication = |exprs|::StaticSymbolApplication { arguments: make_span(0u64, 1u64), .. };
+    let call_site: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(0u64),
+        target: |ids|::Identifier {
+            kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+            source_gen: 1u32,
+            source_span: |rel|::SyntaxSourceSpan {
+                source_id: 0u32,
+                span: |rel|::SyntaxSpan { start: 0u32, end: 20u32 }
+            },
+            ..
+        },
+        machine_arguments: make_span(0u64, 1u64),
+        arguments: make_span(0u64, 1u64),
+        ..
+    };
+
+    // Positive twin: unapplied, non-generic boundary trait `Build::audit_service::<Console>(builder)`.
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), application: plain_app };
+    resolved.static_syms[0] = svc_ok;
+    let ok_ty: u32 = |build_sel|::type_build_selection(@source, @tables, @resolved, call_site, 1u64, 0u64, 40u64, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && ok_ty == |tside|::TYPE_UNIT);
+    require_ok(typed.selection_count == 1u64 && typed.selections[0u64].protocol == |build_ops|::SEL_PROTO_SELECT);
+    require_ok(typed.selections[0u64].requirement_symbol == svc_ok && typed.selections[0u64].operands.subject.name != 0u32);
+
+    // Negative twin A: ordinary (non-boundary) trait refused with TYPE_REFUSAL_NOT_CALLABLE.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    resolved.static_syms[0] = svc_ord;
+    let ord_ty: u32 = |build_sel|::type_build_selection(@source, @tables, @resolved, call_site, 1u64, 0u64, 40u64, @mutable typed);
+    require_ok(ord_ty == |tside|::TYPE_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_NOT_CALLABLE);
+
+    // Negative twin B: generic boundary trait refused with TYPE_REFUSAL_NOT_CALLABLE.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    resolved.static_syms[0] = svc_gen;
+    let gen_ty: u32 = |build_sel|::type_build_selection(@source, @tables, @resolved, call_site, 1u64, 0u64, 40u64, @mutable typed);
+    require_ok(gen_ty == |tside|::TYPE_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_NOT_CALLABLE);
+
+    // Negative twin C: applied boundary trait operand refused with TYPE_REFUSAL_NOT_CALLABLE.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    resolved.static_syms[0] = svc_ok;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), application: applied_app };
+    let app_ty: u32 = |build_sel|::type_build_selection(@source, @tables, @resolved, call_site, 1u64, 0u64, 40u64, @mutable typed);
+    require_ok(app_ty == |tside|::TYPE_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_NOT_CALLABLE);
 }

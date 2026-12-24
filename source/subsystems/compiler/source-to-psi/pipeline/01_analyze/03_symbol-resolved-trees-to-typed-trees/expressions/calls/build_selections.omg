@@ -70,6 +70,8 @@ machine type_build_selection(
             refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, site.machine_arguments.count),
         requirement != |rside|::SYMBOL_NONE && !boundary_requirement(resolved, requirement) ->
             refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, requirement, 0),
+        !root && route.operation == |build_ops|::BUILD_OP_SERVICE_AUDIT && !valid_audit_service_subject(expressions, resolved, site, requirement) ->
+            refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, requirement, 0),
         !root && !product_names(expressions, site, route.operation, selected) -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, 0),
         plan.protocol_op == |selections|::PROTO_INVALID -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
         arity == 0 || (facet && args.count != 0) || (root && args.count != 3) -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
@@ -118,11 +120,12 @@ machine type_build_selection(
                     };
                     let selecting: bool8 = !root && route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION;
                     let service: bool8 = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION;
+                    let audit: bool8 = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_AUDIT;
                     let paired: bool8 = selecting || (facet && site.machine_arguments.count == 2);
                     // The activation, target and locator are evaluated. The native
                     // requirement or export belongs to the eventual Product.
                     let native: bool8 = plan.protocol_op == |build_ops|::SEL_PROTO_BIND_NATIVE || plan.protocol_op == |build_ops|::SEL_PROTO_EXPORT_NATIVE;
-                    let designated: bool8 = selecting || service || facet || native;
+                    let designated: bool8 = selecting || service || audit || facet || native;
                     let operands: |tside|::ProductOperands = match designated {
                         true -> |build_root_operands|::retain_product(source, expressions, site, paired, @mutable typed.selection_names),
                         false -> |tside|::ProductOperands { .. }
@@ -264,9 +267,32 @@ machine type_build_selection(
         let first: u64 = span.start.arena_index as u64;
         transition {
             route.kind != |rside|::CALL_PRODUCT || span.count != 1 || first == 0 || first > resolved.static_syms.length -> |rside|::SYMBOL_NONE,
-            route.operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE || route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION ->
+            route.operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE || route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION || route.operation == |build_ops|::BUILD_OP_SERVICE_AUDIT ->
                 resolved.static_syms[first - 1],
             _ -> |rside|::SYMBOL_NONE
+        }
+    }
+
+    // Mirrors `validate_audit_service_formation`: `Build::audit_service::<Service>`
+    // requires a single unapplied, non-generic boundary trait operand.
+    machine valid_audit_service_subject(
+        expressions: @|exprs|::ExpressionTable,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        site: |exprs|::TableCallExpression,
+        requirement: u32
+    ) -> bool8 {
+        let span: |rel|::PageHandleSpan = site.machine_arguments;
+        let first: u64 = span.start.arena_index as u64;
+        let used: u64 = expressions.static_count as u64;
+        let req_slot: u64 = (requirement as u64) -| 1u64;
+        transition {
+            requirement == |rside|::SYMBOL_NONE || req_slot >= resolved.type_parameters.length || resolved.type_parameters[req_slot].count != 0u32 -> false,
+            span.count != 1u32 || used > expressions.static_arguments.length || first == 0u64 || first > used -> false,
+            _ ->
+                match expressions.static_arguments[first - 1u64] {
+                    |exprs|::StaticMachineArgument::Name { application,.. } -> !|exprs|::has_application(application) && application.member.arena_index == 0u32,
+                    _ -> false
+                }
         }
     }
 
