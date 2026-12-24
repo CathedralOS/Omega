@@ -141,9 +141,10 @@ fn evaluate_policy_call_plan(
         }
         CallingPolicy::LinuxSyscallX86_64 => evaluate_linux_syscall_x86_64(signature),
         CallingPolicy::LinuxSyscallAarch64 => evaluate_linux_syscall_aarch64(signature),
-        CallingPolicy::Wasm32Core | CallingPolicy::Wasm64Core | CallingPolicy::WasmCanonicalAbi => {
+        CallingPolicy::Wasm32Core | CallingPolicy::Wasm64Core => {
             evaluate_wasm_call(policy, signature)
         }
+        CallingPolicy::WasmCanonicalAbi => evaluate_wasm_canonical_abi_call(signature),
     }
 }
 
@@ -1699,6 +1700,60 @@ fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagno
         shadow_bytes: 0,
         entry_control: EntryControl::CallReturn,
     })
+}
+
+pub const CANONICAL_ABI_MAX_FLAT_PARAMS: usize = 16;
+pub const CANONICAL_ABI_MAX_FLAT_RESULTS: usize = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WasmCanonicalAbiEntryPlan {
+    pub call_plan: CallPlan,
+    pub indirect_params: bool,
+    pub indirect_result: bool,
+    pub needs_memory: bool,
+    pub flat_param_count: usize,
+    pub flat_result_count: usize,
+}
+
+/// Evaluates and validates a Component Model Canonical ABI entry plan from
+/// `CallingPolicy::WasmCanonicalAbi` so downstream Wasm component emitters never
+/// hardcode flat-param/result thresholds or bypass `validate_call_plan`.
+pub fn evaluate_wasm_canonical_abi_entry(
+    signature: &CallSignature,
+    flat_param_counts: &[usize],
+    flat_result_count: usize,
+    has_memory_bearing_param: bool,
+    has_memory_bearing_result: bool,
+) -> Result<WasmCanonicalAbiEntryPlan, PlanDiagnostic> {
+    if flat_param_counts.len() != signature.parameters.len() {
+        return Err(PlanDiagnostic(
+            "canonical ABI flat parameter counts must match signature parameter count".into(),
+        ));
+    }
+    let call_plan = evaluate_call_plan(CallingPolicy::WasmCanonicalAbi, signature)?;
+    validate_call_plan(&call_plan, signature)?;
+    let mut flat_param_count = 0usize;
+    for &count in flat_param_counts {
+        flat_param_count = flat_param_count
+            .checked_add(count)
+            .ok_or_else(|| PlanDiagnostic("canonical ABI flat parameter count overflow".into()))?;
+    }
+    let indirect_params = flat_param_count > CANONICAL_ABI_MAX_FLAT_PARAMS;
+    let indirect_result = flat_result_count > CANONICAL_ABI_MAX_FLAT_RESULTS;
+    let needs_memory =
+        indirect_params || indirect_result || has_memory_bearing_param || has_memory_bearing_result;
+    Ok(WasmCanonicalAbiEntryPlan {
+        call_plan,
+        indirect_params,
+        indirect_result,
+        needs_memory,
+        flat_param_count,
+        flat_result_count,
+    })
+}
+
+fn evaluate_wasm_canonical_abi_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {
+    evaluate_wasm_call(CallingPolicy::WasmCanonicalAbi, signature)
 }
 
 fn evaluate_wasm_call(

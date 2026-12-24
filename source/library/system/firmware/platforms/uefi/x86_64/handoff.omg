@@ -1,9 +1,5 @@
 use {omega}/language/core/types/never.omg;
 use {omega}/language/core/process/uefi_handoff_termination.omg as handoff_termination;
-use calling/calling.omg as abi;
-use calling/platforms/uefi/x86_64/calling.omg as uefi_calling;
-use firmware/platforms/uefi/x86_64/tables.omg;
-use firmware/platforms/uefi/x86_64/table_views.omg;
 
 // UEFI `EFI_STATUS` codes handled by the handoff loop. UEFI sets bit 63 on
 // error codes, so they are outside the signed `i64` range.
@@ -26,57 +22,15 @@ public const EFI_MEMORY_DESCRIPTOR_MINIMUM_SIZE: u64 = 40;
 public const UEFI_OS_HANDOFF_ATTEMPT_BOUND: u64 = 4;
 public const UEFI_OS_HANDOFF_EXHAUSTION_STATUS: u64 = EFI_INVALID_PARAMETER;
 
-// UEFI Memory Allocation Boot Services bound to `EfiBootServicesFields` via
-// `FunctionFieldBinding`. `this` must be a checked firmware table view produced
-// through `|table_views|::view_boot_services_table` over a sealed
-// `EfiBootServicesTableBacking`. `UefiBootServicesCalling` marks `this` as
-// dispatch-only so firmware receives only the remaining arguments.
+// Reach service for UEFI Boot Services calls.
 //
-// `ExitBootServices` is intentionally absent from this public trait: its raw
-// `FunctionFieldBinding` leaf stays package-private in
-// `firmware/platforms/uefi/x86_64/handoff.omg` behind the linear `EfiBootSession` +
-// `EfiMemoryMapSnapshot` transition boundary.
-public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootServicesCalling> {
-    machine allocate_pages(
-        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-        allocate_type: u32,
-        memory_type: u32,
-        pages: u64,
-        memory: @mutable u64
-    ) -> u64
-        reaches UefiBootServices stack 4096 bytes;
-
-    machine free_pages(
-        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-        memory: u64,
-        pages: u64
-    ) -> u64
-        reaches UefiBootServices stack 4096 bytes;
-
-    machine get_memory_map(
-        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-        map_size: @mutable u64,
-        map: u64,
-        key: @mutable u64,
-        descriptor_size: @mutable u64,
-        descriptor_version: @mutable u32
-    ) -> u64
-        reaches UefiBootServices stack 4096 bytes;
-
-    machine allocate_pool(
-        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-        pool_type: u32,
-        size: u64,
-        buffer: @mutable u64
-    ) -> u64
-        reaches UefiBootServices stack 4096 bytes;
-
-    machine free_pool(
-        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
-        buffer: u64
-    ) -> u64
-        reaches UefiBootServices stack 4096 bytes;
-}
+// All raw `FunctionFieldBinding` Boot Services leaves (`allocate_pages`,
+// `free_pages`, `get_memory_map`, `allocate_pool`, `free_pool`, and
+// `exit_boot_services`) stay package-private in
+// `firmware/platforms/uefi/x86_64/handoff_session.omg` behind the linear
+// `EfiBootSession` (`Active` / `ExitRetry`) boundary so post-`ExitBootServices`
+// calls to Boot Services cannot compile.
+public boundary trait UefiBootServices {}
 
 // Reach service for UEFI Runtime Services calls (including one-shot
 // `SetVirtualAddressMap`).

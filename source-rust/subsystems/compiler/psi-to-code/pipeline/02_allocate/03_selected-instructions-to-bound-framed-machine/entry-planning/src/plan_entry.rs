@@ -72,6 +72,16 @@
 mod body_cpu;
 mod callback_stack;
 pub use callback_stack::{CallbackStackEntry, CallbackStackError, derive_callback_stack};
+#[path = "physical/entry_stack_realization.rs"]
+mod entry_stack_realization;
+pub use entry_stack_realization::{
+    DomainOccupancy, EntryStackDomainRef, EntryStackEpochStage, EntryStackNesting,
+    EntryStackProvenance, EntryStackRealizationError, EntryStackRealizationSummary,
+    ForeignCallbackStackDecision, ForeignCallbackStackMode, ForeignCallbackStackOutcome,
+    ProviderContextChoice, ProviderDomainChoice, ProviderResolution, StackEpoch,
+    compose_entry_stack_realization, plan_foreign_callback_entry_stack,
+    resolve_provider_selected_domains,
+};
 #[path = "bridges/bridge_values.rs"]
 mod bridge_values;
 mod callable_entry;

@@ -114,16 +114,17 @@ pub use host_operations::{
 };
 pub use layout_plans::SumDiscriminantEncoding;
 pub use plans::{
-    BoundaryEntryPlan, BoundaryPlanResult, CallPlan, CallSignature, CallingPolicy,
-    CallingPolicyRejection, EntryControl, EntryStack, GeneratedEntryControl,
-    GeneratedEntryEvidence, GeneratedEntryInstruction, IndirectPointerLocation, MachineRegime,
-    MachineRegister, MachineState, MachineStateSet, PlanDiagnostic, Preemption, RegisterSet,
-    StateEffectsEvidence, StateFootprintEvidence, StatePlan, SystemVEightbyteClass,
-    ValidatedBoundaryEntryPlan, ValueClass, ValueLocation, ValuePlacement, ValueShape,
+    BoundaryEntryPlan, BoundaryPlanResult, CANONICAL_ABI_MAX_FLAT_PARAMS,
+    CANONICAL_ABI_MAX_FLAT_RESULTS, CallPlan, CallSignature, CallingPolicy, CallingPolicyRejection,
+    EntryControl, EntryStack, GeneratedEntryControl, GeneratedEntryEvidence,
+    GeneratedEntryInstruction, IndirectPointerLocation, MachineRegime, MachineRegister,
+    MachineState, MachineStateSet, PlanDiagnostic, Preemption, RegisterSet, StateEffectsEvidence,
+    StateFootprintEvidence, StatePlan, SystemVEightbyteClass, ValidatedBoundaryEntryPlan,
+    ValueClass, ValueLocation, ValuePlacement, ValueShape, WasmCanonicalAbiEntryPlan,
     adapter_register_view_name, byte_size_at_offset_zero, encode_state_plan_identity,
     entry_bridge_scratch_candidates, evaluate_call_plan, evaluate_direct_only_call_plan,
-    evaluate_ordinary_boundary_entry_plan, gpr_code, indirect_result_return_register,
-    is_vector_register, link_register, machine_state_for_register,
+    evaluate_ordinary_boundary_entry_plan, evaluate_wasm_canonical_abi_entry, gpr_code,
+    indirect_result_return_register, is_vector_register, link_register, machine_state_for_register,
     requires_distinct_address_scratch, validate_boundary_entry_plan,
     validate_boundary_entry_plan_with_callback_materializations, validate_boundary_plan_result,
 };

@@ -263,8 +263,10 @@ public EfiFirmwareTableProfileSupply satisfies |layout|::ResourceProfileSupply<E
 
 // Checked `|access|::view_backing` projection routes for the three embedded
 // `EfiSystemTable` firmware pointers. Each requires the matching sealed table
-// backing domain and seals the returned view with its provenance domain for
-// `FunctionFieldBinding` dispatch.
+// backing domain and seals the returned view with its provenance domain.
+// `EfiBootServicesTable` views grant metadata reads only: all Boot Services
+// calls stay package-private behind `EfiBootSession in MemoryAllocation` in
+// `handoff_session.omg`, so post-`ExitBootServices` calls cannot compile.
 public machine view_boot_services_table<'storage>(
     storage: @'storage |backing|::BackedRange in EfiBootServicesTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable & EfiBootServicesTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {

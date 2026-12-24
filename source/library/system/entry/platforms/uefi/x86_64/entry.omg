@@ -77,6 +77,24 @@ public data UefiRootRequest {
 }
 public data UefiRootRegion = |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, UefiRootTicket>;
 
+// Returning `UefiApplicationEntry` image grant: occupied (non-vacant)
+// `ReadOnly` region in `Region::Backed`.
+public data InstalledImageRegion [linear] {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed;
+    ticket: UefiRootTicket;
+}
+
+// Returning `UefiApplicationEntry` initial storage grant: writable vacant
+// region in `Region::Backed & Region::Vacant`.
+public data InitialVacantRegion [linear] {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    ticket: UefiRootTicket;
+}
+
 public boundary trait UefiStorageEntry {
     machine enter(
         image: UefiRootRegion,
@@ -89,8 +107,8 @@ public boundary trait UefiStorageEntry {
 
 public boundary trait UefiApplicationEntry {
     machine enter(
-        image: UefiRootRegion,
-        initial_storage: UefiRootRegion,
+        image: InstalledImageRegion,
+        initial_storage: InitialVacantRegion,
         console_output: @|tables|::EfiTextOutputProtocol
     )
         reaches |process|::StandardOutput
@@ -98,7 +116,11 @@ public boundary trait UefiApplicationEntry {
         crashes? Abort;
 }
 
-public data UefiConsoleApplicationCallback = machine(image: UefiRootRegion, initial_storage: UefiRootRegion, console_output: @|tables|::EfiTextOutputProtocol) reaches |process|::StandardOutput + UefiApplicationEntry invokes UefiApplicationEntry crashes? Trap crashes? Abort;
+public data UefiConsoleApplicationCallback = machine(
+    image: InstalledImageRegion,
+    initial_storage: InitialVacantRegion,
+    console_output: @|tables|::EfiTextOutputProtocol
+) reaches |process|::StandardOutput + UefiApplicationEntry invokes UefiApplicationEntry crashes? Trap crashes? Abort;
 
 // Scoped firmware bootstrap operations invoked while Boot Services are live.
 // Every operation publishes `UefiBootServices` reach.
@@ -124,8 +146,8 @@ public boundary trait UefiFirmwareBootstrap {
 
     machine with_console_output(
         system_table: @|tables|::EfiSystemTable,
-        image: UefiRootRegion,
-        initial_storage: UefiRootRegion,
+        image: InstalledImageRegion,
+        initial_storage: InitialVacantRegion,
         body: UefiConsoleApplicationCallback
     )
         reaches |boot|::UefiBootServices + |process|::StandardOutput + UefiApplicationEntry
