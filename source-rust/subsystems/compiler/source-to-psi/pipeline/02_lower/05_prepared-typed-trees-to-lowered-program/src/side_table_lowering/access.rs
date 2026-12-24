@@ -738,11 +738,7 @@ fn publish_realization(
     {
         return Ok(());
     }
-    let machine = module
-        .machines
-        .iter()
-        .find(|machine| machine.id == body)
-        .ok_or_else(|| unsupported(body))?;
+    let machine = module.machine(body).ok_or_else(|| unsupported(body))?;
     let declaration = machine
         .declaration
         .as_ref()

@@ -650,12 +650,10 @@ pub fn attach_side_table_program_entry_contracts(
                         else {
                             return None;
                         };
-                        let elem = elaboration
-                            .module
-                            .types
-                            .structural_types
-                            .iter()
-                            .find(|row| row.id == element)?;
+                        let elem = terminal_psi::find_structural_type(
+                            &elaboration.module.types.structural_types,
+                            element,
+                        )?;
                         if elem.shape.is_shared_readable_byte_view() {
                             let text = identities.text(decl.identity)?.to_owned();
                             Some((decl.id, text))
@@ -674,68 +672,65 @@ pub fn attach_side_table_program_entry_contracts(
         let target_entry_id = entry.entry_machine.unwrap_or(entry_machine);
         let is_direct_physical =
             entry.physical_arrival_requirement == Some(entry.semantic_arrival_requirement);
-        let visible_entry_signature = elaboration
-            .module
-            .machines
-            .iter()
-            .find(|machine| machine.id == target_entry_id)
-            .and_then(|machine| {
-                if !is_direct_physical
-                    && (machine.structural_parameters.is_empty() || !machine.parameters.is_empty())
-                {
-                    return None;
-                }
-                let checked = machine.declaration.as_ref()?;
-                if checked.parameter_types.len() != machine.parameter_order.len() {
-                    return None;
-                }
-                let param_names: Option<Vec<String>> = checked
-                    .parameter_types
-                    .iter()
-                    .map(|&ty| identities.text(ty).map(str::to_owned))
-                    .collect();
-                let param_names = param_names?;
-                let result_name = match machine.result {
-                    terminal_psi::TerminalMachineResult::Unit => None,
-                    _ => Some(identities.text(checked.result_type)?.to_owned()),
-                };
-                let mut scalar_storage = |scalar| {
-                    ensure_side_table_structural_scalar(
-                        &mut elaboration.module.types.structural_types,
-                        &mut identities,
-                        scalar,
-                        &contracts::format_scalar_carrier_name(scalar),
-                    )
-                };
-                let mut scalars = machine.parameters.iter();
-                let mut records = machine.structural_parameters.iter();
-                let mut abi_params = Vec::with_capacity(machine.parameter_order.len());
-                for kind in &machine.parameter_order {
-                    abi_params.push(match kind {
-                        terminal_psi::BoundaryParameterKind::Scalar => (
-                            scalar_storage(scalars.next()?.scalar_type),
-                            terminal_psi::StructuralAccess::Owned,
-                        ),
-                        terminal_psi::BoundaryParameterKind::Structural => {
-                            let parameter = records.next()?;
-                            (parameter.structural_type, parameter.access)
-                        }
-                    });
-                }
-                if scalars.next().is_some() || records.next().is_some() {
-                    return None;
-                }
-                let abi_result = match &machine.result {
-                    terminal_psi::TerminalMachineResult::Structural(value) => {
-                        Some(value.structural_type)
+        let target_entry_pos = elaboration.module.machine_position(target_entry_id);
+        let visible_entry_signature = target_entry_pos.and_then(|pos| {
+            let machine = &elaboration.module.machines[pos];
+            if !is_direct_physical
+                && (machine.structural_parameters.is_empty() || !machine.parameters.is_empty())
+            {
+                return None;
+            }
+            let checked = machine.declaration.as_ref()?;
+            if checked.parameter_types.len() != machine.parameter_order.len() {
+                return None;
+            }
+            let param_names: Option<Vec<String>> = checked
+                .parameter_types
+                .iter()
+                .map(|&ty| identities.text(ty).map(str::to_owned))
+                .collect();
+            let param_names = param_names?;
+            let result_name = match machine.result {
+                terminal_psi::TerminalMachineResult::Unit => None,
+                _ => Some(identities.text(checked.result_type)?.to_owned()),
+            };
+            let mut scalar_storage = |scalar| {
+                ensure_side_table_structural_scalar(
+                    &mut elaboration.module.types.structural_types,
+                    &mut identities,
+                    scalar,
+                    &contracts::format_scalar_carrier_name(scalar),
+                )
+            };
+            let mut scalars = machine.parameters.iter();
+            let mut records = machine.structural_parameters.iter();
+            let mut abi_params = Vec::with_capacity(machine.parameter_order.len());
+            for kind in &machine.parameter_order {
+                abi_params.push(match kind {
+                    terminal_psi::BoundaryParameterKind::Scalar => (
+                        scalar_storage(scalars.next()?.scalar_type),
+                        terminal_psi::StructuralAccess::Owned,
+                    ),
+                    terminal_psi::BoundaryParameterKind::Structural => {
+                        let parameter = records.next()?;
+                        (parameter.structural_type, parameter.access)
                     }
-                    terminal_psi::TerminalMachineResult::Scalar(value) => {
-                        Some(scalar_storage(value.scalar_type))
-                    }
-                    terminal_psi::TerminalMachineResult::Unit => None,
-                };
-                Some((param_names, result_name, abi_params, abi_result))
-            });
+                });
+            }
+            if scalars.next().is_some() || records.next().is_some() {
+                return None;
+            }
+            let abi_result = match &machine.result {
+                terminal_psi::TerminalMachineResult::Structural(value) => {
+                    Some(value.structural_type)
+                }
+                terminal_psi::TerminalMachineResult::Scalar(value) => {
+                    Some(scalar_storage(value.scalar_type))
+                }
+                terminal_psi::TerminalMachineResult::Unit => None,
+            };
+            Some((param_names, result_name, abi_params, abi_result))
+        });
         let (semantic_param_names, semantic_result_name, semantic_abi_override): (
             Vec<String>,
             Option<String>,
@@ -935,12 +930,10 @@ pub fn attach_side_table_program_entry_contracts(
                         matching_boundaries
                             .first()
                             .and_then(|&bid| {
-                                elaboration
-                                    .module
-                                    .interfaces
-                                    .boundary_machines
-                                    .iter()
-                                    .find(|row| row.id == bid)
+                                terminal_psi::find_boundary_machine(
+                                    &elaboration.module.interfaces.boundary_machines,
+                                    bid,
+                                )
                             })
                             .cloned()
                     } else {
@@ -1245,12 +1238,7 @@ pub fn build_side_table_entry_arrival_witnesses(
         if seen_callees.contains(callee_id) {
             continue;
         }
-        let Some(callee_machine) = elaboration
-            .module
-            .machines
-            .iter()
-            .find(|machine| machine.id == *callee_id)
-        else {
+        let Some(callee_machine) = elaboration.module.machine(*callee_id) else {
             continue;
         };
         let clause_count = callee_machine.contract.requires.len();

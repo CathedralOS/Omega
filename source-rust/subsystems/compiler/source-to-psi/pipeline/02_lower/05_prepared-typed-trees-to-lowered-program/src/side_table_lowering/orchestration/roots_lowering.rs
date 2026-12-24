@@ -2971,19 +2971,17 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
             .root_service_reach
             .installation_dependencies
             .is_empty()
-        && let Some(machine) = elaboration
-            .module
-            .machines
-            .iter()
-            .find(|machine| machine.id == root)
-        && machine.declared_service_reach.is_none()
+        && let Some(machine_pos) = elaboration.module.machine_position(root)
+        && elaboration.module.machines[machine_pos]
+            .declared_service_reach
+            .is_none()
     {
         elaboration
             .module
             .interfaces
             .root_service_reach
             .concrete
-            .clone_from(&machine.published_service_ceiling);
+            .clone_from(&elaboration.module.machines[machine_pos].published_service_ceiling);
     }
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes.into_values();
     publish_boundary_declaration_contracts(&mut elaboration.module)?;

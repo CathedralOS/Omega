@@ -450,22 +450,10 @@ pub(super) fn lower_program_with_parallel(
     );
     qualifications.declare_applications(diagnostic, domains)?;
     for entry in record_declarations {
-        let target_slot = usize::try_from(entry.record_id.get() - 1)
-            .ok()
-            .filter(|&slot| {
-                module
-                    .types
-                    .structural_types
-                    .get(slot)
-                    .is_some_and(|ty| ty.id == entry.record_id)
-            })
-            .or_else(|| {
-                module
-                    .types
-                    .structural_types
-                    .iter()
-                    .position(|ty| ty.id == entry.record_id)
-            });
+        let target_slot = terminal_psi::types::structural_type_position(
+            &module.types.structural_types,
+            entry.record_id,
+        );
         if let Some(declaration) =
             target_slot.and_then(|slot| module.types.structural_types.get_mut(slot))
         {

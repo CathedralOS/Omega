@@ -258,12 +258,10 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                     .map(|name| surface.identities.intern(name))
                     .unwrap_or_default();
                 let matched_boundary = match method.boundary_id {
-                    Some(target_boundary_id) => elaboration
-                        .module
-                        .interfaces
-                        .boundary_machines
-                        .iter()
-                        .find(|row| row.id == target_boundary_id),
+                    Some(target_boundary_id) => terminal_psi::find_boundary_machine(
+                        &elaboration.module.interfaces.boundary_machines,
+                        target_boundary_id,
+                    ),
                     None => elaboration
                         .module
                         .interfaces
@@ -521,9 +519,7 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
             {
                 let Some(candidate_tm) = elaboration
                     .module
-                    .machines
-                    .iter()
-                    .find(|m| m.id == method.candidate_machine)
+                    .machine(method.candidate_machine)
                     .cloned()
                 else {
                     continue;
@@ -737,9 +733,7 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                         // adapters are identified by their checked callable header.
                         source_candidate: elaboration
                             .module
-                            .machines
-                            .iter()
-                            .find(|m| m.id == method.candidate_machine)
+                            .machine(method.candidate_machine)
                             .and_then(|m| m.declaration.as_ref())
                             .and_then(|decl| {
                                 identities.text(if decl.specialization.is_some() {
@@ -788,13 +782,11 @@ pub(in crate::side_table_lowering) fn resolve_selection_schema_identities(
         .filter(|method| method.requirement_owner == selection.schema_name)
         .find_map(|method| {
             let boundary_id = method.boundary_id?;
-            let owning_service = elaboration
-                .module
-                .interfaces
-                .boundary_machines
-                .iter()
-                .find(|row| row.id == boundary_id)
-                .and_then(|row| row.owning_service)?;
+            let owning_service = terminal_psi::find_boundary_machine(
+                &elaboration.module.interfaces.boundary_machines,
+                boundary_id,
+            )
+            .and_then(|row| row.owning_service)?;
             elaboration
                 .module
                 .service(owning_service)
