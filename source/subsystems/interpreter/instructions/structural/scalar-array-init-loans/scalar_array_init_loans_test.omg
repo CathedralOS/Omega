@@ -364,23 +364,24 @@ public machine test_ieee_binary16_conversions_and_signed_zero_min_max()
 public machine test_fixed_array_index_bitmask_coverage()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap {
+    mutable seen: [bool8; 4] = [false, false, false, false];
     // Out-of-order with duplicates covers all 4 elements.
     let full_with_dups: [u64; 6] = [2u64, 0u64, 3u64, 2u64, 1u64, 0u64];
-    let full_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@full_with_dups[..], 6u64, 4u64);
+    let full_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(@full_with_dups[..], 6u64, 4u64, @mutable seen[..]);
     assert_true(!full_result.malformed && full_result.covered);
 
     // Missing element index 1 is not covered.
     let missing_one: [u64; 4] = [0u64, 2u64, 3u64, 2u64];
-    let missing_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@missing_one[..], 4u64, 4u64);
+    let missing_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(@missing_one[..], 4u64, 4u64, @mutable seen[..]);
     assert_true(!missing_result.malformed && !missing_result.covered);
 
     // Index equal to array_length is malformed.
     let out_of_bounds: [u64; 3] = [0u64, 4u64, 1u64];
-    let oob_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@out_of_bounds[..], 3u64, 4u64);
+    let oob_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(@out_of_bounds[..], 3u64, 4u64, @mutable seen[..]);
     assert_true(oob_result.malformed && !oob_result.covered);
 
     // Zero-length array is never covered by element rows.
-    let empty_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@full_with_dups[..], 0u64, 0u64);
+    let empty_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(@full_with_dups[..], 0u64, 0u64, @mutable seen[..]);
     assert_true(!empty_result.malformed && !empty_result.covered);
 }
 
@@ -390,8 +391,9 @@ public machine test_unified_scalar_array_init_loans_entrypoints()
     // array_initialization: extent coverage positive + fail-closed out-of-bounds.
     let cov_ok: [u64; 2] = [0u64, 1u64];
     let cov_oob: [u64; 2] = [0u64, 2u64];
-    let res_ok: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent(@cov_ok[..], 2u64, 2u64);
-    let res_oob: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent(@cov_oob[..], 2u64, 2u64);
+    mutable cov_seen: [bool8; 2] = [false, false];
+    let res_ok: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@cov_ok[..], 2u64, 2u64, @mutable cov_seen[..]);
+    let res_oob: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@cov_oob[..], 2u64, 2u64, @mutable cov_seen[..]);
     assert_true(!res_ok.malformed && res_ok.covered);
     assert_true(res_oob.malformed && !res_oob.covered);
 
@@ -621,11 +623,9 @@ public machine test_scalar_array_hardened_coordinates_loans_and_zero_length_cove
     };
     assert_true(|al|::prepare_scalar_array_loan_check(forged_access_loan) == |al|::LOAN_MALFORMED);
 
-    // 3. Observed element indices against a zero-length array are malformed in both fast-path and scratch coverage checks.
+    // 3. Observed element indices against a zero-length array are malformed in scratch coverage checks.
     let observed_one: [u64; 1] = [0u64];
     mutable scratch_small: [bool8; 1] = [false];
-    let zero_nonempty_fast: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@observed_one[..], 1u64, 0u64);
-    assert_true(zero_nonempty_fast.malformed && !zero_nonempty_fast.covered);
     let zero_nonempty_scratch: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(
         @observed_one[..],
         1u64,

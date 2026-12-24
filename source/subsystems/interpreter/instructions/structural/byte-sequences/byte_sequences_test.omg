@@ -236,31 +236,62 @@ public machine test_field_index_store_equality_and_predicates()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap {
     // 1. Structural byte-sequence field length, indexed byte store, and indexed byte read.
-    mutable field_buf: |fis|::StructuralByteFieldBuffer = |fis|::structural_byte_field_buffer_new(1u64, 7u64, true, 8u64, true);
-    field_buf.bytes[0u64] = 65u8;
-    field_buf.bytes[1u64] = 66u8;
-    field_buf.bytes[2u64] = 67u8;
-    field_buf.byte_length = 3u64;
+    mutable field_hdr: |fis|::StructuralByteFieldHeader = |fis|::structural_byte_field_header_new(1u64, 7u64, 3u64, true, 8u64, true);
+    mutable field_bytes: [u8; 8] = [65u8, 66u8, 67u8, 0u8, 0u8, 0u8, 0u8, 0u8];
 
-    let len_ok: |fis|::FieldLengthOutcome = |fis|::execute_structural_byte_sequence_field_length(|fis|::RESULT_KIND_SCALAR_U64, @field_buf);
+    let len_ok: |fis|::FieldLengthOutcome = |fis|::execute_structural_byte_sequence_field_length_header(|fis|::RESULT_KIND_SCALAR_U64, @field_hdr);
     assert_true(len_ok.status == |fis|::FIELD_INDEX_OK && len_ok.length == 3u64);
-    assert_true(|fis|::execute_structural_byte_sequence_field_length(|fis|::RESULT_KIND_UNIT, @field_buf).status == |fis|::FIELD_INDEX_MALFORMED);
+    assert_true(|fis|::execute_structural_byte_sequence_field_length_header(|fis|::RESULT_KIND_UNIT, @field_hdr).status == |fis|::FIELD_INDEX_MALFORMED);
 
-    let read_before: |fis|::FieldByteReadOutcome = |fis|::execute_structural_byte_sequence_field_read(|fis|::RESULT_KIND_SCALAR_U8, @field_buf, 1u64, 3u64);
+    let read_before: |fis|::FieldByteReadOutcome = |fis|::execute_structural_byte_sequence_field_read_slice(
+        |fis|::RESULT_KIND_SCALAR_U8,
+        @field_hdr,
+        @field_bytes[..],
+        1u64,
+        3u64
+    );
     assert_true(read_before.status == |fis|::FIELD_INDEX_OK && read_before.byte_value == 66u8);
-    assert_true(|fis|::execute_structural_byte_sequence_field_read(|fis|::RESULT_KIND_SCALAR_U8, @field_buf, 3u64, 3u64).status == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
-    assert_true(|fis|::execute_structural_byte_sequence_field_read(|fis|::RESULT_KIND_SCALAR_U8, @field_buf, 0u64, 4u64).status == |fis|::FIELD_INDEX_LENGTH_MISMATCH);
+    assert_true(|fis|::execute_structural_byte_sequence_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @field_hdr, @field_bytes[..], 3u64, 3u64).status == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|fis|::execute_structural_byte_sequence_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @field_hdr, @field_bytes[..], 0u64, 4u64).status == |fis|::FIELD_INDEX_LENGTH_MISMATCH);
 
     // Store byte at index 1 -> mutates in place and invalidates parent provenance.
-    assert_true(field_buf.provenance_valid);
-    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store(|fis|::RESULT_KIND_UNIT, @mutable field_buf, 1u64, 3u64, 90u64) == |fis|::FIELD_INDEX_OK);
-    assert_true(!field_buf.provenance_valid && field_buf.bytes[1u64] == 90u8);
-    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store(|fis|::RESULT_KIND_UNIT, @mutable field_buf, 1u64, 3u64, 256u64) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
-    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store(|fis|::RESULT_KIND_SCALAR_U8, @mutable field_buf, 1u64, 3u64, 80u64) == |fis|::FIELD_INDEX_MALFORMED);
+    assert_true(field_hdr.provenance_valid);
+    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store_slice(
+        |fis|::RESULT_KIND_UNIT,
+        @mutable field_hdr,
+        @mutable field_bytes[..],
+        1u64,
+        3u64,
+        90u64
+    ) == |fis|::FIELD_INDEX_OK);
+    assert_true(!field_hdr.provenance_valid && field_bytes[1u64] == 90u8);
+    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store_slice(
+        |fis|::RESULT_KIND_UNIT,
+        @mutable field_hdr,
+        @mutable field_bytes[..],
+        1u64,
+        3u64,
+        256u64
+    ) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store_slice(
+        |fis|::RESULT_KIND_SCALAR_U8,
+        @mutable field_hdr,
+        @mutable field_bytes[..],
+        1u64,
+        3u64,
+        80u64
+    ) == |fis|::FIELD_INDEX_MALFORMED);
 
-    mutable ro_buf: |fis|::StructuralByteFieldBuffer = |fis|::structural_byte_field_buffer_new(2u64, 8u64, false, 0u64, false);
-    ro_buf.byte_length = 1u64;
-    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store(|fis|::RESULT_KIND_UNIT, @mutable ro_buf, 0u64, 1u64, 1u64) == |fis|::FIELD_INDEX_READ_ONLY);
+    mutable ro_hdr: |fis|::StructuralByteFieldHeader = |fis|::structural_byte_field_header_new(2u64, 8u64, 1u64, false, 0u64, false);
+    mutable ro_bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store_slice(
+        |fis|::RESULT_KIND_UNIT,
+        @mutable ro_hdr,
+        @mutable ro_bytes[..],
+        0u64,
+        1u64,
+        1u64
+    ) == |fis|::FIELD_INDEX_READ_ONLY);
 
     // 2. Byte-sequence equality.
     let seq_a: [u8; 3] = [104u8, 105u8, 33u8];
@@ -350,8 +381,8 @@ public machine test_wired_all_byte_sequences_entrypoints()
     assert_true(!|bs|::bs_bytes_are_valid_utf8(@bad_utf8[..], 2u64));
 
     // 3. field_index_store + field_store
-    let fbuf: |fis|::StructuralByteFieldBuffer = |bs|::bs_field_buffer_new(1u64, 2u64, true, 32u64, true);
-    assert_true(fbuf.capacity_bytes == 32u64 && fbuf.is_writable);
+    let fhdr: |fis|::StructuralByteFieldHeader = |bs|::bs_field_header_new(1u64, 2u64, 0u64, true, 32u64, true);
+    assert_true(fhdr.capacity_bytes == 32u64 && fhdr.is_writable);
     let rcap: |fs|::ReadableFieldResult = |bs|::bs_readable_field_capacity(|fs|::CARRIER_BOUNDED_OWNED, |fs|::ACCESS_OWNED, 16u64);
     assert_true(rcap.ok);
     assert_true(!|bs|::bs_readable_field_capacity(|fs|::CARRIER_BOUNDED_VIEW, 99u64, 16u64).ok);
@@ -484,13 +515,7 @@ public machine test_byte_sequences_hardened_atomicity_bounds_and_tags()
     let short_rep: |bs|::ReplaceByteResult = |bs|::view_replace_byte(ledger, wide_view, @mutable short_backing[..], @mutable cow_buf[..], 2u64, 0u64, 99u8);
     assert_true(short_rep.status == |st|::BS_ERR_BOUNDS && short_backing[0u64] == 10u8);
 
-    // 3. Structural byte field length/read/store reject live_length exceeding backing buffer length.
-    mutable fbuf: |fis|::StructuralByteFieldBuffer = |fis|::structural_byte_field_buffer_new(1u64, 2u64, false, 0u64, true);
-    fbuf.byte_length = 65u64;
-    assert_true(|fis|::execute_structural_byte_sequence_field_length(|fis|::RESULT_KIND_SCALAR_U64, @fbuf).status == |fis|::FIELD_INDEX_MALFORMED);
-    assert_true(|fis|::execute_structural_byte_sequence_field_read(|fis|::RESULT_KIND_SCALAR_U8, @fbuf, 0u64, 65u64).status == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
-    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store(|fis|::RESULT_KIND_UNIT, @mutable fbuf, 0u64, 65u64, 1u64) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
-
+    // 3. Structural byte field read/store reject live_length exceeding backing buffer length.
     mutable slice_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     mutable slice_hdr: |fis|::StructuralByteFieldHeader = |bs|::bs_field_header_new(1u64, 2u64, 8u64, false, 0u64, true);
     assert_true(|bs|::bs_field_read_slice(|fis|::RESULT_KIND_SCALAR_U8, @slice_hdr, @slice_bytes[..], 0u64, 8u64).status == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);

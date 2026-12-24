@@ -537,7 +537,9 @@ public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
 }
 
 machine fill_scalar_addresses_loop(
-    table: @mutable |csa|::ScalarAddressTable,
+    state: @mutable |csa|::ScalarAddressTableState,
+    entries: @mutable [|csa|::ScalarAddressEntry],
+    slots: @mutable [u64],
     step: u64,
     limit: u64
 )
@@ -549,16 +551,18 @@ machine fill_scalar_addresses_loop(
         false -> {
             let key_id: u64 = (48u64 - step) * 11u64;
             let address: u64 = key_id * 8u64;
-            assert_true(|csa|::scalar_address_table_insert(table, key_id, address) == |csa|::ADDR_OK);
-            assert_true(|csa|::scalar_address_table_insert(table, key_id, address) == |csa|::ADDR_OK);
-            assert_true(|csa|::scalar_address_table_insert(table, key_id, address + 1u64) == |csa|::ADDR_CONFLICT);
-            fill_scalar_addresses_loop(table, step + 1u64, limit)
+            assert_true(|csa|::scalar_address_table_insert_slices(state, entries, slots, key_id, address) == |csa|::ADDR_OK);
+            assert_true(|csa|::scalar_address_table_insert_slices(state, entries, slots, key_id, address) == |csa|::ADDR_OK);
+            assert_true(|csa|::scalar_address_table_insert_slices(state, entries, slots, key_id, address + 1u64) == |csa|::ADDR_CONFLICT);
+            fill_scalar_addresses_loop(state, entries, slots, step + 1u64, limit)
         }
     }
 }
 
 machine verify_scalar_addresses_loop(
-    table: @|csa|::ScalarAddressTable,
+    state: |csa|::ScalarAddressTableState,
+    entries: @[|csa|::ScalarAddressEntry],
+    slots: @[u64],
     step: u64,
     limit: u64
 )
@@ -569,9 +573,9 @@ machine verify_scalar_addresses_loop(
         true -> {},
         false -> {
             let key_id: u64 = (48u64 - step) * 11u64;
-            let hit: |csa|::ScalarAddressLookup = |csa|::scalar_address_table_get(table, key_id);
+            let hit: |csa|::ScalarAddressLookup = |csa|::scalar_address_table_get_slices(state, entries, slots, key_id);
             assert_true(hit.found && hit.address == key_id * 8u64);
-            verify_scalar_addresses_loop(table, step + 1u64, limit)
+            verify_scalar_addresses_loop(state, entries, slots, step + 1u64, limit)
         }
     }
 }
@@ -579,11 +583,13 @@ machine verify_scalar_addresses_loop(
 public machine test_scalar_address_table_rehash_and_conflict()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap {
-    mutable addresses: |csa|::ScalarAddressTable = |csa|::scalar_address_table_empty();
-    fill_scalar_addresses_loop(@mutable addresses, 0u64, 30u64);
-    assert_true(addresses.use_slots && addresses.entry_count == 30u64);
-    verify_scalar_addresses_loop(@addresses, 0u64, 30u64);
-    assert_true(!|csa|::scalar_address_table_get(@addresses, 999999u64).found);
+    mutable state: |csa|::ScalarAddressTableState = |csa|::scalar_address_table_state_empty();
+    mutable entries: [|csa|::ScalarAddressEntry; 64];
+    mutable slots: [u64; 128];
+    fill_scalar_addresses_loop(@mutable state, @mutable entries[..], @mutable slots[..], 0u64, 30u64);
+    assert_true(state.use_slots && state.entry_count == 30u64);
+    verify_scalar_addresses_loop(state, @entries[..], @slots[..], 0u64, 30u64);
+    assert_true(!|csa|::scalar_address_table_get_slices(state, @entries[..], @slots[..], 999999u64).found);
 }
 
 public machine test_wired_all_call_frames_entrypoints()
@@ -766,17 +772,17 @@ public machine test_call_frames_unbounded_slices()
     assert_true(|cf|::cf_scalar_address_table_insert_slices(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 777777u64, 1u64) == |csa|::ADDR_FULL);
 }
 
-machine fill_dirty_u16_slots_loop(
-    table: @mutable |csa|::ScalarAddressTable,
+machine fill_dirty_u64_slots_loop(
+    slots: @mutable [u64],
     slot_index: u64
 )
-    requires slot_index <= |csa|::SCALAR_ADDR_SLOT_COUNT
-    terminates by |csa|::SCALAR_ADDR_SLOT_COUNT - slot_index {
-    transition slot_index == |csa|::SCALAR_ADDR_SLOT_COUNT {
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index {
+    transition slot_index == slots.length {
         true -> {},
         false -> {
-            table.slots[slot_index] = 64u16;
-            fill_dirty_u16_slots_loop(table, slot_index + 1u64)
+            slots[slot_index] = 64u64;
+            fill_dirty_u64_slots_loop(slots, slot_index + 1u64)
         }
     }
 }
@@ -911,21 +917,25 @@ public machine test_call_frames_hardening_tags_atomicity_and_slot_bounds()
     assert_true(mapped_sentinel[0u64] == 555u64 && mapped_sentinel[1u64] == 666u64);
 
     // 5. component_scalar_args: probe_find bounds entry_index < entry_count & promotion clears stale slots.
-    mutable stale_table: |csa|::ScalarAddressTable = |csa|::scalar_address_table_empty();
-    stale_table.entries[5u64] = |csa|::ScalarAddressEntry { key_id: 42u64, address: 9999u64 };
-    stale_table.entry_count = 1u64;
-    stale_table.use_slots = true;
-    // Point every slot at entry_index 5 (>= entry_count 1) -> lookup must ignore stale entry.
-    stale_table.slots[0u64] = 6u16;
-    fill_dirty_u16_slots_loop(@mutable stale_table, 0u64);
-    stale_table.entries[63u64] = |csa|::ScalarAddressEntry { key_id: 42u64, address: 9999u64 };
-    assert_true(!|csa|::scalar_address_table_get(@stale_table, 42u64).found);
+    mutable stale_state: |csa|::ScalarAddressTableState = |csa|::scalar_address_table_state_empty();
+    mutable stale_entries: [|csa|::ScalarAddressEntry; 64];
+    mutable stale_slots: [u64; 128];
+    stale_entries[5u64] = |csa|::ScalarAddressEntry { key_id: 42u64, address: 9999u64 };
+    stale_state.entry_count = 1u64;
+    stale_state.use_slots = true;
+    // Point every slot at entry_index >= entry_count 1 -> lookup must ignore stale entry.
+    stale_slots[0u64] = 6u64;
+    fill_dirty_u64_slots_loop(@mutable stale_slots[..], 0u64);
+    stale_entries[63u64] = |csa|::ScalarAddressEntry { key_id: 42u64, address: 9999u64 };
+    assert_true(!|csa|::scalar_address_table_get_slices(stale_state, @stale_entries[..], @stale_slots[..], 42u64).found);
 
     // Reused table with dirty slots[] promotes cleanly past SCALAR_ADDR_INLINE_LIMIT after clearing stale slots.
-    mutable dirty_promote: |csa|::ScalarAddressTable = |csa|::scalar_address_table_empty();
-    fill_dirty_u16_slots_loop(@mutable dirty_promote, 0u64);
-    fill_scalar_addresses_loop(@mutable dirty_promote, 0u64, 20u64);
-    assert_true(dirty_promote.use_slots && dirty_promote.entry_count == 20u64);
-    verify_scalar_addresses_loop(@dirty_promote, 0u64, 20u64);
-    assert_true(!|csa|::scalar_address_table_get(@dirty_promote, 999999u64).found);
+    mutable dirty_state: |csa|::ScalarAddressTableState = |csa|::scalar_address_table_state_empty();
+    mutable dirty_entries: [|csa|::ScalarAddressEntry; 64];
+    mutable dirty_slots: [u64; 128];
+    fill_dirty_u64_slots_loop(@mutable dirty_slots[..], 0u64);
+    fill_scalar_addresses_loop(@mutable dirty_state, @mutable dirty_entries[..], @mutable dirty_slots[..], 0u64, 20u64);
+    assert_true(dirty_state.use_slots && dirty_state.entry_count == 20u64);
+    verify_scalar_addresses_loop(dirty_state, @dirty_entries[..], @dirty_slots[..], 0u64, 20u64);
+    assert_true(!|csa|::scalar_address_table_get_slices(dirty_state, @dirty_entries[..], @dirty_slots[..], 999999u64).found);
 }
