@@ -736,7 +736,7 @@ machine merge_predecessor_local_states(
                         };
                         let pred_branch: |branch_bounds|::Branch = workspace.branches[pred_slot];
                         let has_branch_local: bool8 = pred_branch.left.local != 0u32 || pred_branch.right.local != 0u32 || pred_branch.alt_valid
-                            || pred_branch.op == |lpir|::OP_LOG_AND;
+                            || pred_branch.op == |lpir|::OP_LOG_AND || pred_branch.op == |lpir|::OP_LOG_OR;
                         let narrow_local: u64 = match workspace.exit_init[cell_slot] && has_branch_local && !program.locals[global_slot].is_mutable
                                 && !program.locals[global_slot].is_param {
                             true -> |branch_bounds|::canonical_local(program, (global_slot + 1u64) as u32) as u64,

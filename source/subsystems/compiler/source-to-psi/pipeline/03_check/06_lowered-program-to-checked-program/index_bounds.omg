@@ -792,9 +792,12 @@ machine call_result_below_length(
         );
         let aid: u64 = arg_val as u64;
         let cid: u64 = collection_val as u64;
-        let by_range: bool8 = aid > 0u64 && aid <= verdict.ranges.length && cid > 0u64 && cid <= workspace.collection_lengths.length && verdict.ranges[aid - 1u64].known
-            && verdict.ranges[aid - 1u64].minimum >= 0i128 && workspace.collection_lengths[cid - 1u64].known && workspace.collection_lengths[cid - 1u64].minimum > 0i128
-            && verdict.ranges[aid - 1u64].maximum < workspace.collection_lengths[cid - 1u64].minimum;
+        let coll_iv: |cverdict|::Interval = match cid > 0u64 {
+            true -> |check_workspace|::collection_length_at(workspace, cid - 1u64),
+            false -> |cverdict|::Interval { .. }
+        };
+        let by_range: bool8 = aid > 0u64 && aid <= verdict.ranges.length && verdict.ranges[aid - 1u64].known && verdict.ranges[aid - 1u64].minimum >= 0i128
+            && coll_iv.known && coll_iv.minimum > 0i128 && verdict.ranges[aid - 1u64].maximum < coll_iv.minimum;
         by_cmp || by_range
     }
 }

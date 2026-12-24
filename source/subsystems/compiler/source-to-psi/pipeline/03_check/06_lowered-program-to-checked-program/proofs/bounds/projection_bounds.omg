@@ -785,7 +785,7 @@ public machine interval(
         id == 0 || id > program.insts.length || (!prior.known && observation in Observation::Length) -> prior,
         observation in Observation::Length && |bounds|::stable_collection_local(program, facts, value) != 0 ->
             refine(program, facts, history, verdict, value, observation, branches, positive, negative, 0, prior),
-        program.insts[id - 1].op != |ir|::OP_FIELD_READ && program.insts[id - 1].op != |ir|::OP_INDEX_READ && program.insts[id - 1].op != |ir|::OP_DEREF ->
+        program.insts[id - 1].op != |ir|::OP_FIELD_READ && program.insts[id - 1].op != |ir|::OP_INDEX_READ && program.insts[id - 1].op != |ir|::OP_DEREF && program.insts[id - 1].op != |ir|::OP_LOAD_LOCAL ->
             prior,
         _ -> refine(program, facts, history, verdict, value, observation, branches, positive, negative, 0, prior)
     }

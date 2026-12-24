@@ -576,7 +576,8 @@ machine comparison(
                         },
                         ..
                     },
-                op == |ir|::OP_LOG_AND -> Branch {
+                op == |ir|::OP_LOG_AND || op == |ir|::OP_LOG_OR ->
+                    Branch {
                         positive: yes,
                         negative: no,
                         op: op,
@@ -1465,6 +1466,15 @@ public machine narrow_with_program(
             dirs[1] = true;
             narrow_local_worklist(program, facts, verdict, local, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
         },
+        branch.op == |ir|::OP_LOG_OR && !positive -> {
+            mutable ids: [u32; 16];
+            mutable dirs: [bool8; 16];
+            ids[0] = branch.left_value;
+            dirs[0] = false;
+            ids[1] = branch.right_value;
+            dirs[1] = false;
+            narrow_local_worklist(program, facts, verdict, local, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
+        },
         is_boolean_truth_branch(branch) -> {
             let init: u32 = unique_immutable_init(program, branch.left_value);
             match init != 0u32 && init != branch.left_value {
@@ -1547,6 +1557,12 @@ machine step_local_condition(
                         interval: prior
                     },
                 sub.op == |ir|::OP_LOG_AND -> ConditionStep { next_count: top, interval: prior },
+                sub.op == |ir|::OP_LOG_OR && !eff_pos ->
+                    ConditionStep {
+                        next_count: push_pair(ids, dirs, count, sub.left_value, sub.right_value, false),
+                        interval: prior
+                    },
+                sub.op == |ir|::OP_LOG_OR -> ConditionStep { next_count: top, interval: prior },
                 is_boolean_truth_branch(sub) -> {
                     let inner: u32 = unique_immutable_init(program, sub.left_value);
                     match inner != 0u32 && inner != sub.left_value {
