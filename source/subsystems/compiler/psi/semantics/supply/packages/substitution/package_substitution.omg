@@ -361,19 +361,6 @@ public machine match_whole_domains_slice(
     }
 }
 
-public machine match_whole_domains(
-    pairs: @[DomainPair],
-    pub_d: @[u64],
-    pub_start: u64,
-    pub_len: u64,
-    act_d: @[u64],
-    act_start: u64,
-    act_len: u64
-) -> bool8 {
-    mutable used: [u8; 64] = zero_value::<[u8; 64]>();
-    match_whole_domains_slice(pairs, pub_d, pub_start, pub_len, act_d, act_start, act_len, @mutable used[..])
-}
-
 machine proj_quals_equal_loop(
     pub_q: @[PathQualRow],
     pub_start: u64,
@@ -490,19 +477,6 @@ public machine match_projected_quals_slice(
                     }
             }
     }
-}
-
-public machine match_projected_quals(
-    pairs: @[DomainPair],
-    pub_q: @[PathQualRow],
-    pub_start: u64,
-    pub_len: u64,
-    act_q: @[PathQualRow],
-    act_start: u64,
-    act_len: u64
-) -> bool8 {
-    mutable used: [u8; 64] = zero_value::<[u8; 64]>();
-    match_projected_quals_slice(pairs, pub_q, pub_start, pub_len, act_q, act_start, act_len, @mutable used[..])
 }
 
 machine field_ids_identical_loop(
@@ -729,22 +703,6 @@ public machine requirements_same_slice(
                     }
             }
     }
-}
-
-public machine requirements_same(
-    reqs: @[ReqClause],
-    pub_start: u64,
-    pub_len: u64,
-    act_start: u64,
-    act_len: u64,
-    fields: @[FieldRow],
-    pf_start: u64,
-    pf_len: u64,
-    af_start: u64,
-    af_len: u64
-) -> bool8 {
-    mutable used: [u8; 64] = zero_value::<[u8; 64]>();
-    requirements_same_slice(reqs, pub_start, pub_len, act_start, act_len, fields, pf_start, pf_len, af_start, af_len, @mutable used[..])
 }
 
 machine push_pending(
@@ -1220,9 +1178,7 @@ machine check_callable_pair(
 }
 
 public const SEEN_COMPARISON_INLINE_LIMIT: u64 = 16u64;
-public const SEEN_COMPARISON_SLOT_COUNT: u64 = 2048u64;
 public const MAX_SUBSTITUTION_ITEMS: u64 = 4294967294u64;
-const SEEN_COMPARISON_SLOT_MASK: u64 = 2047u64;
 
 public data SeenInsertOutcome [copy] {
     inserted: bool8;
@@ -1456,171 +1412,6 @@ public machine seen_comparison_insert_slice(
     }
 }
 
-machine seen_probe_slot(
-    seen: @[Comparison],
-    slots: @[u16],
-    target: Comparison,
-    slot_position: u64,
-    remaining_probes: u64
-) -> u64
-    requires slot_position < SEEN_COMPARISON_SLOT_COUNT && slots.length == SEEN_COMPARISON_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> SEEN_COMPARISON_SLOT_COUNT,
-        false -> {
-            let encoded: u64 = slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> slot_position,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < seen.length && cmp_eq(seen[entry_index], target) {
-                        true -> slot_position,
-                        false -> seen_probe_slot(seen, slots, target, (slot_position + 1u64) & SEEN_COMPARISON_SLOT_MASK, remaining_probes - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine seen_place_slot(
-    slots: @mutable [u16],
-    entry_index: u64,
-    slot_position: u64,
-    remaining_probes: u64
-)
-    requires entry_index < 1024u64 && slot_position < SEEN_COMPARISON_SLOT_COUNT && slots.length == SEEN_COMPARISON_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> {},
-        false ->
-            match slots[slot_position] == 0u16 {
-                true -> {
-                    slots[slot_position] = (entry_index + 1u64) as u16;
-                },
-                false -> seen_place_slot(slots, entry_index, (slot_position + 1u64) & SEEN_COMPARISON_SLOT_MASK, remaining_probes - 1u64)
-            }
-    }
-}
-
-machine seen_promote_loop(
-    seen: @[Comparison],
-    seen_len: u64,
-    slots: @mutable [u16],
-    entry_index: u64
-)
-    requires entry_index <= seen_len && seen_len <= seen.length && seen.length <= 1024u64 && slots.length == SEEN_COMPARISON_SLOT_COUNT
-    terminates by seen_len - entry_index {
-    transition entry_index == seen_len {
-        true -> {},
-        false -> {
-            let start_slot: u64 = hash_comparison(seen[entry_index]) & SEEN_COMPARISON_SLOT_MASK;
-            seen_place_slot(slots, entry_index, start_slot, SEEN_COMPARISON_SLOT_COUNT);
-            seen_promote_loop(seen, seen_len, slots, entry_index + 1u64)
-        }
-    }
-}
-
-public machine seen_comparison_insert(
-    seen: @mutable [Comparison],
-    seen_len: u64,
-    slots: @mutable [u16],
-    promoted: bool8,
-    target: Comparison
-) -> SeenInsertOutcome
-    requires seen_len <= seen.length && seen.length <= 1024u64 {
-    match !promoted {
-        true ->
-            match seen_scan_inline(seen, seen_len, target, 0u64) {
-                true -> SeenInsertOutcome {
-                        inserted: false,
-                        overflow: false,
-                        seen_len: seen_len,
-                        promoted: false
-                    },
-                false ->
-                    match seen_len < seen.length {
-                        false -> SeenInsertOutcome {
-                                inserted: false,
-                                overflow: true,
-                                seen_len: seen_len,
-                                promoted: false
-                            },
-                        true -> {
-                            seen[seen_len] = target;
-                            let next_seen_len: u64 = seen_len + 1u64;
-                            match next_seen_len > SEEN_COMPARISON_INLINE_LIMIT && slots.length == SEEN_COMPARISON_SLOT_COUNT {
-                                true -> {
-                                    seen_promote_loop(seen, next_seen_len, slots, 0u64);
-                                    SeenInsertOutcome {
-                                        inserted: true,
-                                        overflow: false,
-                                        seen_len: next_seen_len,
-                                        promoted: true
-                                    }
-                                },
-                                false -> SeenInsertOutcome {
-                                        inserted: true,
-                                        overflow: false,
-                                        seen_len: next_seen_len,
-                                        promoted: false
-                                    }
-                            }
-                        }
-                    }
-            },
-        false ->
-            match slots.length == SEEN_COMPARISON_SLOT_COUNT {
-                false -> SeenInsertOutcome {
-                        inserted: false,
-                        overflow: true,
-                        seen_len: seen_len,
-                        promoted: true
-                    },
-                true -> {
-                    let start_slot: u64 = hash_comparison(target) & SEEN_COMPARISON_SLOT_MASK;
-                    let slot: u64 = seen_probe_slot(seen, slots, target, start_slot, SEEN_COMPARISON_SLOT_COUNT);
-                    match slot < SEEN_COMPARISON_SLOT_COUNT {
-                        false -> SeenInsertOutcome {
-                                inserted: false,
-                                overflow: true,
-                                seen_len: seen_len,
-                                promoted: true
-                            },
-                        true ->
-                            match slots[slot] != 0u16 {
-                                true -> SeenInsertOutcome {
-                                        inserted: false,
-                                        overflow: false,
-                                        seen_len: seen_len,
-                                        promoted: true
-                                    },
-                                false ->
-                                    match seen_len < seen.length {
-                                        false -> SeenInsertOutcome {
-                                                inserted: false,
-                                                overflow: true,
-                                                seen_len: seen_len,
-                                                promoted: true
-                                            },
-                                        true -> {
-                                            seen[seen_len] = target;
-                                            slots[slot] = (seen_len + 1u64) as u16;
-                                            SeenInsertOutcome {
-                                                inserted: true,
-                                                overflow: false,
-                                                seen_len: seen_len + 1u64,
-                                                promoted: true
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-                }
-            }
-    }
-}
-
 machine substitution_dfs_slice(
     types: @[TypeRow],
     fields: @[FieldRow],
@@ -1814,141 +1605,5 @@ public machine substitution_admits_callable_slice(
                 false,
                 used_scratch
             )
-    }
-}
-
-public machine substitution_admits_field(
-    types: @[TypeRow],
-    fields: @[FieldRow],
-    reqs: @[ReqClause],
-    callables: @[CallableRow],
-    params: @[ParamRow],
-    whole_domains: @[u64],
-    proj_quals: @[PathQualRow],
-    domain_pairs: @[DomainPair],
-    pub_w: @[u64],
-    act_w: @[u64],
-    pub_field: FieldRow,
-    act_field: FieldRow,
-    pending: @mutable [Comparison],
-    seen: @mutable [Comparison]
-) -> bool8 {
-    match pending.length <= 1024u64 && seen.length <= 1024u64 {
-        false -> false,
-        true -> {
-            mutable used_scratch: [u8; 64] = zero_value::<[u8; 64]>();
-            match seen.length <= SEEN_COMPARISON_INLINE_LIMIT {
-                true -> {
-                    mutable empty_slots: [u32; 0] = [];
-                    substitution_admits_field_slice(
-                        types,
-                        fields,
-                        reqs,
-                        callables,
-                        params,
-                        whole_domains,
-                        proj_quals,
-                        domain_pairs,
-                        pub_w,
-                        act_w,
-                        pub_field,
-                        act_field,
-                        pending,
-                        seen,
-                        @mutable empty_slots[..],
-                        @mutable used_scratch[..]
-                    )
-                },
-                false -> {
-                    mutable seen_slots: [u32; 2048] = zero_value::<[u32; 2048]>();
-                    substitution_admits_field_slice(
-                        types,
-                        fields,
-                        reqs,
-                        callables,
-                        params,
-                        whole_domains,
-                        proj_quals,
-                        domain_pairs,
-                        pub_w,
-                        act_w,
-                        pub_field,
-                        act_field,
-                        pending,
-                        seen,
-                        @mutable seen_slots[..],
-                        @mutable used_scratch[..]
-                    )
-                }
-            }
-        }
-    }
-}
-
-public machine substitution_admits_callable(
-    types: @[TypeRow],
-    fields: @[FieldRow],
-    reqs: @[ReqClause],
-    callables: @[CallableRow],
-    params: @[ParamRow],
-    whole_domains: @[u64],
-    proj_quals: @[PathQualRow],
-    domain_pairs: @[DomainPair],
-    pub_w: @[u64],
-    act_w: @[u64],
-    from_callable: u64,
-    to_callable: u64,
-    pending: @mutable [Comparison],
-    seen: @mutable [Comparison]
-) -> bool8 {
-    match pending.length <= 1024u64 && seen.length <= 1024u64 {
-        false -> false,
-        true -> {
-            mutable used_scratch: [u8; 64] = zero_value::<[u8; 64]>();
-            match seen.length <= SEEN_COMPARISON_INLINE_LIMIT {
-                true -> {
-                    mutable empty_slots: [u32; 0] = [];
-                    substitution_admits_callable_slice(
-                        types,
-                        fields,
-                        reqs,
-                        callables,
-                        params,
-                        whole_domains,
-                        proj_quals,
-                        domain_pairs,
-                        pub_w,
-                        act_w,
-                        from_callable,
-                        to_callable,
-                        pending,
-                        seen,
-                        @mutable empty_slots[..],
-                        @mutable used_scratch[..]
-                    )
-                },
-                false -> {
-                    mutable seen_slots: [u32; 2048] = zero_value::<[u32; 2048]>();
-                    substitution_admits_callable_slice(
-                        types,
-                        fields,
-                        reqs,
-                        callables,
-                        params,
-                        whole_domains,
-                        proj_quals,
-                        domain_pairs,
-                        pub_w,
-                        act_w,
-                        from_callable,
-                        to_callable,
-                        pending,
-                        seen,
-                        @mutable seen_slots[..],
-                        @mutable used_scratch[..]
-                    )
-                }
-            }
-        }
     }
 }
