@@ -175,6 +175,7 @@ public machine window(
             };
             let maximum: u64 = (stop.range.maximum as u64) -| (start.range.minimum as u64);
             let proven: bool8 = returned.ordered || ordered(relation) || start_sub_at_most_stop(program, facts, verdict, instruction.arg_b, stop, stop_length)
+                || start_sum_at_most_stop(program, facts, verdict, machine_idx, instruction.arg_b, stop, stop_length, history, branches, positive, negative)
                 || (stop_length && stop.local == length.local && stop.delta == 0 && fits_window(program, machine_idx, start, length.local, 0))
                 || |projection_order|::at_most(program, history, instruction.arg_b, stop_unwrapped as u32, false, branches, positive, negative);
             match !proven || minimum > maximum {
@@ -191,6 +192,53 @@ public machine window(
 data ReturnedOrder [copy] {
     ordered: bool8;
     bounded: bool8;
+}
+
+// A proved exact unsigned `u64` addition `a + b` is `<= stop` whenever
+// dominating branches establish `a + b <= stop` or `b <= stop - a`
+// (such as `@source[operand_start + written.length..operand_end]`).
+machine start_sum_at_most_stop(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    start_val: u32,
+    stop: |bounds|::Operand,
+    stop_length: bool8,
+    history: @|projection|::History,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let start_init: u32 = |bounds|::unique_immutable_init(program, start_val);
+    let idx: u64 = start_init as u64;
+    transition stop.local == 0u32 || stop.delta != 0i128 || idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length || idx > verdict.exact_arithmetic_proved.length
+            || !verdict.exact_arithmetic_proved[idx - 1u64] {
+        true -> false,
+        false -> {
+            let inst: |ir|::LoweredInst = program.insts[idx - 1u64];
+            match inst.op == |ir|::OP_ADD && inst.imm_u64 == 0u64 && inst.type_id == |types|::TYPE_U64 {
+                false -> false,
+                true ->
+                    |difference|::branch_difference_bound(
+                        program,
+                        facts,
+                        verdict,
+                        history,
+                        |types|::TYPE_U64,
+                        machine_idx,
+                        branches,
+                        positive,
+                        negative,
+                        inst.arg_a,
+                        inst.arg_b,
+                        false,
+                        stop.local,
+                        stop_length
+                    ).proved
+            }
+        }
+    }
 }
 
 // An exact or saturating unsigned `u64` subtraction `minuend - subtrahend`
