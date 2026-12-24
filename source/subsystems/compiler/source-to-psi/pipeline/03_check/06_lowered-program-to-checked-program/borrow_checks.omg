@@ -455,7 +455,7 @@ machine other_block_insts_clean(
         true -> true,
         false -> {
             let inst: |lpir|::LoweredInst = program.insts[slot];
-            let local_use: bool8 = (inst.op == |lpir|::OP_LOAD_LOCAL || inst.op == |lpir|::OP_STORE_LOCAL) && inst.arg_a == storage_id;
+            let local_use: bool8 = storage_id != 0u32 && (inst.op == |lpir|::OP_LOAD_LOCAL || inst.op == |lpir|::OP_STORE_LOCAL) && inst.arg_a == storage_id;
             let ssa_use: bool8 = inst_uses_ssa_target(program, inst, loan_id) || inst_uses_any_derived(program, inst, derived, derived_count, 0u64);
             match local_use || ssa_use {
                 true -> false,
@@ -515,6 +515,60 @@ machine other_blocks_clean(
     }
 }
 
+machine scan_temp_block_for_death(
+    program: @|lpir|::LoweredProgram,
+    slot: u64,
+    end: u64,
+    inst_id: u32,
+    derived: @mutable [u32; 128],
+    derived_count: u64
+) -> BlockDeathResult
+    requires slot <= end && end <= program.insts.length && derived_count <= 128u64
+    ensures result.derived_count <= 128u64
+    terminates by end - slot {
+    transition slot == end {
+        true -> BlockDeathResult { ok: true, derived_count: derived_count },
+        false -> {
+            let cur_id: u32 = (slot + 1u64) as u32;
+            let inst: |lpir|::LoweredInst = program.insts[slot];
+            let uses_derived: bool8 = inst_uses_any_derived(program, inst, derived, derived_count, 0u64);
+            transition {
+                !uses_derived -> scan_temp_block_for_death(program, slot + 1u64, end, inst_id, derived, derived_count),
+                cur_id >= inst_id -> BlockDeathResult { .. },
+                _ -> {
+                    let step: StepDerived = check_derived_use(derived, derived_count, cur_id, inst);
+                    match step.ok {
+                        true -> scan_temp_block_for_death(program, slot + 1u64, end, inst_id, derived, step.next_count),
+                        false -> BlockDeathResult { .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine temp_loan_dead_before(
+    program: @|lpir|::LoweredProgram,
+    m: |lpir|::LoweredMachine,
+    b_slot: u64,
+    blk: |lpir|::LoweredBlock,
+    start_slot: u64,
+    b_end: u64,
+    loan_id: u32,
+    inst_id: u32
+) -> bool8
+    requires start_slot <= b_end && b_end <= program.insts.length {
+    mutable derived: [u32; 128];
+    derived[0] = loan_id;
+    let death: BlockDeathResult = scan_temp_block_for_death(program, start_slot, b_end, inst_id, @mutable derived, 1u64);
+    let term_dirty: bool8 = blk.term_val_a == loan_id || blk.term_val_b == loan_id || in_derived_list(@derived, death.derived_count, 0u64, blk.term_val_a)
+        || in_derived_list(@derived, death.derived_count, 0u64, blk.term_val_b);
+    match death.ok && !term_dirty && death.derived_count <= 128u64 {
+        true -> other_blocks_clean(program, m.block_start as u64, 0u64, m.block_count as u64, b_slot, loan_id, 0u32, @derived, death.derived_count),
+        false -> false
+    }
+}
+
 machine loan_dead_before(
     program: @|lpir|::LoweredProgram,
     machine_idx: u32,
@@ -551,7 +605,17 @@ machine loan_dead_before(
                     let m_local_end: u64 = m_local_start +| (m.local_count as u64);
                     transition !binding.ok || binding.storage_id == 0u32 || binding.store_id >= inst_id || storage_slot < m_local_start || storage_slot >= m_local_end
                             || storage_slot >= program.locals.length || storage_slot >= (program.local_count as u64) {
-                        true -> false,
+                        true ->
+                            (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && temp_loan_dead_before(
+                                program,
+                                m,
+                                b_slot,
+                                blk,
+                                loan_slot + 1u64,
+                                b_end,
+                                loan_id,
+                                inst_id
+                            ),
                         false -> {
                             let local: |lpir|::LoweredLocal = program.locals[storage_slot];
                             transition local.is_mutable || local.is_param {

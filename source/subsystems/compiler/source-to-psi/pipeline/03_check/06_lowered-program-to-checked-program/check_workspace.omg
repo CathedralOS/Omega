@@ -20,7 +20,7 @@ const OFFSET_COUNT: u64 = MAX_MACHINE_BLOCKS + 1u64;
 const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
 // Each machine reuses the same exit storage. Pack one row of its own
 // locals per block so short machines can spend the budget on wider rows.
-const MAX_BLOCK_LOCAL_SLOTS: u64 = 16384u64;
+const MAX_BLOCK_LOCAL_SLOTS: u64 = 65536u64;
 public const MAX_FACT_NODES: u64 = 512u64;
 public const MAX_FACT_PROBE_SLOTS: u64 = 1024u64;
 public const MAX_ESTABLISHED_EMBEDS: u64 = 128u64;

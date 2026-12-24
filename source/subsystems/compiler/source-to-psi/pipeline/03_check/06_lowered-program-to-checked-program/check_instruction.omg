@@ -1219,7 +1219,17 @@ machine check_instruction(
                                         inst.arg_b
                                     ),
                                 inst.imm_u64 == 0 -> {
-                                    |domain_checks|::check_integer_cast(program, facts, inst, machine_idx, block_idx, inst_slot, workspace, verdict);
+                                    |domain_checks|::check_integer_cast(
+                                        program,
+                                        facts,
+                                        inst,
+                                        machine_idx,
+                                        block_idx,
+                                        block_local_slot,
+                                        inst_slot,
+                                        workspace,
+                                        verdict
+                                    );
                                     propagate_same_carrier_cast_metadata(program, inst, inst_slot, workspace);
                                     match |lowered_types|::is_boolean_type(@facts.pool, inst.type_id as u32) && inst.arg_a > 0u32 && (inst.arg_a as u64) <= |cverdict|::MAX_CHECKED_VALUES {
                                         true -> {

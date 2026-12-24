@@ -72,6 +72,41 @@ machine order(
                         |bounds|::stable_local(program, inst.arg_a),
                         a
                     ));
+                    let rhs_sub_minuend: u32 = match !is_signed && rhs > 0u32 && (rhs as u64) <= program.insts.length && ((rhs - 1u32) as u64) < verdict.exact_arithmetic_proved.length
+                            && verdict.exact_arithmetic_proved[(rhs - 1u32) as u64] && program.insts[(rhs - 1u32) as u64].op == |ir|::OP_SUB && (program.insts[(rhs - 1u32) as u64].imm_u64 == 0u64
+                            || program.insts[(rhs - 1u32) as u64].imm_u64 == 2u64 || program.insts[(rhs - 1u32) as u64].imm_u64 == 3u64) {
+                        true -> program.insts[(rhs - 1u32) as u64].arg_a,
+                        false -> 0u32
+                    };
+                    let sub_minuend_ok: bool8 = edge.less && rhs_sub_minuend != 0u32 && (|collection_bounds|::result_order(
+                        program,
+                        facts,
+                        machine_idx,
+                        rhs_sub_minuend,
+                        lhs,
+                        0
+                    ).ordered || value_at_most_upper(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        machine_idx,
+                        inst.type_id as u32,
+                        rhs_sub_minuend,
+                        inst.arg_a,
+                        lhs,
+                        |bounds|::stable_local(program, inst.arg_a),
+                        a
+                    ) || (a.length && inst.type_id == |types|::TYPE_U64 && |order_proof|::at_most(
+                        program,
+                        machine_idx,
+                        |bounds|::operand(program, facts, verdict, rhs_sub_minuend),
+                        a.local,
+                        true,
+                        branches,
+                        @dominators.positive,
+                        @dominators.negative
+                    )));
                     let bounded: bool8 = a.length && inst.type_id == |types|::TYPE_U64 && |order_proof|::at_most(
                         program,
                         machine_idx,
@@ -82,7 +117,7 @@ machine order(
                         @dominators.positive,
                         @dominators.negative
                     );
-                    transition returned || bounded || (a.length && |projection|::guarded_field_length(
+                    transition returned || sub_minuend_ok || bounded || (a.length && |projection|::guarded_field_length(
                             program,
                             facts,
                             history,
