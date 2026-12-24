@@ -233,6 +233,16 @@ fn check_prepared_machine(
     let mut reused_seals: Vec<terminal_codec::ObligationEvidenceSeal> = Vec::new();
     let verified_goals = super::goals::VerifiedGoalTable::default();
     let (module, id) = (prepared.module, prepared.id);
+    // Verify the Pass 1 `PropositionContext` once per machine instead of
+    // re-running full structural equality on every arrival and obligation.
+    let proof_hints = match proof_hints {
+        Some(super::MachineProofHints::Reuse { hints, .. })
+            if !hints.context_matches(prepared.context) =>
+        {
+            None
+        }
+        other => other,
+    };
     if let Some(super::MachineProofHints::Capture(sink)) = proof_hints
         && let Ok(mut guard) = sink.lock()
     {
@@ -363,7 +373,7 @@ fn check_prepared_machine(
                 id,
                 activity,
                 proof_hints: None,
-                verified_goals: None,
+                verified_goals: Some(&verified_goals),
             },
             Construct::Machine,
         ),

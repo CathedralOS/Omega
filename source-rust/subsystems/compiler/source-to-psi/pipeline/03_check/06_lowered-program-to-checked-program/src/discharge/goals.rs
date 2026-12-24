@@ -717,6 +717,141 @@ pub(crate) enum ArrivalOutcome {
 }
 
 const ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD: usize = 16;
+const EMPTY_HYPOTHESIS_SLOT: u32 = u32::MAX;
+const MAX_HYPOTHESIS_SCRATCH_CAPACITY: usize = 4096;
+const AXIOM_INDEX_BIT: u32 = 1 << 31;
+
+#[derive(Clone, Copy)]
+struct HypothesisHashSlot {
+    hash: u64,
+    tagged_index: u32,
+}
+
+const EMPTY_HYPOTHESIS_HASH_SLOT: HypothesisHashSlot = HypothesisHashSlot {
+    hash: 0,
+    tagged_index: EMPTY_HYPOTHESIS_SLOT,
+};
+const _: () = assert!(std::mem::size_of::<HypothesisHashSlot>() == 16);
+
+#[derive(Default)]
+struct HypothesisProbeScratch {
+    slots: Vec<HypothesisHashSlot>,
+    dirty: Vec<u32>,
+}
+
+impl HypothesisProbeScratch {
+    fn prepare(&mut self, expected_entries: usize) -> usize {
+        let capacity = expected_entries
+            .saturating_mul(2)
+            .max(ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD * 2)
+            .next_power_of_two();
+        if self.slots.len() < capacity {
+            self.slots.clear();
+            self.slots.resize(capacity, EMPTY_HYPOTHESIS_HASH_SLOT);
+            self.dirty.clear();
+        } else {
+            for slot in self.dirty.drain(..) {
+                self.slots[slot as usize] = EMPTY_HYPOTHESIS_HASH_SLOT;
+            }
+        }
+        self.slots.len() - 1
+    }
+
+    fn insert_if_absent<
+        Assumptions: std::borrow::Borrow<Proposition>,
+        Axioms: std::borrow::Borrow<Proposition>,
+    >(
+        &mut self,
+        mask: usize,
+        hash: u64,
+        tagged_index: u32,
+        proposition: &Proposition,
+        assumptions: &[Assumptions],
+        axioms: &[Axioms],
+    ) {
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let existing = self.slots[slot_position];
+            if existing.tagged_index == EMPTY_HYPOTHESIS_SLOT {
+                self.slots[slot_position] = HypothesisHashSlot { hash, tagged_index };
+                self.dirty
+                    .push(u32::try_from(slot_position).expect("hypothesis slot overflow"));
+                return;
+            }
+            if existing.hash == hash {
+                let existing_prop = if (existing.tagged_index & AXIOM_INDEX_BIT) == 0 {
+                    assumptions[existing.tagged_index as usize].borrow()
+                } else {
+                    axioms[(existing.tagged_index & !AXIOM_INDEX_BIT) as usize].borrow()
+                };
+                if existing_prop == proposition {
+                    return;
+                }
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn lookup<
+        Assumptions: std::borrow::Borrow<Proposition>,
+        Axioms: std::borrow::Borrow<Proposition>,
+    >(
+        &self,
+        mask: usize,
+        hash: u64,
+        proposition: &Proposition,
+        assumptions: &[Assumptions],
+        axioms: &[Axioms],
+    ) -> Option<u32> {
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let existing = self.slots[slot_position];
+            if existing.tagged_index == EMPTY_HYPOTHESIS_SLOT {
+                return None;
+            }
+            if existing.hash == hash {
+                let existing_prop = if (existing.tagged_index & AXIOM_INDEX_BIT) == 0 {
+                    assumptions[existing.tagged_index as usize].borrow()
+                } else {
+                    axioms[(existing.tagged_index & !AXIOM_INDEX_BIT) as usize].borrow()
+                };
+                if existing_prop == proposition {
+                    return Some(existing.tagged_index);
+                }
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn release(mut self) {
+        if self.slots.len() > MAX_HYPOTHESIS_SCRATCH_CAPACITY {
+            self.slots = Vec::new();
+            self.dirty = Vec::new();
+        } else {
+            for slot in self.dirty.drain(..) {
+                self.slots[slot as usize] = EMPTY_HYPOTHESIS_HASH_SLOT;
+            }
+        }
+        HYPOTHESIS_PROBE_SCRATCH.with(|cell| {
+            if let Ok(mut slot) = cell.try_borrow_mut() {
+                *slot = self;
+            }
+        });
+    }
+
+    fn acquire() -> Self {
+        HYPOTHESIS_PROBE_SCRATCH.with(|cell| {
+            cell.try_borrow_mut()
+                .map(|mut slot| std::mem::take(&mut *slot))
+                .unwrap_or_default()
+        })
+    }
+}
+
+thread_local! {
+    static HYPOTHESIS_PROBE_SCRATCH: std::cell::RefCell<HypothesisProbeScratch> =
+        std::cell::RefCell::new(HypothesisProbeScratch::default());
+}
 
 fn proposition_present_in_bucket<Available: std::borrow::Borrow<Proposition>>(
     knowledge: Option<&SharedKnowledgeIndex>,
@@ -812,61 +947,195 @@ fn boolean_condition_entailed_by_alias(
     false
 }
 
-fn all_propositions_admitted_in_hypotheses(
+fn admit_hint_propositions_pair(
     knowledge: Option<&SharedKnowledgeIndex>,
-    needed_propositions: &[Proposition],
-    needed_hashes: &[u64],
+    needed_assumptions: &[Proposition],
+    needed_assumption_hashes: &[u64],
+    needed_axioms: &[Proposition],
+    needed_axiom_hashes: &[u64],
     hypotheses: &Hypotheses<&Proposition>,
-    goal_for_observation_axioms: Option<&Proposition>,
+    goal_for_observation_axioms: &Proposition,
     allow_boolean_alias: bool,
     collect_retained: bool,
 ) -> Option<(Vec<Proposition>, Vec<Proposition>)> {
-    if needed_propositions.is_empty() {
+    let total_needed = needed_assumptions.len() + needed_axioms.len();
+    if total_needed == 0 {
         return Some((Vec::new(), Vec::new()));
     }
+    let total_available = hypotheses.assumptions.len() + hypotheses.axioms.len();
+    let use_probe = total_needed >= 3
+        && total_available > ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD
+        && hypotheses.assumptions.len() < (AXIOM_INDEX_BIT as usize)
+        && hypotheses.axioms.len() < (AXIOM_INDEX_BIT as usize);
     let mut in_assumptions = if collect_retained {
-        Vec::with_capacity(needed_propositions.len())
+        Vec::with_capacity(needed_assumptions.len())
     } else {
         Vec::new()
     };
-    let mut in_axioms = Vec::new();
+    let mut in_axioms = if collect_retained {
+        Vec::with_capacity(needed_axioms.len())
+    } else {
+        Vec::new()
+    };
     let mut observation_axioms: Option<std::borrow::Cow<'_, [Proposition]>> = None;
-    for (needed, &needed_hash) in needed_propositions.iter().zip(needed_hashes) {
-        if proposition_present_in_bucket(
-            knowledge,
-            needed,
-            needed_hash,
-            &hypotheses.assumptions,
-            &hypotheses.assumption_rows,
-        ) {
-            if collect_retained {
-                in_assumptions.push(needed.clone());
+    if !use_probe {
+        for (needed, &needed_hash) in needed_assumptions.iter().zip(needed_assumption_hashes) {
+            if proposition_present_in_bucket(
+                knowledge,
+                needed,
+                needed_hash,
+                &hypotheses.assumptions,
+                &hypotheses.assumption_rows,
+            ) {
+                if collect_retained {
+                    in_assumptions.push(needed.clone());
+                }
+            } else if proposition_present_in_bucket(
+                knowledge,
+                needed,
+                needed_hash,
+                &hypotheses.axioms,
+                &hypotheses.axiom_rows,
+            ) {
+                if collect_retained {
+                    in_axioms.push(needed.clone());
+                }
+            } else if allow_boolean_alias && boolean_condition_entailed_by_alias(needed, hypotheses)
+            {
+                debug_assert!(!collect_retained);
+            } else {
+                return None;
             }
-        } else if proposition_present_in_bucket(
-            knowledge,
-            needed,
-            needed_hash,
-            &hypotheses.axioms,
-            &hypotheses.axiom_rows,
-        ) {
-            if collect_retained {
-                in_axioms.push(needed.clone());
-            }
-        } else if let Some(goal) = goal_for_observation_axioms
-            && observation_axioms
-                .get_or_insert_with(|| formed_observation_axioms(goal, &[][..]))
+        }
+        for (needed, &needed_hash) in needed_axioms.iter().zip(needed_axiom_hashes) {
+            if proposition_present_in_bucket(
+                knowledge,
+                needed,
+                needed_hash,
+                &hypotheses.assumptions,
+                &hypotheses.assumption_rows,
+            ) {
+                if collect_retained {
+                    in_assumptions.push(needed.clone());
+                }
+            } else if proposition_present_in_bucket(
+                knowledge,
+                needed,
+                needed_hash,
+                &hypotheses.axioms,
+                &hypotheses.axiom_rows,
+            ) || observation_axioms
+                .get_or_insert_with(|| {
+                    formed_observation_axioms(goal_for_observation_axioms, &[][..])
+                })
                 .contains(needed)
-        {
+            {
+                if collect_retained {
+                    in_axioms.push(needed.clone());
+                }
+            } else {
+                return None;
+            }
+        }
+        return Some((in_assumptions, in_axioms));
+    }
+    use std::hash::BuildHasher;
+    let hash_avail = |row_id: terminal_check_tables::KnowledgeId, prop: &Proposition| -> u64 {
+        match knowledge {
+            Some(index) => index.row_prop_hash(row_id, prop),
+            None => arena::BuildIndexHasher.hash_one(prop) | 1,
+        }
+    };
+    let mut scratch = HypothesisProbeScratch::acquire();
+    let mask = scratch.prepare(total_available);
+    for (idx, (&row_id, &prop)) in hypotheses
+        .assumption_rows
+        .iter()
+        .zip(hypotheses.assumptions.iter())
+        .enumerate()
+    {
+        let hash = hash_avail(row_id, prop);
+        scratch.insert_if_absent(
+            mask,
+            hash,
+            idx as u32,
+            prop,
+            &hypotheses.assumptions,
+            &hypotheses.axioms,
+        );
+    }
+    for (idx, (&row_id, prop)) in hypotheses
+        .axiom_rows
+        .iter()
+        .zip(hypotheses.axioms.iter())
+        .enumerate()
+    {
+        let hash = hash_avail(row_id, prop);
+        scratch.insert_if_absent(
+            mask,
+            hash,
+            (idx as u32) | AXIOM_INDEX_BIT,
+            prop,
+            &hypotheses.assumptions,
+            &hypotheses.axioms,
+        );
+    }
+    let mut ok = true;
+    for (needed, &needed_hash) in needed_assumptions.iter().zip(needed_assumption_hashes) {
+        if let Some(tagged) = scratch.lookup(
+            mask,
+            needed_hash,
+            needed,
+            &hypotheses.assumptions,
+            &hypotheses.axioms,
+        ) {
             if collect_retained {
-                in_axioms.push(needed.clone());
+                if (tagged & AXIOM_INDEX_BIT) == 0 {
+                    in_assumptions.push(needed.clone());
+                } else {
+                    in_axioms.push(needed.clone());
+                }
             }
         } else if allow_boolean_alias && boolean_condition_entailed_by_alias(needed, hypotheses) {
             debug_assert!(!collect_retained);
         } else {
-            return None;
+            ok = false;
+            break;
         }
     }
-    Some((in_assumptions, in_axioms))
+    if ok {
+        for (needed, &needed_hash) in needed_axioms.iter().zip(needed_axiom_hashes) {
+            if let Some(tagged) = scratch.lookup(
+                mask,
+                needed_hash,
+                needed,
+                &hypotheses.assumptions,
+                &hypotheses.axioms,
+            ) {
+                if collect_retained {
+                    if (tagged & AXIOM_INDEX_BIT) == 0 {
+                        in_assumptions.push(needed.clone());
+                    } else {
+                        in_axioms.push(needed.clone());
+                    }
+                }
+            } else if observation_axioms
+                .get_or_insert_with(|| {
+                    formed_observation_axioms(goal_for_observation_axioms, &[][..])
+                })
+                .contains(needed)
+            {
+                if collect_retained {
+                    in_axioms.push(needed.clone());
+                }
+            } else {
+                ok = false;
+                break;
+            }
+        }
+    }
+    scratch.release();
+    ok.then_some((in_assumptions, in_axioms))
 }
 
 fn resolve_hypothesis_rows_hashed<Available: std::borrow::Borrow<Proposition>>(
@@ -907,15 +1176,8 @@ fn resolve_hypothesis_rows_hashed<Available: std::borrow::Borrow<Proposition>>(
         }
         return Some(resolved);
     }
-    const EMPTY_SLOT: u32 = u32::MAX;
-    let capacity = available_propositions
-        .len()
-        .saturating_mul(2)
-        .max(ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD * 2)
-        .next_power_of_two();
-    let mask = capacity - 1;
-    let mut slots: Vec<u32> = vec![EMPTY_SLOT; capacity];
-    let mut avail_hashes: Vec<u64> = Vec::with_capacity(available_propositions.len());
+    let mut scratch = HypothesisProbeScratch::acquire();
+    let mask = scratch.prepare(available_propositions.len());
     for (hypothesis_index, (&row_id, proposition)) in available_rows
         .iter()
         .zip(available_propositions.iter())
@@ -923,46 +1185,33 @@ fn resolve_hypothesis_rows_hashed<Available: std::borrow::Borrow<Proposition>>(
     {
         let proposition = proposition.borrow();
         let hash = hash_avail(row_id, proposition);
-        avail_hashes.push(hash);
         let hypothesis_slot =
             u32::try_from(hypothesis_index).expect("hypothesis lookup exceeded u32 limit");
-        let mut slot_position = (hash as usize) & mask;
-        loop {
-            let existing_slot = slots[slot_position];
-            if existing_slot == EMPTY_SLOT {
-                slots[slot_position] = hypothesis_slot;
-                break;
-            }
-            let existing_index = existing_slot as usize;
-            if avail_hashes[existing_index] == hash
-                && available_propositions[existing_index].borrow() == proposition
-            {
-                break;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
+        scratch.insert_if_absent(
+            mask,
+            hash,
+            hypothesis_slot,
+            proposition,
+            available_propositions,
+            &[] as &[&Proposition],
+        );
     }
+    let mut missing = false;
     for (needed, &needed_hash) in needed_propositions.iter().zip(needed_hashes) {
-        let mut slot_position = (needed_hash as usize) & mask;
-        let mut matched_index = None;
-        loop {
-            let existing_slot = slots[slot_position];
-            if existing_slot == EMPTY_SLOT {
-                break;
-            }
-            let existing_index = existing_slot as usize;
-            if avail_hashes[existing_index] == needed_hash
-                && available_propositions[existing_index].borrow() == needed
-            {
-                matched_index = Some(existing_index);
-                break;
-            }
-            slot_position = (slot_position + 1) & mask;
-        }
-        let hypothesis_index = matched_index?;
-        resolved.push(available_rows[hypothesis_index]);
+        let Some(hypothesis_index) = scratch.lookup(
+            mask,
+            needed_hash,
+            needed,
+            available_propositions,
+            &[] as &[&Proposition],
+        ) else {
+            missing = true;
+            break;
+        };
+        resolved.push(available_rows[hypothesis_index as usize]);
     }
-    Some(resolved)
+    scratch.release();
+    (!missing).then_some(resolved)
 }
 
 impl VerifiedArrivalEvidence {
@@ -1309,28 +1558,18 @@ pub(crate) fn decide_indexed_with_arrivals(
             cache: retain_verified,
         } = disposition
         {
-            let (mut retained_assumptions, mut retained_axioms) =
-                all_propositions_admitted_in_hypotheses(
-                    Some(knowledge),
-                    &hint.used_assumptions,
-                    &hint.used_assumption_hashes,
-                    hypotheses,
-                    None,
-                    !retain_verified,
-                    retain_verified,
-                )?;
-            let (more_assumptions, more_axioms) = all_propositions_admitted_in_hypotheses(
+            let (retained_assumptions, retained_axioms) = admit_hint_propositions_pair(
                 Some(knowledge),
+                &hint.used_assumptions,
+                &hint.used_assumption_hashes,
                 &hint.used_axioms,
                 &hint.used_axiom_hashes,
                 hypotheses,
-                Some(goal),
-                false,
+                goal,
+                !retain_verified,
                 retain_verified,
             )?;
             if retain_verified && let Some(entry) = verified_arrivals.get(slot) {
-                retained_assumptions.extend(more_assumptions);
-                retained_axioms.extend(more_axioms);
                 let mut cell = entry.lock().expect("verified arrival");
                 *cell = Some(VerifiedArrivalEvidence::new(
                     retained_assumptions,
@@ -1436,7 +1675,6 @@ pub(crate) fn decide_indexed_with_arrivals(
             return Ok(ArrivalOutcome::Verified);
         }
         if let Some(MachineProofHints::Reuse { hints, .. }) = proof_hints
-            && hints.context_matches(context)
             && let Some(hint) = hints.find(obligation, point, &goal)
         {
             if let Some(outcome) = try_hint(&shared_index, hint, &goal, hypotheses) {
@@ -1704,7 +1942,6 @@ pub(crate) fn decide_indexed_discharged(
         allow_collection_seal_reuse,
         ..
     }) = proof_hints
-        && hints.context_matches(context)
         && let Some(hint) = hints.find(obligation, point, &goal)
     {
         let reusable_verified_or_seal = match seal_mode {
@@ -1734,26 +1971,18 @@ pub(crate) fn decide_indexed_discharged(
              hypotheses: &Hypotheses<&Proposition>|
              -> Option<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)> {
                 if let Some(maybe_seal) = reusable_verified_or_seal {
-                    if all_propositions_admitted_in_hypotheses(
+                    if admit_hint_propositions_pair(
                         Some(knowledge),
                         &hint.used_assumptions,
                         &hint.used_assumption_hashes,
+                        &hint.used_axioms,
+                        &hint.used_axiom_hashes,
                         hypotheses,
-                        None,
+                        &goal,
                         true,
                         false,
                     )
                     .is_some()
-                        && all_propositions_admitted_in_hypotheses(
-                            Some(knowledge),
-                            &hint.used_axioms,
-                            &hint.used_axiom_hashes,
-                            hypotheses,
-                            Some(&goal),
-                            false,
-                            false,
-                        )
-                        .is_some()
                     {
                         return Some((Discharged::Verified, maybe_seal.cloned()));
                     }
@@ -2064,11 +2293,19 @@ pub(super) fn decide_storage_predicate(
         id,
         activity,
         proof_hints: _,
-        verified_goals: _,
+        verified_goals,
     } = ctx;
     let (context, graph, tables, id) = (*context, *graph, *tables, *id);
+    let shared_index = verified_goals.is_some().then(|| knowledge.shared_handle());
     let accepted = |mut hypotheses: Hypotheses<&Proposition>,
                     search_activity: &mut ProofSearchActivity| {
+        if let (Some(verified_goals), Some(shared_index)) = (*verified_goals, shared_index.as_ref())
+            && verified_goals
+                .lookup(shared_index, statement, &hypotheses, false)
+                .is_some()
+        {
+            return true;
+        }
         let proved = prove::Prover::from_slice(
             context,
             prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
@@ -2190,6 +2427,7 @@ pub(super) struct StorageIndexOracle<'a, 'b> {
     machine: MachineId,
     concerns: Construct,
     activity: &'b mut ProofSearchActivity,
+    verified_goals: Option<&'a VerifiedGoalTable>,
     relations: FlatOracleTable<
         (
             ProgramPoint,
@@ -2212,6 +2450,7 @@ impl<'a, 'b> StorageIndexOracle<'a, 'b> {
             machine: ctx.id,
             concerns,
             activity: ctx.activity,
+            verified_goals: ctx.verified_goals,
             relations: FlatOracleTable::default(),
             fixed_indices: FlatOracleTable::default(),
         }
@@ -2240,7 +2479,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
                     id: self.machine,
                     activity: self.activity,
                     proof_hints: None,
-                    verified_goals: None,
+                    verified_goals: self.verified_goals,
                 };
                 decide_storage_predicate(&mut ctx, self.concerns, point, &statement)?
             }
