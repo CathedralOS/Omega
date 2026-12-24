@@ -19,10 +19,25 @@ machine assert_true(
     }
 }
 
-machine check_write(
-    entries: @mutable [|ot|::WriteDestination],
+machine span_whole(
+    root: u64
+) -> |ot|::LocationSpan {
+    |ot|::LocationSpan { root: root, seg_start: 0u64, seg_len: 0u64 }
+}
+
+machine span_at(
+    root: u64,
+    start: u64,
+    len: u64
+) -> |ot|::LocationSpan {
+    |ot|::LocationSpan { root: root, seg_start: start, seg_len: len }
+}
+
+machine check_write_span(
+    entries: @mutable [|ot|::WriteDestinationSpan],
     count: u64,
-    location: |ot|::Location4,
+    segs: @[u64],
+    location: |ot|::LocationSpan,
     strong: bool8,
     parameter: u64,
     expected: |ot|::InsertStatus
@@ -30,7 +45,7 @@ machine check_write(
     requires count <= entries.length
     ensures result <= entries.length
     crashes? Trap {
-    let outcome: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(entries, count, location, strong, parameter);
+    let outcome: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert_spans(entries, count, segs, location, strong, parameter);
     assert_true(outcome.status == expected);
     assert_true(
         match expected == |ot|::InsertStatus::Accepted {
@@ -44,71 +59,75 @@ machine check_write(
 public machine test_repeated_weak_alternatives_of_parameter_zero()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap {
-    mutable entries: [|ot|::WriteDestination; 4];
+    let segs: [u64; 1] = [1u64];
+    mutable entries: [|ot|::WriteDestinationSpan; 4];
     let accepted: |ot|::InsertStatus = |ot|::InsertStatus::Accepted;
     let conflict: |ot|::InsertStatus = |ot|::InsertStatus::Conflict;
-    let target: |ot|::Location4 = |ot|::loc_1(1u64, 1u64);
-    mutable count: u64 = check_write(@mutable entries[..], 0u64, target, false, 0u64, accepted);
-    count = check_write(@mutable entries[..], count, target, false, 0u64, accepted);
-    count = check_write(@mutable entries[..], count, target, true, 1u64, conflict);
-    count = check_write(@mutable entries[..], count, target, true, 0u64, accepted);
-    count = check_write(@mutable entries[..], count, target, false, 0u64, accepted);
-    count = check_write(@mutable entries[..], count, target, false, 1u64, conflict);
+    let target: |ot|::LocationSpan = span_at(1u64, 0u64, 1u64);
+    mutable count: u64 = check_write_span(@mutable entries[..], 0u64, @segs[..], target, false, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], target, false, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], target, true, 1u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segs[..], target, true, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], target, false, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], target, false, 1u64, conflict);
     assert_true(count == 4u64);
 }
 
 public machine test_overlap_tracker_conflicts_and_alternatives()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap {
-    mutable entries: [|ot|::WriteDestination; 5];
+    // segs[0..3] = [3, 1, 2]; segs[3..5] = [3, 2]; segs[5..7] = [1, 1]
+    let segs: [u64; 7] = [3u64, 1u64, 2u64, 3u64, 2u64, 1u64, 1u64];
+    mutable entries: [|ot|::WriteDestinationSpan; 5];
     let accepted: |ot|::InsertStatus = |ot|::InsertStatus::Accepted;
     let conflict: |ot|::InsertStatus = |ot|::InsertStatus::Conflict;
-    let target: |ot|::Location4 = |ot|::loc_2(1u64, 3u64, 1u64);
-    mutable count: u64 = check_write(@mutable entries[..], 0u64, target, true, 0u64, accepted);
-    count = check_write(@mutable entries[..], count, target, false, 0u64, accepted);
-    count = check_write(@mutable entries[..], count, target, false, 1u64, conflict);
-    count = check_write(@mutable entries[..], count, target, true, 0u64, conflict);
-    count = check_write(@mutable entries[..], count, |ot|::loc_1(1u64, 3u64), false, 0u64, conflict);
-    count = check_write(@mutable entries[..], count, |ot|::loc_whole(1u64), true, 0u64, conflict);
-    count = check_write(@mutable entries[..], count, |ot|::loc_3(1u64, 3u64, 1u64, 2u64), false, 0u64, conflict);
-    count = check_write(@mutable entries[..], count, |ot|::loc_2(1u64, 3u64, 2u64), true, 0u64, accepted);
+    let target: |ot|::LocationSpan = span_at(1u64, 0u64, 2u64);
+    mutable count: u64 = check_write_span(@mutable entries[..], 0u64, @segs[..], target, true, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], target, false, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], target, false, 1u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segs[..], target, true, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segs[..], span_at(1u64, 0u64, 1u64), false, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(1u64), true, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segs[..], span_at(1u64, 0u64, 3u64), false, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segs[..], span_at(1u64, 3u64, 2u64), true, 0u64, accepted);
 
-    let shared: |ot|::Location4 = |ot|::loc_2(2u64, 1u64, 1u64);
-    count = check_write(@mutable entries[..], count, shared, false, 1u64, accepted);
-    count = check_write(@mutable entries[..], count, shared, false, 2u64, accepted);
-    count = check_write(@mutable entries[..], count, shared, true, 1u64, conflict);
+    let shared: |ot|::LocationSpan = span_at(2u64, 5u64, 2u64);
+    count = check_write_span(@mutable entries[..], count, @segs[..], shared, false, 1u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], shared, false, 2u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], shared, true, 1u64, conflict);
     assert_true(count == 5u64);
 }
 
 public machine test_overlap_tracker_beyond_eight_destinations()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap {
-    mutable entries: [|ot|::WriteDestination; 12];
+    let segs: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
+    mutable entries: [|ot|::WriteDestinationSpan; 12];
     let accepted: |ot|::InsertStatus = |ot|::InsertStatus::Accepted;
     let conflict: |ot|::InsertStatus = |ot|::InsertStatus::Conflict;
-    mutable missing: |ot|::Location4;
-    mutable count: u64 = check_write(@mutable entries[..], 0u64, missing, true, 0u64, |ot|::InsertStatus::InvalidLocation);
-    missing.root = 1u64;
-    missing.len = 5u64;
-    count = check_write(@mutable entries[..], count, missing, true, 0u64, |ot|::InsertStatus::InvalidLocation);
-    count = fill_siblings(@mutable entries[..], count);
+    mutable missing: |ot|::LocationSpan = span_whole(0u64);
+    mutable count: u64 = check_write_span(@mutable entries[..], 0u64, @segs[..], missing, true, 0u64, |ot|::InsertStatus::InvalidLocation);
+    missing = span_at(1u64, 8u64, 2u64);
+    count = check_write_span(@mutable entries[..], count, @segs[..], missing, true, 0u64, |ot|::InsertStatus::InvalidLocation);
+    count = fill_siblings(@mutable entries[..], count, @segs[..]);
     assert_true(count == 8u64);
-    count = check_write(@mutable entries[..], count, |ot|::loc_whole(2u64), false, 0u64, conflict);
-    let ninth: |ot|::Location4 = |ot|::loc_1(2u64, 9u64);
-    count = check_write(@mutable entries[..], count, ninth, true, 0u64, accepted);
-    count = check_write(@mutable entries[..], count, |ot|::loc_whole(3u64), true, 1u64, accepted);
-    count = check_write(@mutable entries[..], count, |ot|::loc_whole(1u64), true, 2u64, accepted);
-    count = check_write(@mutable entries[..], count, |ot|::loc_1(2u64, 1u64), true, 0u64, conflict);
-    count = check_write(@mutable entries[..], count, ninth, false, 1u64, conflict);
-    count = check_write(@mutable entries[..], count, ninth, false, 0u64, accepted);
-    count = check_write(@mutable entries[..], count, |ot|::loc_whole(4u64), true, 0u64, |ot|::InsertStatus::Full);
-    count = check_write(@mutable entries[..], count, |ot|::loc_whole(3u64), true, 1u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(2u64), false, 0u64, conflict);
+    let ninth: |ot|::LocationSpan = span_at(2u64, 8u64, 1u64);
+    count = check_write_span(@mutable entries[..], count, @segs[..], ninth, true, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(3u64), true, 1u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(1u64), true, 2u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], span_at(2u64, 0u64, 1u64), true, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segs[..], ninth, false, 1u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segs[..], ninth, false, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(4u64), true, 0u64, |ot|::InsertStatus::Full);
+    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(3u64), true, 1u64, conflict);
     assert_true(count == 12u64);
     assert_true(entries[0u64].location.root == 1u64 && entries[11u64].location.root == 3u64);
 
     machine fill_siblings(
-        entries: @mutable [|ot|::WriteDestination],
-        count: u64
+        entries: @mutable [|ot|::WriteDestinationSpan],
+        count: u64,
+        segs: @[u64]
     ) -> u64
         requires count <= entries.length
         ensures result <= entries.length
@@ -117,8 +136,8 @@ public machine test_overlap_tracker_beyond_eight_destinations()
         transition count < 8u64 && count < entries.length {
             false -> count,
             true -> {
-                _ = check_write(entries, count, |ot|::loc_1(2u64, count + 1u64), true, 0u64, |ot|::InsertStatus::Accepted);
-                fill_siblings(entries, count + 1u64)
+                _ = check_write_span(entries, count, segs, span_at(2u64, count, 1u64), true, 0u64, |ot|::InsertStatus::Accepted);
+                fill_siblings(entries, count + 1u64, segs)
             }
         }
     }
@@ -230,32 +249,31 @@ public machine test_cleanup_sequence_validation()
 public machine test_in_place_compaction_and_last_write_wins()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap {
+    // segs[0..3] = [1, 2, 3]
+    let segs: [u64; 3] = [1u64, 2u64, 3u64];
+    let r1_f1: |ot|::LocationSpan = span_at(1u64, 0u64, 1u64);
+    let r1_f1_f2: |ot|::LocationSpan = span_at(1u64, 0u64, 2u64);
+    let r1_f1_f2_f3: |ot|::LocationSpan = span_at(1u64, 0u64, 3u64);
+    let r1_f2: |ot|::LocationSpan = span_at(1u64, 1u64, 1u64);
+    let r2: |ot|::LocationSpan = span_whole(2u64);
+
     // Sorted targets: root1.f1 subsumes root1.f1.f2 and root1.f1.f2.f3; root1.f2 and root2 remain.
-    mutable targets: [|ot|::Location4; 5] = [
-        |ot|::loc_1(1u64, 1u64),
-        |ot|::loc_2(1u64, 1u64, 2u64),
-        |ot|::loc_3(1u64, 1u64, 2u64, 3u64),
-        |ot|::loc_1(1u64, 2u64),
-        |ot|::loc_whole(2u64)
-    ];
-    let kept_len: u64 = |ot|::compact_sorted_locations_in_place(@mutable targets[..], 5u64);
+    mutable targets: [|ot|::LocationSpan; 5] = [r1_f1, r1_f1_f2, r1_f1_f2_f3, r1_f2, r2];
+    let kept_len: u64 = |ot|::compact_sorted_locations_spans_in_place(@mutable targets[..], 5u64, @segs[..]);
     assert_true(kept_len == 3u64);
-    let kept0: |ot|::Location4 = targets[0u64];
-    let kept1: |ot|::Location4 = targets[1u64];
-    let kept2: |ot|::Location4 = targets[2u64];
-    assert_true(kept0.len <= 4u64 && |ot|::loc_equal(kept0, |ot|::loc_1(1u64, 1u64)));
-    assert_true(kept1.len <= 4u64 && |ot|::loc_equal(kept1, |ot|::loc_1(1u64, 2u64)));
-    assert_true(kept2.len <= 4u64 && |ot|::loc_equal(kept2, |ot|::loc_whole(2u64)));
+    assert_true(targets[0u64].root == 1u64 && targets[0u64].seg_start == 0u64 && targets[0u64].seg_len == 1u64);
+    assert_true(targets[1u64].root == 1u64 && targets[1u64].seg_start == 1u64 && targets[1u64].seg_len == 1u64);
+    assert_true(targets[2u64].root == 2u64 && targets[2u64].seg_len == 0u64);
 
     // Stably sorted updates: later duplicate value_tag overwrites earlier value_tag in place.
-    mutable updates: [|ot|::KeyedUpdateRow; 5] = [
-        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 1u64), value_tag: 10u64 },
-        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 1u64), value_tag: 20u64 },
-        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 2u64), value_tag: 30u64 },
-        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 40u64 },
-        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 50u64 }
+    mutable updates: [|ot|::KeyedUpdateSpanRow; 5] = [
+        |ot|::KeyedUpdateSpanRow { location: r1_f1, value_tag: 10u64 },
+        |ot|::KeyedUpdateSpanRow { location: r1_f1, value_tag: 20u64 },
+        |ot|::KeyedUpdateSpanRow { location: r1_f2, value_tag: 30u64 },
+        |ot|::KeyedUpdateSpanRow { location: r2, value_tag: 40u64 },
+        |ot|::KeyedUpdateSpanRow { location: r2, value_tag: 50u64 }
     ];
-    assert_true(ready_with(|ot|::sort_and_dedup_last_wins(@mutable updates[..]), 3u64));
+    assert_true(ready_with(|ot|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segs[..]), 3u64));
     assert_true(updates[0u64].value_tag == 20u64);
     assert_true(updates[1u64].value_tag == 30u64);
     assert_true(updates[2u64].value_tag == 50u64);
@@ -274,21 +292,25 @@ machine ready_with(
 public machine test_shuffled_updates_keep_last_write_per_path()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap {
-    let nested: |ot|::Location4 = |ot|::loc_2(1u64, 2u64, 1u64);
-    mutable updates: [|ot|::KeyedUpdateRow; 9] = [
-        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(3u64), value_tag: 10u64 },
-        |ot|::KeyedUpdateRow { location: nested, value_tag: 20u64 },
-        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 2u64), value_tag: 30u64 },
-        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(1u64), value_tag: 40u64 },
-        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(3u64), value_tag: 50u64 },
-        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 2u64), value_tag: 60u64 },
-        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, 1u64), value_tag: 70u64 },
-        |ot|::KeyedUpdateRow { location: nested, value_tag: 80u64 },
-        |ot|::KeyedUpdateRow { location: |ot|::loc_whole(3u64), value_tag: 90u64 }
+    // segs = [2, 1] -> [2, 1] is nested, [2] is segs[0..1], [1] is segs[1..2]
+    let segs: [u64; 2] = [2u64, 1u64];
+    let nested: |ot|::LocationSpan = span_at(1u64, 0u64, 2u64);
+    let r1_f2: |ot|::LocationSpan = span_at(1u64, 0u64, 1u64);
+    let r1_f1: |ot|::LocationSpan = span_at(1u64, 1u64, 1u64);
+    mutable updates: [|ot|::KeyedUpdateSpanRow; 9] = [
+        |ot|::KeyedUpdateSpanRow { location: span_whole(3u64), value_tag: 10u64 },
+        |ot|::KeyedUpdateSpanRow { location: nested, value_tag: 20u64 },
+        |ot|::KeyedUpdateSpanRow { location: r1_f2, value_tag: 30u64 },
+        |ot|::KeyedUpdateSpanRow { location: span_whole(1u64), value_tag: 40u64 },
+        |ot|::KeyedUpdateSpanRow { location: span_whole(3u64), value_tag: 50u64 },
+        |ot|::KeyedUpdateSpanRow { location: r1_f2, value_tag: 60u64 },
+        |ot|::KeyedUpdateSpanRow { location: r1_f1, value_tag: 70u64 },
+        |ot|::KeyedUpdateSpanRow { location: nested, value_tag: 80u64 },
+        |ot|::KeyedUpdateSpanRow { location: span_whole(3u64), value_tag: 90u64 }
     ];
-    assert_true(ready_with(|ot|::sort_and_dedup_last_wins(@mutable updates[..0u64]), 0u64));
-    assert_true(ready_with(|ot|::sort_and_dedup_last_wins(@mutable updates[..]), 5u64));
-    assert_true(ready_with(|ot|::sort_and_dedup_last_wins(@mutable updates[..5u64]), 5u64));
+    assert_true(ready_with(|ot|::sort_and_dedup_last_wins_spans(@mutable updates[..0u64], @segs[..]), 0u64));
+    assert_true(ready_with(|ot|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segs[..]), 5u64));
+    assert_true(ready_with(|ot|::sort_and_dedup_last_wins_spans(@mutable updates[..5u64], @segs[..]), 5u64));
     assert_true(updates[0u64].value_tag == 40u64);
     assert_true(updates[1u64].value_tag == 70u64);
     assert_true(updates[2u64].value_tag == 60u64);
@@ -299,17 +321,17 @@ public machine test_shuffled_updates_keep_last_write_per_path()
 public machine test_invalid_update_locations()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap {
-    mutable updates: [|ot|::KeyedUpdateRow; 1];
+    let segs: [u64; 1] = [1u64];
+    mutable updates: [|ot|::KeyedUpdateSpanRow; 1] = [|ot|::KeyedUpdateSpanRow { location: span_whole(0u64), value_tag: 0u64 }];
     assert_true(
-        match |ot|::sort_and_dedup_last_wins(@mutable updates[..]) {
+        match |ot|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segs[..]) {
             |ot|::UpdateBatch::InvalidLocation -> true,
             _ -> false
         }
     );
-    updates[0u64].location.root = 1u64;
-    updates[0u64].location.len = 5u64;
+    updates[0u64].location = span_at(1u64, 0u64, 2u64);
     assert_true(
-        match |ot|::sort_and_dedup_last_wins(@mutable updates[..]) {
+        match |ot|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segs[..]) {
             |ot|::UpdateBatch::InvalidLocation -> true,
             _ -> false
         }
@@ -319,10 +341,12 @@ public machine test_invalid_update_locations()
 public machine test_changed_assignments_keep_missing_slots_and_order()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap {
-    let nested: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_2(1u64, 1u64, 2u64), value_tag: 0u64 };
-    let missing: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 0u64 };
-    let last: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(3u64), value_tag: 1u64 };
-    let slots: [|ot|::KeyedUpdateRow; 10] = [
+    // segs[0..9] = [1..=9]; nested [1, 2] is segs[0..2]; field(k) (k=1..=9) is segs[k-1..k].
+    let segs: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
+    let nested: |ot|::KeyedUpdateSpanRow = |ot|::KeyedUpdateSpanRow { location: span_at(1u64, 0u64, 2u64), value_tag: 0u64 };
+    let missing: |ot|::KeyedUpdateSpanRow = |ot|::KeyedUpdateSpanRow { location: span_whole(2u64), value_tag: 0u64 };
+    let last: |ot|::KeyedUpdateSpanRow = |ot|::KeyedUpdateSpanRow { location: span_whole(3u64), value_tag: 1u64 };
+    let slots: [|ot|::KeyedUpdateSpanRow; 10] = [
         field(1u64, 0u64),
         nested,
         field(3u64, 3u64),
@@ -334,7 +358,7 @@ public machine test_changed_assignments_keep_missing_slots_and_order()
         field(9u64, 9u64),
         last
     ];
-    let original: [|ot|::KeyedUpdateRow; 11] = [
+    let original: [|ot|::KeyedUpdateSpanRow; 11] = [
         field(1u64, 0u64),
         field(2u64, 0u64),
         field(3u64, 3u64),
@@ -347,78 +371,82 @@ public machine test_changed_assignments_keep_missing_slots_and_order()
         missing,
         last
     ];
-    mutable assigned: [|ot|::KeyedUpdateRow; 11] = original;
-    assert_true(ready_with(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..0u64]), 0u64));
-    assert_true(ready_with(|ot|::retain_changed_assignments(@slots[..0u64], @mutable assigned[..]), 11u64));
-    assert_true(ready_with(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..8u64]), 3u64));
-    assert_true(assigned[0u64].location.segs[0u64] == 2u64 && assigned[1u64].value_tag == 50u64 && assigned[2u64].location.segs[0u64] == 7u64);
+    mutable assigned: [|ot|::KeyedUpdateSpanRow; 11] = original;
+    assert_true(ready_with(|ot|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..0u64], @segs[..]), 0u64));
+    assert_true(ready_with(|ot|::retain_changed_assignments_spans(@slots[..0u64], @mutable assigned[..], @segs[..]), 11u64));
+    assert_true(ready_with(|ot|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..8u64], @segs[..]), 3u64));
+    assert_true(assigned[0u64].location.seg_start == 1u64 && assigned[1u64].value_tag == 50u64 && assigned[2u64].location.seg_start == 6u64);
 
     assigned = original;
-    assert_true(ready_with(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..]), 4u64));
-    assert_true(assigned[0u64].location.segs[0u64] == 2u64 && assigned[0u64].value_tag == 0u64);
-    assert_true(assigned[1u64].location.segs[0u64] == 5u64 && assigned[1u64].value_tag == 50u64);
-    assert_true(assigned[2u64].location.segs[0u64] == 7u64 && assigned[2u64].value_tag == 0u64);
+    assert_true(ready_with(|ot|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..], @segs[..]), 4u64));
+    assert_true(assigned[0u64].location.seg_start == 1u64 && assigned[0u64].value_tag == 0u64);
+    assert_true(assigned[1u64].location.seg_start == 4u64 && assigned[1u64].value_tag == 50u64);
+    assert_true(assigned[2u64].location.seg_start == 6u64 && assigned[2u64].value_tag == 0u64);
     assert_true(assigned[3u64].location.root == 2u64 && assigned[3u64].value_tag == 0u64);
-    mutable unchanged: [|ot|::KeyedUpdateRow; 10] = slots;
-    assert_true(ready_with(|ot|::retain_changed_assignments(@slots[..], @mutable unchanged[..]), 0u64));
+    mutable unchanged: [|ot|::KeyedUpdateSpanRow; 10] = slots;
+    assert_true(ready_with(|ot|::retain_changed_assignments_spans(@slots[..], @mutable unchanged[..], @segs[..]), 0u64));
 
     machine field(
         identity: u64,
         value: u64
-    ) -> |ot|::KeyedUpdateRow {
-        |ot|::KeyedUpdateRow { location: |ot|::loc_1(1u64, identity), value_tag: value }
+    ) -> |ot|::KeyedUpdateSpanRow
+        requires identity >= 1u64 {
+        |ot|::KeyedUpdateSpanRow {
+            location: span_at(1u64, identity - 1u64, 1u64),
+            value_tag: value
+        }
     }
 }
 
 public machine test_invalid_assignment_runs()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap {
-    let first: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(1u64), value_tag: 1u64 };
-    let last: |ot|::KeyedUpdateRow = |ot|::KeyedUpdateRow { location: |ot|::loc_whole(2u64), value_tag: 2u64 };
-    let slots: [|ot|::KeyedUpdateRow; 1] = [first];
-    mutable assigned: [|ot|::KeyedUpdateRow; 2] = [last, first];
-    assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..])));
+    let segs: [u64; 1] = [1u64];
+    let first: |ot|::KeyedUpdateSpanRow = |ot|::KeyedUpdateSpanRow { location: span_whole(1u64), value_tag: 1u64 };
+    let last: |ot|::KeyedUpdateSpanRow = |ot|::KeyedUpdateSpanRow { location: span_whole(2u64), value_tag: 2u64 };
+    let slots: [|ot|::KeyedUpdateSpanRow; 1] = [first];
+    mutable assigned: [|ot|::KeyedUpdateSpanRow; 2] = [last, first];
+    assert_true(invalid(|ot|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..], @segs[..])));
     assigned[0u64] = first;
-    assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..])));
+    assert_true(invalid(|ot|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..], @segs[..])));
     assigned[0u64].location.root = 0u64;
-    assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..1u64])));
+    assert_true(invalid(|ot|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..1u64], @segs[..])));
     assigned[0u64] = last;
-    assigned[0u64].location.len = 5u64;
-    assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..1u64])));
+    assigned[0u64].location = span_at(2u64, 0u64, 2u64);
+    assert_true(invalid(|ot|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..1u64], @segs[..])));
 
     // Unsorted slots must fail closed without mutating assigned.
-    let bad_slots: [|ot|::KeyedUpdateRow; 2] = [last, first];
-    mutable preserved: [|ot|::KeyedUpdateRow; 2] = [first, last];
-    assert_true(invalid(|ot|::retain_changed_assignments(@bad_slots[..], @mutable preserved[..])));
+    let bad_slots: [|ot|::KeyedUpdateSpanRow; 2] = [last, first];
+    mutable preserved: [|ot|::KeyedUpdateSpanRow; 2] = [first, last];
+    assert_true(invalid(|ot|::retain_changed_assignments_spans(@bad_slots[..], @mutable preserved[..], @segs[..])));
     assert_true(preserved[0u64].value_tag == 1u64 && preserved[1u64].value_tag == 2u64);
 
     // Late invalid entry in assigned must fail closed without mutating prefix.
-    mutable late_bad: [|ot|::KeyedUpdateRow; 2] = [first, last];
+    mutable late_bad: [|ot|::KeyedUpdateSpanRow; 2] = [first, last];
     late_bad[1u64].location.root = 0u64;
-    assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable late_bad[..])));
+    assert_true(invalid(|ot|::retain_changed_assignments_spans(@slots[..], @mutable late_bad[..], @segs[..])));
     assert_true(late_bad[0u64].value_tag == 1u64 && late_bad[1u64].location.root == 0u64);
 
     // Unsorted existing tracker entries must fail closed with InvalidLocation.
-    mutable unsorted_entries: [|ot|::WriteDestination; 3];
-    unsorted_entries[0u64] = |ot|::WriteDestination {
-        location: |ot|::loc_whole(2u64),
-        strong: true,
-        parameter: 0u64
-    };
-    unsorted_entries[1u64] = |ot|::WriteDestination {
-        location: |ot|::loc_whole(1u64),
-        strong: true,
-        parameter: 0u64
-    };
-    let out_unsorted: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(@mutable unsorted_entries[..], 2u64, |ot|::loc_whole(1u64), true, 0u64);
+    mutable unsorted_entries: [|ot|::WriteDestinationSpan; 3];
+    unsorted_entries[0u64] = |ot|::WriteDestinationSpan { location: span_whole(2u64), strong: true, parameter: 0u64 };
+    unsorted_entries[1u64] = |ot|::WriteDestinationSpan { location: span_whole(1u64), strong: true, parameter: 0u64 };
+    let out_unsorted: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert_spans(
+        @mutable unsorted_entries[..],
+        2u64,
+        @segs[..],
+        span_whole(1u64),
+        true,
+        0u64
+    );
     assert_true(out_unsorted.status == |ot|::InsertStatus::InvalidLocation && out_unsorted.count == 2u64);
 
-    // Unsorted or invalid locations in compact_sorted_locations_in_place must fail closed to 0 without mutating.
-    mutable unsorted_locs: [|ot|::Location4; 2] = [|ot|::loc_whole(2u64), |ot|::loc_whole(1u64)];
-    assert_true(|ot|::compact_sorted_locations_in_place(@mutable unsorted_locs[..], 2u64) == 0u64);
+    // Unsorted or invalid locations in compact_sorted_locations_spans_in_place must fail closed to 0 without mutating.
+    mutable unsorted_locs: [|ot|::LocationSpan; 2] = [span_whole(2u64), span_whole(1u64)];
+    assert_true(|ot|::compact_sorted_locations_spans_in_place(@mutable unsorted_locs[..], 2u64, @segs[..]) == 0u64);
     assert_true(unsorted_locs[0u64].root == 2u64 && unsorted_locs[1u64].root == 1u64);
-    mutable invalid_single: [|ot|::Location4; 1] = [|ot|::loc_whole(0u64)];
-    assert_true(|ot|::compact_sorted_locations_in_place(@mutable invalid_single[..], 1u64) == 0u64);
+    mutable invalid_single: [|ot|::LocationSpan; 1] = [span_whole(0u64)];
+    assert_true(|ot|::compact_sorted_locations_spans_in_place(@mutable invalid_single[..], 1u64, @segs[..]) == 0u64);
 
     machine invalid(
         batch: |ot|::UpdateBatch
@@ -434,18 +462,19 @@ public machine test_wired_all_descriptor_dataflow_transfer_entrypoints()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap {
     // overlap_tracker.omg through facade
-    let w1: |ot|::Location4 = |ep|::loc_whole(1u64);
-    let f1: |ot|::Location4 = |ep|::loc_1(1u64, 3u64);
-    let w2: |ot|::Location4 = |ep|::loc_whole(2u64);
-    assert_true(|ep|::loc_contains(w1, f1));
-    assert_true(!|ep|::loc_contains(f1, w1));
-    assert_true(|ep|::loc_equal(w1, |ep|::loc_whole(1u64)));
-    assert_true(!|ep|::loc_equal(w1, w2));
+    let segs: [u64; 1] = [3u64];
+    let w1: |ot|::LocationSpan = span_whole(1u64);
+    let f1: |ot|::LocationSpan = span_at(1u64, 0u64, 1u64);
+    let w2: |ot|::LocationSpan = span_whole(2u64);
+    assert_true(|ep|::loc_contains_slices(1u64, @segs[0u64..0u64], 1u64, @segs[..]));
+    assert_true(!|ep|::loc_contains_slices(1u64, @segs[..], 1u64, @segs[0u64..0u64]));
+    assert_true(|ep|::loc_equal_slices(1u64, @segs[0u64..0u64], 1u64, @segs[0u64..0u64]));
+    assert_true(!|ep|::loc_equal_slices(1u64, @segs[0u64..0u64], 2u64, @segs[0u64..0u64]));
 
-    mutable locs: [|ot|::Location4; 2] = [w1, f1];
-    assert_true(|ep|::compact_sorted_locations_in_place(@mutable locs[..], 2u64) == 1u64);
-    mutable bad_locs: [|ot|::Location4; 2] = [w2, w1];
-    assert_true(|ep|::compact_sorted_locations_in_place(@mutable bad_locs[..], 2u64) == 0u64);
+    mutable locs: [|ot|::LocationSpan; 2] = [w1, f1];
+    assert_true(|ep|::compact_sorted_locations_spans_in_place(@mutable locs[..], 2u64, @segs[..]) == 1u64);
+    mutable bad_locs: [|ot|::LocationSpan; 2] = [w2, w1];
+    assert_true(|ep|::compact_sorted_locations_spans_in_place(@mutable bad_locs[..], 2u64, @segs[..]) == 0u64);
 
     // transfer_policy.omg through facade
     assert_true(|ep|::is_initialized_parameter(true, false, true));

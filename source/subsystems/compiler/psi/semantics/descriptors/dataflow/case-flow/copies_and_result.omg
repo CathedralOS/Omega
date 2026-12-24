@@ -166,15 +166,6 @@ public machine path_overwrites_tag_slices(
     }
 }
 
-public machine path_overwrites_tag(
-    write_path: CompactPath,
-    subject: CompactPath
-) -> bool8
-    requires write_path.len <= 4u64
-    requires subject.len <= 4u64 {
-    path_overwrites_tag_slices(@write_path.segs[0u64..write_path.len], @subject.segs[0u64..subject.len])
-}
-
 // Summary returned by unbounded slice-based copy partition operations.
 public data CopyPartitionSummary [copy] {
     valid: bool8;

@@ -15,8 +15,6 @@ public const ENTRY_ERR_CALLBACK_ROOT: u8 = 6u8;
 public const ENTRY_ERR_INVALID_RECEIPT: u8 = 7u8;
 public const ENTRY_ERR_ROOT_CAPACITY: u8 = 8u8;
 
-public const MAX_ATTACHED_ROOTS: u64 = 64u64;
-
 public data EntryMachineDesc [copy] {
     resolved_count: u64;
     machine_id: u64;
@@ -46,13 +44,6 @@ public data ProgramEntryReceiptRequest [copy] {
 public data AttachedApplicationRootsSummary [copy] {
     status: u8;
     root_count: u64;
-    entry_receipt: ProgramEntryReceiptRequest;
-}
-
-public data AttachedApplicationRoots [copy] {
-    status: u8;
-    root_count: u64;
-    roots: [TerminalAdmissionRoot; 64];
     entry_receipt: ProgramEntryReceiptRequest;
 }
 
@@ -254,32 +245,6 @@ public machine attach_application_roots_into(
             false -> write_position
         }
     }
-}
-
-public machine attach_application_roots(
-    custody: @TerminalApplicationCustody,
-    view: @|cm|::ClosedTerminalModuleMeta,
-    artifact_ok: bool8,
-    artifact_error: u8,
-    artifact_meta: @|cm|::ClosedTerminalModuleMeta,
-    callback_roots: @[TerminalAdmissionRoot],
-    out: @mutable AttachedApplicationRoots
-) -> u8 {
-    mutable summary: AttachedApplicationRootsSummary;
-    let status: u8 = attach_application_roots_into(
-        custody,
-        view,
-        artifact_ok,
-        artifact_error,
-        artifact_meta,
-        callback_roots,
-        @mutable out.roots[..],
-        @mutable summary
-    );
-    out.status = summary.status;
-    out.root_count = summary.root_count;
-    out.entry_receipt = summary.entry_receipt;
-    status
 }
 
 public machine check_entry_receipt_request(
