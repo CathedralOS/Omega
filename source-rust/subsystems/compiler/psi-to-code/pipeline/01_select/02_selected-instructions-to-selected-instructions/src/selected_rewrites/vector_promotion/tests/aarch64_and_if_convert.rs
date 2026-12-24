@@ -10891,7 +10891,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                 env.constraint(keys.compare_i64).unwrap(),
                 &inputs,
             );
-            let flags = compare.implicit_defs.clone();
+            let flags = compare.implicit_defs;
             pair.blocks[0].instructions[1] = compare;
             let fused = super::strength_reduce::fuse_shifted_alu_and_adds(
                 &mut pair, &env, &keys, gpr_class,

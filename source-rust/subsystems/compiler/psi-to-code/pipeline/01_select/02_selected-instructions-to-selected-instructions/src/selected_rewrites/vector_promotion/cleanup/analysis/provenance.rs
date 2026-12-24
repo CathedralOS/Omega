@@ -2,9 +2,9 @@
 // order and newest-source duplicates intact while coalescing older duplicate
 // operations and saturating work settlements.
 
-use super::SelectedInstructionProvenance;
+use crate::selected_rewrites::vector_promotion::cleanup::SelectedInstructionProvenance;
 
-pub(in super::super) fn merge_provenance_into(
+pub(in crate::selected_rewrites::vector_promotion) fn merge_provenance_into(
     target: &mut SelectedInstructionProvenance,
     source: SelectedInstructionProvenance,
 ) {
@@ -14,7 +14,7 @@ pub(in super::super) fn merge_provenance_into(
 /// Each transfer prepends its evidence. Visit the sources newest first so we
 /// can group equal keys once instead of repeatedly merging a growing target.
 /// Values stay with the host, just as they do for a single transfer.
-pub(in super::super) fn merge_transfers(
+pub(in crate::selected_rewrites::vector_promotion) fn merge_transfers(
     target: &mut SelectedInstructionProvenance,
     sources: impl IntoIterator<Item = SelectedInstructionProvenance, IntoIter: DoubleEndedIterator>,
 ) {

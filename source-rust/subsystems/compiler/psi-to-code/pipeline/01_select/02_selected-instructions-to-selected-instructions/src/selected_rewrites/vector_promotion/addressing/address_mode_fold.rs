@@ -3211,7 +3211,7 @@ mod tests {
                         },
                         constraint: frame_address_key,
                         operands: make_operands(
-                            env.constraint(frame_address_key).unwrap().into(),
+                            env.constraint(frame_address_key).unwrap(),
                             &[v_ptr],
                         )
                         .into(),
@@ -3235,7 +3235,7 @@ mod tests {
                         kind: SelectedInstructionKind::CompareI64Zero,
                         constraint: keys.compare_i64_zero,
                         operands: make_operands(
-                            env.constraint(keys.compare_i64_zero).unwrap().into(),
+                            env.constraint(keys.compare_i64_zero).unwrap(),
                             &[v_arg],
                         )
                         .into(),
@@ -3249,7 +3249,7 @@ mod tests {
                         kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
                         constraint: load64_key,
                         operands: make_operands(
-                            env.constraint(load64_key).unwrap().into(),
+                            env.constraint(load64_key).unwrap(),
                             &[v_ptr, v_loaded],
                         )
                         .into(),
@@ -3288,7 +3288,7 @@ mod tests {
                     kind: SelectedInstructionKind::MaterializeBooleanEqual,
                     constraint: keys.materialize_boolean,
                     operands: make_operands(
-                        env.constraint(keys.materialize_boolean).unwrap().into(),
+                        env.constraint(keys.materialize_boolean).unwrap(),
                         &[v_bool],
                     )
                     .into(),
@@ -3496,7 +3496,7 @@ mod tests {
                             kind: SelectedInstructionKind::Load8Indexed,
                             constraint: load8_indexed_key,
                             operands: make_operands(
-                                env.constraint(load8_indexed_key).unwrap().into(),
+                                env.constraint(load8_indexed_key).unwrap(),
                                 &[v_base, v_idx, v_raw],
                             )
                             .into(),
@@ -3510,7 +3510,7 @@ mod tests {
                             kind: SelectedInstructionKind::SignExtendI8,
                             constraint: keys.extend_integer_word,
                             operands: make_operands(
-                                env.constraint(keys.extend_integer_word).unwrap().into(),
+                                env.constraint(keys.extend_integer_word).unwrap(),
                                 &[v_raw, v_sext],
                             )
                             .into(),
