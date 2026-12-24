@@ -379,9 +379,15 @@ machine component(
         let cursor_local: u32 = name_local(tables, resolved, declaration, program, first_local, right_id);
         // A fixed array extent is independent of the containing place.
         // Keep dynamic lengths bound to their parameter as before.
-        let limit: u64 = match member && field == 0 && upper_local == 0 {
-            true -> |parameter_bounds|::fixed_length(tables, typed, left_slot).u64_val,
-            false -> integer_literal_u64(tables, upper)
+        let lit_limit: u64 = match upper_local == 0u32 {
+            true -> integer_literal_u64(tables, upper),
+            false -> 0u64
+        };
+        let limit: u64 = match {
+            member && field == 0 && upper_local == 0 -> |parameter_bounds|::fixed_length(tables, typed, left_slot).u64_val,
+            upper_local != 0u32 -> 0u64,
+            lit_limit != 0u64 -> lit_limit,
+            _ -> const_natural_u64(resolved, prepared, upper)
         };
         match (upper_local != 0u32 || limit != 0) && cursor_local != 0u32 && upper_local != cursor_local {
             true ->
@@ -403,9 +409,48 @@ machine component(
 
 // A dynamic upper bound names a parameter, its length or a u64 field.
 // distance_progress binds the names and Stage 06 verifies their carriers.
+machine const_natural_u64(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> u64 {
+    let id: u64 = handle.arena_index as u64;
+    let expr_val: |pside|::ConstValue = match id > 0u64 && id <= prepared.expr_const.length {
+        true -> prepared.expr_const[id - 1u64],
+        false -> |pside|::ConstValue { .. }
+    };
+    let sym_val: |pside|::ConstValue = match id > 0u64 && id <= resolved.expr_syms.length && resolved.expr_syms[id - 1u64] != 0u32 {
+        true -> |pside|::get_sym_const(prepared, resolved.expr_syms[id - 1u64]),
+        false -> |pside|::ConstValue { .. }
+    };
+    let val: |pside|::ConstValue = match expr_val.kind != |pside|::CONST_NONE {
+        true -> expr_val,
+        false -> sym_val
+    };
+    transition {
+        val.kind == |pside|::CONST_UINT -> val.u64_val,
+        val.kind == |pside|::CONST_INT && val.i64_val > 0i64 -> val.i64_val as u64,
+        _ -> 0u64
+    }
+}
+
+machine is_const_natural(
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> bool8 {
+    let id: u64 = handle.arena_index as u64;
+    transition {
+        id == 0u64 || id > prepared.expr_const.length -> false,
+        prepared.expr_const[id - 1u64].kind == |pside|::CONST_UINT -> true,
+        prepared.expr_const[id - 1u64].kind == |pside|::CONST_INT && prepared.expr_const[id - 1u64].i64_val >= 0i64 -> true,
+        _ -> false
+    }
+}
+
 machine clamped_upper(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     handle: |rel|::PageHandle
 ) -> bool8 {
     let id: u64 = handle.arena_index as u64;
@@ -414,7 +459,7 @@ machine clamped_upper(
         tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Name -> true,
         tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Member ->
             id <= typed.member_fields.length && id <= typed.expr_types.length && typed.expr_types[id - 1] == |tside|::TYPE_U64,
-        _ -> is_integer_literal(tables, handle)
+        _ -> is_integer_literal(tables, handle) || is_const_natural(prepared, handle)
     }
 }
 
@@ -839,7 +884,7 @@ machine inspect(
                             transition {
                                 // Only a whole distance has a clamped ranking
                                 // representation. Its operands still use ordinary checks.
-                                expression.policy != |numeric|::ARITH_EXACT && !(role in InputRole::Subject && expression.policy == |numeric|::ARITH_SATURATING && expression.operator in |exprs|::BinaryOperator::Subtract && clamped_upper(tables, typed, expression.left) && catalog_natural(@typed.pool, ty)) ->
+                                expression.policy != |numeric|::ARITH_EXACT && !(role in InputRole::Subject && expression.policy == |numeric|::ARITH_SATURATING && expression.operator in |exprs|::BinaryOperator::Subtract && clamped_upper(tables, typed, prepared, expression.left) && catalog_natural(@typed.pool, ty)) ->
                                     unsupported,
                                 // Anonymous calculations land as a whole. Their
                                 // intermediates need not fit the destination.

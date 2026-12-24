@@ -390,7 +390,7 @@ machine tighten_immutable_dominator_branches(
                 let yes: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].negative, slot);
                 let step_changed: bool8 = match yes != no {
-                    true -> apply_branch(program, facts, workspace.branches[slot], yes, states),
+                    true -> apply_branch(program, facts, workspace, block_local_slot, limit, workspace.branches[slot], yes, states),
                     false -> false
                 };
                 scan(program, facts, block_local_slot, limit, slot + 1u64, changed || step_changed, workspace, states)
@@ -424,10 +424,14 @@ machine tighten_immutable_dominator_branches(
     machine apply_branch(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block_local_slot: u64,
+        limit: u64,
         edge: |branch_bounds|::Branch,
         yes: bool8,
         states: @mutable |check_workspace|::LocalStateTable
-    ) -> bool8 {
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length && limit <= workspace.branches.length {
         let left_slot: u64 = edge.left.local as u64;
         let right_slot: u64 = edge.right.local as u64;
         let shape_ok: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot != right_slot && left_slot <= program.locals.length && right_slot <= program.locals.length
@@ -452,11 +456,24 @@ machine tighten_immutable_dominator_branches(
                     false -> false,
                     true -> {
                         let op: u8 = edge.op;
+                        let non_strict: bool8 = (yes && (op == |lpir|::OP_LE || op == |lpir|::OP_GE)) || (!yes && (op == |lpir|::OP_GT || op == |lpir|::OP_LT));
+                        let strict_ne: bool8 = non_strict && has_dominating_disequality(
+                            workspace,
+                            block_local_slot,
+                            limit,
+                            edge.left.local,
+                            edge.left_collection != 0u32,
+                            edge.right.local,
+                            edge.right_collection != 0u32,
+                            0u64
+                        );
                         match {
                             (yes && op == |lpir|::OP_LT) || (!yes && op == |lpir|::OP_GE) -> tighten_order(carrier, left_idx, right_idx, true, false, states),
-                            (yes && op == |lpir|::OP_LE) || (!yes && op == |lpir|::OP_GT) -> tighten_order(carrier, left_idx, right_idx, false, false, states),
+                            (yes && op == |lpir|::OP_LE) || (!yes && op == |lpir|::OP_GT) ->
+                                tighten_order(carrier, left_idx, right_idx, strict_ne, false, states),
                             (yes && op == |lpir|::OP_GT) || (!yes && op == |lpir|::OP_LE) -> tighten_order(carrier, right_idx, left_idx, true, false, states),
-                            (yes && op == |lpir|::OP_GE) || (!yes && op == |lpir|::OP_LT) -> tighten_order(carrier, right_idx, left_idx, false, false, states),
+                            (yes && op == |lpir|::OP_GE) || (!yes && op == |lpir|::OP_LT) ->
+                                tighten_order(carrier, right_idx, left_idx, strict_ne, false, states),
                             (yes && op == |lpir|::OP_EQ) || (!yes && op == |lpir|::OP_NE) -> tighten_order(carrier, left_idx, right_idx, false, true, states),
                             _ -> false
                         }
@@ -526,6 +543,36 @@ machine tighten_immutable_dominator_branches(
             false -> {}
         };
         lo_changed || hi_changed
+    }
+}
+
+machine has_dominating_disequality(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    block_local_slot: u64,
+    limit: u64,
+    left_local: u32,
+    left_is_col: bool8,
+    right_local: u32,
+    right_is_col: bool8,
+    slot: u64
+) -> bool8
+    requires block_local_slot < workspace.dominators.length && slot <= limit && limit <= workspace.branches.length
+    terminates by limit - slot {
+    transition slot == limit {
+        true -> false,
+        false -> {
+            let yes: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].positive, slot);
+            let no: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].negative, slot);
+            let cand: |branch_bounds|::Branch = workspace.branches[slot];
+            let is_ne: bool8 = yes != no && ((yes && cand.op == |lpir|::OP_NE) || (!yes && cand.op == |lpir|::OP_EQ));
+            let same_pair: bool8 = cand.left.delta == 0i128 && cand.right.delta == 0i128 && cand.left.float_kind == 0u8 && cand.right.float_kind == 0u8
+                && ((cand.left.local == left_local && (cand.left_collection != 0u32) == left_is_col && cand.right.local == right_local && (cand.right_collection != 0u32) == right_is_col)
+                || (cand.left.local == right_local && (cand.left_collection != 0u32) == right_is_col && cand.right.local == left_local && (cand.right_collection != 0u32) == left_is_col));
+            transition is_ne && same_pair {
+                true -> true,
+                false -> has_dominating_disequality(workspace, block_local_slot, limit, left_local, left_is_col, right_local, right_is_col, slot + 1u64)
+            }
+        }
     }
 }
 
