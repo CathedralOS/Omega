@@ -210,6 +210,8 @@ machine parse_machine_clauses_with_pending(
 
 // Allocate the 57 KiB service-reach staging buffer lazily only if a machine
 // actually declares `reaches` or `invokes`.
+// Keep `effects::Pending` (`57 KiB`) out of `scan_without_services`. The `enter`
+// guard makes this fallback self-recursive so acyclic call inlining cannot hoist it.
 machine continue_with_services(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -219,15 +221,27 @@ machine continue_with_services(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack,
     context: ClauseContext,
-    index: u32
+    index: u32,
+    enter: u8
 ) -> Result
+    terminates by 1u8 -| enter
     crashes? Trap {
-    mutable pending: |services|::Pending;
-    pending.explicit = false;
-    pending.bound = false;
-    pending.handles.argument_count = 0;
-    pending.invoke_count = 0;
-    scan(source, stream, cursor, declaration, page, table, stack, context, index, @mutable pending)
+    transition enter > 0u8 {
+        true -> Result::Incomplete,
+        false -> {
+            transition !stream.finished {
+                true -> continue_with_services(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
+                false -> {
+                    mutable pending: |services|::Pending;
+                    pending.explicit = false;
+                    pending.bound = false;
+                    pending.handles.argument_count = 0;
+                    pending.invoke_count = 0;
+                    scan(source, stream, cursor, declaration, page, table, stack, context, index, @mutable pending)
+                }
+            }
+        }
+    }
 }
 
 machine scan_without_services(
@@ -286,7 +300,7 @@ machine scan_without_services(
             mutable item: |syntax|::Machine = declaration;
             let step: Step = take_non_service_clause(source, stream, cursor, @mutable item, table, stack, index == first, context);
             transition step {
-                Step::NeedsServices -> continue_with_services(source, stream, cursor, declaration, page, table, stack, context, index),
+                Step::NeedsServices -> continue_with_services(source, stream, cursor, declaration, page, table, stack, context, index, 0u8),
                 Step::Incomplete -> Result::Incomplete,
                 Step::Type { error, site } -> Result::Type { error: error, site: site },
                 Step::Expected { site, code as required } -> Result::Expected { site: site, code: required },
