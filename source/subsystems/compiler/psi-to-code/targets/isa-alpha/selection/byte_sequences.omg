@@ -1,0 +1,582 @@
+use selection/element_views.omg as views;
+use selection/memory.omg as mem;
+use tape.omg;
+
+// =========================================================================
+// Alpha WRITE (0x12) byte output, byte copy/concatenation, byte equality,
+// and NonEmpty / NoNul / AsciiOnly / ValidUtf8 (RFC 3629) predicates
+// (`#19904`, `isa-alpha/selection.rs`).
+// =========================================================================
+
+public const ALPHA_BYTE_PRED_NON_EMPTY: u8 = 0u8;
+public const ALPHA_BYTE_PRED_NO_NUL: u8 = 1u8;
+public const ALPHA_BYTE_PRED_ASCII_ONLY: u8 = 2u8;
+public const ALPHA_BYTE_PRED_VALID_UTF8: u8 = 3u8;
+
+// Emits Alpha `WRITE rs` (`0x12`) byte output instruction (`#19904`).
+public machine emit_write_byte(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    src_reg: u8
+) -> bool8 {
+    match src_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::byte(t, out, |tape|::WRITE);
+            |tape|::byte(t, out, src_reg);
+            true
+        }
+    }
+}
+
+// Copies `count_reg` bytes from `src_reg` into `dst_reg`, advancing `dst_reg`
+// and `src_reg` by `count_reg` and clobbering `R3`, `R4`, `R5`.
+machine emit_byte_copy_regs(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8,
+    src_reg: u8,
+    count_reg: u8
+) {
+    |tape|::pair(t, out, |tape|::MOV, 5u8, count_reg);
+    |tape|::immediate(t, out, 4u8, 1u64);
+    let loop_head: u64 = t.length;
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 5u8);
+    let done_patch: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::LOADB, 3u8, src_reg);
+    |tape|::pair(t, out, |tape|::STOREB, dst_reg, 3u8);
+    |tape|::pair(t, out, |tape|::ADD, dst_reg, 4u8);
+    |tape|::pair(t, out, |tape|::ADD, src_reg, 4u8);
+    |tape|::pair(t, out, |tape|::SUB, 5u8, 4u8);
+    |tape|::byte(t, out, |tape|::JMP);
+    |tape|::word(t, out, loop_head);
+    |tape|::resolve(t, out, done_patch);
+}
+
+// Mirrors `#19904` `byte_sequence_concat`: copies `left` (`left_ptr`, `left_len`)
+// followed by `right` (`right_ptr`, `right_len`) into `dst_ptr`.
+public machine emit_byte_sequence_concat(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_ptr_reg: u8,
+    left_ptr_reg: u8,
+    left_len_reg: u8,
+    right_ptr_reg: u8,
+    right_len_reg: u8
+) -> bool8 {
+    match dst_ptr_reg >= 32u8 || left_ptr_reg >= 32u8 || left_len_reg >= 32u8 || right_ptr_reg >= 32u8 || right_len_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, left_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, left_len_reg);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, right_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 15u8, right_len_reg);
+            emit_byte_copy_regs(t, out, 11u8, 12u8, 13u8);
+            emit_byte_copy_regs(t, out, 11u8, 14u8, 15u8);
+            true
+        }
+    }
+}
+
+// Mirrors `#19904` `byte_sequence_equal`: compares `(left_ptr, left_len)` with
+// `(right_ptr, right_len)` byte-for-byte, writing `1` or `0` into `dst_reg`.
+public machine emit_byte_sequence_equal(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    left_ptr_reg: u8,
+    left_len_reg: u8,
+    right_ptr_reg: u8,
+    right_len_reg: u8,
+    dst_reg: u8
+) -> bool8 {
+    match left_ptr_reg >= 32u8 || left_len_reg >= 32u8 || right_ptr_reg >= 32u8 || right_len_reg >= 32u8 || dst_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, left_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, left_len_reg);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, right_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, right_len_reg);
+
+            |tape|::byte(t, out, |tape|::JMP);
+            let start_patch: u64 = |tape|::forward(t, out);
+
+            let not_equal_addr: u64 = t.length;
+            |tape|::immediate(t, out, dst_reg, 0u64);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_from_ne: u64 = |tape|::forward(t, out);
+
+            |tape|::resolve(t, out, start_patch);
+            |tape|::pair(t, out, |tape|::JEQ, 12u8, 14u8);
+            let same_len_patch: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, not_equal_addr);
+
+            |tape|::resolve(t, out, same_len_patch);
+            |tape|::immediate(t, out, 4u8, 1u64);
+            let loop_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 12u8);
+            let equal_patch: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::LOADB, 3u8, 11u8);
+            |tape|::pair(t, out, |tape|::LOADB, 5u8, 13u8);
+            |tape|::pair(t, out, |tape|::JEQ, 3u8, 5u8);
+            let next_byte_patch: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, not_equal_addr);
+
+            |tape|::resolve(t, out, next_byte_patch);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::ADD, 13u8, 4u8);
+            |tape|::pair(t, out, |tape|::SUB, 12u8, 4u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, loop_head);
+
+            |tape|::resolve(t, out, equal_patch);
+            |tape|::immediate(t, out, dst_reg, 1u64);
+            |tape|::resolve(t, out, done_from_ne);
+            true
+        }
+    }
+}
+
+// Emits a check that `lo <= reg < hi_exclusive`, jumping to `fail_addr` if outside.
+// Clobbers `R5`.
+machine emit_byte_range_check_to(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    reg: u8,
+    lo: u64,
+    hi_exclusive: u64,
+    fail_addr: u64
+) {
+    |tape|::immediate(t, out, 5u8, lo);
+    |tape|::pair(t, out, |tape|::JLT, reg, 5u8);
+    |tape|::word(t, out, fail_addr);
+    |tape|::immediate(t, out, 5u8, hi_exclusive);
+    |tape|::pair(t, out, |tape|::JLT, reg, 5u8);
+    let ok_patch: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    |tape|::word(t, out, fail_addr);
+    |tape|::resolve(t, out, ok_patch);
+}
+
+// Mirrors `#19904` `byte_sequence_predicate` (`NonEmpty`, `NoNul`, `AsciiOnly`,
+// and exact RFC 3629 `ValidUtf8`), writing `1` (holds) or `0` into `dst_reg`.
+public machine emit_byte_sequence_predicate(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    kind: u8,
+    ptr_reg: u8,
+    len_reg: u8,
+    dst_reg: u8
+) -> bool8 {
+    match kind > ALPHA_BYTE_PRED_VALID_UTF8 || ptr_reg >= 32u8 || len_reg >= 32u8 || dst_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, len_reg);
+            match kind {
+                0u8 -> {
+                    // NonEmpty
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 12u8);
+                    let done_patch: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, dst_reg, 1u64);
+                    |tape|::resolve(t, out, done_patch);
+                    true
+                },
+                1u8 -> {
+                    // NoNul
+                    |tape|::immediate(t, out, 4u8, 1u64);
+                    let loop_head: u64 = t.length;
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 12u8);
+                    let ok_patch: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::LOADB, 3u8, 11u8);
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 3u8);
+                    let fail_patch: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::SUB, 12u8, 4u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, loop_head);
+                    |tape|::resolve(t, out, ok_patch);
+                    |tape|::immediate(t, out, dst_reg, 1u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_patch: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, fail_patch);
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::resolve(t, out, done_patch);
+                    true
+                },
+                2u8 -> {
+                    // AsciiOnly (< 128)
+                    |tape|::immediate(t, out, 4u8, 1u64);
+                    |tape|::immediate(t, out, 5u8, 128u64);
+                    let loop_head: u64 = t.length;
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 12u8);
+                    let ok_patch: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::LOADB, 3u8, 11u8);
+                    |tape|::pair(t, out, |tape|::JLT, 3u8, 5u8);
+                    let next_patch: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_fail: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, next_patch);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::SUB, 12u8, 4u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, loop_head);
+                    |tape|::resolve(t, out, ok_patch);
+                    |tape|::immediate(t, out, dst_reg, 1u64);
+                    |tape|::resolve(t, out, done_fail);
+                    true
+                },
+                _ -> {
+                    // ValidUtf8 (exact RFC 3629):
+                    // R11 = ptr, R12 = rem, R13 = b0, R14 = cont byte, R4 = 1, R5 = aux.
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let start_patch: u64 = |tape|::forward(t, out);
+
+                    let invalid_addr: u64 = t.length;
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_from_invalid: u64 = |tape|::forward(t, out);
+
+                    |tape|::resolve(t, out, start_patch);
+                    |tape|::immediate(t, out, 4u8, 1u64);
+                    let loop_head: u64 = t.length;
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 12u8);
+                    let valid_patch: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::LOADB, 13u8, 11u8);
+                    |tape|::immediate(t, out, 5u8, 128u64);
+                    |tape|::pair(t, out, |tape|::JLT, 13u8, 5u8);
+                    let step1_patch: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 5u8, 194u64);
+                    |tape|::pair(t, out, |tape|::JLT, 13u8, 5u8);
+                    |tape|::word(t, out, invalid_addr);
+                    |tape|::immediate(t, out, 5u8, 224u64);
+                    |tape|::pair(t, out, |tape|::JLT, 13u8, 5u8);
+                    let two_byte_patch: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 5u8, 240u64);
+                    |tape|::pair(t, out, |tape|::JLT, 13u8, 5u8);
+                    let three_byte_patch: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 5u8, 245u64);
+                    |tape|::pair(t, out, |tape|::JLT, 13u8, 5u8);
+                    let four_byte_patch: u64 = |tape|::forward(t, out);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, invalid_addr);
+
+                    // 1-byte ASCII: 00..7F
+                    |tape|::resolve(t, out, step1_patch);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::SUB, 12u8, 4u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, loop_head);
+
+                    // 2-byte: C2..DF, 80..BF
+                    |tape|::resolve(t, out, two_byte_patch);
+                    |tape|::immediate(t, out, 5u8, 2u64);
+                    |tape|::pair(t, out, |tape|::JLT, 12u8, 5u8);
+                    |tape|::word(t, out, invalid_addr);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::LOADB, 14u8, 11u8);
+                    emit_byte_range_check_to(t, out, 14u8, 128u64, 192u64, invalid_addr);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::immediate(t, out, 5u8, 2u64);
+                    |tape|::pair(t, out, |tape|::SUB, 12u8, 5u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, loop_head);
+
+                    // 3-byte: E0..EF (E0 -> A0..BF, ED -> 80..9F, else 80..BF; then 80..BF)
+                    |tape|::resolve(t, out, three_byte_patch);
+                    |tape|::immediate(t, out, 5u8, 3u64);
+                    |tape|::pair(t, out, |tape|::JLT, 12u8, 5u8);
+                    |tape|::word(t, out, invalid_addr);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::LOADB, 14u8, 11u8);
+                    |tape|::immediate(t, out, 5u8, 224u64);
+                    |tape|::pair(t, out, |tape|::JEQ, 13u8, 5u8);
+                    let three_e0_patch: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 5u8, 237u64);
+                    |tape|::pair(t, out, |tape|::JEQ, 13u8, 5u8);
+                    let three_ed_patch: u64 = |tape|::forward(t, out);
+                    emit_byte_range_check_to(t, out, 14u8, 128u64, 192u64, invalid_addr);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let three_b2_from_norm: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, three_e0_patch);
+                    emit_byte_range_check_to(t, out, 14u8, 160u64, 192u64, invalid_addr);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let three_b2_from_e0: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, three_ed_patch);
+                    emit_byte_range_check_to(t, out, 14u8, 128u64, 160u64, invalid_addr);
+                    |tape|::resolve(t, out, three_b2_from_norm);
+                    |tape|::resolve(t, out, three_b2_from_e0);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::LOADB, 14u8, 11u8);
+                    emit_byte_range_check_to(t, out, 14u8, 128u64, 192u64, invalid_addr);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::immediate(t, out, 5u8, 3u64);
+                    |tape|::pair(t, out, |tape|::SUB, 12u8, 5u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, loop_head);
+
+                    // 4-byte: F0..F4 (F0 -> 90..BF, F4 -> 80..8F, else 80..BF; then two 80..BF)
+                    |tape|::resolve(t, out, four_byte_patch);
+                    |tape|::immediate(t, out, 5u8, 4u64);
+                    |tape|::pair(t, out, |tape|::JLT, 12u8, 5u8);
+                    |tape|::word(t, out, invalid_addr);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::LOADB, 14u8, 11u8);
+                    |tape|::immediate(t, out, 5u8, 240u64);
+                    |tape|::pair(t, out, |tape|::JEQ, 13u8, 5u8);
+                    let four_f0_patch: u64 = |tape|::forward(t, out);
+                    |tape|::immediate(t, out, 5u8, 244u64);
+                    |tape|::pair(t, out, |tape|::JEQ, 13u8, 5u8);
+                    let four_f4_patch: u64 = |tape|::forward(t, out);
+                    emit_byte_range_check_to(t, out, 14u8, 128u64, 192u64, invalid_addr);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let four_b2_from_norm: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, four_f0_patch);
+                    emit_byte_range_check_to(t, out, 14u8, 144u64, 192u64, invalid_addr);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let four_b2_from_f0: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, four_f4_patch);
+                    emit_byte_range_check_to(t, out, 14u8, 128u64, 144u64, invalid_addr);
+                    |tape|::resolve(t, out, four_b2_from_norm);
+                    |tape|::resolve(t, out, four_b2_from_f0);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::LOADB, 14u8, 11u8);
+                    emit_byte_range_check_to(t, out, 14u8, 128u64, 192u64, invalid_addr);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::pair(t, out, |tape|::LOADB, 14u8, 11u8);
+                    emit_byte_range_check_to(t, out, 14u8, 128u64, 192u64, invalid_addr);
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    |tape|::immediate(t, out, 5u8, 4u64);
+                    |tape|::pair(t, out, |tape|::SUB, 12u8, 5u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, loop_head);
+
+                    |tape|::resolve(t, out, valid_patch);
+                    |tape|::immediate(t, out, dst_reg, 1u64);
+                    |tape|::resolve(t, out, done_from_invalid);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine pack_le_u64_loop(
+    bytes: @[u8],
+    offset: u64,
+    lane: u64,
+    acc: u64
+) -> u64
+    requires lane <= 8u64
+    terminates by 8u64 - lane {
+    transition lane == 8u64 {
+        true -> acc,
+        false -> {
+            let byte_slot: u64 = offset +| lane;
+            let next_acc: u64 = match byte_slot < bytes.length {
+                true -> acc | ((bytes[byte_slot] as u64) << (lane *% 8u64)),
+                false -> acc
+            };
+            pack_le_u64_loop(bytes, offset, lane + 1u64, next_acc)
+        }
+    }
+}
+
+machine pack_le_u64(
+    bytes: @[u8],
+    offset: u64
+) -> u64 {
+    pack_le_u64_loop(bytes, offset, 0u64, 0u64)
+}
+
+machine emit_store_literal_chunks_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    ptr_reg: u8,
+    stride8_reg: u8,
+    one_reg: u8,
+    literal_bytes: @[u8],
+    cursor: u64
+)
+    requires cursor <= literal_bytes.length
+    terminates by literal_bytes.length - cursor {
+    transition cursor == literal_bytes.length {
+        true -> {},
+        false -> {
+            transition literal_bytes.length - cursor >= 8u64 {
+                true -> {
+                    let word_bits: u64 = pack_le_u64(literal_bytes, cursor);
+                    |tape|::immediate(t, out, 3u8, word_bits);
+                    |tape|::pair(t, out, |tape|::STORE, ptr_reg, 3u8);
+                    |tape|::pair(t, out, |tape|::ADD, ptr_reg, stride8_reg);
+                    emit_store_literal_chunks_loop(t, out, ptr_reg, stride8_reg, one_reg, literal_bytes, cursor + 8u64)
+                },
+                false -> {
+                    |tape|::immediate(t, out, 3u8, literal_bytes[cursor] as u64);
+                    |tape|::pair(t, out, |tape|::STOREB, ptr_reg, 3u8);
+                    match literal_bytes.length - cursor > 1u64 {
+                        true -> {
+                            |tape|::pair(t, out, |tape|::ADD, ptr_reg, one_reg);
+                        },
+                        false -> {}
+                    };
+                    emit_store_literal_chunks_loop(t, out, ptr_reg, stride8_reg, one_reg, literal_bytes, cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19883` `EstablishByteSequenceLiteral`: writes `literal_bytes` to
+// `dst_ptr_reg` via packed 8-byte LE `STORE` instructions plus trailing `STOREB`.
+// Clobbers `R3`, `R4`, `R6`, `R11`.
+public machine emit_store_byte_literal(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_ptr_reg: u8,
+    literal_bytes: @[u8]
+) -> bool8 {
+    transition dst_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition literal_bytes.length == 0u64 {
+                true -> true,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, dst_ptr_reg);
+                    |tape|::immediate(t, out, 4u8, 8u64);
+                    |tape|::immediate(t, out, 6u8, 1u64);
+                    emit_store_literal_chunks_loop(t, out, 11u8, 4u8, 6u8, literal_bytes, 0u64);
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine byte_seq_width_valid(
+    width_bytes: u8
+) -> bool8 {
+    width_bytes == 1u8 || width_bytes == 4u8 || width_bytes == 8u8
+}
+
+// Mirrors `#19883` `ByteSequenceRead`: reads 1/4/8-byte unsigned little-endian
+// value at `base_ptr_reg + offset_reg` into `dst_reg`.
+// Clobbers `R3..R8`, `R11`, `R12`.
+public machine emit_byte_sequence_read(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    offset_reg: u8,
+    width_bytes: u8,
+    dst_reg: u8
+) -> bool8 {
+    transition base_ptr_reg >= 32u8 || offset_reg >= 32u8 || dst_reg >= 32u8 || !byte_seq_width_valid(width_bytes) {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 12u8, base_ptr_reg);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, offset_reg);
+            match |mem|::load_le_into_r11(t, out, 12u8, width_bytes, false) {
+                false -> false,
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, dst_reg, 11u8);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19883` `ByteSequenceWrite`: writes 1/4/8-byte little-endian value
+// at `base_ptr_reg + offset_reg`, failing closed on immutable byte literals.
+// Clobbers `R3..R6`, `R12`, `R13`.
+public machine emit_byte_sequence_write(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    offset_reg: u8,
+    value_reg: u8,
+    width_bytes: u8,
+    is_immutable: bool8
+) -> bool8 {
+    transition is_immutable || base_ptr_reg >= 32u8 || offset_reg >= 32u8 || value_reg >= 32u8 || !byte_seq_width_valid(width_bytes) {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 13u8, value_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, base_ptr_reg);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, offset_reg);
+            |mem|::store_le_from_reg(t, out, 12u8, 13u8, width_bytes)
+        }
+    }
+}
+
+// Mirrors `#19883` `ByteSequenceStore`: writes length word at offset 0 of the
+// bounded owned local buffer `dst_buf_ptr_reg`, then copies `src_len_reg` bytes
+// from `src_ptr_reg` into payload storage at `dst_buf_ptr_reg + 8`.
+// Clobbers `R3..R5`, `R11..R13`.
+public machine emit_byte_sequence_store(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_buf_ptr_reg: u8,
+    src_ptr_reg: u8,
+    src_len_reg: u8
+) -> bool8 {
+    transition dst_buf_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || src_len_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_buf_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, src_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, src_len_reg);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 13u8);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            emit_byte_copy_regs(t, out, 11u8, 12u8, 13u8);
+            true
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection.rs` `emit_byte_sequence_operand_backing_ptr`:
+// resolves `base_ptr_reg` through `steps` into scratch `R15`, then either loads
+// the backing pointer from a `{ ptr, len }` view slot (`is_view_slot == true`)
+// or advances past the 8-byte length header of a bounded owned byte sequence
+// (`is_view_slot == false`), writing the backing byte pointer to `dst_ptr_reg`.
+// Aliasing-safe when `dst_ptr_reg == base_ptr_reg`. Clobbers `R3..R5`, `R11`, `R15`.
+public machine emit_projected_byte_sequence_backing_ptr(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    steps: @[|views|::AlphaPathStep],
+    is_view_slot: bool8,
+    dst_ptr_reg: u8
+) -> bool8 {
+    transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            match |views|::emit_projected_path(t, out, base_ptr_reg, steps, 15u8) {
+                false -> false,
+                true -> {
+                    match is_view_slot {
+                        true -> |tape|::pair(t, out, |tape|::LOAD, dst_ptr_reg, 15u8),
+                        false -> {
+                            |tape|::immediate(t, out, 3u8, 8u64);
+                            |tape|::pair(t, out, |tape|::ADD, 15u8, 3u8);
+                            |tape|::pair(t, out, |tape|::MOV, dst_ptr_reg, 15u8);
+                        }
+                    };
+                    true
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,569 @@
+use selection/byte_sequences.omg as bytes;
+use selection/element_views.omg as views;
+use selection/memory.omg as mem;
+use selection/structural.omg;
+use tape.omg;
+
+public const ALPHA_BORROW_AT_STRUCTURAL: u8 = 0u8;
+public const ALPHA_BORROW_AT_SCALAR: u8 = 1u8;
+public const ALPHA_BORROW_AT_SLICE: u8 = 2u8;
+
+public const ALPHA_UPGRADE_STRUCTURAL_REF: u8 = 0u8;
+public const ALPHA_UPGRADE_SCALAR_REF: u8 = 1u8;
+public const ALPHA_UPGRADE_SLICE_VIEW: u8 = 2u8;
+
+machine emit_load_u64_at(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    byte_offset: u64,
+    dst_reg: u8
+) {
+    match byte_offset == 0u64 {
+        true -> |tape|::pair(t, out, |tape|::LOAD, dst_reg, base_ptr_reg),
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, base_ptr_reg);
+            |tape|::immediate(t, out, 4u8, byte_offset);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOAD, dst_reg, 11u8);
+        }
+    };
+}
+
+machine emit_store_u64_at(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    byte_offset: u64,
+    src_reg: u8
+) {
+    match byte_offset == 0u64 {
+        true -> |tape|::pair(t, out, |tape|::STORE, base_ptr_reg, src_reg),
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, base_ptr_reg);
+            |tape|::immediate(t, out, 4u8, byte_offset);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, src_reg);
+        }
+    };
+}
+
+// Mirrors `#20141` `BorrowAt`: constructs a raw structural reference (`{ addr }`),
+// scalar reference (`{ addr, codec }`), or slice view (`{ addr, count }`) at
+// `dst_slot_ptr_reg`. Refuses invalid kinds or scalar widths fail-closed.
+// Clobbers `R4`, `R5`, `R11..R13`.
+public machine emit_borrow_at(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    address_reg: u8,
+    kind: u8,
+    count_reg: u8,
+    scalar_width_bytes: u8,
+    scalar_signed: bool8
+) -> bool8 {
+    transition dst_slot_ptr_reg >= 32u8 || address_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition {
+                kind == ALPHA_BORROW_AT_STRUCTURAL -> {
+                    |tape|::pair(t, out, |tape|::STORE, dst_slot_ptr_reg, address_reg);
+                    true
+                },
+                kind == ALPHA_BORROW_AT_SCALAR -> {
+                    transition |bytes|::byte_seq_width_valid(scalar_width_bytes) {
+                        false -> false,
+                        true -> {
+                            |tape|::pair(t, out, |tape|::MOV, 12u8, dst_slot_ptr_reg);
+                            |tape|::pair(t, out, |tape|::MOV, 13u8, address_reg);
+                            |tape|::pair(t, out, |tape|::STORE, 12u8, 13u8);
+                            |tape|::immediate(t, out, 5u8, |mem|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
+                            emit_store_u64_at(t, out, 12u8, 8u64, 5u8);
+                            true
+                        }
+                    }
+                },
+                kind == ALPHA_BORROW_AT_SLICE -> |views|::emit_element_view_establish(t, out, dst_slot_ptr_reg, address_reg, count_reg),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors `#20141` `UpgradeMutability`: upgrades a shared structural reference
+// (loading the stored referent pointer when `src_is_local_ref_slot` is true, or
+// storing the resolved referent address directly otherwise), a scalar reference
+// (`{ addr, codec }`), or a slice/byte view (`{ base, len }`) into
+// `dst_slot_ptr_reg`. Refuses unknown kinds fail-closed.
+// Clobbers `R3..R6`, `R11..R13`.
+public machine emit_upgrade_mutability(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    src_ptr_reg: u8,
+    kind: u8,
+    src_is_local_ref_slot: bool8
+) -> bool8 {
+    transition dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition {
+                kind == ALPHA_UPGRADE_STRUCTURAL_REF -> {
+                    |tape|::pair(t, out, |tape|::MOV, 12u8, dst_slot_ptr_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 13u8, src_ptr_reg);
+                    match src_is_local_ref_slot {
+                        true -> {
+                            |tape|::pair(t, out, |tape|::LOAD, 5u8, 13u8);
+                            |tape|::pair(t, out, |tape|::STORE, 12u8, 5u8);
+                        },
+                        false -> |tape|::pair(t, out, |tape|::STORE, 12u8, 13u8)
+                    };
+                    true
+                },
+                kind == ALPHA_UPGRADE_SCALAR_REF || kind == ALPHA_UPGRADE_SLICE_VIEW -> |mem|::emit_copy_ptr_bytes(t, out, dst_slot_ptr_reg, src_ptr_reg, 16u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors `#20221` `EstablishActivationClaim`: validates the fixed two-case sum
+// layout and 32-bit frame geometry fail-closed, zeroes the full aligned backing
+// reservation (`align8(sum_byte_size) + 8 + bound`), writes the unsigned
+// `bound < committed` 4-byte LE tag (`0` = Established, `1` = Rejected), and
+// stores `data_ptr = dst + payload_offset` and `committed` into both the result
+// descriptor and the backing length word. Aliasing-safe across all registers
+// `< 32`. Clobbers `R3..R6`, `R8`, `R9`, `R11..R15`, `R32`, and `R33`.
+public machine emit_establish_activation_claim(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_ptr_reg: u8,
+    committed_reg: u8,
+    bound: u64,
+    sum_byte_size: u64,
+    tag_byte_offset: u64,
+    tag_byte_size: u8,
+    descriptor_offset: u64
+) -> bool8 {
+    let max_u32: u64 = 4294967295u64;
+    let invalid_geom: bool8 = dst_ptr_reg >= 32u8 || committed_reg >= 32u8 || tag_byte_size != 4u8 || sum_byte_size > max_u32 - 7u64 || bound > max_u32
+        || tag_byte_offset > sum_byte_size || sum_byte_size - tag_byte_offset < 4u64 || descriptor_offset > sum_byte_size || sum_byte_size - descriptor_offset < 16u64;
+    transition invalid_geom {
+        true -> false,
+        false -> {
+            let backing_offset: u64 = ((sum_byte_size + 7u64) / 8u64) * 8u64;
+            let payload_offset: u64 = backing_offset + 8u64;
+            let total: u64 = payload_offset + bound;
+            transition total > max_u32 {
+                true -> false,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 32u8, dst_ptr_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 33u8, committed_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 12u8, 32u8);
+                    match |mem|::emit_zero_words(t, out, 12u8, total) {
+                        false -> false,
+                        true -> {
+                            // Unsigned `bound < committed` via sign-bit flip into R14 (`0` or `1`).
+                            let sign_bit: u64 = 9223372036854775808u64;
+                            |tape|::immediate(t, out, 14u8, 0u64);
+                            |tape|::immediate(t, out, 3u8, sign_bit);
+                            |tape|::immediate(t, out, 5u8, bound ^ sign_bit);
+                            |tape|::pair(t, out, |tape|::MOV, 6u8, 33u8);
+                            |tape|::pair(t, out, |tape|::ADD, 6u8, 3u8);
+                            |tape|::pair(t, out, |tape|::JLT, 5u8, 6u8);
+                            let rejected: u64 = |tape|::forward(t, out);
+                            |tape|::byte(t, out, |tape|::JMP);
+                            let tag_done: u64 = |tape|::forward(t, out);
+                            |tape|::resolve(t, out, rejected);
+                            |tape|::immediate(t, out, 14u8, 1u64);
+                            |tape|::resolve(t, out, tag_done);
+
+                            |tape|::pair(t, out, |tape|::MOV, 12u8, 32u8);
+                            match tag_byte_offset != 0u64 {
+                                true -> {
+                                    |tape|::immediate(t, out, 3u8, tag_byte_offset);
+                                    |tape|::pair(t, out, |tape|::ADD, 12u8, 3u8);
+                                },
+                                false -> {}
+                            };
+                            match |mem|::store_le_from_reg(t, out, 12u8, 14u8, 4u8) {
+                                false -> false,
+                                true -> {
+                                    |tape|::pair(t, out, |tape|::MOV, 15u8, 32u8);
+                                    |tape|::immediate(t, out, 3u8, payload_offset);
+                                    |tape|::pair(t, out, |tape|::ADD, 15u8, 3u8);
+                                    emit_store_u64_at(t, out, 32u8, descriptor_offset, 15u8);
+                                    emit_store_u64_at(t, out, 32u8, descriptor_offset + 8u64, 33u8);
+                                    emit_store_u64_at(t, out, 32u8, backing_offset, 33u8);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine activation_claim_field_offsets_valid(
+    field_offsets: @[u64],
+    count: u64,
+    sum_byte_size: u64,
+    index: u64
+) -> bool8
+    requires count <= field_offsets.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
+        true -> true,
+        false -> {
+            let offset: u64 = field_offsets[index];
+            transition offset > sum_byte_size || sum_byte_size - offset < 16u64 {
+                true -> false,
+                false -> activation_claim_field_offsets_valid(field_offsets, count, sum_byte_size, index + 1u64)
+            }
+        }
+    }
+}
+
+machine emit_activation_claim_fields_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    field_offsets: @[u64],
+    sum_byte_size: u64,
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= field_offsets.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
+        true -> true,
+        false -> {
+            let offset: u64 = field_offsets[index];
+            transition offset > 18446744073709551599u64 || offset > sum_byte_size || sum_byte_size - offset < 16u64 {
+                true -> false,
+                false -> {
+                    emit_store_u64_at(t, out, 32u8, offset, 14u8);
+                    emit_store_u64_at(t, out, 32u8, offset + 8u64, 15u8);
+                    emit_activation_claim_fields_loop(t, out, field_offsets, sum_byte_size, count, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#20221` `SplitActivationClaim` / `MergeActivationClaim`: reads
+// `(parent_ptr, parent_len)` from `src_ptr_reg`, zeroes `sum_byte_size` bytes
+// at `dst_ptr_reg`, stores 4-byte LE tag `0`, and copies `(parent_ptr, parent_len)`
+// into all `field_offsets` (`is_split == true`) or `field_offsets[0]`
+// (`is_split == false`). Aliasing-safe even when `dst_ptr_reg == src_ptr_reg`.
+// Clobbers `R3..R6`, `R8`, `R9`, `R11..R15`, `R32`, and `R33`.
+public machine emit_divide_activation_claim(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_ptr_reg: u8,
+    src_ptr_reg: u8,
+    sum_byte_size: u64,
+    tag_byte_offset: u64,
+    tag_byte_size: u8,
+    field_offsets: @[u64],
+    is_split: bool8
+) -> bool8 {
+    let invalid_header: bool8 = dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || tag_byte_size != 4u8 || tag_byte_offset > sum_byte_size || sum_byte_size - tag_byte_offset < 4u64
+        || field_offsets.length == 0u64;
+    transition invalid_header {
+        true -> false,
+        false -> {
+            let count: u64 = match is_split {
+                true -> field_offsets.length,
+                false -> 1u64
+            };
+            transition !activation_claim_field_offsets_valid(field_offsets, count, sum_byte_size, 0u64) {
+                true -> false,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 32u8, dst_ptr_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 33u8, src_ptr_reg);
+                    emit_load_u64_at(t, out, 33u8, 0u64, 14u8);
+                    emit_load_u64_at(t, out, 33u8, 8u64, 15u8);
+                    |tape|::pair(t, out, |tape|::MOV, 12u8, 32u8);
+                    match |mem|::emit_zero_words(t, out, 12u8, sum_byte_size) {
+                        false -> false,
+                        true -> {
+                            |tape|::immediate(t, out, 13u8, 0u64);
+                            |tape|::pair(t, out, |tape|::MOV, 12u8, 32u8);
+                            match tag_byte_offset != 0u64 {
+                                true -> {
+                                    |tape|::immediate(t, out, 3u8, tag_byte_offset);
+                                    |tape|::pair(t, out, |tape|::ADD, 12u8, 3u8);
+                                },
+                                false -> {}
+                            };
+                            match |mem|::store_le_from_reg(t, out, 12u8, 13u8, 4u8) {
+                                false -> false,
+                                true -> emit_activation_claim_fields_loop(t, out, field_offsets, sum_byte_size, count, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#20221` `ReleaseActivationClaim`: frame-backed storage is reclaimed
+// automatically on return, so Alpha emission is a no-op that refuses a result.
+public machine emit_release_activation_claim(
+    has_result: bool8
+) -> bool8 {
+    !has_result
+}
+
+// =========================================================================
+// Alpha storage-backed references (`ReferenceStorageView`) and access
+// references (`EstablishAccessReference`) (`#20252`, `isa-alpha/selection.rs`).
+// =========================================================================
+
+public const ALPHA_ACCESS_REF_ORDINARY_RAM: u8 = 0u8;
+public const ALPHA_ACCESS_REF_RESIDENT: u8 = 1u8;
+public const ALPHA_ACCESS_REF_BORROWED_EXTENT: u8 = 2u8;
+
+// Mirrors `#20252` `establish_storage_reference`: computes `base + byte_offset`
+// (optionally dereferencing an existing local reference slot when reinterpreting
+// a reference under a same-width scalar representation view) and writes either a
+// structural reference pointer (`{ addr }`) or a 16-byte scalar reference
+// descriptor (`{ addr, codec }`) at `dst_slot_ptr_reg`. Fails closed on invalid
+// registers, readonly borrow escalation, or invalid scalar widths.
+// Aliasing-safe across all registers `< 32`. Clobbers `R4`, `R5`, `R11`, `R14`,
+// `R32`, and `R33`.
+public machine emit_establish_storage_reference(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    src_ptr_reg: u8,
+    byte_offset_reg: u8,
+    deref_src_slot: bool8,
+    is_scalar_ref: bool8,
+    scalar_width_bytes: u8,
+    scalar_signed: bool8,
+    dst_writable: bool8,
+    src_readonly: bool8
+) -> bool8 {
+    let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || byte_offset_reg >= 32u8 || (dst_writable && src_readonly) || (is_scalar_ref
+        && !|bytes|::byte_seq_width_valid(scalar_width_bytes));
+    transition invalid_args {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 33u8, byte_offset_reg);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, src_ptr_reg);
+            match deref_src_slot {
+                true -> |tape|::pair(t, out, |tape|::LOAD, 14u8, 14u8),
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::ADD, 14u8, 33u8);
+            |tape|::pair(t, out, |tape|::STORE, 32u8, 14u8);
+            match is_scalar_ref {
+                true -> {
+                    |tape|::immediate(t, out, 5u8, |mem|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
+                    emit_store_u64_at(t, out, 32u8, 8u64, 5u8);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+// Mirrors `#20252` `establish_access_reference`: establishes an `OrdinaryRam`
+// access reference directly from `src_ptr_reg` or a `Resident` access reference
+// by loading the 8-byte backing pointer at `src_ptr_reg + resident_base_offset`,
+// writing either a structural reference slot or a 16-byte scalar reference
+// descriptor at `dst_slot_ptr_reg`. Refuses `BorrowedExtent`, unknown backing
+// kinds, readonly escalation, and invalid scalar widths fail-closed.
+// Aliasing-safe across all registers `< 32`. Clobbers `R4`, `R5`, `R11`, `R14`,
+// and `R32`.
+public machine emit_establish_access_reference(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    src_ptr_reg: u8,
+    backing_kind: u8,
+    resident_base_offset: u64,
+    is_scalar_ref: bool8,
+    scalar_width_bytes: u8,
+    scalar_signed: bool8,
+    dst_writable: bool8,
+    src_readonly: bool8
+) -> bool8 {
+    let valid_kind: bool8 = backing_kind == ALPHA_ACCESS_REF_ORDINARY_RAM || backing_kind == ALPHA_ACCESS_REF_RESIDENT;
+    let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || !valid_kind || (dst_writable && src_readonly) || (is_scalar_ref
+        && !|bytes|::byte_seq_width_valid(scalar_width_bytes));
+    transition invalid_args {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, src_ptr_reg);
+            match backing_kind == ALPHA_ACCESS_REF_RESIDENT {
+                true -> emit_load_u64_at(t, out, 14u8, resident_base_offset, 14u8),
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::STORE, 32u8, 14u8);
+            match is_scalar_ref {
+                true -> {
+                    |tape|::immediate(t, out, 5u8, |mem|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
+                    emit_store_u64_at(t, out, 32u8, 8u64, 5u8);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+// =========================================================================
+// Alpha AccessorScalarAccess emitters (scalar and structural Read / Take /
+// Write / Swap over placed AccessView pointer-slot + index reference geometry;
+// mirrors PR #20459 in Rust `isa-alpha/selection.rs`).
+// =========================================================================
+
+public const ALPHA_ACCESSOR_READ: u8 = 0u8;
+public const ALPHA_ACCESSOR_TAKE: u8 = 1u8;
+public const ALPHA_ACCESSOR_WRITE: u8 = 2u8;
+public const ALPHA_ACCESSOR_SWAP: u8 = 3u8;
+
+// Mirrors Rust `isa-alpha/selection.rs` `emit_reference_geometry_address`:
+// chases `pointer_slots` and scales `indices` from `base_ptr_reg`, then adds
+// the static `byte_offset`, storing the resolved field byte address in `dst_ptr_reg`.
+// Clobbers `R3..R5`, `R11`.
+public machine emit_reference_geometry_address(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    pointer_slots: @[|structural|::AlphaCasePointerSlot],
+    indices: @[|structural|::AlphaRuntimeIndex],
+    byte_offset: u64,
+    dst_ptr_reg: u8
+) -> bool8 {
+    match |structural|::emit_case_base_address(t, out, base_ptr_reg, pointer_slots, indices, dst_ptr_reg) {
+        false -> false,
+        true -> {
+            |views|::emit_flush_static_offset(t, out, dst_ptr_reg, byte_offset);
+            true
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection.rs` `emit_accessor_access` (`AccessorTransfer::Scalar`):
+// resolves the accessor field address into `R15`, performs Read/Take/Write/Swap
+// across 1/2/4/8-byte LE signed/unsigned scalar carriers, and stages `replacement_reg`
+// into `R14` before reading so `Swap` is aliasing-safe even when `dst_reg == replacement_reg`.
+// Clobbers `R3..R8`, `R11..R15`.
+public machine emit_accessor_scalar_access(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    pointer_slots: @[|structural|::AlphaCasePointerSlot],
+    indices: @[|structural|::AlphaRuntimeIndex],
+    byte_offset: u64,
+    op_kind: u8,
+    width_bytes: u8,
+    signed: bool8,
+    replacement_reg: u8,
+    dst_reg: u8
+) -> bool8 {
+    transition base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP || |mem|::atomic_width_bits(width_bytes) == 0u16 {
+        true -> false,
+        false -> {
+            let returns_old: bool8 = op_kind != ALPHA_ACCESSOR_WRITE;
+            let writes: bool8 = op_kind == ALPHA_ACCESSOR_WRITE || op_kind == ALPHA_ACCESSOR_SWAP;
+            transition (returns_old && dst_reg >= 32u8) || (writes && replacement_reg >= 32u8) {
+                true -> false,
+                false -> {
+                    match emit_reference_geometry_address(t, out, base_ptr_reg, pointer_slots, indices, byte_offset, 15u8) {
+                        false -> false,
+                        true -> {
+                            match writes {
+                                true -> |tape|::pair(t, out, |tape|::MOV, 14u8, replacement_reg),
+                                false -> {}
+                            };
+                            let read_ok: bool8 = match returns_old {
+                                true -> |structural|::emit_structural_scalar_field_read(t, out, 15u8, 0u64, width_bytes, signed, dst_reg),
+                                false -> true
+                            };
+                            transition !read_ok {
+                                true -> false,
+                                false -> {
+                                    match writes {
+                                        true -> |structural|::emit_structural_scalar_field_store(t, out, 15u8, 0u64, 14u8, width_bytes),
+                                        false -> true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection.rs` `emit_accessor_access` (`AccessorTransfer::Structural`):
+// requires `stable_observation == true`, resolves the accessor location address into `R15`,
+// copies `byte_size` displaced bytes into `displaced_ptr_reg` on Read/Take/Swap, and copies
+// `byte_size` replacement bytes from the resolved replacement geometry into `R15` on Write/Swap.
+// Clobbers `R3..R6`, `R11`, `R12`, `R14`, `R15`.
+public machine emit_accessor_structural_access(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    pointer_slots: @[|structural|::AlphaCasePointerSlot],
+    indices: @[|structural|::AlphaRuntimeIndex],
+    byte_offset: u64,
+    op_kind: u8,
+    stable_observation: bool8,
+    byte_size: u64,
+    displaced_ptr_reg: u8,
+    replacement_base_ptr_reg: u8,
+    replacement_slots: @[|structural|::AlphaCasePointerSlot],
+    replacement_indices: @[|structural|::AlphaRuntimeIndex],
+    replacement_byte_offset: u64
+) -> bool8 {
+    let returns_old: bool8 = op_kind != ALPHA_ACCESSOR_WRITE;
+    let writes: bool8 = op_kind == ALPHA_ACCESSOR_WRITE || op_kind == ALPHA_ACCESSOR_SWAP;
+    transition !stable_observation || base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP || (returns_old && displaced_ptr_reg >= 32u8) || (writes
+            && replacement_base_ptr_reg >= 32u8) {
+        true -> false,
+        false ->
+            match emit_reference_geometry_address(t, out, base_ptr_reg, pointer_slots, indices, byte_offset, 15u8) {
+                false -> false,
+                true -> {
+                    let read_ok: bool8 = match returns_old {
+                        true -> |mem|::emit_copy_ptr_bytes(t, out, displaced_ptr_reg, 15u8, byte_size),
+                        false -> true
+                    };
+                    match !read_ok {
+                        true -> false,
+                        false ->
+                            match writes {
+                                true ->
+                                    match emit_reference_geometry_address(
+                                            t,
+                                            out,
+                                            replacement_base_ptr_reg,
+                                            replacement_slots,
+                                            replacement_indices,
+                                            replacement_byte_offset,
+                                            14u8
+                                        ) {
+                                        false -> false,
+                                        true -> |mem|::emit_copy_ptr_bytes(t, out, 15u8, 14u8, byte_size)
+                                    },
+                                false -> true
+                            }
+                    }
+                }
+            }
+    }
+}

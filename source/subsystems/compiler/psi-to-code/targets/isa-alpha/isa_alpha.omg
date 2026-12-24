@@ -4,13 +4,18 @@
 // - root: tape layout & program encoder (`encoding.omg`), tape writer (`tape.omg`)
 // - `lowering/`: physical register/slot binding (`binding.omg`) and stack frame
 //   prologue/epilogue/call staging (`frame.omg`)
-// - `selection/`: operand descriptors (`operands.omg`) and Alpha instruction
-//   emission (`operations.omg`)
+// - `selection/`: operand descriptors (`operands.omg`), core integer/bitwise/shift
+//   emission (`operations.omg`), memory/atomic/packed helpers (`memory.omg`),
+//   byte-sequence emitters (`byte_sequences.omg`), projected paths and element
+//   views (`element_views.omg`), structural fields/sums/bindings
+//   (`structural.omg`), reference/claim/accessor emitters (`references.omg`), and
+//   IEEE 754 binary32/binary64 emitters (`float.omg`)
 
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use lowering/binding.omg as ab;
 use encoding.omg as enc;
 use lowering/frame.omg as fr;
+use selection/memory.omg as mem;
 use selection/operands.omg as opd;
 use selection/operations.omg as ops;
 use tape.omg;
@@ -117,11 +122,11 @@ public machine alpha_describe_block(
     |opd|::describe_alpha_block(source_block, code, out_instructions, out_successors)
 }
 
-// 5. operations.omg
+// 5. operations.omg / memory.omg
 public machine alpha_emit_atomic_fence(
     has_result: bool8
 ) -> bool8 {
-    |ops|::emit_atomic_fence(has_result)
+    |mem|::emit_atomic_fence(has_result)
 }
 
 public machine alpha_emit_console_read_byte(

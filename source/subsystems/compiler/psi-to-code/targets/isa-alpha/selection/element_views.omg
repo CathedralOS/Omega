@@ -1,0 +1,248 @@
+use tape.omg;
+
+public const ALPHA_PATH_STATIC_OFFSET: u8 = 0u8;
+public const ALPHA_PATH_DEREF_PTR: u8 = 1u8;
+public const ALPHA_PATH_RUNTIME_INDEX: u8 = 2u8;
+
+public data AlphaPathStep [copy] {
+    step_kind: u8;
+    static_offset: u64;
+    index_reg: u8;
+    element_stride: u64;
+}
+
+machine validate_path_steps_loop(
+    steps: @[AlphaPathStep],
+    cursor: u64,
+    pending_static: u64
+) -> bool8
+    requires cursor <= steps.length
+    terminates by steps.length - cursor {
+    transition cursor == steps.length {
+        true -> true,
+        false -> {
+            let step: AlphaPathStep = steps[cursor];
+            transition {
+                step.step_kind == ALPHA_PATH_STATIC_OFFSET -> {
+                    transition step.static_offset > 18446744073709551615u64 - pending_static {
+                        true -> false,
+                        false -> validate_path_steps_loop(steps, cursor + 1u64, pending_static + step.static_offset)
+                    }
+                },
+                step.step_kind == ALPHA_PATH_DEREF_PTR -> validate_path_steps_loop(steps, cursor + 1u64, 0u64),
+                step.step_kind == ALPHA_PATH_RUNTIME_INDEX -> {
+                    transition step.index_reg >= 32u8 {
+                        true -> false,
+                        false -> validate_path_steps_loop(steps, cursor + 1u64, 0u64)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine emit_flush_static_offset(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    ptr_reg: u8,
+    pending_static: u64
+) {
+    match pending_static != 0u64 {
+        true -> {
+            |tape|::immediate(t, out, 3u8, pending_static);
+            |tape|::pair(t, out, |tape|::ADD, ptr_reg, 3u8);
+        },
+        false -> {}
+    };
+}
+
+machine emit_projected_path_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    steps: @[AlphaPathStep],
+    cursor: u64,
+    pending_static: u64
+)
+    requires cursor <= steps.length
+    terminates by steps.length - cursor {
+    transition cursor == steps.length {
+        true -> {
+            emit_flush_static_offset(t, out, 11u8, pending_static);
+        },
+        false -> {
+            let step: AlphaPathStep = steps[cursor];
+            transition {
+                step.step_kind == ALPHA_PATH_STATIC_OFFSET -> emit_projected_path_loop(t, out, steps, cursor + 1u64, pending_static +% step.static_offset),
+                step.step_kind == ALPHA_PATH_DEREF_PTR -> {
+                    emit_flush_static_offset(t, out, 11u8, pending_static);
+                    |tape|::pair(t, out, |tape|::LOAD, 11u8, 11u8);
+                    emit_projected_path_loop(t, out, steps, cursor + 1u64, 0u64)
+                },
+                _ -> {
+                    emit_flush_static_offset(t, out, 11u8, pending_static);
+                    match step.element_stride != 0u64 {
+                        true -> {
+                            |tape|::pair(t, out, |tape|::MOV, 4u8, step.index_reg);
+                            match step.element_stride != 1u64 {
+                                true -> {
+                                    |tape|::immediate(t, out, 5u8, step.element_stride);
+                                    |tape|::pair(t, out, |tape|::MUL, 4u8, 5u8);
+                                },
+                                false -> {}
+                            };
+                            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                        },
+                        false -> {}
+                    };
+                    emit_projected_path_loop(t, out, steps, cursor + 1u64, 0u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19906` / `#19935` / `#19992` `resolve_path_from_address`: folds
+// consecutive static field/fixed-index offsets, dereferences reference or
+// element-view pointers, and adds strided runtime indices (`index_reg * stride`)
+// starting from `base_ptr_reg`, storing the projected address in `dst_ptr_reg`.
+// Fails closed on invalid step kinds, out-of-range registers, or static offset
+// overflow. Clobbers `R3..R5`, `R11`.
+public machine emit_projected_path(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    steps: @[AlphaPathStep],
+    dst_ptr_reg: u8
+) -> bool8 {
+    transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition !validate_path_steps_loop(steps, 0u64, 0u64) {
+                true -> false,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, base_ptr_reg);
+                    emit_projected_path_loop(t, out, steps, 0u64, 0u64);
+                    |tape|::pair(t, out, |tape|::MOV, dst_ptr_reg, 11u8);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19906` / `#19992` element-view establishment: writes a 16-byte
+// `{ data_ptr @ +0, length @ +8 }` descriptor at `dst_view_ptr_reg`.
+// Aliasing-safe across any combination of input registers.
+// Clobbers `R4`, `R11..R13`.
+public machine emit_element_view_establish(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_view_ptr_reg: u8,
+    data_ptr_reg: u8,
+    length_reg: u8
+) -> bool8 {
+    transition dst_view_ptr_reg >= 32u8 || data_ptr_reg >= 32u8 || length_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, data_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, length_reg);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 12u8);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 13u8);
+            true
+        }
+    }
+}
+
+// Mirrors `#19906` element-view length query: loads the length word at
+// `view_ptr_reg + 8` into `dst_len_reg`.
+// Clobbers `R4`, `R11`.
+public machine emit_element_view_length(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    view_ptr_reg: u8,
+    dst_len_reg: u8
+) -> bool8 {
+    transition view_ptr_reg >= 32u8 || dst_len_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, view_ptr_reg);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOAD, dst_len_reg, 11u8);
+            true
+        }
+    }
+}
+
+// Mirrors `#19906` / `#19935` / `#19992` `SliceView` subslice: reads
+// `{ src_ptr, src_len }` from `src_view_ptr_reg`, traps unless unsigned
+// `start <= end && end <= src_len`, then writes
+// `{ src_ptr + start * element_stride, end - start }` to `dst_view_ptr_reg`.
+// Aliasing-safe when `dst_view_ptr_reg == src_view_ptr_reg`.
+// Clobbers `R3..R14`.
+public machine emit_element_view_subslice(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_view_ptr_reg: u8,
+    src_view_ptr_reg: u8,
+    start_reg: u8,
+    end_reg: u8,
+    element_stride: u64
+) -> bool8 {
+    transition dst_view_ptr_reg >= 32u8 || src_view_ptr_reg >= 32u8 || start_reg >= 32u8 || end_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, src_view_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, start_reg);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, end_reg);
+            // Load src_ptr into R5 and src_len into R6.
+            |tape|::pair(t, out, |tape|::LOAD, 5u8, 12u8);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOAD, 6u8, 12u8);
+            // Unsigned bounds check: trap if end <u start or src_len <u end.
+            |tape|::immediate(t, out, 3u8, 9223372036854775808u64);
+            |tape|::pair(t, out, |tape|::MOV, 7u8, 13u8);
+            |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
+            |tape|::pair(t, out, |tape|::MOV, 8u8, 14u8);
+            |tape|::pair(t, out, |tape|::ADD, 8u8, 3u8);
+            |tape|::pair(t, out, |tape|::MOV, 9u8, 6u8);
+            |tape|::pair(t, out, |tape|::ADD, 9u8, 3u8);
+            |tape|::pair(t, out, |tape|::JLT, 8u8, 7u8);
+            let trap_start_gt_end: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::JLT, 9u8, 8u8);
+            let trap_end_gt_len: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let bounds_ok_patch: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, trap_start_gt_end);
+            |tape|::resolve(t, out, trap_end_gt_len);
+            |tape|::byte(t, out, |tape|::TRAP);
+            |tape|::resolve(t, out, bounds_ok_patch);
+            // Compute new_ptr = src_ptr + start * element_stride, new_len = end - start.
+            match element_stride != 0u64 {
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, 10u8, 13u8);
+                    match element_stride != 1u64 {
+                        true -> {
+                            |tape|::immediate(t, out, 3u8, element_stride);
+                            |tape|::pair(t, out, |tape|::MUL, 10u8, 3u8);
+                        },
+                        false -> {}
+                    };
+                    |tape|::pair(t, out, |tape|::ADD, 5u8, 10u8);
+                },
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::SUB, 14u8, 13u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 5u8);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 14u8);
+            true
+        }
+    }
+}
