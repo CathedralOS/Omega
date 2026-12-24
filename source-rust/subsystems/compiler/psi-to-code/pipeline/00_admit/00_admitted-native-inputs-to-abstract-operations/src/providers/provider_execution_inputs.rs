@@ -3,7 +3,6 @@
 // `TargetSupplyExecutionInputs` plus optional package-review state.
 use crate::calling_policy_plans::CallingProgram;
 use crate::target_supply::TargetSupplyExecutionInputs;
-use declaration_scope::DeclarationSelectionAuthority;
 use diagnostics::Diagnostic;
 use host_provider_inputs::ProviderExecutionOrigins;
 use semantic_vocabulary::BoundaryMachineId;
@@ -216,9 +215,7 @@ pub(crate) fn plan_inputs_and_review(
     let terminal = calling
         .terminal_program()
         .map_err(|error| refuse(error.to_string()))?;
-    let authority = package_permissions
-        .as_ref()
-        .map(|scope| scope as &dyn DeclarationSelectionAuthority);
+    let authority = package_permissions.as_ref();
     let mut policies = crate::calling_policy_plans::SelectedPolicies::new(
         &calling,
         &terminal,

@@ -249,13 +249,16 @@ impl SchemaDeclaration {
     }
 }
 
-pub struct SelectionAuthorities<'a> {
-    pub build: Option<&'a dyn DeclarationSelectionAuthority>,
-    pub product: Option<&'a dyn DeclarationSelectionAuthority>,
+pub struct SelectionAuthorities<
+    'a,
+    A: DeclarationSelectionAuthority + ?Sized = declaration_scope::PackageDeclarationScope,
+> {
+    pub build: Option<&'a A>,
+    pub product: Option<&'a A>,
 }
 
-impl SelectionAuthorities<'_> {
-    fn for_purpose(&self, purpose: SelectionPurpose) -> Option<&dyn DeclarationSelectionAuthority> {
+impl<'a, A: DeclarationSelectionAuthority + ?Sized> SelectionAuthorities<'a, A> {
+    fn for_purpose(&self, purpose: SelectionPurpose) -> Option<&'a A> {
         match purpose {
             SelectionPurpose::Build => self.build,
             SelectionPurpose::Product => self.product,
@@ -1249,10 +1252,10 @@ impl InvocationSelectionConsent for AbsentInvocationConsent {
     }
 }
 
-pub fn admit_selection_questions(
+pub fn admit_selection_questions<A: DeclarationSelectionAuthority + ?Sized>(
     module: &TerminalModule,
     packet: &SelectionQuestions,
-    authorities: &SelectionAuthorities<'_>,
+    authorities: &SelectionAuthorities<'_, A>,
 ) -> Result<(), String> {
     admit_questions(
         module,
@@ -1267,10 +1270,10 @@ pub fn admit_selection_questions(
 
 /// Admit the source-issued companion with exact invocation consent. Package
 /// dependency policy remains independently owed for every owned declaration.
-pub fn admit_selection_questions_with_consent(
+pub fn admit_selection_questions_with_consent<A: DeclarationSelectionAuthority + ?Sized>(
     artifact: terminal_codec::TerminalExecutionView<'_>,
     packet: &SelectionQuestions,
-    authorities: &SelectionAuthorities<'_>,
+    authorities: &SelectionAuthorities<'_, A>,
     consent: Option<&(impl InvocationSelectionConsent + ?Sized)>,
 ) -> Result<(), String> {
     admit_questions(
@@ -1281,10 +1284,10 @@ pub fn admit_selection_questions_with_consent(
     )
 }
 
-fn admit_questions(
+fn admit_questions<A: DeclarationSelectionAuthority + ?Sized>(
     module: &TerminalModule,
     packet: &SelectionQuestions,
-    authorities: &SelectionAuthorities<'_>,
+    authorities: &SelectionAuthorities<'_, A>,
     consent: Option<(
         terminal_codec::TerminalExecutionView<'_>,
         &(impl InvocationSelectionConsent + ?Sized),
@@ -1317,7 +1320,7 @@ fn admit_questions(
                 declaration_scope::require_declaration_selection(
                     requester.custody,
                     requester.custody,
-                    None,
+                    None::<&A>,
                 )?;
             }
             match &row.selected {

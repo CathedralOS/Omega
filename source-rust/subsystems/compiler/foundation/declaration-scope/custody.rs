@@ -3,10 +3,10 @@
 use crate::DeclarationSelectionAuthority;
 use semantic_vocabulary::compiler_evaluation::{DeclarationCustody, declaration_authority_request};
 
-pub fn require_declaration_selection(
+pub fn require_declaration_selection<A: DeclarationSelectionAuthority + ?Sized>(
     requester: DeclarationCustody,
     owner: DeclarationCustody,
-    authority: Option<&dyn DeclarationSelectionAuthority>,
+    authority: Option<&A>,
 ) -> Result<(), String> {
     // `None` means the pair is same-custody or toolchain-owned and needs no package edge.
     let Some(selection_request) = declaration_authority_request(requester, owner)? else {
@@ -83,16 +83,32 @@ mod tests {
             semantic_vocabulary::PackageKeyIdentity::from_digest([2; 32]).unwrap(),
         );
         assert!(
-            require_declaration_selection(requesting_package, requesting_package, None).is_ok()
+            require_declaration_selection(
+                requesting_package,
+                requesting_package,
+                None::<&AllowPackages>,
+            )
+            .is_ok()
         );
-        assert!(require_declaration_selection(requesting_package, other_package, None).is_err());
+        assert!(
+            require_declaration_selection(
+                requesting_package,
+                other_package,
+                None::<&AllowPackages>,
+            )
+            .is_err()
+        );
         assert!(
             require_declaration_selection(requesting_package, other_package, Some(&AllowPackages))
                 .is_ok()
         );
         assert!(
-            require_declaration_selection(DeclarationCustody::Missing, toolchain_core, None)
-                .is_err()
+            require_declaration_selection(
+                DeclarationCustody::Missing,
+                toolchain_core,
+                None::<&AllowPackages>,
+            )
+            .is_err()
         );
     }
 }

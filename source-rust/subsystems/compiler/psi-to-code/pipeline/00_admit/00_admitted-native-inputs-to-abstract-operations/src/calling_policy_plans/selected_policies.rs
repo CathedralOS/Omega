@@ -7,7 +7,7 @@
 use super::{CallingProgram, NativeCallingResults};
 use crate::target_supply::NormalizedNativeSupply;
 use calling_conventions::BoundaryCallingApplication;
-use declaration_scope::DeclarationSelectionAuthority;
+use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::CallingSignatureId;
 use target::TargetProfile;
@@ -196,7 +196,7 @@ pub(crate) struct SelectedPolicies<'program, 'artifact, 'analyses> {
     calling: &'artifact CallingProgram,
     terminal: &'program terminal_interpreter::TerminalProgram<'artifact>,
     profile: TargetProfile,
-    authority: Option<&'program dyn DeclarationSelectionAuthority>,
+    authority: Option<&'program PackageDeclarationScope>,
     shared_analyses: Option<&'program crate::execution::CallAnalysesAccess<'analyses, 'program>>,
     requests: Vec<(TerminalIdentityIndex, &'artifact CallingPolicyInstance)>,
     provider_reach: psi_provider_selections::logical_reach::ProviderReach<'artifact>,
@@ -209,7 +209,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         calling: &'artifact CallingProgram,
         terminal: &'program terminal_interpreter::TerminalProgram<'artifact>,
         profile: TargetProfile,
-        authority: Option<&'program dyn DeclarationSelectionAuthority>,
+        authority: Option<&'program PackageDeclarationScope>,
         shared_analyses: Option<
             &'program crate::execution::CallAnalysesAccess<'analyses, 'program>,
         >,

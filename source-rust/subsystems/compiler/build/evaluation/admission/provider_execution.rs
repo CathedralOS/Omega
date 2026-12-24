@@ -250,9 +250,7 @@ impl BuildProviderScope {
                 entry,
                 &checked,
                 self.owner,
-                authority
-                    .as_ref()
-                    .map(|a| a as &dyn declaration_scope::DeclarationSelectionAuthority),
+                authority.as_ref(),
             )
             .map_err(failure)?;
             program
