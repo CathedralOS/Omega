@@ -470,7 +470,6 @@ pub fn emit_retained_native_body_for_audit(
             runtime: None,
             physical_entry: None,
             hosted_entry: None,
-            physical_originals: Default::default(),
             private_functions: &[],
             retain_composition_source: true,
         },
