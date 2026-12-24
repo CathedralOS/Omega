@@ -40,25 +40,6 @@ public machine classify_home_retirement(
     |cd|::classify_home_retirement(has_structural, has_packed_array)
 }
 
-public machine new_frame_store(
-) -> |fs|::FrameStore {
-    |fs|::new_frame_store()
-}
-
-public machine push_frame(
-    st: |fs|::FrameStore,
-    caller_tag: u64
-) -> |fs|::FrameStore {
-    |fs|::push_frame(st, caller_tag)
-}
-
-public machine get_frame_slot(
-    st: |fs|::FrameStore,
-    home: u64
-) -> |fs|::FrameSlot {
-    |fs|::get_frame_slot(st, home)
-}
-
 public machine new_frame_store_state(
 ) -> |fs|::FrameStoreState {
     |fs|::new_frame_store_state()

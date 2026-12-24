@@ -26,43 +26,61 @@ machine assert_true(
 public machine test_frame_store_park_reuse_and_reenter()
     satisfies InterpreterFrameAndCleanupTests::run
     crashes? Trap {
-    let s0: |fs|::FrameStore = |fs|::new_frame_store();
+    mutable slots: [|fs|::FrameSlot; 8];
+    |fs|::init_frame_slots_slice(@mutable slots[..]);
+    let s0: |fs|::FrameStoreState = |fs|::new_frame_store_state();
     let parent_home: u64 = s0.current;
-    let s1: |fs|::FrameStore = |fs|::push_frame(s0, 100u64);
-    let first_home: u64 = s1.current;
-    let s2: |fs|::FrameStore = |fs|::push_frame(s1, 200u64);
-    let nested_home: u64 = s2.current;
+    let p_push1: |fs|::PushSliceResult = |fs|::push_frame_slice(s0, @mutable slots[..], 100u64);
+    assert_true(p_push1.ok);
+    let first_home: u64 = p_push1.state.current;
+    let p_push2: |fs|::PushSliceResult = |fs|::push_frame_slice(p_push1.state, @mutable slots[..], 200u64);
+    assert_true(p_push2.ok);
+    let nested_home: u64 = p_push2.state.current;
 
-    let pk: |fs|::ParkResult = |fs|::park_frames(s2, first_home, 300u64);
-    assert_true(pk.ok && pk.outer_tag == 100u64 && pk.store.current == parent_home);
+    let pk: |fs|::ParkSliceResult = |fs|::park_frames_slice(p_push2.state, @mutable slots[..], first_home, 300u64);
+    assert_true(pk.ok && pk.outer_tag == 100u64 && pk.state.current == parent_home);
+
+    // Re-entering a disconnected parked descriptor fails closed without mutating slots.
+    let disconnected: |fs|::PopSliceResult = |fs|::enter_parked_frames_slice(
+        pk.state,
+        @mutable slots[..],
+        103u64,
+        |fs|::ParkedFrames { root: parent_home, leaf: nested_home }
+    );
+    assert_true(!disconnected.ok);
 
     // Other worker reuses call depth without touching parked homes
-    let s3: |fs|::FrameStore = |fs|::push_frame(pk.store, 101u64);
-    assert_true(s3.current != first_home && s3.current != nested_home);
-    let f_slot: |fs|::FrameSlot = |fs|::get_frame_slot(s3, first_home);
-    let n_slot: |fs|::FrameSlot = |fs|::get_frame_slot(s3, nested_home);
+    let p_push3: |fs|::PushSliceResult = |fs|::push_frame_slice(pk.state, @mutable slots[..], 101u64);
+    assert_true(p_push3.ok && p_push3.state.current != first_home && p_push3.state.current != nested_home);
+    let f_slot: |fs|::FrameSlot = |fs|::get_frame_slot_slice(@slots[..], first_home);
+    let n_slot: |fs|::FrameSlot = |fs|::get_frame_slot_slice(@slots[..], nested_home);
     assert_true(f_slot.has_saved && f_slot.saved_tag == 200u64);
     assert_true(n_slot.has_saved && n_slot.saved_tag == 300u64);
 
-    let p1: |fs|::PopResult = |fs|::pop_frame(s3);
+    let p1: |fs|::PopSliceResult = |fs|::pop_frame_slice(p_push3.state, @mutable slots[..]);
     assert_true(p1.ok && p1.saved_tag == 101u64);
 
-    let s4: |fs|::FrameStore = |fs|::push_frame(p1.store, 102u64);
-    let ent: |fs|::PopResult = |fs|::enter_parked_frames(s4, 103u64, pk.parked);
-    assert_true(ent.ok && ent.saved_tag == 300u64 && ent.store.current == nested_home);
+    let p_push4: |fs|::PushSliceResult = |fs|::push_frame_slice(p1.state, @mutable slots[..], 102u64);
+    assert_true(p_push4.ok);
 
-    let p2: |fs|::PopResult = |fs|::pop_frame(ent.store);
-    assert_true(p2.ok && p2.saved_tag == 200u64 && p2.store.current == first_home);
-    let p3: |fs|::PopResult = |fs|::pop_frame(p2.store);
-    assert_true(p3.ok && p3.saved_tag == 103u64);
-    let p4: |fs|::PopResult = |fs|::pop_frame(p3.store);
-    assert_true(p4.ok && p4.saved_tag == 102u64);
-
-    // Re-entering a parked descriptor that collides with current or disconnects root/leaf fails closed.
-    let self_cycle: |fs|::PopResult = |fs|::enter_parked_frames(s4, 103u64, |fs|::ParkedFrames { root: s4.current, leaf: s4.current });
+    // Re-entering a parked descriptor that collides with current fails closed without mutating slots.
+    let self_cycle: |fs|::PopSliceResult = |fs|::enter_parked_frames_slice(
+        p_push4.state,
+        @mutable slots[..],
+        103u64,
+        |fs|::ParkedFrames { root: p_push4.state.current, leaf: p_push4.state.current }
+    );
     assert_true(!self_cycle.ok);
-    let disconnected: |fs|::PopResult = |fs|::enter_parked_frames(pk.store, 103u64, |fs|::ParkedFrames { root: parent_home, leaf: nested_home });
-    assert_true(!disconnected.ok);
+
+    let ent: |fs|::PopSliceResult = |fs|::enter_parked_frames_slice(p_push4.state, @mutable slots[..], 103u64, pk.parked);
+    assert_true(ent.ok && ent.saved_tag == 300u64 && ent.state.current == nested_home);
+
+    let p2: |fs|::PopSliceResult = |fs|::pop_frame_slice(ent.state, @mutable slots[..]);
+    assert_true(p2.ok && p2.saved_tag == 200u64 && p2.state.current == first_home);
+    let p3: |fs|::PopSliceResult = |fs|::pop_frame_slice(p2.state, @mutable slots[..]);
+    assert_true(p3.ok && p3.saved_tag == 103u64);
+    let p4: |fs|::PopSliceResult = |fs|::pop_frame_slice(p3.state, @mutable slots[..]);
+    assert_true(p4.ok && p4.saved_tag == 102u64);
 }
 
 public machine test_cleanup_frontier_delta_and_home_retirement()
@@ -145,11 +163,14 @@ public machine test_unified_frame_and_cleanup_entrypoints()
     assert_true(|entry|::classify_home_retirement(false, false) == |cd|::RETIRE_ERR);
 
     // frame_store: push frame saves caller tag in slot 0; untouched slot remains unsaved.
-    let fs0: |fs|::FrameStore = |entry|::new_frame_store();
-    let fs1: |fs|::FrameStore = |entry|::push_frame(fs0, 77u64);
-    let saved0: |fs|::FrameSlot = |entry|::get_frame_slot(fs1, 0u64);
+    mutable entry_slots: [|fs|::FrameSlot; 8];
+    |entry|::init_frame_slots_slice(@mutable entry_slots[..]);
+    let fs0: |fs|::FrameStoreState = |entry|::new_frame_store_state();
+    let fs1: |fs|::PushSliceResult = |entry|::push_frame_slice(fs0, @mutable entry_slots[..], 77u64);
+    assert_true(fs1.ok);
+    let saved0: |fs|::FrameSlot = |entry|::get_frame_slot_slice(@entry_slots[..], 0u64);
     assert_true(saved0.has_saved && saved0.saved_tag == 77u64);
-    assert_true(!|entry|::get_frame_slot(fs1, 7u64).has_saved);
+    assert_true(!|entry|::get_frame_slot_slice(@entry_slots[..], 7u64).has_saved);
 
     // scalar_spills: u32 spill round-trip positive + fail-closed unknown spill kind.
     let enc: |sp|::SpillEncoded = |entry|::encode_spill_scalar(|sp|::SPILL_UINT, 32u64, 0x12345678u64);
@@ -231,29 +252,7 @@ public machine test_frame_store_unbounded_slices()
 public machine test_frame_store_rejects_corrupted_freelist_and_cycles()
     satisfies InterpreterFrameAndCleanupTests::run
     crashes? Trap {
-    // 1. Corrupted out-of-range non-sentinel vacant pointer fails closed in both fixed and slice stores.
-    let s0: |fs|::FrameStore = |fs|::new_frame_store();
-    let s1: |fs|::FrameStore = |fs|::push_frame(s0, 10u64);
-    let corrupt_vacant_fixed: |fs|::FrameStore = |fs|::FrameStore {
-        len: s1.len,
-        current: s1.current,
-        vacant: 99u64,
-        slots: s1.slots
-    };
-    let after_bad_push_fixed: |fs|::FrameStore = |fs|::push_frame(corrupt_vacant_fixed, 20u64);
-    assert_true(after_bad_push_fixed.len == s1.len && after_bad_push_fixed.current == s1.current && after_bad_push_fixed.vacant == 99u64);
-
-    // Vacant slot pointing to an active saved caller must fail closed without clobbering it.
-    let alias_vacant_fixed: |fs|::FrameStore = |fs|::FrameStore {
-        len: s1.len,
-        current: s1.current,
-        vacant: 0u64,
-        slots: s1.slots
-    };
-    let after_alias_push_fixed: |fs|::FrameStore = |fs|::push_frame(alias_vacant_fixed, 20u64);
-    assert_true(after_alias_push_fixed.current == s1.current && after_alias_push_fixed.slots[0u64].saved_tag == 10u64);
-
-    // 2. Unbounded slice store: corrupted non-sentinel vacant pointer, saved-slot reuse, and saved-leaf push fail closed.
+    // 1. Unbounded slice store: corrupted non-sentinel vacant pointer, saved-slot reuse, and saved-leaf push fail closed.
     mutable slots_8: [|fs|::FrameSlot; 8];
     |entry|::init_frame_slots_slice(@mutable slots_8[..]);
     let st0: |fs|::FrameStoreState = |entry|::new_frame_store_state();
