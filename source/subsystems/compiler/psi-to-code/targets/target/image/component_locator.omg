@@ -23,7 +23,7 @@ machine target_supports_component_linkage(
     target: u8
 ) -> bool8 {
     target == |tp|::PROFILE_LINUX_X64 || target == |tp|::PROFILE_LINUX_ARM64 || target == |tp|::PROFILE_MACOS_X64 || target == |tp|::PROFILE_MACOS_ARM64
-        || target == |tp|::PROFILE_WINDOWS_X64 || target == |tp|::PROFILE_WINDOWS_ARM64
+        || |tp|::profile_is_ios(target) || target == |tp|::PROFILE_WINDOWS_X64 || target == |tp|::PROFILE_WINDOWS_ARM64
 }
 
 machine digest_is_zero(

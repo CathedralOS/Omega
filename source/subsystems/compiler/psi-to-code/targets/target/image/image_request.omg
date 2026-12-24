@@ -22,6 +22,39 @@ public data ImageMetadataSettlement [copy] {
     adopted_authored_identifier: bool8;
 }
 
+// Validates agreement between an image emission request and application metadata
+// for an explicit target profile. iOS applications always require a
+// `code_signature_identifier` (even for `Console` intent; ios_application.md:19).
+public machine settle_application_metadata_for_profile(
+    profile: u8,
+    request_kind: u8,
+    requested_subsystem: u16,
+    has_requested_code_sig: bool8,
+    requested_code_sig: @[u8],
+    intent: u8,
+    subsystem: u16,
+    has_authored_id: bool8,
+    authored_id: @[u8]
+) -> ImageMetadataSettlement {
+    let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
+    let require_sig: bool8 = |tp|::profile_is_ios(profile) || intent == |tp|::INTENT_GUI;
+    let effective_intent: u8 = match require_sig {
+        true -> |tp|::INTENT_GUI,
+        false -> intent
+    };
+    settle_application_metadata(
+        request_kind,
+        requested_subsystem,
+        has_requested_code_sig,
+        requested_code_sig,
+        target,
+        effective_intent,
+        subsystem,
+        has_authored_id,
+        authored_id
+    )
+}
+
 // Validates agreement between an image emission request and application metadata,
 // indicating whether a `Direct` request with no explicit code-signature identifier
 // should adopt the authored `ApplicationIdentifier`.

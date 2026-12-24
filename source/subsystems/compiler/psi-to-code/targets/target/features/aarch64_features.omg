@@ -297,7 +297,7 @@ machine aarch64_requirement_identity(
 machine profile_is_aarch64(
     profile: u8
 ) -> bool8 {
-    profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_ARM64
+    profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || |tp|::profile_is_ios(profile) || profile == |tp|::PROFILE_WINDOWS_ARM64
 }
 
 public machine aarch64_requirement_for_profile(

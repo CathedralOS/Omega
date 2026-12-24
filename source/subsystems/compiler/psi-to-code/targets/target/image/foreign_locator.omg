@@ -231,7 +231,7 @@ machine target_supports_kind(
         1u8 -> |tp|::profile_imports_through_pe(target),
         2u8 -> |tp|::profile_imports_through_pe(target),
         3u8 -> target == |tp|::PROFILE_LINUX_ARM64 || target == |tp|::PROFILE_LINUX_X64,
-        4u8 -> target == |tp|::PROFILE_MACOS_ARM64 || target == |tp|::PROFILE_MACOS_X64,
+        4u8 -> target == |tp|::PROFILE_MACOS_ARM64 || target == |tp|::PROFILE_MACOS_X64 || |tp|::profile_is_ios(target),
         5u8 -> |tp|::profile_is_wasm(target),
         _ -> false
     }

@@ -21,7 +21,7 @@ public machine complete_imports(
             let darwin: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
             transition {
                 |targets|::profile_imports_through_pe(target) -> append_import(table, entry, @names.windows_library[..], @names.windows_symbol[..]),
-                |targets|::profile_platform_family(target) == |targets|::FAMILY_MACOS ->
+                |targets|::profile_platform_family(target) == |targets|::FAMILY_MACOS || |targets|::profile_platform_family(target) == |targets|::FAMILY_IOS ->
                     append_import(table, entry, @darwin.library [..], @names.darwin_symbol[..]),
                 target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64 -> {
                     entry.is_linux_syscall = true;

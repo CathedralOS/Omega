@@ -24,22 +24,7 @@ public const MH_EXECUTE: u32 = 2u32;
 public const MH_DYLIB: u32 = 6u32;
 
 const OMEGA_UUID_BYTES: [u8; 16] = [
-    0x4fu8,
-    0x6du8,
-    0x65u8,
-    0x67u8,
-    0x61u8,
-    0x2du8,
-    0x64u8,
-    0x69u8,
-    0x72u8,
-    0x65u8,
-    0x63u8,
-    0x74u8,
-    0x2du8,
-    0x6du8,
-    0x30u8,
-    0x31u8
+    0x4fu8, 0x6du8, 0x65u8, 0x67u8, 0x61u8, 0x2du8, 0x64u8, 0x69u8, 0x72u8, 0x65u8, 0x63u8, 0x74u8, 0x2du8, 0x6du8, 0x30u8, 0x31u8
 ];
 
 public data MachoDylibMeta [copy] {
@@ -505,6 +490,36 @@ public machine write_macho_main_command(
     write_le_u64_at(out, p2, stack_size)
 }
 
+// Writes `LC_BUILD_VERSION` for the given `MACHO_PLATFORM_*` tag
+// (`macos` 1 / 13.0.0, `ios` 2 / 17.0.0, `ios_simulator` 7 / 17.0.0).
+public machine write_macho_executable_build_version_command_for_platform(
+    out: @mutable [u8],
+    pos: u64,
+    macho_platform: u8
+) -> u64
+    requires out.length >= 32u64 && pos <= out.length - 32u64
+    ensures result == pos + 32u64
+    reaches none {
+    let platform_id: u32 = match macho_platform {
+        2u8 -> 2u32, // PLATFORM_IOS
+        3u8 -> 7u32, // PLATFORM_IOSSIMULATOR
+        _ -> 1u32 // PLATFORM_MACOS
+    };
+    let os_version: u32 = match macho_platform {
+        2u8 -> 17u32 << 16u32,
+        3u8 -> 17u32 << 16u32,
+        _ -> 13u32 << 16u32
+    };
+    let p0: u64 = write_le_u32_at(out, pos, LC_BUILD_VERSION);
+    let p1: u64 = write_le_u32_at(out, p0, 32u32);
+    let p2: u64 = write_le_u32_at(out, p1, platform_id);
+    let p3: u64 = write_le_u32_at(out, p2, os_version);
+    let p4: u64 = write_le_u32_at(out, p3, os_version);
+    let p5: u64 = write_le_u32_at(out, p4, 1u32);
+    let p6: u64 = write_le_u32_at(out, p5, 3u32);
+    write_le_u32_at(out, p6, 0u32)
+}
+
 public machine write_macho_executable_build_version_command(
     out: @mutable [u8],
     pos: u64
@@ -512,14 +527,7 @@ public machine write_macho_executable_build_version_command(
     requires out.length >= 32u64 && pos <= out.length - 32u64
     ensures result == pos + 32u64
     reaches none {
-    let p0: u64 = write_le_u32_at(out, pos, LC_BUILD_VERSION);
-    let p1: u64 = write_le_u32_at(out, p0, 32u32);
-    let p2: u64 = write_le_u32_at(out, p1, 1u32);
-    let p3: u64 = write_le_u32_at(out, p2, 13u32 << 16u32);
-    let p4: u64 = write_le_u32_at(out, p3, 13u32 << 16u32);
-    let p5: u64 = write_le_u32_at(out, p4, 1u32);
-    let p6: u64 = write_le_u32_at(out, p5, 3u32);
-    write_le_u32_at(out, p6, 0u32)
+    write_macho_executable_build_version_command_for_platform(out, pos, 1u8)
 }
 
 machine write_macho_dylib_command(

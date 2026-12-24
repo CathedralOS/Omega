@@ -164,7 +164,7 @@ machine plan_loader(
     let needed: u64 = request.measured.known_stack_bytes +% entry.call_overhead;
     let supply: |tp|::OptU64 = |tp|::loader_stack_supply_bytes(target, needed);
     let reserve: |tp|::OptU64 = match target.object_format == |tp|::FMT_MACHO {
-        true -> |tp|::macho_stack_size(target, needed),
+        true -> |tp|::macho_stack_size_for_platform(target, needed, |tp|::profile_macho_platform(request.profile)),
         false -> supply
     };
     transition {
@@ -199,7 +199,7 @@ public machine plan_hosted_program_entry(
             };
             let loader: bool8 = match request.selection {
                 EntrySelection::Receiver { receipt } -> arguments,
-                _ -> linux || host || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_MACOS_X64
+                _ -> linux || host || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_MACOS_X64 || |tp|::profile_is_ios(profile)
             };
             let stack: |linux_stack|::LinuxStack = match linux && loader {
                 true ->
