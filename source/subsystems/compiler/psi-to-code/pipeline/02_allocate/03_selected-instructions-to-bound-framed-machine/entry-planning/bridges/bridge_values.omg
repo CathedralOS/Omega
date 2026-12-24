@@ -536,6 +536,51 @@ public machine allocate_value(
     }
 }
 
+machine alloc_home_err(
+    status: u64,
+    cursor: u32,
+    home_count: u64
+) -> AllocHomeResult {
+    AllocHomeResult {
+        status: status,
+        offset: 0u32,
+        next_cursor: cursor,
+        next_home_count: home_count
+    }
+}
+
+machine record_aligned_home(
+    cursor: u32,
+    offset: u32,
+    next_cursor: u32,
+    byte_size: u32,
+    alignment: u16,
+    homes: @mutable [AlignedHome],
+    home_count: u64
+) -> AllocHomeResult {
+    match (alignment as u64) > 16u64 {
+        false -> AllocHomeResult {
+                status: BR_STATUS_OK,
+                offset: offset,
+                next_cursor: next_cursor,
+                next_home_count: home_count
+            },
+        true ->
+            match home_count < homes.length {
+                false -> alloc_home_err(BR_STATUS_CAPACITY_EXCEEDED, cursor, home_count),
+                true -> {
+                    homes[home_count] = AlignedHome { offset: offset, byte_size: byte_size, alignment: alignment };
+                    AllocHomeResult {
+                        status: BR_STATUS_OK,
+                        offset: offset,
+                        next_cursor: next_cursor,
+                        next_home_count: home_count + 1u64
+                    }
+                }
+            }
+    }
+}
+
 // Allocates a snapshot home with power-of-two alignment; records an AlignedHome
 // interval when alignment > 16 so dynamic masking can address it.
 public machine allocate_home(
@@ -546,31 +591,20 @@ public machine allocate_home(
     home_count: u64
 ) -> AllocHomeResult {
     match is_pow2_u16(alignment) {
-        false -> AllocHomeResult {
-                status: BR_STATUS_UNSUPPORTED_TRANSPORT,
-                offset: 0u32,
-                next_cursor: cursor,
-                next_home_count: home_count
-            },
+        false -> alloc_home_err(BR_STATUS_UNSUPPORTED_TRANSPORT, cursor, home_count),
         true -> {
             let align_u64: u64 = alignment as u64;
             let base_align: u64 = match align_u64 < 8u64 {
                 true -> 8u64,
-                false -> {
+                false ->
                     match align_u64 > 16u64 {
                         true -> 16u64,
                         false -> align_u64
                     }
-                }
             };
             let mask_add: CheckedU32 = checked_add_u32(cursor, (base_align - 1u64) as u32);
             match mask_add.ok {
-                false -> AllocHomeResult {
-                        status: BR_STATUS_FRAME_OVERFLOW,
-                        offset: 0u32,
-                        next_cursor: cursor,
-                        next_home_count: home_count
-                    },
+                false -> alloc_home_err(BR_STATUS_FRAME_OVERFLOW, cursor, home_count),
                 true -> {
                     let offset: u32 = match base_align == 16u64 {
                         true -> mask_add.value & 0xFFFFFFF0u32,
@@ -578,12 +612,7 @@ public machine allocate_home(
                     };
                     let end1: CheckedU32 = checked_add_u32(offset, byte_size);
                     match end1.ok {
-                        false -> AllocHomeResult {
-                                status: BR_STATUS_FRAME_OVERFLOW,
-                                offset: 0u32,
-                                next_cursor: cursor,
-                                next_home_count: home_count
-                            },
+                        false -> alloc_home_err(BR_STATUS_FRAME_OVERFLOW, cursor, home_count),
                         true -> {
                             let slack: u32 = match align_u64 > 16u64 {
                                 true -> (align_u64 - 16u64) as u32,
@@ -591,42 +620,8 @@ public machine allocate_home(
                             };
                             let end2: CheckedU32 = checked_add_u32(end1.value, slack);
                             match end2.ok {
-                                false -> AllocHomeResult {
-                                        status: BR_STATUS_FRAME_OVERFLOW,
-                                        offset: 0u32,
-                                        next_cursor: cursor,
-                                        next_home_count: home_count
-                                    },
-                                true -> {
-                                    match align_u64 > 16u64 {
-                                        false -> AllocHomeResult {
-                                                status: BR_STATUS_OK,
-                                                offset: offset,
-                                                next_cursor: end2.value,
-                                                next_home_count: home_count
-                                            },
-                                        true -> {
-                                            match home_count < homes.length {
-                                                false ->
-                                                    AllocHomeResult {
-                                                        status: BR_STATUS_CAPACITY_EXCEEDED,
-                                                        offset: 0u32,
-                                                        next_cursor: cursor,
-                                                        next_home_count: home_count
-                                                    },
-                                                true -> {
-                                                    homes[home_count] = AlignedHome { offset: offset, byte_size: byte_size, alignment: alignment };
-                                                    AllocHomeResult {
-                                                        status: BR_STATUS_OK,
-                                                        offset: offset,
-                                                        next_cursor: end2.value,
-                                                        next_home_count: home_count + 1u64
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                false -> alloc_home_err(BR_STATUS_FRAME_OVERFLOW, cursor, home_count),
+                                true -> record_aligned_home(cursor, offset, end2.value, byte_size, alignment, homes, home_count)
                             }
                         }
                     }
@@ -763,6 +758,50 @@ public machine emit_address_register(
     }
 }
 
+machine emit_aligned_home_memory(
+    cfg: EncodingConfig,
+    homes: @[AlignedHome],
+    home_count: u64,
+    home: AlignedHome,
+    reg_id: u64,
+    offset: u32,
+    size: u8,
+    load: bool8,
+    ops: @mutable [AdapterOpRow],
+    op_count: u64
+) -> EmitOpsResult
+    requires home_count <= homes.length {
+    let rel: u64 = match (offset as u64) >= (home.offset as u64) {
+        true -> (offset as u64) - (home.offset as u64),
+        false -> 0u64
+    };
+    match rel + (size as u64) >(home.byte_size as u64) || (!load && reg_id == cfg.address_scratch) {
+        true -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
+        false -> {
+            let addr_res: EmitOpsResult = emit_address_register(cfg, homes, home_count, cfg.address_scratch, offset, ops, op_count);
+            match addr_res.status == BR_STATUS_OK {
+                false -> addr_res,
+                true ->
+                    push_op(
+                        ops,
+                        addr_res.op_count,
+                        AdapterOpRow {
+                            op_kind: OP_POINTER_MEMORY,
+                            reg_id: reg_id,
+                            base_reg_id: cfg.address_scratch,
+                            offset: 0u32,
+                            size_or_bits: size as u16,
+                            load: load,
+                            alignment: 0u16,
+                            member: 0u32,
+                            const_val: 0u64
+                        }
+                    )
+            }
+        }
+    }
+}
+
 public machine emit_memory(
     cfg: EncodingConfig,
     homes: @[AlignedHome],
@@ -775,63 +814,28 @@ public machine emit_memory(
     op_count: u64
 ) -> EmitOpsResult
     requires home_count <= homes.length {
-    match validate_memory(cfg.arch, reg_id, offset, size) {
+    match validate_memory(cfg.arch, reg_id, offset, size) && !(cfg.arch == BR_ARCH_AARCH64 && !load && reg_id == cfg.address_scratch) {
         false -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
         true -> {
-            match cfg.arch == BR_ARCH_AARCH64 && !load && reg_id == cfg.address_scratch {
-                true -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
-                false -> {
-                    let found: FindAlignedHomeResult = find_aligned_home(homes, home_count, offset);
-                    match found.found {
-                        true -> {
-                            let rel: u64 = match (offset as u64) >= (found.home.offset as u64) {
-                                true -> (offset as u64) - (found.home.offset as u64),
-                                false -> 0u64
-                            };
-                            match rel + (size as u64) >(found.home.byte_size as u64) || (!load && reg_id == cfg.address_scratch) {
-                                true -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
-                                false -> {
-                                    let addr_res: EmitOpsResult = emit_address_register(cfg, homes, home_count, cfg.address_scratch, offset, ops, op_count);
-                                    match addr_res.status == BR_STATUS_OK {
-                                        false -> addr_res,
-                                        true ->
-                                            push_op(
-                                                ops,
-                                                addr_res.op_count,
-                                                AdapterOpRow {
-                                                    op_kind: OP_POINTER_MEMORY,
-                                                    reg_id: reg_id,
-                                                    base_reg_id: cfg.address_scratch,
-                                                    offset: 0u32,
-                                                    size_or_bits: size as u16,
-                                                    load: load,
-                                                    alignment: 0u16,
-                                                    member: 0u32,
-                                                    const_val: 0u64
-                                                }
-                                            )
-                                    }
-                                }
-                            }
-                        },
-                        false ->
-                            push_op(
-                                ops,
-                                op_count,
-                                AdapterOpRow {
-                                    op_kind: OP_FRAME_MEMORY,
-                                    reg_id: reg_id,
-                                    base_reg_id: cfg.address_scratch,
-                                    offset: offset,
-                                    size_or_bits: size as u16,
-                                    load: load,
-                                    alignment: 0u16,
-                                    member: 0u32,
-                                    const_val: 0u64
-                                }
-                            )
-                    }
-                }
+            let found: FindAlignedHomeResult = find_aligned_home(homes, home_count, offset);
+            match found.found {
+                true -> emit_aligned_home_memory(cfg, homes, home_count, found.home, reg_id, offset, size, load, ops, op_count),
+                false ->
+                    push_op(
+                        ops,
+                        op_count,
+                        AdapterOpRow {
+                            op_kind: OP_FRAME_MEMORY,
+                            reg_id: reg_id,
+                            base_reg_id: cfg.address_scratch,
+                            offset: offset,
+                            size_or_bits: size as u16,
+                            load: load,
+                            alignment: 0u16,
+                            member: 0u32,
+                            const_val: 0u64
+                        }
+                    )
             }
         }
     }
@@ -884,6 +888,37 @@ public machine emit_copy_word(
     }
 }
 
+machine emit_copy_indirect_word(
+    cfg: EncodingConfig,
+    homes: @[AlignedHome],
+    home_count: u64,
+    slot_offset: u32,
+    pointer: u32,
+    mem_offset: u32,
+    size_u8: u8,
+    load: bool8,
+    ops: @mutable [AdapterOpRow],
+    op_count: u64
+) -> EmitOpsResult
+    requires home_count <= homes.length {
+    let step1: EmitOpsResult = match load {
+        true -> EmitOpsResult { status: BR_STATUS_OK, op_count: op_count },
+        false -> emit_memory(cfg, homes, home_count, cfg.scratch, slot_offset, size_u8, true, ops, op_count)
+    };
+    let step2: EmitOpsResult = match step1.status == BR_STATUS_OK {
+        false -> step1,
+        true -> emit_memory(cfg, homes, home_count, cfg.address_scratch, pointer, 8u8, true, ops, step1.op_count)
+    };
+    let step3: EmitOpsResult = match step2.status == BR_STATUS_OK {
+        false -> step2,
+        true -> emit_pointer_memory(cfg, mem_offset, size_u8, load, ops, step2.op_count)
+    };
+    match step3.status == BR_STATUS_OK && load {
+        false -> step3,
+        true -> emit_memory(cfg, homes, home_count, cfg.scratch, slot_offset, size_u8, false, ops, step3.op_count)
+    }
+}
+
 public machine emit_copy_indirect_at_step(
     cfg: EncodingConfig,
     homes: @[AlignedHome],
@@ -913,50 +948,34 @@ public machine emit_copy_indirect_at_step(
                     match slot.ok && mem_off.ok && next_off.ok {
                         false -> EmitOpsResult { status: BR_STATUS_FRAME_OVERFLOW, op_count: op_count },
                         true -> {
-                            let step1: EmitOpsResult = match load {
-                                true -> EmitOpsResult { status: BR_STATUS_OK, op_count: op_count },
-                                false -> emit_memory(cfg, homes, home_count, cfg.scratch, slot.value, size_u8, true, ops, op_count)
-                            };
-                            match step1.status == BR_STATUS_OK {
-                                false -> step1,
-                                true -> {
-                                    let step2: EmitOpsResult = emit_memory(cfg, homes, home_count, cfg.address_scratch, pointer, 8u8, true, ops, step1.op_count);
-                                    match step2.status == BR_STATUS_OK {
-                                        false -> step2,
-                                        true -> {
-                                            let step3: EmitOpsResult = emit_pointer_memory(cfg, mem_off.value, size_u8, load, ops, step2.op_count);
-                                            match step3.status == BR_STATUS_OK {
-                                                false -> step3,
-                                                true -> {
-                                                    let step4: EmitOpsResult = match load {
-                                                        false -> step3,
-                                                        true ->
-                                                            emit_memory(cfg, homes, home_count, cfg.scratch, slot.value, size_u8, false, ops, step3.op_count)
-                                                    };
-                                                    match step4.status == BR_STATUS_OK {
-                                                        false -> step4,
-                                                        true -> {
-                                                            let next_rem: u32 = remaining - size;
-                                                            emit_copy_indirect_at_step(
-                                                                cfg,
-                                                                homes,
-                                                                home_count,
-                                                                snapshot,
-                                                                pointer,
-                                                                member,
-                                                                next_off.value,
-                                                                next_rem,
-                                                                load,
-                                                                ops,
-                                                                step4.op_count
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            let step: EmitOpsResult = emit_copy_indirect_word(
+                                cfg,
+                                homes,
+                                home_count,
+                                slot.value,
+                                pointer,
+                                mem_off.value,
+                                size_u8,
+                                load,
+                                ops,
+                                op_count
+                            );
+                            match step.status == BR_STATUS_OK {
+                                false -> step,
+                                true ->
+                                    emit_copy_indirect_at_step(
+                                        cfg,
+                                        homes,
+                                        home_count,
+                                        snapshot,
+                                        pointer,
+                                        member,
+                                        next_off.value,
+                                        remaining - size,
+                                        load,
+                                        ops,
+                                        step.op_count
+                                    )
                             }
                         }
                     }
