@@ -120,17 +120,11 @@ impl Difference {
         binding: &[EditableInstruction],
         accepted_fact: AcceptedObligationFactIdentity,
     ) -> Result<(), &'static str> {
-        let [definition, returned] = binding else {
-            return Err("binding count");
-        };
         let Some(block) = selected.blocks.first() else {
             return Err("block count");
         };
-        let [subtract] = &block.instructions[..] else {
-            return Err("operation count");
-        };
         let SelectedTerminator::Return {
-            instruction,
+            instruction: returned,
             psi_return_edge,
         } = &block.terminator
         else {
@@ -140,152 +134,214 @@ impl Difference {
             || block.origin != SelectedBlockOrigin::Source(self.block)
             || selected.machine != self.machine
             || block.id != selected.entry_block
-            || subtract.provenance.operations != [self.operation]
-            || subtract.provenance.values
-                != [self.result.id, self.parameters[0], self.parameters[1]]
-            || subtract.provenance.obligations != [self.obligation]
-            || subtract.kind
-                != (Kind::ExactSubtractI64 {
-                    obligation: self.obligation,
-                    accepted_fact,
-                })
             || *psi_return_edge != self.edge
-            || instruction.kind != Kind::ReturnScalar
-            || instruction.provenance.values != [self.result.id]
-            || instruction.provenance.edges != [self.edge]
-            || definition.instruction != subtract.id
-            || returned.instruction != instruction.id
-            || definition.alternative.key.family != MachineAlternativeFamily::ExactSubtractI64
-            || returned.alternative.key.family != MachineAlternativeFamily::ReturnScalar
+            || returned.kind != Kind::ReturnScalar
+            || returned.provenance.values != [self.result.id]
+            || returned.provenance.edges != [self.edge]
         {
             return Err("operation or evidence");
         }
-        let [left, right, destination] = &subtract.operands[..] else {
-            return Err("selected operands");
+        let Some((exit, body)) = binding.split_last() else {
+            return Err("missing return binding");
         };
-        let [return_source] = &instruction.operands[..] else {
-            return Err("selected return");
-        };
-        let [first, second, written] = &definition.operands[..] else {
-            return Err("placed operands");
-        };
-        let [read] = &returned.operands[..] else {
-            return Err("placed return");
-        };
+        if block.instructions.len() != body.len() {
+            return Err("binding count");
+        }
         let model = program.physical().model();
-        let [minuend, subtrahend, output] = target.registers.map(|(name, _)| name);
-        let result = model.view_named(output).unwrap();
-        let class = result.class;
-        for (index, (operand, physical, name)) in
-            [(left, first, minuend), (right, second, subtrahend)]
-                .into_iter()
-                .enumerate()
-        {
-            let view = model.view_named(name).unwrap();
-            let Some(register) = selected
+        let abi = target
+            .registers
+            .map(|(name, _)| model.view_named(name).unwrap());
+        let class = abi[2].class;
+        let values = [self.parameters[0], self.parameters[1], self.result.id];
+        // Each Psi value has one current carrier in this straight-line fixture.
+        // ABI copies can change its virtual register even if allocation coalesces
+        // both ends into the same physical view.
+        let mut live = [None; 3];
+        let mut provenance = values;
+        provenance.sort_unstable();
+        for (index, &source_value) in self.parameters.iter().enumerate() {
+            let origin = VirtualRegisterOrigin::EntryParameter {
+                source_value,
+                parameter_index: index,
+            };
+            let mut matches = selected
                 .virtual_registers
                 .iter()
-                .find(|register| register.id == operand.virtual_register)
-            else {
-                return Err("missing virtual input");
-            };
-            if register.scalar_type != self.result.scalar_type
+                .filter(|r| r.origin == origin);
+            let register = matches.next().ok_or("missing virtual input")?;
+            if matches.next().is_some()
+                || register.entry_fixed_view != Some(abi[index].id)
                 || register.class != class
-                || register.origin
-                    != (VirtualRegisterOrigin::EntryParameter {
-                        source_value: self.parameters[index],
-                        parameter_index: index,
-                    })
-                || register.entry_fixed_view != Some(view.id)
-                || operand.operand as usize != index
-                || !operand.access.reads()
-                || operand.access.writes()
+                || register.scalar_type != self.result.scalar_type
             {
                 return Err("ordered input");
             }
-            if physical.virtual_register != register.id
-                || physical.operand != operand.operand
-                || physical.view != view.id
-                || physical.class != class
-                || physical.access != operand.access
-                || physical.storage_units != view.units
-                || physical.read_units != view.units
-                || !physical.write_units.is_empty()
+            live[index] = Some(register.id);
+        }
+
+        for (op, placed) in block.instructions.iter().zip(body) {
+            let (dest, inputs, family) = match op.kind {
+                Kind::CopyI64 => {
+                    let [value] = op.provenance.values[..] else {
+                        return Err("copy provenance");
+                    };
+                    let index = values
+                        .iter()
+                        .position(|&id| id == value)
+                        .ok_or("copy provenance")?;
+                    if !op.provenance.operations.is_empty()
+                        || !op.provenance.obligations.is_empty()
+                        || !op.provenance.edges.is_empty()
+                        || (index == 2) != live[2].is_some()
+                    {
+                        return Err("copy provenance");
+                    }
+                    (index, 1, MachineAlternativeFamily::CopyI64)
+                }
+                Kind::ExactSubtractI64 {
+                    obligation,
+                    accepted_fact: fact,
+                } if live[2].is_none()
+                    && obligation == self.obligation
+                    && fact == accepted_fact
+                    && op.provenance.operations == [self.operation]
+                    && op.provenance.values == provenance
+                    && op.provenance.obligations == [self.obligation] =>
+                {
+                    (2, 2, MachineAlternativeFamily::ExactSubtractI64)
+                }
+                _ => return Err("operation or evidence"),
+            };
+            if op.operands.len() != inputs + 1
+                || placed.operands.len() != inputs + 1
+                || placed.address.is_some()
+                || placed.instruction != op.id
+                || placed.alternative.key.family != family
             {
-                return Err("placed input");
+                return Err("operation or evidence");
+            }
+
+            let mut uses = Vec::new();
+            for (i, (operand, footprint)) in op.operands.iter().zip(&placed.operands).enumerate() {
+                let writes = i == inputs;
+                let value_index = if writes || inputs == 1 { dest } else { i };
+                let register = selected
+                    .virtual_register(operand.virtual_register)
+                    .ok_or("missing register")?;
+                let view = model.view(footprint.view).ok_or("view")?;
+                if !writes {
+                    let id = live[value_index].ok_or("ordered input")?;
+                    if register.id != id {
+                        return Err("ordered input");
+                    }
+                    if view.id != abi[value_index].id {
+                        return Err("placed input");
+                    }
+                    uses.extend_from_slice(&view.units);
+                } else {
+                    if register.origin
+                        != (VirtualRegisterOrigin::InstructionResult {
+                            instruction: op.id,
+                            source_value: values[dest],
+                        })
+                        || register.entry_fixed_view.is_some()
+                    {
+                        return Err("virtual result");
+                    }
+                    if view.id != abi[dest].id {
+                        return Err("placed result");
+                    }
+                    live[dest] = Some(register.id);
+                }
+                if register.scalar_type != self.result.scalar_type
+                    || register.class != class
+                    || operand.operand as usize != i
+                    || operand.class != class
+                    || operand.access.reads() == writes
+                    || operand.access.writes() != writes
+                    || operand.fixed_view.is_some_and(|fixed| fixed != view.id)
+                    || footprint.operand != operand.operand
+                    || footprint.virtual_register != register.id
+                    || footprint.access != operand.access
+                    || footprint.class != class
+                    || view.class != class
+                    || view.bits != 64
+                    || footprint.storage_units != view.units
+                    || footprint.write_semantics != writes.then_some(view.write_semantics)
+                    || (writes
+                        && (footprint.write_units != view.units
+                            || !footprint.read_units.is_empty()))
+                    || (!writes
+                        && (footprint.read_units != view.units
+                            || !footprint.write_units.is_empty()))
+                {
+                    return Err(if writes {
+                        "placed result"
+                    } else {
+                        "placed input"
+                    });
+                }
+            }
+            uses.sort_unstable();
+            let mut effects = selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                (0..inputs as u16).collect(),
+                vec![inputs as u16],
+            );
+            if family == MachineAlternativeFamily::ExactSubtractI64
+                && target.profile.native_target().architecture == target::Architecture::X86_64
+            {
+                effects.implicit_unit_clobbers =
+                    model.view_named("condition_flags").unwrap().units.to_vec();
+            }
+            if op.clobbers != effects.implicit_unit_clobbers
+                || !op.implicit_uses.is_empty()
+                || !op.implicit_defs.is_empty()
+                || !placed.implicit_unit_uses.is_empty()
+                || !placed.implicit_unit_defs.is_empty()
+                || placed.implicit_unit_clobbers != effects.implicit_unit_clobbers
+                || placed.alternative.encoded != effects
+                || placed.unit_uses != uses
+                || placed.unit_defs != placed.operands[inputs].write_units
+                || *placed.unit_clobbers != *op.clobbers
+            {
+                return Err("physical effects");
             }
         }
-        let Some(register) = selected
-            .virtual_registers
-            .iter()
-            .find(|register| register.id == destination.virtual_register)
-        else {
-            return Err("missing virtual destination");
+        let [operand] = &returned.operands[..] else {
+            return Err("selected return");
         };
-
-        if register.scalar_type != self.result.scalar_type
-            || register.class != class
-            || register.origin
-                != (VirtualRegisterOrigin::InstructionResult {
-                    instruction: subtract.id,
-                    source_value: self.result.id,
-                })
-            || destination.class != class
-            || return_source.class != class
-            || read.class != class
-            || written.class != class
-            || written.operand != 2
+        let [read] = &exit.operands[..] else {
+            return Err("placed return");
+        };
+        let result = abi[2];
+        if exit.instruction != returned.id
+            || exit.alternative.key.family != MachineAlternativeFamily::ReturnScalar
+            || exit.address.is_some()
+            || live[2] != Some(operand.virtual_register)
+            || operand.operand != 0
+            || operand.class != class
+            || !operand.access.reads()
+            || operand.access.writes()
+            || operand.fixed_view != Some(result.id)
             || read.operand != 0
-            || destination.operand != 2
-            || destination.access.reads()
-            || !destination.access.writes()
-            || return_source.operand != 0
-            || !return_source.access.reads()
-            || return_source.access.writes()
-            || return_source.fixed_view != Some(result.id)
-            || read.access != return_source.access
-            || written.access != destination.access
-            || read.storage_units != result.units
-            || written.storage_units != result.units
-            || return_source.virtual_register != register.id
-            || written.virtual_register != register.id
-            || read.virtual_register != register.id
-            || written.view != result.id
+            || read.class != class
+            || read.virtual_register != operand.virtual_register
             || read.view != result.id
-            || written.write_units != result.units
+            || read.access != operand.access
+            || read.storage_units != result.units
             || read.read_units != result.units
-            || !written.read_units.is_empty()
             || !read.write_units.is_empty()
-            || written.write_semantics != Some(result.write_semantics)
+            || read.write_semantics.is_some()
         {
             return Err("placed result");
         }
-        let mut uses = first.read_units.to_vec();
-        uses.extend_from_slice(&second.read_units);
-        uses.sort_unstable();
         let mut return_uses = result.units.clone();
-        return_uses.extend_from_slice(&instruction.implicit_uses);
+        return_uses.extend_from_slice(&returned.implicit_uses);
         return_uses.sort_unstable();
         return_uses.dedup();
-        let mut effects =
-            selected_instructions::MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
-        if target.profile.native_target().architecture == target::Architecture::X86_64 {
-            effects.implicit_unit_clobbers =
-                model.view_named("condition_flags").unwrap().units.to_vec();
-        }
-        if subtract.clobbers != effects.implicit_unit_clobbers
-            || !subtract.implicit_uses.is_empty()
-            || !subtract.implicit_defs.is_empty()
-            || !definition.implicit_unit_uses.is_empty()
-            || !definition.implicit_unit_defs.is_empty()
-            || definition.implicit_unit_clobbers != effects.implicit_unit_clobbers
-            || definition.alternative.encoded != effects
-            || definition.unit_uses != uses
-            || definition.unit_defs != result.units
-            || *definition.unit_clobbers != *subtract.clobbers
-            || returned.unit_uses != return_uses
-            || *returned.unit_defs != *instruction.implicit_defs
-            || *returned.unit_clobbers != *instruction.clobbers
+        if exit.unit_uses != return_uses
+            || *exit.unit_defs != *returned.implicit_defs
+            || *exit.unit_clobbers != *returned.clobbers
         {
             return Err("physical effects");
         }
@@ -314,6 +370,11 @@ impl Difference {
             .map(EditableInstruction::from)
             .collect();
         let binding = &binding_rows;
+        let subtract = selected.blocks[0]
+            .instructions
+            .iter()
+            .position(|op| matches!(op.kind, Kind::ExactSubtractI64 { .. }))
+            .unwrap();
         let profile = target.profile;
         self.verify(target, program, selected, binding, accepted_fact)
             .unwrap();
@@ -326,14 +387,25 @@ impl Difference {
             self.obligation,
             accepted_fact,
             self.fingerprint,
-            binding[0]
+            binding[subtract]
                 .operands
                 .iter()
                 .map(|operand| operand.view)
                 .collect::<Vec<_>>()
         );
         let mut changed = selected.clone();
-        let operands = &mut changed.blocks[0].instructions[0].operands;
+        let copy = changed.blocks[0]
+            .instructions
+            .iter_mut()
+            .find(|op| op.kind == Kind::CopyI64)
+            .unwrap();
+        copy.provenance.values.clear();
+        assert_eq!(
+            self.verify(target, program, &changed, binding, accepted_fact),
+            Err("copy provenance")
+        );
+        let mut changed = selected.clone();
+        let operands = &mut changed.blocks[0].instructions[subtract].operands;
         let first = operands[0].virtual_register;
         operands[0].virtual_register = operands[1].virtual_register;
         operands[1].virtual_register = first;
@@ -342,13 +414,13 @@ impl Difference {
             Err("ordered input")
         );
         let mut changed = selected.clone();
-        changed.blocks[0].instructions[0].kind = Kind::WrappingSubtractI64;
+        changed.blocks[0].instructions[subtract].kind = Kind::WrappingSubtractI64;
         assert_eq!(
             self.verify(target, program, &changed, binding, accepted_fact),
             Err("operation or evidence")
         );
         let mut changed = selected.clone();
-        changed.blocks[0].instructions[0].kind = Kind::ExactSubtractI64 {
+        changed.blocks[0].instructions[subtract].kind = Kind::ExactSubtractI64 {
             obligation: ObligationId::new(self.obligation.get() + 1).unwrap(),
             accepted_fact,
         };
@@ -357,7 +429,7 @@ impl Difference {
             Err("operation or evidence")
         );
         let mut changed = selected.clone();
-        changed.blocks[0].instructions[0].kind = Kind::ExactSubtractI64 {
+        changed.blocks[0].instructions[subtract].kind = Kind::ExactSubtractI64 {
             obligation: self.obligation,
             accepted_fact: AcceptedObligationFactIdentity::from_canonical_bytes(b"unrelated proof"),
         };
@@ -366,7 +438,7 @@ impl Difference {
             Err("operation or evidence")
         );
         let mut changed = binding.clone();
-        let [first, second, _] = &mut changed[0].operands[..] else {
+        let [first, second, _] = &mut changed[subtract].operands[..] else {
             unreachable!()
         };
         std::mem::swap(&mut first.view, &mut second.view);
@@ -377,21 +449,21 @@ impl Difference {
             Err("placed input")
         );
         let mut changed = binding.clone();
-        let wrong = changed[0].operands[1].view;
-        changed[0].operands[2].view = wrong;
-        changed[1].operands[0].view = wrong;
+        let wrong = changed[subtract].operands[1].view;
+        changed[subtract].operands[2].view = wrong;
+        changed.last_mut().unwrap().operands[0].view = wrong;
         assert_eq!(
             self.verify(target, program, selected, &changed, accepted_fact),
             Err("placed result")
         );
         let mut changed = binding.clone();
-        changed[0].unit_uses = changed[0].operands[0].read_units;
+        changed[subtract].unit_uses = changed[subtract].operands[0].read_units;
         assert_eq!(
             self.verify(target, program, selected, &changed, accepted_fact),
             Err("physical effects")
         );
         eprintln!(
-            "difference {profile:?} rejected input swap, wrapping operation, changed obligation, unrelated fact, placed input swap, wrong result and missing use"
+            "difference {profile:?} rejected missing copy provenance, input swap, wrapping operation, changed obligation, unrelated fact, placed input swap, wrong result and missing use"
         );
     }
 

@@ -1,6 +1,5 @@
-// We verify that a returned `u64` literal (and optional checked difference via
-// `OMEGA_CHECKED_SCALAR_PSI`) preserves its value, ABI register binding, and
-// exact machine-code bytes across the hosted targets.
+// Verify the returned literal and checked difference through ABI placement
+// and exact emitted bytes on every hosted profile.
 
 use super::*;
 use post_allocation_machine::PostAllocationMachineProgram;
@@ -428,17 +427,23 @@ fn scalar_return_preserves_the_materialized_value_and_abi_register() {
     let artifact = constant_artifact(false);
     let literal = Literal::from_psi(&artifact.semantic_module().machines[0]);
     check_all_targets(&artifact, &literal, None);
+}
 
+// Emit from the worktree root with OMEGA_LIBRARY_ROOT="$PWD/source/library":
+// omega --emit-psi build/scalar.psi source-rust/subsystems/compiler/psi-to-code/tests/fixtures/physical_publication/positive/scalar_return/main.omg
+// Set OMEGA_CHECKED_SCALAR_PSI to replay that file alongside the saved one.
+#[test]
+fn checked_difference_preserves_operands_and_proof_across_abi_transfers() {
+    checked_scalar_return(include_bytes!(
+        "../fixtures/physical_publication/positive/scalar_return/checked.psi"
+    ));
     if let Some(path) = std::env::var_os("OMEGA_CHECKED_SCALAR_PSI") {
-        checked_scalar_return(path);
+        checked_scalar_return(&std::fs::read(path).unwrap());
     }
 }
 
-// Replays a freshly emitted checked source artifact when `OMEGA_CHECKED_SCALAR_PSI`
-// is set; kept out-of-band so source compilation stays outside `native-compiler`
-// dependencies (emit with `OMEGA_LIBRARY_ROOT=source/library omega --emit-psi ...`).
-fn checked_scalar_return(path: std::ffi::OsString) {
-    let artifact = CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+fn checked_scalar_return(bytes: &[u8]) {
+    let artifact = CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
     assert!(artifact.publication_metadata().is_some());
     let module = artifact.semantic_module();
     let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry else {
