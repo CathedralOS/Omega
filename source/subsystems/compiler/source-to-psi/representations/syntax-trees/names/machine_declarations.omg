@@ -73,6 +73,7 @@ public data Precondition [copy] {
     case Other;
     case Ensures(facts: |spans|::PageHandleSpan);
     case Requires(facts: |spans|::PageHandleSpan);
+    case CallbackDelegation(binding: |ids|::Identifier, mapped: bool8, facts: |spans|::PageHandleSpan);
 }
 
 public machine precondition_at(
@@ -93,7 +94,15 @@ public machine precondition_at(
                     let clause: OperationalClause = page.items[slot];
                     let facts: |spans|::PageHandleSpan = clause.facts;
                     let start: u64 = facts.start.arena_index as u64;
+                    let is_delegation: bool8 = clause.kind in ClauseKind::CallbackDelegation;
+                    let is_mapped: bool8 = match clause.kind {
+                        ClauseKind::CallbackDelegation { mapped,.. } -> mapped,
+                        _ -> false
+                    };
                     transition {
+                        is_delegation && is_mapped && facts.count > 0 && (start == 0 || facts.start.generation != generation || (page.fact_count as u64) > page.facts.length || start - 1 + (facts.count as u64) >(page.fact_count as u64)) ->
+                            Precondition::Invalid,
+                        is_delegation -> Precondition::CallbackDelegation { binding: clause.binding, mapped: is_mapped, facts: facts },
                         // Guard expressions share the entry scope for resolution, typing
                         // and constant preparation. Lowering reads the original clause
                         // kind so a crash predicate never becomes an entry assumption.

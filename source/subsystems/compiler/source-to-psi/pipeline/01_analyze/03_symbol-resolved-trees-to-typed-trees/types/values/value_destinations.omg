@@ -379,7 +379,7 @@ machine array_destination_type(
                                             || (actual == |tside|::TYPE_UNTYPED_INT && !literal.has_landing)) && integer_fits(literal, integer)
                                     },
                                     _ ->
-                                        actual == element || |tside|::is_never_type(typed, actual) || |tside|::is_never_type(typed, element) || |compatibility|::types_compatible_with_generic(
+                                        actual == element || |tside|::is_never_type(typed, actual) || |compatibility|::types_compatible_with_generic(
                                             resolved,
                                             @typed.pool,
                                             element,

@@ -4,6 +4,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
 // The parser consumes the reference access before parsing the target.
@@ -206,8 +207,8 @@ machine types_compatible_with_generic_core_at(
                 _ -> false
             }
         },
-        ek == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE && |tside|::type_data_b(pool, expected) == |tside|::type_data_b(pool, actual) -> true,
-        ek == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) -> {
+        ek == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE -> machine_types_compatible(pool, expected, actual, depth),
+        ek == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE -> {
             let exp_elem: u32 = |tside|::type_data_a(pool, expected);
             let act_elem: u32 = |tside|::type_data_a(pool, actual);
             let eek: u8 = |tside|::type_kind(pool, exp_elem);
@@ -222,6 +223,106 @@ machine types_compatible_with_generic_core_at(
     }
 }
 
+machine machine_types_compatible(
+    pool: @|tside|::TypePool,
+    expected: u32,
+    actual: u32,
+    depth: u8
+) -> bool8
+    requires depth <= 12u8 {
+    let exp_start: u64 = |tside|::type_data_a(pool, expected) as u64;
+    let act_start: u64 = |tside|::type_data_a(pool, actual) as u64;
+    let exp_arity: u64 = |tside|::type_data_b(pool, expected) as u64;
+    let act_arity: u64 = |tside|::type_data_b(pool, actual) as u64;
+    let exp_ret: u32 = |tside|::type_data_c(pool, expected);
+    let act_ret: u32 = |tside|::type_data_c(pool, actual);
+    transition {
+        exp_arity != act_arity || depth >= 12u8 -> false,
+        exp_start > pool.args.length || act_start > pool.args.length -> false,
+        exp_arity > pool.args.length - exp_start || exp_arity > pool.args.length - act_start -> false,
+        exp_start + exp_arity >(pool.args_count as u64) || act_start + exp_arity >(pool.args_count as u64) -> false,
+        !machine_leaf_compatible(pool, exp_ret, act_ret, 0u8) -> false,
+        _ -> check_machine_params(pool, exp_start, act_start, 0u64, exp_arity)
+    }
+
+    machine machine_leaf_compatible(
+        pool: @|tside|::TypePool,
+        expected: u32,
+        actual: u32,
+        inner_depth: u8
+    ) -> bool8
+        requires inner_depth <= 8u8
+        terminates by 8u8 - inner_depth {
+        let ek: u8 = |tside|::type_kind(pool, expected);
+        let ak: u8 = |tside|::type_kind(pool, actual);
+        transition {
+            |tside|::types_compatible(pool, expected, actual) -> true,
+            expected == |tside|::TYPE_NONE || actual == |tside|::TYPE_NONE -> false,
+            ek == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
+            inner_depth >= 8u8 -> false,
+            ek == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
+                let e_access: u32 = |tside|::type_data_b(pool, expected);
+                let a_access: u32 = |tside|::type_data_b(pool, actual);
+                let reborrow_ok: bool8 = e_access == a_access || (e_access == |tside|::REF_ACCESS_SHARED && a_access == |tside|::REF_ACCESS_MUTABLE);
+                transition reborrow_ok {
+                    false -> false,
+                    true -> machine_leaf_compatible(pool, |tside|::type_data_a(pool, expected), |tside|::type_data_a(pool, actual), inner_depth + 1u8)
+                }
+            },
+            ek == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE ->
+                machine_leaf_compatible(pool, |tside|::type_data_a(pool, expected), |tside|::type_data_a(pool, actual), inner_depth + 1u8),
+            (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
+                compatible_application(pool, true, expected, actual),
+            _ -> false
+        }
+    }
+
+    machine check_machine_params(
+        pool: @|tside|::TypePool,
+        exp_start: u64,
+        act_start: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+            && exp_start <= pool.args.length
+            && act_start <= pool.args.length
+            && count <= pool.args.length - exp_start
+            && count <= pool.args.length - act_start
+        terminates by count - offset {
+        transition offset >= count {
+            true -> true,
+            false -> {
+                transition machine_leaf_compatible(pool, pool.args[exp_start + offset], pool.args[act_start + offset], 0u8) {
+                    false -> false,
+                    true -> check_machine_params(pool, exp_start, act_start, offset + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+machine is_fresh_literal_expr(
+    expressions: @|exprs|::ExpressionTable,
+    handle: |rel|::PageHandle
+) -> bool8 {
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0u64 && index <= expressions.count && index <= expressions.nodes.length {
+        false -> false,
+        true ->
+            match expressions.nodes[index - 1u64] {
+                |exprs|::ExpressionNode::Integer { .. } -> true,
+                |exprs|::ExpressionNode::Float { .. } -> true,
+                |exprs|::ExpressionNode::Boolean { .. } -> true,
+                |exprs|::ExpressionNode::String { .. } -> true,
+                |exprs|::ExpressionNode::ArrayLiteral { .. } -> true,
+                |exprs|::ExpressionNode::StructLiteral { .. } -> true,
+                |exprs|::ExpressionNode::ZeroValue { .. } -> true,
+                _ -> false
+            }
+    }
+}
+
 machine types_compatible_with_generic(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
@@ -233,6 +334,20 @@ machine types_compatible_with_generic(
         |queries|::boolean_carrier(resolved, pool, expected) && |queries|::boolean_carrier(resolved, pool, actual) -> expected == actual,
         types_compatible_with_generic_core(pool, expected, actual) -> true,
         |members|::accessor_reference_compatible(resolved, pool, expected, actual) -> true,
+        _ -> false
+    }
+}
+
+machine types_compatible_with_layout_landing(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    expected: u32,
+    actual: u32,
+    is_fresh_literal: bool8
+) -> bool8 {
+    match {
+        types_compatible_with_generic(resolved, pool, expected, actual) -> true,
+        !is_fresh_literal -> false,
         _ -> {
             let layout_carrier: u32 = |members|::layout_storage_carrier_type(resolved, pool, expected);
             layout_carrier != |tside|::TYPE_NONE && types_compatible_with_generic_core(pool, layout_carrier, actual)

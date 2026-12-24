@@ -73,6 +73,11 @@ public machine prepare_machine_body(
                             true -> |ps_cb|::prepare_predicates(caller, tables, resolved, typed, facts, false, prepared),
                             false -> {}
                         },
+                    |machines|::Precondition::CallbackDelegation { mapped, facts,.. } ->
+                        match mapped && facts.count > 0u32 {
+                            true -> |ps_cb|::prepare_predicates(caller, tables, resolved, typed, facts, false, prepared),
+                            false -> {}
+                        },
                     |machines|::Precondition::Other -> {}
                 };
                 prep_preconditions(caller, tables, resolved, typed, clauses, span, offset + 1, prepared)

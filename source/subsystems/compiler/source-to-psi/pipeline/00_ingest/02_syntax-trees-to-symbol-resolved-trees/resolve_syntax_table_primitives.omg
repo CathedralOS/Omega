@@ -499,10 +499,6 @@ public machine init_side_table(
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicI16", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicI32", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicI64", false);
-        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicI128", false);
-        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicAddress", false);
-        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicUsize", false);
-        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicIsize", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Quotient", false);
 
         // Built-in atomic ordering atoms matching Rust Stage 02 STANDARD_BUILTIN_ORDERINGS.

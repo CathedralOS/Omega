@@ -458,10 +458,17 @@ machine check_fields(
             // name caller binders, even when those binders are generic.
             let accepts: bool8 = match {
                 declared != expected_ty && expected_ty != actual_ty -> false,
-                |tside|::is_never_type(typed, actual_ty) || |tside|::is_never_type(typed, resolved_expected_ty) -> true,
+                |tside|::is_never_type(typed, actual_ty) -> true,
                 |tside|::type_kind(@typed.pool, resolved_expected_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_kind(@typed.pool, actual_ty) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, resolved_expected_ty) == |tside|::type_data_a(@typed.pool, actual_ty) ->
                     |compatibility|::compatible_application(@typed.pool, unspecialized_generic_data(resolved, typed, receiver), resolved_expected_ty, actual_ty),
-                _ -> |compatibility|::types_compatible_with_generic(resolved, @typed.pool, resolved_expected_ty, actual_ty)
+                _ ->
+                    |compatibility|::types_compatible_with_layout_landing(
+                        resolved,
+                        @typed.pool,
+                        resolved_expected_ty,
+                        actual_ty,
+                        |compatibility|::is_fresh_literal_expr(@tables.expressions, field_init.value)
+                    )
             };
             match accepts {
                 true -> {},
