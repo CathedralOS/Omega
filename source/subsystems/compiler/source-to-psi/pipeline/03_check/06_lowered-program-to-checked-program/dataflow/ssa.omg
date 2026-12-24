@@ -271,6 +271,45 @@ machine jump_arg_contradicts_branch(
     }
 }
 
+machine find_phi_def_join(
+    program: @|lpir|::LoweredProgram,
+    target: |branch_bounds|::Branch,
+    target_pos: bool8,
+    mid: u64,
+    entry_local_slot: u64,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+) -> u64
+    requires mid < |check_workspace|::MAX_MACHINE_BLOCKS {
+    let fact: ScalarBranchFact = extract_scalar_branch_fact(target, target_pos);
+    let param_id: u64 = match fact.valid && fact.ssa_value != 0u32 {
+        true -> |branch_bounds|::unique_immutable_init(program, fact.ssa_value) as u64,
+        false -> 0u64
+    };
+    transition param_id == 0u64 || param_id >(program.inst_count as u64) || param_id > program.insts.length || !|check_workspace|::inst_slot_in_window(
+            workspace,
+            param_id - 1u64
+        ) {
+        true -> |check_workspace|::MAX_MACHINE_BLOCKS,
+        false -> {
+            let inst: |lpir|::LoweredInst = program.insts[param_id - 1u64];
+            let def_one: u64 = |check_workspace|::val_def_block_at(workspace, param_id - 1u64) as u64;
+            transition inst.op != |lpir|::OP_BLOCK_PARAM || def_one == 0u64 || def_one > |check_workspace|::MAX_MACHINE_BLOCKS {
+                true -> |check_workspace|::MAX_MACHINE_BLOCKS,
+                false -> {
+                    let join_slot: u64 = def_one - 1u64;
+                    let j_begin: u64 = workspace.pred_offsets[join_slot];
+                    let j_end: u64 = workspace.pred_offsets[join_slot + 1u64];
+                    match join_slot != entry_local_slot && j_begin <= j_end && j_end <= |check_workspace|::MAX_MACHINE_EDGES && j_end - j_begin >= 2u64
+                            && |branch_bounds|::has_block(@workspace.dominators[mid].blocks, join_slot) {
+                        true -> join_slot,
+                        false -> |check_workspace|::MAX_MACHINE_BLOCKS
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_correlated_join(
     slot: u64,
     entry_local_slot: u64,
@@ -318,7 +357,10 @@ machine intersect_feasible_grandparents_into(
         true -> state,
         false -> {
             let gp: u64 = workspace.pred_sources[edge_index];
-            transition gp >= |check_workspace|::MAX_MACHINE_BLOCKS || !workspace.block_checked[gp] {
+            transition gp >= |check_workspace|::MAX_MACHINE_BLOCKS || !workspace.block_checked[gp] || |branch_bounds|::has_block(
+                    @workspace.dominators[gp].blocks,
+                    join_dest - 1u64
+                ) {
                 true -> CorrelatedFacts { ok: false, .. },
                 false -> {
                     let branch: |branch_bounds|::Branch = workspace.branches[gp];
@@ -479,6 +521,55 @@ machine apply_correlated_join_in_place(
     }
 }
 
+machine apply_dominating_phi_join_in_place(
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block_start: u64,
+    join_slot: u64,
+    mid_branch: |branch_bounds|::Branch,
+    is_pos: bool8,
+    common: @mutable |check_workspace|::Dominators,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+)
+    requires join_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    let j_begin: u64 = workspace.pred_offsets[join_slot];
+    let j_end: u64 = workspace.pred_offsets[join_slot + 1u64];
+    transition j_begin >= j_end || j_end > |check_workspace|::MAX_MACHINE_EDGES {
+        true -> {},
+        false -> {
+            mutable cand_pos: |branch_bounds|::BlockSet = |branch_bounds|::BlockSet { .. };
+            mutable cand_neg: |branch_bounds|::BlockSet = |branch_bounds|::BlockSet { .. };
+            mutable gp_pos: |branch_bounds|::BlockSet = |branch_bounds|::BlockSet { .. };
+            mutable gp_neg: |branch_bounds|::BlockSet = |branch_bounds|::BlockSet { .. };
+            let seed: CorrelatedFacts = CorrelatedFacts { ok: true, .. };
+            let reduced: CorrelatedFacts = intersect_feasible_grandparents_into(
+                program,
+                verdict,
+                block_start,
+                j_begin,
+                j_end,
+                join_slot + 1u64,
+                mid_branch,
+                is_pos,
+                seed,
+                @mutable cand_pos,
+                @mutable cand_neg,
+                @mutable gp_pos,
+                @mutable gp_neg,
+                workspace
+            );
+            transition !reduced.ok || !reduced.pruned || !reduced.has_live {
+                true -> {},
+                false -> {
+                    |branch_bounds|::union_in_place(@mutable common.positive, @cand_pos);
+                    |branch_bounds|::union_in_place(@mutable common.negative, @cand_neg);
+                    common.correlated = true;
+                }
+            }
+        }
+    }
+}
+
 machine refine_correlated_dominators_in_place(
     program: @|lpir|::LoweredProgram,
     verdict: @|cverdict|::CheckedProgramVerdict,
@@ -507,9 +598,8 @@ machine refine_correlated_dominators_in_place(
                         true -> {},
                         false -> {
                             let join_slot: u64 = find_correlated_join(mid, entry_local_slot, workspace, 4u64);
-                            transition join_slot >= |check_workspace|::MAX_MACHINE_BLOCKS {
-                                true -> {},
-                                false ->
+                            match join_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+                                true ->
                                     apply_correlated_join_in_place(
                                         program,
                                         verdict,
@@ -520,7 +610,19 @@ machine refine_correlated_dominators_in_place(
                                         is_pos,
                                         common,
                                         workspace
-                                    )
+                                    ),
+                                false -> {}
+                            };
+                            match !common.correlated {
+                                false -> {},
+                                true -> {
+                                    let phi_join: u64 = find_phi_def_join(program, mid_branch, is_pos, mid, entry_local_slot, workspace);
+                                    match phi_join < |check_workspace|::MAX_MACHINE_BLOCKS && phi_join != join_slot {
+                                        true ->
+                                            apply_dominating_phi_join_in_place(program, verdict, block_start, phi_join, mid_branch, is_pos, common, workspace),
+                                        false -> {}
+                                    }
+                                }
                             }
                         }
                     }
@@ -695,7 +797,7 @@ machine compute_block_dominators_into(
         false -> {
             let begin: u64 = workspace.pred_offsets[block_local_slot];
             let end: u64 = workspace.pred_offsets[block_local_slot + 1u64];
-            let need_corr: bool8 = needs_correlated_refinement(block_local_slot, entry_local_slot, begin, end, workspace);
+            let need_corr: bool8 = needs_correlated_refinement(program, block_local_slot, entry_local_slot, begin, end, workspace);
             transition need_corr {
                 true -> compute_block_dominators_large(program, verdict, block_start, block_local_slot, entry_local_slot, workspace, 0u8),
                 false -> {
@@ -736,6 +838,7 @@ machine compute_block_dominators_into(
     }
 
     machine needs_correlated_refinement(
+        program: @|lpir|::LoweredProgram,
         block_local_slot: u64,
         entry_local_slot: u64,
         begin: u64,
@@ -757,7 +860,15 @@ machine compute_block_dominators_into(
                         let usable: bool8 = is_pos != is_neg && (mid_branch.op == |lpir|::OP_CASE_TEST || extract_scalar_branch_fact(mid_branch, is_pos).valid);
                         transition !usable {
                             true -> false,
-                            false -> find_correlated_join(mid, entry_local_slot, workspace, 4u64) < |check_workspace|::MAX_MACHINE_BLOCKS
+                            false ->
+                                find_correlated_join(mid, entry_local_slot, workspace, 4u64) < |check_workspace|::MAX_MACHINE_BLOCKS || find_phi_def_join(
+                                    program,
+                                    mid_branch,
+                                    is_pos,
+                                    mid,
+                                    entry_local_slot,
+                                    workspace
+                                ) < |check_workspace|::MAX_MACHINE_BLOCKS
                         }
                     }
                 }

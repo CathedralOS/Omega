@@ -1001,6 +1001,57 @@ public machine intersect_in_place(
     }
 }
 
+public machine union_in_place(
+    output: @mutable BlockSet,
+    other: @BlockSet
+) {
+    let old_lim: u64 = output.limit;
+    let other_lim: u64 = other.limit;
+    let new_lim: u64 = match old_lim > other_lim {
+        true -> old_lim,
+        false -> other_lim
+    };
+    or_words(output, other, old_lim, other_lim, 0u64);
+    output.limit = new_lim;
+
+    machine word_mask(
+        lim: u64,
+        base: u64
+    ) -> u64 {
+        transition base >= lim {
+            true -> 0u64,
+            false -> {
+                let rem: u64 = lim - base;
+                transition rem >= 64u64 {
+                    true -> 18446744073709551615u64,
+                    false -> (1u64 << rem) -| 1u64
+                }
+            }
+        }
+    }
+
+    machine or_words(
+        output: @mutable BlockSet,
+        other: @BlockSet,
+        old_lim: u64,
+        other_lim: u64,
+        i: u64
+    )
+        requires i <= WORDS
+        terminates by WORDS - i {
+        let base: u64 = i << 6u64;
+        transition i < WORDS && base < other_lim {
+            true -> {
+                let keep_mask: u64 = word_mask(old_lim, base);
+                let add_mask: u64 = word_mask(other_lim, base);
+                output.words[i] = (output.words[i] & keep_mask) | (other.words[i] & add_mask);
+                or_words(output, other, old_lim, other_lim, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine has_block(
     set: @BlockSet,
     slot: u64
