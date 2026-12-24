@@ -64,6 +64,8 @@ public machine proves(
                         transition {
                             !|types|::types_compatible(@facts.pool, row.return_type, last.type_id as u32) -> false,
                             last.op == |ir|::OP_STRUCT_INIT -> constructor(program, start, end - 1, last, goal),
+                            last.op == |ir|::OP_CALL -> callee_record_field_identity(program, start, end - 1, last, goal),
+                            last.op == |ir|::OP_BLOCK_PARAM -> block_param_record_field_identity(program, facts, row, end as u32, goal),
                             last.op != |ir|::OP_LOAD_LOCAL || last.arg_a == 0 -> false,
                             goal.source_has_field && last.arg_a == goal.parameter && goal.position == goal.source_position -> true,
                             _ -> reaching_write(program, start, end - 1, last.arg_a, row.return_type, goal)
@@ -785,6 +787,209 @@ machine call_args_preserve_param(
                     transition matches_parameter(program, start, cursor, arg, parameter) {
                         true -> false,
                         false -> call_args_preserve_param(program, start, cursor, base, count, offset + 1u64, parameter)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine callee_record_field_identity(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    before: u64,
+    call: |ir|::LoweredInst,
+    goal: |ir|::ResultFieldIdentity
+) -> bool8 {
+    let callee_id: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
+    let valid: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.machines.length && callee_id <= program.residual_ensures.length
+        && !program.residual_ensures[callee_id - 1u64];
+    transition valid {
+        false -> false,
+        true -> scan_callee_rec_ident(program, callee_id - 1u64, start, before, call, goal, 0u64)
+    }
+
+    machine scan_callee_rec_ident(
+        program: @|ir|::LoweredProgram,
+        callee: u64,
+        start: u64,
+        before: u64,
+        call: |ir|::LoweredInst,
+        goal: |ir|::ResultFieldIdentity,
+        index: u64
+    ) -> bool8
+        requires callee < program.machines.length && index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
+        terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+        transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
+            true -> false,
+            false -> {
+                let entry: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+                let hit: bool8 = entry.owner == callee && !entry.result_is_length && entry.position == goal.position;
+                transition hit {
+                    false -> scan_callee_rec_ident(program, callee, start, before, call, goal, index + 1u64),
+                    true -> {
+                        let actual: u32 = parameter_argument(program, program.machines[callee], call, before +| 1u64, entry.parameter);
+                        let same_param_rec: bool8 = actual != 0u32 && entry.source_has_field && goal.source_has_field && entry.source_position == goal.source_position
+                            && load(program, start, before, actual) == goal.parameter;
+                        let same_val: bool8 = actual != 0u32 && !entry.source_has_field && matches_goal_value(program, start, before, actual, goal);
+                        transition same_param_rec || same_val {
+                            true -> true,
+                            false -> scan_callee_rec_ident(program, callee, start, before, call, goal, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine block_param_record_field_identity(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    row: |ir|::LoweredMachine,
+    root_val: u32,
+    goal: |ir|::ResultFieldIdentity
+) -> bool8 {
+    mutable stack: [u32; 16];
+    mutable starts: [u64; 16];
+    stack[0] = root_val;
+    starts[0] = 0u64;
+    drain_rec_phi(program, facts, row, goal, @mutable stack, @mutable starts, 1u64, 32u64)
+
+    machine find_def_block_start(
+        program: @|ir|::LoweredProgram,
+        b_start: u64,
+        b_count: u64,
+        inst_id: u32,
+        offset: u64
+    ) -> u64
+        terminates by b_count -| offset {
+        transition offset >= b_count || b_start +| offset >= program.blocks.length {
+            true -> 0u64,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[b_start +| offset];
+                let lo: u64 = blk.inst_start as u64;
+                let hi: u64 = lo +| (blk.inst_count as u64);
+                let id: u64 = inst_id as u64;
+                transition id > lo && id <= hi {
+                    true -> (b_start +| offset) +| 1u64,
+                    false -> find_def_block_start(program, b_start, b_count, inst_id, offset + 1u64)
+                }
+            }
+        }
+    }
+
+    machine push_jump_arms(
+        program: @|ir|::LoweredProgram,
+        b_start: u64,
+        b_count: u64,
+        join_block_id: u32,
+        phi_id: u64,
+        offset: u64,
+        stack: @mutable [u32; 16],
+        starts: @mutable [u64; 16],
+        count: u64,
+        pushed_any: bool8
+    ) -> u64
+        requires count <= 16u64
+        terminates by b_count -| offset {
+        transition offset >= b_count || b_start +| offset >= program.blocks.length {
+            true ->
+                match pushed_any {
+                    true -> count,
+                    false -> 0u64
+                },
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[b_start +| offset];
+                transition {
+                    blk.terminator_kind == |ir|::TERM_BRANCH && (blk.term_target_true == join_block_id || blk.term_target_false == join_block_id) -> 0u64,
+                    blk.terminator_kind == |ir|::TERM_JUMP && blk.term_target_true == join_block_id -> {
+                        let v: u64 = blk.term_val_a as u64;
+                        transition v == 0u64 || v >= phi_id || v > program.insts.length || count >= 16u64 {
+                            true -> 0u64,
+                            false -> {
+                                stack[count] = blk.term_val_a;
+                                starts[count] = blk.inst_start as u64;
+                                push_jump_arms(program, b_start, b_count, join_block_id, phi_id, offset + 1u64, stack, starts, count + 1u64, true)
+                            }
+                        }
+                    },
+                    _ -> push_jump_arms(program, b_start, b_count, join_block_id, phi_id, offset + 1u64, stack, starts, count, pushed_any)
+                }
+            }
+        }
+    }
+
+    machine drain_rec_phi(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        row: |ir|::LoweredMachine,
+        goal: |ir|::ResultFieldIdentity,
+        stack: @mutable [u32; 16],
+        starts: @mutable [u64; 16],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= 16u64
+        terminates by fuel {
+        transition {
+            count == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let top: u64 = count - 1u64;
+                let cur: u32 = stack[top];
+                let cid: u64 = cur as u64;
+                transition cid == 0u64 || cid > program.insts.length || cid >(program.inst_count as u64) {
+                    true -> false,
+                    false -> {
+                        let inst: |ir|::LoweredInst = program.insts[cid - 1u64];
+                        let bstart: u64 = starts[top];
+                        let before: u64 = cid - 1u64;
+                        let blk_id_plus: u64 = find_def_block_start(program, row.block_start as u64, row.block_count as u64, cur, 0u64);
+                        let eff_start: u64 = match blk_id_plus > 0u64 && (blk_id_plus - 1u64) < program.blocks.length {
+                            true -> program.blocks[blk_id_plus - 1u64].inst_start as u64,
+                            false -> bstart
+                        };
+                        transition {
+                            !|types|::types_compatible(@facts.pool, row.return_type, inst.type_id as u32) -> false,
+                            inst.op == |ir|::OP_STRUCT_INIT ->
+                                match constructor(program, eff_start, before, inst, goal) {
+                                    true -> drain_rec_phi(program, facts, row, goal, stack, starts, top, fuel - 1u64),
+                                    false -> false
+                                },
+                            inst.op == |ir|::OP_CALL ->
+                                match callee_record_field_identity(program, eff_start, before, inst, goal) {
+                                    true -> drain_rec_phi(program, facts, row, goal, stack, starts, top, fuel - 1u64),
+                                    false -> false
+                                },
+                            inst.op == |ir|::OP_PARAM || (inst.op == |ir|::OP_LOAD_LOCAL && inst.arg_a != 0u32) -> {
+                                let ok: bool8 = (goal.source_has_field && inst.arg_a == goal.parameter && goal.position == goal.source_position)
+                                    || (inst.op == |ir|::OP_LOAD_LOCAL && reaching_write(program, eff_start, before, inst.arg_a, row.return_type, goal));
+                                match ok {
+                                    true -> drain_rec_phi(program, facts, row, goal, stack, starts, top, fuel - 1u64),
+                                    false -> false
+                                }
+                            },
+                            inst.op == |ir|::OP_BLOCK_PARAM && blk_id_plus > 0u64 && blk_id_plus <= 4294967295u64 -> {
+                                let next_cnt: u64 = push_jump_arms(
+                                    program,
+                                    row.block_start as u64,
+                                    row.block_count as u64,
+                                    blk_id_plus as u32,
+                                    cid,
+                                    0u64,
+                                    stack,
+                                    starts,
+                                    top,
+                                    false
+                                );
+                                match next_cnt > top && next_cnt <= 16u64 {
+                                    true -> drain_rec_phi(program, facts, row, goal, stack, starts, next_cnt, fuel - 1u64),
+                                    false -> false
+                                }
+                            },
+                            _ -> false
+                        }
                     }
                 }
             }

@@ -862,8 +862,7 @@ machine check_instruction(
                                 }
                             };
                             let independent: |cverdict|::Interval = |integer_bounds|::exact(op, a, b, relation, effective_width, is_signed);
-                            let branch_diff: |difference|::DifferenceBound = match op == |lpir|::OP_ADD && !is_signed && carrier.known && block_local_slot < workspace.dominators.length
-                                    && (workspace.dominators[block_local_slot].positive.limit > 0u64 || workspace.dominators[block_local_slot].negative.limit > 0u64) {
+                            let branch_diff: |difference|::DifferenceBound = match op == |lpir|::OP_ADD && !is_signed && carrier.known && block_local_slot < workspace.dominators.length {
                                 true ->
                                     |difference|::branch_difference_bound(
                                         program,
