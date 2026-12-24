@@ -177,6 +177,21 @@ public machine stage00_binding_target_supports_linux_syscall(
     |stage00_admit|::stage00_binding_target_supports_linux_syscall(target_profile)
 }
 
+public const TIER6B_OK: u8 = |tier6b|::TIER6B_OK;
+public const TIER6B_DECISION_REUSE_ALL: u8 = |tier6b|::TIER6B_DECISION_REUSE_ALL;
+public const TIER6B_DECISION_PARTIAL_RECOMPILE: u8 = |tier6b|::TIER6B_DECISION_PARTIAL_RECOMPILE;
+public const TIER6B_DECISION_FULL_RECOMPILE: u8 = |tier6b|::TIER6B_DECISION_FULL_RECOMPILE;
+
+public data IncrementalRunResult [copy] {
+    native: |canonical_native|::CanonicalNativeResult;
+    prior_status: u8;
+    decision: u8;
+    reused_machines: u64;
+    recompiled_machines: u64;
+    snapshot_status: u8;
+    snapshot_bytes: u64;
+}
+
 // Compiles a saved PSIART v4 artifact through the Tier 6B incremental native
 // pipeline (`OMGNTV01` v1 + per-machine summaries), skipping unchanged machines.
 public machine compile_saved_psi_to_native_incremental(
@@ -192,12 +207,12 @@ public machine compile_saved_psi_to_native_incremental(
     snapshot_output: @mutable [u8],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |tier6b|::Tier6bRunResult {
+) -> IncrementalRunResult {
     mutable saved: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request(selected_profile);
     saved.load_limits = load_limits;
     saved.imports = imports;
     let request: |psiart_bridge|::IncrementalRequest = |psiart_bridge|::IncrementalRequest { saved: saved, compiler_identity: compiler_identity };
-    |psiart_bridge|::compile_saved_psi_incremental(
+    let run: |tier6b|::Tier6bRunResult = |psiart_bridge|::compile_saved_psi_incremental(
         artifact_bytes,
         request,
         prior_bytes,
@@ -207,5 +222,14 @@ public machine compile_saved_psi_to_native_incremental(
         snapshot_output,
         ids,
         scratch
-    )
+    );
+    IncrementalRunResult {
+        native: run.native,
+        prior_status: run.plan.prior_status,
+        decision: run.plan.decision,
+        reused_machines: run.plan.reused_machines,
+        recompiled_machines: run.plan.recompiled_machines,
+        snapshot_status: run.snapshot.status,
+        snapshot_bytes: run.snapshot.written_bytes
+    }
 }
