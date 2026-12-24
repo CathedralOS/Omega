@@ -105,6 +105,7 @@ public const PLAN_ERR_COLLECTION_IMAGE_INVALID: u8 = 49u8;
 public const PLAN_ERR_BUFFER_CAPACITY: u8 = 50u8;
 public const PLAN_ERR_CLEANUP_CHOICE: u8 = 51u8;
 public const PLAN_ERR_UNAUTHORIZED_AUTO_CLEANUP: u8 = 52u8;
+public const PLAN_ERR_FOREIGN_AUTO_CLEANUP_PACKAGE: u8 = 53u8;
 
 public data SchemaFieldRecord [copy] {
     handle: u32;
@@ -154,6 +155,8 @@ public data PlanReceiptEnvelope [copy] {
     result_core_vocabulary: u8;
     call_argument_count: u64;
     receipt_argument_count: u64;
+    domain_package_identity: |reflection|::ByteSpan;
+    carrier_package_identity: |reflection|::ByteSpan;
 }
 
 public data CallerRuleRow [copy] {
@@ -4236,9 +4239,25 @@ machine normalize_rule_list(
     }
 }
 
+machine auto_cleanup_package_owned(
+    package_bytes: @[u8],
+    domain_package_identity: |reflection|::ByteSpan,
+    carrier_package_identity: |reflection|::ByteSpan
+) -> bool8
+    reaches none {
+    domain_package_identity.byte_length > 0u64
+        && carrier_package_identity.byte_length > 0u64
+        && |reflection|::byte_span_in_bounds(package_bytes.length, domain_package_identity)
+        && |reflection|::byte_span_in_bounds(package_bytes.length, carrier_package_identity)
+        && |reflection|::byte_spans_equal(package_bytes, domain_package_identity, package_bytes, carrier_package_identity)
+}
+
 machine validate_auto_cleanup_authorization(
     has_auto_cleanup: bool8,
     auto_cleanup_index: u64,
+    domain_package_identity: |reflection|::ByteSpan,
+    carrier_package_identity: |reflection|::ByteSpan,
+    package_bytes: @[u8],
     caller_pool: @[|reflection|::CallableDescription],
     byte_pool: @[u8],
     consumers: @[CallerRuleRow],
@@ -4249,19 +4268,23 @@ machine validate_auto_cleanup_authorization(
     match has_auto_cleanup {
         false -> PLAN_STATUS_OK,
         true ->
-            match auto_cleanup_index < caller_pool.length && |reflection|::callable_description_is_well_formed(byte_pool, caller_pool[auto_cleanup_index]) {
-                false -> PLAN_ERR_BAD_CALLER_IDENTITY,
+            match auto_cleanup_package_owned(package_bytes, domain_package_identity, carrier_package_identity) {
+                false -> PLAN_ERR_FOREIGN_AUTO_CLEANUP_PACKAGE,
                 true ->
-                    match unique_consumer_count > 0u64 && auto_cleanup_allowed_by_all_consumers_loop(
-                            consumers,
-                            unique_consumer_count,
-                            caller_pool,
-                            byte_pool,
-                            caller_pool[auto_cleanup_index],
-                            0u64
-                        ) {
-                        true -> PLAN_STATUS_OK,
-                        false -> PLAN_ERR_UNAUTHORIZED_AUTO_CLEANUP
+                    match auto_cleanup_index < caller_pool.length && |reflection|::callable_description_is_well_formed(byte_pool, caller_pool[auto_cleanup_index]) {
+                        false -> PLAN_ERR_BAD_CALLER_IDENTITY,
+                        true ->
+                            match unique_consumer_count > 0u64 && auto_cleanup_allowed_by_all_consumers_loop(
+                                    consumers,
+                                    unique_consumer_count,
+                                    caller_pool,
+                                    byte_pool,
+                                    caller_pool[auto_cleanup_index],
+                                    0u64
+                                ) {
+                                true -> PLAN_STATUS_OK,
+                                false -> PLAN_ERR_UNAUTHORIZED_AUTO_CLEANUP
+                            }
                     }
             }
     }
@@ -4283,6 +4306,9 @@ machine finalize_normalized_access_plan(
     unique_consumer_count: u64,
     has_auto_cleanup: bool8,
     auto_cleanup_index: u64,
+    domain_package_identity: |reflection|::ByteSpan,
+    carrier_package_identity: |reflection|::ByteSpan,
+    package_bytes: @[u8],
     observations: @mutable [ObservationRow],
     observation_count: u64,
     reach_services: @mutable [u64],
@@ -4293,7 +4319,7 @@ machine finalize_normalized_access_plan(
     requires unique_consumer_count <= consumers.length
     requires observation_count <= observations.length
     requires reach_service_count <= reach_services.length {
-    let cleanup_status: u8 = validate_auto_cleanup_authorization(has_auto_cleanup, auto_cleanup_index, caller_pool, byte_pool, consumers, unique_consumer_count);
+    let cleanup_status: u8 = validate_auto_cleanup_authorization(has_auto_cleanup, auto_cleanup_index, domain_package_identity, carrier_package_identity, package_bytes, caller_pool, byte_pool, consumers, unique_consumer_count);
     match cleanup_status != PLAN_STATUS_OK {
         true -> empty_normalized_access_plan(cleanup_status),
         false -> {
@@ -4345,6 +4371,9 @@ public machine normalize_access_plan(
     consumer_row_count: u64,
     has_auto_cleanup: bool8,
     auto_cleanup_index: u64,
+    domain_package_identity: |reflection|::ByteSpan,
+    carrier_package_identity: |reflection|::ByteSpan,
+    package_bytes: @[u8],
     observations: @mutable [ObservationRow],
     observation_count: u64,
     reach_services: @mutable [u64],
@@ -4413,6 +4442,9 @@ public machine normalize_access_plan(
                         norm_consumers.unique_count,
                         has_auto_cleanup,
                         auto_cleanup_index,
+                        domain_package_identity,
+                        carrier_package_identity,
+                        package_bytes,
                         observations,
                         observation_count,
                         reach_services,
@@ -4539,6 +4571,8 @@ machine validate_and_decode_plan_node(
                                     empty_normalized_access_plan(PLAN_ERR_RETURNED_SCHEMA_MISMATCH),
                                 _ ->
                                     decode_plan_body(
+                                        receipt.domain_package_identity,
+                                        receipt.carrier_package_identity,
                                         plan_node,
                                         schema_value_node,
                                         schema_header,
@@ -4748,6 +4782,8 @@ machine decode_issuance_section(
 }
 
 machine decode_plan_body(
+    domain_package_identity: |reflection|::ByteSpan,
+    carrier_package_identity: |reflection|::ByteSpan,
     plan_node: |reflection|::ValueNode,
     schema_value_node: u32,
     schema_header: SemanticSchemaHeader,
@@ -4780,6 +4816,8 @@ machine decode_plan_body(
         false -> empty_normalized_access_plan(issuance.status),
         true ->
             decode_plan_rules_and_finalize(
+                domain_package_identity,
+                carrier_package_identity,
                 plan_node,
                 schema_value_node,
                 schema_header,
@@ -5059,6 +5097,9 @@ machine decode_plan_consumers_section(
 }
 
 machine decode_plan_cleanup_and_normalize(
+    domain_package_identity: |reflection|::ByteSpan,
+    carrier_package_identity: |reflection|::ByteSpan,
+    schema_bytes: @[u8],
     plan_node: |reflection|::ValueNode,
     schema_header: SemanticSchemaHeader,
     known_source_callables: @[|reflection|::CallableDescription],
@@ -5130,6 +5171,9 @@ machine decode_plan_cleanup_and_normalize(
                                 consumer_row_count,
                                 decoded_cleanup.has_auto_cleanup,
                                 decoded_cleanup.auto_cleanup_index,
+                                domain_package_identity,
+                                carrier_package_identity,
+                                schema_bytes,
                                 observations,
                                 observation_count,
                                 reach_services,
@@ -5143,6 +5187,8 @@ machine decode_plan_cleanup_and_normalize(
 }
 
 machine decode_plan_rules_and_finalize(
+    domain_package_identity: |reflection|::ByteSpan,
+    carrier_package_identity: |reflection|::ByteSpan,
     plan_node: |reflection|::ValueNode,
     schema_value_node: u32,
     schema_header: SemanticSchemaHeader,
@@ -5267,6 +5313,9 @@ machine decode_plan_rules_and_finalize(
                         true -> empty_normalized_access_plan(decoded_consumers.status),
                         false ->
                             decode_plan_cleanup_and_normalize(
+                                domain_package_identity,
+                                carrier_package_identity,
+                                schema_bytes,
                                 plan_node,
                                 schema_header,
                                 known_source_callables,

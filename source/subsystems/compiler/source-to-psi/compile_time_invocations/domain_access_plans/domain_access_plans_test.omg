@@ -1462,7 +1462,9 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
             result_is_closed_data: true,
             result_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_PLAN,
             call_argument_count: 1u64,
-            receipt_argument_count: 1u64
+            receipt_argument_count: 1u64,
+            domain_package_identity: span_rev1,
+            carrier_package_identity: span_rev1
         }
     };
     let unrestricted_eval: |access_plans|::EvaluateDomainOutcome = |access_plans|::evaluate_domain(
@@ -1533,7 +1535,9 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
             result_is_closed_data: true,
             result_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_PLAN,
             call_argument_count: 1u64,
-            receipt_argument_count: 1u64
+            receipt_argument_count: 1u64,
+            domain_package_identity: span_rev1,
+            carrier_package_identity: span_rev1
         }
     };
     let deny_all_eval: |access_plans|::EvaluateDomainOutcome = |access_plans|::evaluate_domain(
@@ -1605,7 +1609,9 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
             result_is_closed_data: true,
             result_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_PLAN,
             call_argument_count: 1u64,
-            receipt_argument_count: 1u64
+            receipt_argument_count: 1u64,
+            domain_package_identity: span_rev1,
+            carrier_package_identity: span_rev1
         }
     };
     // A matching receipt cannot authorize a plan for an earlier domain generation.

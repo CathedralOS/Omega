@@ -819,7 +819,9 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
         result_is_closed_data: true,
         result_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_PLAN,
         call_argument_count: 1u64,
-        receipt_argument_count: 1u64
+        receipt_argument_count: 1u64,
+        domain_package_identity: s_owner_val,
+        carrier_package_identity: s_owner_val
     };
 
     mutable sorted_members: [|returned_plan|::SchemaFieldRecord; 4];
@@ -1020,6 +1022,66 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     );
     assert_true(err_auth.status == |returned_plan|::PLAN_ERR_CALLABLE_UNAUTHENTICATED);
     nodes[11u64].tag = s_machine;
+
+    // Negative twin 5b: AutoCleanup::Machine from foreign package -> PLAN_ERR_FOREIGN_AUTO_CLEANUP_PACKAGE.
+    mutable foreign_pkg_receipt: |returned_plan|::PlanReceiptEnvelope = ok_receipt;
+    foreign_pkg_receipt.domain_package_identity = s_rev1;
+    let err_foreign_pkg: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        foreign_pkg_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable consumers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_foreign_pkg.status == |returned_plan|::PLAN_ERR_FOREIGN_AUTO_CLEANUP_PACKAGE);
+
+    // Negative twin 5c: AutoCleanup::Machine with missing/empty domain package identity -> PLAN_ERR_FOREIGN_AUTO_CLEANUP_PACKAGE.
+    mutable missing_pkg_receipt: |returned_plan|::PlanReceiptEnvelope = ok_receipt;
+    missing_pkg_receipt.domain_package_identity = |reflection|::empty_byte_span();
+    let err_missing_pkg: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        missing_pkg_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable consumers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_missing_pkg.status == |returned_plan|::PLAN_ERR_FOREIGN_AUTO_CLEANUP_PACKAGE);
 
     // Negative twin 6: AutoCleanup::Machine with consumer_count == 0 -> PLAN_ERR_UNAUTHORIZED_AUTO_CLEANUP.
     fields[51u64].value_node = 2u32;
@@ -1289,6 +1351,9 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
         0u64,
         false,
         0u64,
+        |reflection|::empty_byte_span(),
+        |reflection|::empty_byte_span(),
+        @pool[..],
         @mutable observations[..],
         2u64,
         @mutable reach_services[..],
@@ -1326,6 +1391,9 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
         0u64,
         false,
         0u64,
+        |reflection|::empty_byte_span(),
+        |reflection|::empty_byte_span(),
+        @pool[..],
         @mutable observations[..],
         2u64,
         @mutable reach_services[..],
@@ -1353,6 +1421,9 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
         0u64,
         false,
         0u64,
+        |reflection|::empty_byte_span(),
+        |reflection|::empty_byte_span(),
+        @pool[..],
         @mutable observations[..],
         2u64,
         @mutable reach_services[..],
@@ -1379,6 +1450,9 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
         0u64,
         false,
         0u64,
+        |reflection|::empty_byte_span(),
+        |reflection|::empty_byte_span(),
+        @pool[..],
         @mutable observations[..],
         2u64,
         @mutable reach_services[..],
@@ -1717,7 +1791,9 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
         result_is_closed_data: true,
         result_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_PLAN,
         call_argument_count: 1u64,
-        receipt_argument_count: 1u64
+        receipt_argument_count: 1u64,
+        domain_package_identity: s_owner_sum,
+        carrier_package_identity: s_owner_sum
     };
 
     mutable sorted_members: [|returned_plan|::SchemaFieldRecord; 4];

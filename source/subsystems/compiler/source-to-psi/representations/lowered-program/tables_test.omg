@@ -4,6 +4,7 @@ use values/bindings.omg as bnd;
 use proofs/knowledge.omg as kn;
 use lowered_program_ir.omg as lpir;
 use lowered_program.omg as lpe;
+use lowered_types.omg as lowered_types;
 use publication_facts.omg as pub_facts;
 
 public data TablesTestBufs {
@@ -993,4 +994,18 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
     bufs.program.machine_requirement[200u64] = 99u32;
     |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 1u64);
     require_true((|lpir|::record_at(@bufs.program, 200u64) in |lpir|::SourceRecord::Absent) && bufs.program.machine_requirement[200u64] == 0u32);
+}
+public machine test_types_compatible_never_direction_twins(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    crashes? Trap {
+    let pool: @|lowered_types|::TypePool = @bufs.program.types.pool;
+    // Positive twins: Never fits any expected type, and equal types fit.
+    require_true(|lowered_types|::types_compatible(pool, |lowered_types|::TYPE_U32, |lowered_types|::TYPE_NEVER));
+    require_true(|lowered_types|::types_compatible(pool, |lowered_types|::TYPE_NEVER, |lowered_types|::TYPE_NEVER));
+    require_true(|lowered_types|::types_compatible(pool, |lowered_types|::TYPE_U32, |lowered_types|::TYPE_U32));
+    // Negative twin: an inhabited value never fits expected Never.
+    require_true(!|lowered_types|::types_compatible(pool, |lowered_types|::TYPE_NEVER, |lowered_types|::TYPE_U32));
+    require_true(!|lowered_types|::types_compatible(pool, |lowered_types|::TYPE_NEVER, |lowered_types|::TYPE_BOOL));
 }
