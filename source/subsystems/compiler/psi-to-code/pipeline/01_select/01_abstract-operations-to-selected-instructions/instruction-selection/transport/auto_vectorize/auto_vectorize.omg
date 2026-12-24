@@ -1,3 +1,6 @@
+// Directory map: `auto_vectorize.omg` (entry: SIMD op classification, loop-chain tracing & open map),
+// `body_dag_and_transform.omg` (memory-place resolution & 4-block SIMD loop transform),
+// `auto_vectorize_test.omg`.
 /*
 auto_vectorize.omg:
 1:1 Omega port of the core proof-driven auto-vectorizer analysis in

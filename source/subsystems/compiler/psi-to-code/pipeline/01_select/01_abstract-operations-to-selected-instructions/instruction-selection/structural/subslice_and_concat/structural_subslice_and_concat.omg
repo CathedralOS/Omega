@@ -1,3 +1,6 @@
+// Directory map: `structural_subslice_and_concat.omg` (entry: byte concatenation & subslice planning),
+// `subslice_and_concat_lowering.omg` (subslice & concatenation lowering),
+// `structural_subslice_and_concat_test.omg`.
 // 1:1 port of instruction-selection structural byte concatenation and byte/element subslice
 // lowering (`selection/structural/views_and_bytes/{byte_concatenation.rs,subslice.rs}`).
 

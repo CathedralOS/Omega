@@ -1,6 +1,5 @@
 use dead_store_and_address_propagation.omg as dse;
 use local_slot_forwarding.omg as lsf;
-use local_slot_forwarding_entrypoints.omg as lsfep;
 
 public trait LocalSlotForwardingTests {
     machine run()
@@ -430,7 +429,7 @@ public machine test_non_escaping_slot_read_csr_and_overlap_query()
         |lsf|::ClippedInterval { start_offset: 0u32, end_offset: 0u32 },
         |lsf|::ClippedInterval { start_offset: 0u32, end_offset: 0u32 }
     ];
-    let kept: u64 = |lsfep|::build_non_escaping_slot_read_csr(
+    let kept: u64 = |lsf|::build_non_escaping_slot_read_csr(
         3u64,
         @escaped[..],
         @raw_reads[..],
@@ -441,12 +440,12 @@ public machine test_non_escaping_slot_read_csr_and_overlap_query()
     );
     require_true(kept == 2u64);
     // Slot 0 overlaps [2..8) and [20..28), but does NOT overlap [8..16).
-    require_true(|lsfep|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 2u32, 8u32));
-    require_true(|lsfep|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 20u32, 28u32));
-    require_true(!|lsfep|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 8u32, 16u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 2u32, 8u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 20u32, 28u32));
+    require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 8u32, 16u32));
     // Slot 1 (escaped -> filtered) and Slot 2 (unread) have zero CSR read ranges.
-    require_true(!|lsfep|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 1u64, 0u32, 8u32));
-    require_true(!|lsfep|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 2u64, 0u32, 8u32));
+    require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 1u64, 0u32, 8u32));
+    require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 2u64, 0u32, 8u32));
 }
 
 public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
@@ -457,11 +456,11 @@ public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
     let bad_inverted_offsets: [u64; 2] = [2u64, 1u64];
     let bad_oob_offsets: [u64; 2] = [0u64, 5u64];
     let one_range: [|lsf|::ClippedInterval; 1] = [|lsf|::ClippedInterval { start_offset: 0u32, end_offset: 4u32 }];
-    require_true(!|lsfep|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 1u64, 0u32, 8u32));
-    require_true(|lsfep|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 2u64, 0u32, 8u32));
-    require_true(|lsfep|::has_overlapping_slot_read_csr(@bad_inverted_offsets[..], @one_range[..], 0u64, 8u32, 16u32));
-    require_true(|lsfep|::has_overlapping_slot_read_csr(@bad_oob_offsets[..], @one_range[..], 0u64, 8u32, 16u32));
-    require_true(|lsfep|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 1u64, 8u32, 8u32));
+    require_true(!|lsf|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 1u64, 0u32, 8u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 2u64, 0u32, 8u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@bad_inverted_offsets[..], @one_range[..], 0u64, 8u32, 16u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@bad_oob_offsets[..], @one_range[..], 0u64, 8u32, 16u32));
+    require_true(|lsf|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 1u64, 8u32, 8u32));
 
     // 2. Zero width does not corrupt destination width; positive narrower width still narrows.
     mutable widths: [u8; 3] = [0u8, 4u8, 1u8];
@@ -561,13 +560,13 @@ public machine test_local_slot_forwarding_entrypoints()
     satisfies LocalSlotForwardingTests::run
     crashes? Trap {
     // dead_store_and_address_propagation
-    let addr: |dse|::LocalAddrOrigin = |lsfep|::blank_local_addr();
-    let cval: |dse|::OptionalConstU64 = |lsfep|::blank_const_u64();
+    let addr: |dse|::LocalAddrOrigin = |dse|::blank_local_addr();
+    let cval: |dse|::OptionalConstU64 = |dse|::blank_const_u64();
     require_true(!addr.is_some && !cval.is_some);
 
     // local_slot_forwarding
-    require_true(|lsfep|::zero_extended_width_for_constant(false, 200u64) == 1u8);
-    require_true(|lsfep|::zero_extended_width_for_constant(true, 1u64) == 8u8);
+    require_true(|lsf|::zero_extended_width_for_constant(false, 200u64) == 1u8);
+    require_true(|lsf|::zero_extended_width_for_constant(true, 1u64) == 8u8);
 }
 
 machine init_24_reversed_writes(
@@ -617,9 +616,9 @@ public machine test_unbounded_range_coverage_and_dse_into()
     init_24_reversed_writes(@mutable writes24[..], 0u64);
     mutable clipped24: [|lsf|::ClippedInterval; 24];
 
-    require_true(|lsfep|::is_range_covered_into(@writes24[..], 0u32, 0u32, 96u32, @mutable clipped24[..]));
+    require_true(|lsf|::is_range_covered_into(@writes24[..], 0u32, 0u32, 96u32, @mutable clipped24[..]));
     // Negative twins: undersized 16-entry scratch and legacy facade both fail closed to false.
-    require_true(!|lsfep|::is_range_covered_into(@writes24[..], 0u32, 0u32, 96u32, @mutable clipped24[0u64..16u64]));
+    require_true(!|lsf|::is_range_covered_into(@writes24[..], 0u32, 0u32, 96u32, @mutable clipped24[0u64..16u64]));
     require_true(!|lsf|::is_range_covered(@writes24[..], 0u32, 0u32, 96u32));
 
     // 2. DSE block: ZeroBytes [0..96) followed by 24 separate 4-byte stores covering [0..96),
@@ -639,62 +638,16 @@ public machine test_unbounded_range_coverage_and_dse_into()
     let addr_clean_1: [bool8; 1] = [true];
     let live_read: [|dse|::ReadByteRange; 1] = [|dse|::ReadByteRange { slot_index: 0u32, start_offset: 0u32, end_offset: 96u32 }];
     let protected_25: [bool8; 25] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false
     ];
     mutable w_scratch32: [|lsf|::WrittenByteRange; 32];
     mutable deleted_ok: [bool8; 25] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false
     ];
 
-    let r_ok: |dse|::DseBlockResult = |lsfep|::eliminate_dead_stores_in_block_into(
+    let r_ok: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block_into(
         @insts25[..],
         25u64,
         true,
@@ -714,33 +667,10 @@ public machine test_unbounded_range_coverage_and_dse_into()
 
     // Negative twins: undersized 16-entry clipped_scratch and legacy facade keep the ZeroBytes store.
     mutable deleted_short: [bool8; 25] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false
     ];
-    let r_short: |dse|::DseBlockResult = |lsfep|::eliminate_dead_stores_in_block_into(
+    let r_short: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block_into(
         @insts25[..],
         25u64,
         true,
@@ -759,31 +689,8 @@ public machine test_unbounded_range_coverage_and_dse_into()
     require_true(r_short.deleted_stores == 0u64 && !deleted_short[0u64]);
 
     mutable deleted_leg: [bool8; 25] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false
     ];
     let r_leg: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block(
         @insts25[..],

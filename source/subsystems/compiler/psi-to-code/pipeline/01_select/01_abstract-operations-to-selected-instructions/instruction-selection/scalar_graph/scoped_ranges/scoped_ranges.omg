@@ -1,3 +1,5 @@
+// Directory map: `scoped_ranges.omg` (entry: closed-interval propagation and RPO worklist),
+// `fact_transport.omg` (selection fact transport projection), `scoped_ranges_test.omg`.
 /*
 scoped_ranges.omg:
 1:1 Omega port of the core dominance- and branch-scoped closed-interval

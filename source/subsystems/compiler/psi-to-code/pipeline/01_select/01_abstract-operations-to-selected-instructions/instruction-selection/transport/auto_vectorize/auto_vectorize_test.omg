@@ -1,5 +1,4 @@
 use auto_vectorize.omg as av;
-use auto_vectorize_entrypoints.omg as ep;
 use body_dag_and_transform.omg as dag;
 
 public trait AutoVectorizeTests {
@@ -454,12 +453,12 @@ public machine test_small_open_map_rehash_and_overwrite()
 public machine test_wired_auto_vectorize_entrypoints()
     satisfies AutoVectorizeTests::run
     crashes? Trap {
-    require_true(|ep|::auto_vectorize_classify_binary_op(|av|::SCALAR_OP_ADD, 1u8) == |av|::VEC_OP_ADD_U8X16);
-    require_true(|ep|::auto_vectorize_classify_binary_op(|av|::SCALAR_OP_ADD, 7u8) == |av|::VEC_OP_NONE);
-    let b0: |dag|::BasePointerSource = |ep|::auto_vectorize_base_none();
+    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_ADD, 1u8) == |av|::VEC_OP_ADD_U8X16);
+    require_true(|av|::classify_vector_binary_op(|av|::SCALAR_OP_ADD, 7u8) == |av|::VEC_OP_NONE);
+    let b0: |dag|::BasePointerSource = |dag|::base_none();
     let b1: |dag|::BasePointerSource = |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DIRECT, root_vreg: 5u32 };
-    require_true(|ep|::auto_vectorize_base_equal(b0, b0));
-    require_true(!|ep|::auto_vectorize_base_equal(b0, b1));
+    require_true(|dag|::base_equal(b0, b0));
+    require_true(!|dag|::base_equal(b0, b1));
 }
 
 machine init_long_chain_cfg_loop(
@@ -528,8 +527,8 @@ machine fill_small_open_map_slices_loop(
         true -> {},
         false -> {
             let key: u64 = (100u64 - step) * 19u64 + 7u64;
-            require_true(|ep|::auto_vectorize_small_open_map_insert_slices(header, entries, slots, key, step));
-            require_true(|ep|::auto_vectorize_small_open_map_insert_slices(header, entries, slots, key, step + val_offset));
+            require_true(|av|::small_open_map_insert_slices(header, entries, slots, key, step));
+            require_true(|av|::small_open_map_insert_slices(header, entries, slots, key, step + val_offset));
             fill_small_open_map_slices_loop(header, entries, slots, step + 1u64, limit, val_offset)
         }
     }
@@ -550,7 +549,7 @@ machine verify_small_open_map_slices_loop(
         true -> {},
         false -> {
             let key: u64 = (100u64 - step) * 19u64 + 7u64;
-            let hit: |av|::SmallMapLookup = |ep|::auto_vectorize_small_open_map_get_slices(header, entries, slots, key);
+            let hit: |av|::SmallMapLookup = |av|::small_open_map_get_slices(header, entries, slots, key);
             require_true(hit.found && hit.value == step + val_offset);
             verify_small_open_map_slices_loop(header, entries, slots, step + 1u64, limit, val_offset)
         }
@@ -576,27 +575,21 @@ public machine test_auto_vectorize_slices_beyond_legacy_caps()
     |av|::build_unique_predecessors(@cfg[..], @mutable preds[..]);
 
     mutable wide_chain: [u64; 16];
-    let wide_res: |av|::LoopChainResult = |ep|::auto_vectorize_trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[..]);
+    let wide_res: |av|::LoopChainResult = |av|::trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[..]);
     require_true(wide_res.ok && wide_res.block_count == 14u64);
     verify_long_chain_loop(@wide_chain[..], 0u64);
 
     // Negative twin: legacy 8-block wrapper and undersized 13-slot slice both fail closed.
     let legacy_res: |av|::LoopChainResult = |av|::trace_linear_loop_chain(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[..]);
     require_true(!legacy_res.ok && legacy_res.block_count == 0u64);
-    let short_res: |av|::LoopChainResult = |ep|::auto_vectorize_trace_linear_loop_chain_slice(
-        @cfg[..],
-        @preds[..],
-        1u64,
-        2u64,
-        @mutable wide_chain[0u64..13u64]
-    );
+    let short_res: |av|::LoopChainResult = |av|::trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[0u64..13u64]);
     require_true(!short_res.ok && short_res.block_count == 0u64);
-    let empty_res: |av|::LoopChainResult = |ep|::auto_vectorize_trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[0u64..0u64]);
+    let empty_res: |av|::LoopChainResult = |av|::trace_linear_loop_chain_slice(@cfg[..], @preds[..], 1u64, 2u64, @mutable wide_chain[0u64..0u64]);
     require_true(!empty_res.ok && empty_res.block_count == 0u64);
 
     // 2. SmallOpenMapHeader with 80 entries (> SMALL_OPEN_MAP_MAX_ENTRIES = 64) and
     // prime 131-slot table (> SMALL_OPEN_MAP_SLOT_COUNT = 128) on dirty caller scratch.
-    mutable header: |av|::SmallOpenMapHeader = |ep|::auto_vectorize_small_open_map_header_empty();
+    mutable header: |av|::SmallOpenMapHeader = |av|::small_open_map_header_empty();
     mutable entries: [|av|::SmallMapEntry; 80];
     mutable slots: [u64; 131];
     poison_u64_slice_loop(@mutable slots[..], 0u64);
@@ -604,45 +597,39 @@ public machine test_auto_vectorize_slices_beyond_legacy_caps()
     fill_small_open_map_slices_loop(@mutable header, @mutable entries[..], @mutable slots[..], 0u64, 80u64, 500u64);
     require_true(header.use_slots && header.entry_count == 80u64);
     verify_small_open_map_slices_loop(header, @entries[..], @slots[..], 0u64, 80u64, 500u64);
-    require_true(!|ep|::auto_vectorize_small_open_map_get_slices(header, @entries[..], @slots[..], 999999u64).found);
+    require_true(!|av|::small_open_map_get_slices(header, @entries[..], @slots[..], 999999u64).found);
 
     // Capacity full: new key fails closed, overwriting existing key still succeeds.
-    require_true(!|ep|::auto_vectorize_small_open_map_insert_slices(@mutable header, @mutable entries[..], @mutable slots[..], 888888u64, 1u64));
+    require_true(!|av|::small_open_map_insert_slices(@mutable header, @mutable entries[..], @mutable slots[..], 888888u64, 1u64));
     let first_key: u64 = 100u64 * 19u64 + 7u64;
-    require_true(|ep|::auto_vectorize_small_open_map_insert_slices(@mutable header, @mutable entries[..], @mutable slots[..], first_key, 4242u64));
-    let updated: |av|::SmallMapLookup = |ep|::auto_vectorize_small_open_map_get_slices(header, @entries[..], @slots[..], first_key);
+    require_true(|av|::small_open_map_insert_slices(@mutable header, @mutable entries[..], @mutable slots[..], first_key, 4242u64));
+    let updated: |av|::SmallMapLookup = |av|::small_open_map_get_slices(header, @entries[..], @slots[..], first_key);
     require_true(updated.found && updated.value == 4242u64 && header.entry_count == 80u64);
 
     // 3. O(1) header reset + dirty-scratch reuse into a 100%-loaded prime 23-slot table.
-    |ep|::auto_vectorize_small_open_map_header_reset(@mutable header);
+    |av|::small_open_map_header_reset(@mutable header);
     require_true(!header.use_slots && header.entry_count == 0u64);
     fill_small_open_map_slices_loop(@mutable header, @mutable entries[0u64..23u64], @mutable slots[0u64..23u64], 0u64, 23u64, 900u64);
     require_true(header.use_slots && header.entry_count == 23u64);
     verify_small_open_map_slices_loop(header, @entries[0u64..23u64], @slots[0u64..23u64], 0u64, 23u64, 900u64);
     // Prime 23-slot table at 100% load: absent lookup terminates cleanly, new insert fails closed.
-    require_true(!|ep|::auto_vectorize_small_open_map_get_slices(header, @entries[0u64..23u64], @slots[0u64..23u64], 123456u64).found);
-    require_true(!|ep|::auto_vectorize_small_open_map_insert_slices(
-        @mutable header,
-        @mutable entries[0u64..30u64],
-        @mutable slots[0u64..23u64],
-        123456u64,
-        1u64
-    ));
+    require_true(!|av|::small_open_map_get_slices(header, @entries[0u64..23u64], @slots[0u64..23u64], 123456u64).found);
+    require_true(!|av|::small_open_map_insert_slices(@mutable header, @mutable entries[0u64..30u64], @mutable slots[0u64..23u64], 123456u64, 1u64));
 
     // 4. Negative twins: promotion with undersized slot slice (< 17) fails closed atomically;
     // corrupted header.entry_count > entries.length and empty slot slice with use_slots fail closed.
-    |ep|::auto_vectorize_small_open_map_header_reset(@mutable header);
+    |av|::small_open_map_header_reset(@mutable header);
     fill_small_open_map_slices_loop(@mutable header, @mutable entries[0u64..20u64], @mutable slots[0u64..10u64], 0u64, 16u64, 10u64);
     require_true(!header.use_slots && header.entry_count == 16u64);
-    require_true(!|ep|::auto_vectorize_small_open_map_insert_slices(@mutable header, @mutable entries[0u64..20u64], @mutable slots[0u64..10u64], 77777u64, 1u64));
+    require_true(!|av|::small_open_map_insert_slices(@mutable header, @mutable entries[0u64..20u64], @mutable slots[0u64..10u64], 77777u64, 1u64));
     require_true(!header.use_slots && header.entry_count == 16u64);
 
     let corrupt_header: |av|::SmallOpenMapHeader = |av|::SmallOpenMapHeader { entry_count: 99u64, use_slots: true };
-    require_true(!|ep|::auto_vectorize_small_open_map_get_slices(corrupt_header, @entries[..], @slots[..], first_key).found);
+    require_true(!|av|::small_open_map_get_slices(corrupt_header, @entries[..], @slots[..], first_key).found);
     mutable corrupt_mut: |av|::SmallOpenMapHeader = corrupt_header;
-    require_true(!|ep|::auto_vectorize_small_open_map_insert_slices(@mutable corrupt_mut, @mutable entries[..], @mutable slots[..], first_key, 1u64));
+    require_true(!|av|::small_open_map_insert_slices(@mutable corrupt_mut, @mutable entries[..], @mutable slots[..], first_key, 1u64));
 
     mutable empty_slots_hdr: |av|::SmallOpenMapHeader = |av|::SmallOpenMapHeader { entry_count: 1u64, use_slots: true };
-    require_true(!|ep|::auto_vectorize_small_open_map_get_slices(empty_slots_hdr, @entries[..], @slots[0u64..0u64], first_key).found);
-    require_true(!|ep|::auto_vectorize_small_open_map_insert_slices(@mutable empty_slots_hdr, @mutable entries[..], @mutable slots[0u64..0u64], first_key, 1u64));
+    require_true(!|av|::small_open_map_get_slices(empty_slots_hdr, @entries[..], @slots[0u64..0u64], first_key).found);
+    require_true(!|av|::small_open_map_insert_slices(@mutable empty_slots_hdr, @mutable entries[..], @mutable slots[0u64..0u64], first_key, 1u64));
 }

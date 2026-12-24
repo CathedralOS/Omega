@@ -1,3 +1,7 @@
+// Directory map: `structural_references_and_descriptors.omg` (entry: descriptor tables & index rules),
+// `references_and_descriptors_lowering.omg` (reference & displaced-pointer lowering),
+// `structural_references_and_descriptors_test.omg`.
+
 public data DescriptorTableOpKind [copy] {
     case ActivateTaskRegister;
     case ReloadCodeSegment;

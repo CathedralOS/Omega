@@ -1,3 +1,7 @@
+// Directory map: `structural_records_arrays_and_runs.omg` (entry: byte ranges, chunk planning, alias rules),
+// `records_and_arrays_lowering.omg` (record/array establishment & zero-fill lowering),
+// `structural_records_arrays_and_runs_test.omg`.
+
 public data ByteRange [copy] {
     start: u64;
     end: u64;

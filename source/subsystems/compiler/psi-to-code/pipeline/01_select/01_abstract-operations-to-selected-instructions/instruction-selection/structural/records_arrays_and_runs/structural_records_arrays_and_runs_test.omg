@@ -1,5 +1,4 @@
 use records_and_arrays_lowering.omg as ral;
-use records_arrays_and_runs_entrypoints.omg as ep;
 use structural_records_arrays_and_runs.omg as rr;
 
 public trait StructuralRecordsArraysAndRunsTests {
@@ -624,10 +623,10 @@ public machine test_structural_array_establish_and_whole_shape_check()
 public machine test_wired_records_arrays_and_runs_entrypoints()
     satisfies StructuralRecordsArraysAndRunsTests::run
     crashes? Trap {
-    assert_true(|ep|::records_arrays_natural_chunk_width(16u64, 0u64) == 8u64);
-    assert_true(|ep|::records_arrays_natural_chunk_width(3u64, 1u64) == 1u64);
-    assert_true(|ep|::records_arrays_status_is_ok(|ral|::RaStatus::Ok));
-    assert_true(!|ep|::records_arrays_status_is_ok(|ral|::RaStatus::Invalid));
+    assert_true(|rr|::natural_chunk_width(16u64, 0u64) == 8u64);
+    assert_true(|rr|::natural_chunk_width(3u64, 1u64) == 1u64);
+    assert_true(|ral|::ra_status_is_ok(|ral|::RaStatus::Ok));
+    assert_true(!|ral|::ra_status_is_ok(|ral|::RaStatus::Invalid));
 }
 
 machine init_20_reversed_fragments(
@@ -720,18 +719,9 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
     mutable frags20: [|ral|::RaTransportFragment; 20];
     init_20_reversed_fragments(@mutable frags20[..], 0u64);
     mutable frag_scratch20: [|rr|::ByteRange; 20];
-    assert_true(|ep|::records_arrays_structural_operand_writes_whole_shape_into(
-        @empty_ptrs[..],
-        0u64,
-        @frags20[..],
-        20u64,
-        9u32,
-        0u32,
-        80u32,
-        @mutable frag_scratch20[..]
-    ));
+    assert_true(|ral|::structural_operand_writes_whole_shape_into(@empty_ptrs[..], 0u64, @frags20[..], 20u64, 9u32, 0u32, 80u32, @mutable frag_scratch20[..]));
     // Negative twins: undersized 16-entry scratch and legacy facade both return false conservatively.
-    assert_true(!|ep|::records_arrays_structural_operand_writes_whole_shape_into(
+    assert_true(!|ral|::structural_operand_writes_whole_shape_into(
         @empty_ptrs[..],
         0u64,
         @frags20[..],
@@ -782,7 +772,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
         has_return_dest_place: false,
         return_dest_place: 0u32
     };
-    let s_rec: |ral|::RaStatus = |ep|::records_arrays_emit_record_establish_into(
+    let s_rec: |ral|::RaStatus = |ral|::emit_record_establish_into(
         @mutable st_rec,
         @mutable insts_rec[..],
         @mutable fps_rec[..],
@@ -818,7 +808,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
     assert_true(|ral|::ra_status_is_ok(s_rec_leg) && st_rec_leg.inst_len == 44u64);
 
     mutable st_rec_short: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 10u32);
-    let s_rec_short: |ral|::RaStatus = |ep|::records_arrays_emit_record_establish_into(
+    let s_rec_short: |ral|::RaStatus = |ral|::emit_record_establish_into(
         @mutable st_rec_short,
         @mutable insts_rec[..],
         @mutable fps_rec[..],
@@ -844,7 +834,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
     mutable st_z: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 10u32);
     mutable insts_z: [|ral|::RaInst; 128];
     mutable fps_z: [|ral|::RaFootprint; 128];
-    let s_z_ok: |ral|::RaStatus = |ep|::records_arrays_emit_zero_uncovered_storage_into(
+    let s_z_ok: |ral|::RaStatus = |ral|::emit_zero_uncovered_storage_into(
         @mutable st_z,
         @mutable insts_z[..],
         @mutable fps_z[..],
@@ -863,7 +853,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
 
     // Negative twins: undersized raw (63 < 64) OR coal (15 < 16) scratch falls back safely to MaterializeI64 + ZeroBytes (2 insts).
     mutable st_z_short_raw: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 10u32);
-    let s_z_sr: |ral|::RaStatus = |ep|::records_arrays_emit_zero_uncovered_storage_into(
+    let s_z_sr: |ral|::RaStatus = |ral|::emit_zero_uncovered_storage_into(
         @mutable st_z_short_raw,
         @mutable insts_z[..],
         @mutable fps_z[..],
@@ -881,7 +871,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
     assert_true(|ral|::ra_status_is_ok(s_z_sr) && st_z_short_raw.inst_len == 2u64 && has_zero_bytes_inst(@insts_z[..], st_z_short_raw.inst_len, 0u64));
 
     mutable st_z_short_coal: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 10u32);
-    let s_z_sc: |ral|::RaStatus = |ep|::records_arrays_emit_zero_uncovered_storage_into(
+    let s_z_sc: |ral|::RaStatus = |ral|::emit_zero_uncovered_storage_into(
         @mutable st_z_short_coal,
         @mutable insts_z[..],
         @mutable fps_z[..],
@@ -917,7 +907,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
         literal_bytes_len: 0u64,
         literal_alignment: 0u64
     };
-    let s_arr: |ral|::RaStatus = |ep|::records_arrays_emit_structural_array_establish_into(
+    let s_arr: |ral|::RaStatus = |ral|::emit_structural_array_establish_into(
         @mutable st_arr,
         @mutable insts_z[..],
         @mutable fps_z[..],
@@ -939,7 +929,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
     // Negative twin: undersized 16-entry frag_scratch cannot prove 20-fragment place 9 covers 80B -> emits ZeroBytes.
     mutable st_arr_bad: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 10u32);
     st_arr_bad.fragment_len = 20u64;
-    let s_arr_bad: |ral|::RaStatus = |ep|::records_arrays_emit_structural_array_establish_into(
+    let s_arr_bad: |ral|::RaStatus = |ral|::emit_structural_array_establish_into(
         @mutable st_arr_bad,
         @mutable insts_z[..],
         @mutable fps_z[..],

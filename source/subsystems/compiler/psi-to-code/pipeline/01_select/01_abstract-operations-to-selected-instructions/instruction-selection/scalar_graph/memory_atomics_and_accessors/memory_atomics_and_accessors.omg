@@ -1,3 +1,5 @@
+// Directory map: `memory_atomics_and_accessors.omg` (entry: atomic forms and accessor validation),
+// `memory_lowering.omg` (memory/carrier lowering), `memory_atomics_and_accessors_test.omg`.
 // 1:1 port of instruction-selection `selection/scalar_graph/memory/`:
 //   - `atomic_form.rs`: atomic access custody, alignment, single-attempt
 //     outcome, and result presence validation.

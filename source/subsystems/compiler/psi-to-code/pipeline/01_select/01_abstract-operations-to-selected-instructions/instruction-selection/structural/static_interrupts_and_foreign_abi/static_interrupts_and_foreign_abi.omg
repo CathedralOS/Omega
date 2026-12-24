@@ -1,3 +1,7 @@
+// Directory map: `static_interrupts_and_foreign_abi.omg` (entry: static interrupt & foreign ABI planning),
+// `static_interrupts_and_installation_lowering.omg` (interrupt installation lowering),
+// `static_interrupts_and_foreign_abi_test.omg`.
+
 public const INTERRUPT_WORD_BYTES: u64 = 8u64;
 public const INTERRUPT_ALIGNMENT: u64 = 8u64;
 public const PERMIT_BYTES: u64 = 24u64;

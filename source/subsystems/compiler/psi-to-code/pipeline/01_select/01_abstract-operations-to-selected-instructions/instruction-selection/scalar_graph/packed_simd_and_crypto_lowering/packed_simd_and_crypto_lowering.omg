@@ -1,3 +1,7 @@
+// Directory map: `packed_simd_and_crypto_lowering.omg` (entry: crypto lane validation & SIMD lowering),
+// `packed_integer_and_float.omg` (packed integer/float emission),
+// `packed_simd_and_crypto_lowering_test.omg`, `packed_integer_and_float_test.omg`.
+
 public data CryptoRoundKind [copy] {
     case AesEncrypt;
     case AesEncryptLast;

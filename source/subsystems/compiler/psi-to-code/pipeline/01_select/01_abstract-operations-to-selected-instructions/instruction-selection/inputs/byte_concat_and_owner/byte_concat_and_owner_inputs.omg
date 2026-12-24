@@ -1,3 +1,5 @@
+// Directory map: `byte_concat_and_owner_inputs.omg` (entry: byte concatenation and owner inputs),
+// `established_view_input.omg` (established view reference authority), `byte_concat_and_owner_inputs_test.omg`.
 // 1:1 port of instruction-selection byte concatenation & byte owner view inputs
 // (`selection/inputs/bytes/{byte_concatenation_input.rs,byte_owner_input.rs}`).
 

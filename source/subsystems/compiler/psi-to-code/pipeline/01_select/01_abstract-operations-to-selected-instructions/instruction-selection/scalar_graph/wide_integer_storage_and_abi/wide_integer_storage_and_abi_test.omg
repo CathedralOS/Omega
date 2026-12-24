@@ -1,6 +1,5 @@
 use wide_integer_lowering.omg as wl;
 use wide_integer_storage_and_abi.omg as w;
-use wide_integer_storage_and_abi_entrypoints.omg as ep;
 
 public trait WideIntegerStorageAndAbiTests {
     machine run()
@@ -770,9 +769,9 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
 public machine test_wired_wide_integer_storage_and_abi_entrypoints()
     satisfies WideIntegerStorageAndAbiTests::run
     crashes? Trap {
-    assert_true(|ep|::wide_int_is_wide_integer(true, 128u64));
-    assert_true(!|ep|::wide_int_is_wide_integer(true, 64u64));
-    let slot: |wl|::WideFrameSlot = |ep|::wide_int_empty_frame_slot();
+    assert_true(|w|::is_wide_integer(true, 128u64));
+    assert_true(!|w|::is_wide_integer(true, 64u64));
+    let slot: |wl|::WideFrameSlot = |wl|::empty_wide_frame_slot();
     assert_true(slot.slot_id == 0u64);
 }
 
@@ -826,7 +825,7 @@ public machine test_unbounded_wide_call_res_regs_into()
     mutable call_ops80: [u64; 80];
     mutable res_regs72: [u64; 72];
 
-    let r_ok: |wl|::WideCallEmitResult = |ep|::wide_int_emit_wide_call_into(
+    let r_ok: |wl|::WideCallEmitResult = |wl|::emit_wide_call_into(
         @mutable st_ok,
         @mutable insts96[..],
         @mutable slots4[..],
@@ -843,7 +842,7 @@ public machine test_unbounded_wide_call_res_regs_into()
 
     // Negative twins: undersized 64-entry res_regs_scratch and legacy emit_wide_call both fail closed.
     mutable st_short: |wl|::WideState = |wl|::init_wide_state(|wl|::WideArch::X86_64, 1u64, 100u64, false, 0u64);
-    let r_short: |wl|::WideCallEmitResult = |ep|::wide_int_emit_wide_call_into(
+    let r_short: |wl|::WideCallEmitResult = |wl|::emit_wide_call_into(
         @mutable st_short,
         @mutable insts96[..],
         @mutable slots4[..],

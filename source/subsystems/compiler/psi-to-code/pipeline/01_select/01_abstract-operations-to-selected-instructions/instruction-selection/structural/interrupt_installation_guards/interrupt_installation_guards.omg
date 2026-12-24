@@ -1,3 +1,5 @@
+// Directory map: `interrupt_installation_guards.omg` (entry: installation guard layout & bounds),
+// `interrupt_installation_guards_lowering.omg` (guard lowering), `interrupt_installation_guards_test.omg`.
 // 1:1 port of instruction-selection interrupt installation guard layout, simultaneous
 // stack pair validation, and architectural arrival/stack bounds checks
 // (`selection/structural/interrupts/interrupt_installation_guards/{layout,pairs,stacks}.rs`).
