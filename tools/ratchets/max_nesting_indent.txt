@@ -898,7 +898,6 @@
 92 source/subsystems/compiler/psi/semantics/storage/activation/program-launcher/program_launcher.omg
 88 source/subsystems/compiler/psi/semantics/storage/activation/step-resume/activation_step_resume.omg
 80 source/subsystems/compiler/psi/semantics/storage/activation/storage/activation_storage.omg
-128 source/subsystems/compiler/psi/semantics/storage/borrows/borrowed-result-leaves/borrowed_result_leaves.omg
 52 source/subsystems/compiler/psi/semantics/storage/borrows/native-borrows/native_borrows.omg
 56 source/subsystems/compiler/psi/semantics/storage/borrows/private-parameters/private_parameters.omg
 68 source/subsystems/compiler/psi/semantics/storage/plain_affine/claims-and-indices/claims_plan_tables.omg
