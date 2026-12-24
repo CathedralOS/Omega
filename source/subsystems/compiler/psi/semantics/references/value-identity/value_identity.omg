@@ -3,9 +3,6 @@
 // - `require_acyclic_relevant`: zero-copy Kahn topological acyclicity check over a filtered relevant cut
 // - `check_value_identity`: seed/observation validation, acyclicity, type-checked transfer & binding propagation
 
-public const MAX_POSITIONS: u64 = 16u64;
-public const MAX_EDGES: u64 = 32u64;
-
 public const OP_OTHER: u8 = 0u8;
 public const OP_MOVE_STRUCTURAL_VALUE: u8 = 1u8;
 public const OP_MOVE_STRUCTURAL_FIELD: u8 = 2u8;
@@ -261,54 +258,6 @@ public machine require_acyclic_relevant_into(
                     false -> next_head
                 }
             }
-        }
-    }
-}
-
-machine expand_mask_bits(
-    mask: u64,
-    out: @mutable [bool8],
-    len: u64,
-    idx: u64
-)
-    requires len <= out.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
-        false -> {},
-        true -> {
-            out[idx] = (mask & bit_u64(idx)) != 0u64;
-            expand_mask_bits(mask, out, len, idx + 1u64)
-        }
-    }
-}
-
-/// Zero-copy Kahn topological acyclicity check over a filtered relevant cut
-/// (convenience wrapper capped at `MAX_POSITIONS = 16`, `MAX_EDGES = 32`).
-public machine require_acyclic_relevant(
-    node_count: u64,
-    entry: u64,
-    relevant_node_mask: u64,
-    edges: @[CutEdge],
-    relevant_edge_mask: u64
-) -> u8 {
-    match node_count == 0u64 || node_count > MAX_POSITIONS || edges.length > MAX_EDGES {
-        true -> ACYCLIC_CROSSES_CYCLE,
-        false -> {
-            mutable rel_nodes: [bool8; 16];
-            mutable rel_edges: [bool8; 32];
-            mutable indegree: [u64; 16];
-            mutable worklist: [u64; 16];
-            expand_mask_bits(relevant_node_mask, @mutable rel_nodes[..], node_count, 0u64);
-            expand_mask_bits(relevant_edge_mask, @mutable rel_edges[..], edges.length, 0u64);
-            require_acyclic_relevant_into(
-                node_count,
-                entry,
-                @rel_nodes[0u64..node_count],
-                edges,
-                @rel_edges[0u64..edges.length],
-                @mutable indegree[..],
-                @mutable worklist[..]
-            )
         }
     }
 }
@@ -609,67 +558,5 @@ public machine check_value_identity_into(
             true -> ID_OK,
             false -> ID_NOT_UNCHANGED
         }
-    }
-}
-
-/// 1:1 port of `ValueIdentityAnalysis::query` + `flow::adapt` + forward
-/// identity-location meet propagation over an acyclic relevant cut
-/// (convenience wrapper capped at `MAX_POSITIONS = 16`, `MAX_EDGES = 32`).
-public machine check_value_identity(
-    site_kind: u8,
-    seed_kind: u8,
-    entry: u64,
-    establishment: u64,
-    observation: u64,
-    seed_loc: u64,
-    observed_loc: u64,
-    loc_types: @[u32],
-    steps: @[PositionStep],
-    relevant_node_mask: u64,
-    edges: @[CutEdge],
-    relevant_edge_mask: u64
-) -> u8 {
-    match site_kind == SITE_CLEANUP {
-        true -> ID_CLEANUP_UNSERVED,
-        false ->
-            match site_kind > SITE_CLEANUP || seed_kind > SEED_RESULT {
-                true -> ID_SEED_NOT_PRECEDING,
-                false ->
-                    match seed_kind == SEED_RESULT && establishment == observation {
-                        true -> ID_RESULT_NOT_COMPLETED,
-                        false ->
-                            match steps.length == 0u64 || steps.length > MAX_POSITIONS || edges.length > MAX_EDGES {
-                                true -> ID_SEED_NOT_PRECEDING,
-                                false -> {
-                                    mutable rel_nodes: [bool8; 16];
-                                    mutable rel_edges: [bool8; 32];
-                                    mutable indegree: [u64; 16];
-                                    mutable worklist: [u64; 16];
-                                    mutable before_masks: [u64; 16];
-                                    mutable initialized: [bool8; 16];
-                                    expand_mask_bits(relevant_node_mask, @mutable rel_nodes[..], steps.length, 0u64);
-                                    expand_mask_bits(relevant_edge_mask, @mutable rel_edges[..], edges.length, 0u64);
-                                    check_value_identity_into(
-                                        site_kind,
-                                        seed_kind,
-                                        entry,
-                                        establishment,
-                                        observation,
-                                        seed_loc,
-                                        observed_loc,
-                                        loc_types,
-                                        steps,
-                                        @rel_nodes[0u64..steps.length],
-                                        edges,
-                                        @rel_edges[0u64..edges.length],
-                                        @mutable indegree[..],
-                                        @mutable worklist[..],
-                                        @mutable before_masks[..],
-                                        @mutable initialized[..]
-                                    )
-                                }
-                            }
-                    }
-            }
     }
 }

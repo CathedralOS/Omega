@@ -56,7 +56,8 @@ public machine test_returned_family_validation()
             }
         }
     ];
-    require_true(|lc|::returned_family_valid(@valid_family[..]));
+    mutable seen: [bool8; 4] = [false, false, false, false];
+    require_true(|lc|::returned_family_valid_slice(@valid_family[..], @mutable seen[..]));
 
     // Duplicate ordinal -> rejected.
     let dup_ordinal: [|lc|::ReturnedCandidate; 2] = [
@@ -79,7 +80,7 @@ public machine test_returned_family_validation()
             }
         }
     ];
-    require_true(!|lc|::returned_family_valid(@dup_ordinal[..]));
+    require_true(!|lc|::returned_family_valid_slice(@dup_ordinal[..], @mutable seen[..]));
 
     // Mismatched leaf -> rejected.
     let wrong_leaf: [|lc|::ReturnedCandidate; 2] = [
@@ -102,11 +103,51 @@ public machine test_returned_family_validation()
             }
         }
     ];
-    require_true(!|lc|::returned_family_valid(@wrong_leaf[..]));
+    require_true(!|lc|::returned_family_valid_slice(@wrong_leaf[..], @mutable seen[..]));
 
     // Incomplete family (1 of 2 alternatives) -> rejected.
     let incomplete: [|lc|::ReturnedCandidate; 1] = [|lc|::ReturnedCandidate { loan_id: 10u32, origin: |lc|::ReturnedOrigin { leaf_pos: 5u32, leaf_loc: 1u32, alternatives: 2u32, source: 0u32 } }];
-    require_true(!|lc|::returned_family_valid(@incomplete[..]));
+    require_true(!|lc|::returned_family_valid_slice(@incomplete[..], @mutable seen[..]));
+}
+
+machine check_joined_small(
+    root_pos: u32,
+    root_loc: u32,
+    facts: @[|lc|::LifetimeFact],
+    edges: @[|lc|::TransportEdge]
+) -> |lc|::JoinedAuthorityResult {
+    mutable node_pos: [u32; 8];
+    mutable node_loc: [u32; 8];
+    mutable node_kinds: [u8; 8];
+    mutable arrival_from: [u32; 16];
+    mutable arrival_to: [u32; 16];
+    mutable handled_from: [u32; 8];
+    mutable handled_edge: [u32; 8];
+    mutable grounded: [bool8; 8];
+    mutable worklist: [u64; 8];
+    mutable rev_counts: [u64; 8];
+    mutable rev_offsets: [u64; 9];
+    mutable write_pos: [u64; 8];
+    mutable rev_dependents: [u64; 16];
+    |lc|::joined_loan_authority_check_slice(
+        root_pos,
+        root_loc,
+        facts,
+        edges,
+        @mutable node_pos[..],
+        @mutable node_loc[..],
+        @mutable node_kinds[..],
+        @mutable arrival_from[..],
+        @mutable arrival_to[..],
+        @mutable handled_from[..],
+        @mutable handled_edge[..],
+        @mutable grounded[..],
+        @mutable worklist[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable write_pos[..],
+        @mutable rev_dependents[..]
+    )
 }
 
 public machine test_joined_loan_authority_and_cycle_grounding()
@@ -163,7 +204,7 @@ public machine test_joined_loan_authority_and_cycle_grounding()
             dst_loc: 30u32
         }
     ];
-    let diamond_res: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check(3u32, 30u32, @diamond_facts[..], @diamond_edges[..]);
+    let diamond_res: |lc|::JoinedAuthorityResult = check_joined_small(3u32, 30u32, @diamond_facts[..], @diamond_edges[..]);
     require_true(diamond_res.valid);
     require_true(diamond_res.node_count == 3u64);
     require_true(diamond_res.arrival_edge_count == 2u64);
@@ -235,7 +276,7 @@ public machine test_joined_loan_authority_and_cycle_grounding()
             dst_loc: 1u32
         }
     ];
-    let grounded_res: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check(2u32, 1u32, @grounded_facts[..], @grounded_edges[..]);
+    let grounded_res: |lc|::JoinedAuthorityResult = check_joined_small(2u32, 1u32, @grounded_facts[..], @grounded_edges[..]);
     require_true(grounded_res.valid);
     require_true(grounded_res.node_count == 3u64);
     require_true(!grounded_res.includes_incoming);
@@ -291,7 +332,7 @@ public machine test_joined_loan_authority_and_cycle_grounding()
             dst_loc: 1u32
         }
     ];
-    let ungrounded_res: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check(2u32, 1u32, @ungrounded_facts[..], @ungrounded_edges[..]);
+    let ungrounded_res: |lc|::JoinedAuthorityResult = check_joined_small(2u32, 1u32, @ungrounded_facts[..], @ungrounded_edges[..]);
     require_true(!ungrounded_res.valid);
 
     // Case 4: Ambiguous predecessor edge (two distinct surviving src_locs map to dst_loc) -> refused.
@@ -345,7 +386,7 @@ public machine test_joined_loan_authority_and_cycle_grounding()
             dst_loc: 20u32
         }
     ];
-    let ambig_res: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check(2u32, 20u32, @ambig_facts[..], @ambig_edges[..]);
+    let ambig_res: |lc|::JoinedAuthorityResult = check_joined_small(2u32, 20u32, @ambig_facts[..], @ambig_edges[..]);
     require_true(!ambig_res.valid);
 }
 

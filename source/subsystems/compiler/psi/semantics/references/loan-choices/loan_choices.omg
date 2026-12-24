@@ -3,9 +3,6 @@
 // - `arrivals_grounded`: O(V+E) flat CSR reverse-BFS inductive grounding check
 // - `joined_loan_authority_check`: predecessor arrival resolution + inductive cycle grounding
 
-public const MAX_NODES: u64 = 16u64;
-public const MAX_EDGES: u64 = 32u64;
-
 public const NODE_INCOMING: u8 = 0u8;
 public const NODE_LOAN: u8 = 1u8;
 public const NODE_ARRIVALS: u8 = 2u8;
@@ -157,16 +154,6 @@ public machine returned_family_valid_slice(
             }
         }
     }
-}
-
-/// Checks whether a candidate set forms a complete returned-reference source
-/// family with distinct ordinals `0..alternatives` (1:1 port of
-/// `DescriptorLoanChoice::returned`).
-public machine returned_family_valid(
-    candidates: @[ReturnedCandidate]
-) -> bool8 {
-    mutable seen: [bool8; 64];
-    returned_family_valid_slice(candidates, @mutable seen[..])
 }
 
 /// Inductively checks that every arrival node is grounded by at least one
@@ -429,41 +416,6 @@ public machine arrivals_grounded_slice(
                     _ -> next_len
                 }
             }
-        }
-    }
-}
-
-/// Inductively checks that every arrival node is grounded by at least one
-/// base-case `NODE_LOAN` or `NODE_INCOMING` node using a flat CSR reverse-BFS
-/// (1:1 port of the grounding pass in `joined_loan_authority`).
-public machine arrivals_grounded(
-    node_count: u64,
-    node_kinds: @[u8],
-    arrival_from: @[u32],
-    arrival_to: @[u32],
-    arrival_count: u64
-) -> bool8 {
-    match node_count == 0u64 || node_count > MAX_NODES || node_kinds.length < node_count || arrival_from.length < arrival_count || arrival_to.length < arrival_count
-            || arrival_count > MAX_EDGES {
-        true -> false,
-        _ -> {
-            mutable grounded: [bool8; 16];
-            mutable worklist: [u64; 16];
-            mutable rev_counts: [u64; 16];
-            mutable rev_offsets: [u64; 17];
-            mutable write_pos: [u64; 16];
-            mutable rev_dependents: [u64; 32];
-            arrivals_grounded_slice(
-                @node_kinds[0u64..node_count],
-                @arrival_from[0u64..arrival_count],
-                @arrival_to[0u64..arrival_count],
-                @mutable grounded[..],
-                @mutable worklist[..],
-                @mutable rev_counts[..],
-                @mutable rev_offsets[..],
-                @mutable write_pos[..],
-                @mutable rev_dependents[..]
-            )
         }
     }
 }
@@ -1028,47 +980,4 @@ public machine joined_loan_authority_check_slice(
             }
         }
     }
-}
-
-/// Checks whether a root `(root_pos, root_loc)` has valid joined loan
-/// authority across predecessor transport edges and inductive grounding
-/// (1:1 port of `joined_loan_authority`).
-public machine joined_loan_authority_check(
-    root_pos: u32,
-    root_loc: u32,
-    facts: @[LifetimeFact],
-    edges: @[TransportEdge]
-) -> JoinedAuthorityResult {
-    mutable node_pos: [u32; 16];
-    mutable node_loc: [u32; 16];
-    mutable node_kinds: [u8; 16];
-    mutable arrival_from: [u32; 32];
-    mutable arrival_to: [u32; 32];
-    mutable handled_from: [u32; 16];
-    mutable handled_edge: [u32; 16];
-    mutable grounded: [bool8; 16];
-    mutable worklist: [u64; 16];
-    mutable rev_counts: [u64; 16];
-    mutable rev_offsets: [u64; 17];
-    mutable write_pos: [u64; 16];
-    mutable rev_dependents: [u64; 32];
-    joined_loan_authority_check_slice(
-        root_pos,
-        root_loc,
-        facts,
-        edges,
-        @mutable node_pos[..],
-        @mutable node_loc[..],
-        @mutable node_kinds[..],
-        @mutable arrival_from[..],
-        @mutable arrival_to[..],
-        @mutable handled_from[..],
-        @mutable handled_edge[..],
-        @mutable grounded[..],
-        @mutable worklist[..],
-        @mutable rev_counts[..],
-        @mutable rev_offsets[..],
-        @mutable write_pos[..],
-        @mutable rev_dependents[..]
-    )
 }
