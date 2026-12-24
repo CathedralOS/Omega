@@ -1,7 +1,7 @@
 // Canonical BLAKE3 domain-separated digest framing for package compilation
 // inputs, dependency closures, filesystem metadata indices, and component
 // descriptions.
-// Mirrors `source-rust/subsystems/compiler/build/inputs/package/input_identity.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/package/identity/input_identity.rs` 1:1.
 
 use {wire}/hashes/digest_encoder.omg as de;
 use dependency_graph.omg as dg;
@@ -35,41 +35,8 @@ public data ComponentDescriptionRecord [copy] {
 public machine inputs_digest_domain(
 ) -> [u8; 35] {
     [
-        79u8,
-        77u8,
-        69u8,
-        71u8,
-        65u8,
-        45u8,
-        67u8,
-        79u8,
-        77u8,
-        80u8,
-        73u8,
-        76u8,
-        69u8,
-        68u8,
-        45u8,
-        82u8,
-        69u8,
-        86u8,
-        73u8,
-        69u8,
-        87u8,
-        45u8,
-        67u8,
-        65u8,
-        67u8,
-        72u8,
-        69u8,
-        45u8,
-        73u8,
-        78u8,
-        80u8,
-        85u8,
-        84u8,
-        83u8,
-        8u8
+        79u8, 77u8, 69u8, 71u8, 65u8, 45u8, 67u8, 79u8, 77u8, 80u8, 73u8, 76u8, 69u8, 68u8, 45u8, 82u8, 69u8, 86u8, 73u8, 69u8, 87u8, 45u8, 67u8, 65u8, 67u8,
+        72u8, 69u8, 45u8, 73u8, 78u8, 80u8, 85u8, 84u8, 83u8, 8u8
     ]
 }
 
@@ -77,38 +44,8 @@ public machine inputs_digest_domain(
 public machine handoff_digest_domain(
 ) -> [u8; 32] {
     [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        45u8,
-        112u8,
-        97u8,
-        99u8,
-        107u8,
-        97u8,
-        103u8,
-        101u8,
-        45u8,
-        98u8,
-        117u8,
-        105u8,
-        108u8,
-        100u8,
-        45u8,
-        112u8,
-        114u8,
-        111u8,
-        100u8,
-        117u8,
-        99u8,
-        116u8,
-        115u8,
-        45u8,
-        118u8,
-        54u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 45u8, 112u8, 97u8, 99u8, 107u8, 97u8, 103u8, 101u8, 45u8, 98u8, 117u8, 105u8, 108u8, 100u8, 45u8, 112u8, 114u8, 111u8,
+        100u8, 117u8, 99u8, 116u8, 115u8, 45u8, 118u8, 54u8, 0u8
     ]
 }
 

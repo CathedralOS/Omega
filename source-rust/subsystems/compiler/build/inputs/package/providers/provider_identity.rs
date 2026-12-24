@@ -353,7 +353,9 @@ impl SelectionSources {
     }
 }
 
-pub(super) fn retained_declarations_digest(anchors: &[&RetainedDeclaration]) -> [u8; 32] {
+pub(in crate::package) fn retained_declarations_digest(
+    anchors: &[&RetainedDeclaration],
+) -> [u8; 32] {
     let mut pool = SelectionSources::new();
     for anchor in anchors {
         pool.intern_source(anchor.source());
@@ -416,7 +418,7 @@ fn digest_sources(sources: &[SourceFile], digest: &mut crate::digest_encoder::Do
     }
 }
 
-pub(super) fn package_provider_selections_digest(
+pub(in crate::package) fn package_provider_selections_digest(
     rows: &[RetainedProviderSelection],
     observation: Option<[u8; 32]>,
 ) -> [u8; 32] {
@@ -432,7 +434,7 @@ pub(super) fn package_provider_selections_digest(
     digest.finish()
 }
 
-pub(super) fn product_applications_digest(
+pub(in crate::package) fn product_applications_digest(
     rows: &[Option<&RetainedProductApplication>],
 ) -> [u8; 32] {
     let mut pool = SelectionSources::new();

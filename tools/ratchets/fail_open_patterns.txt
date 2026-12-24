@@ -5,7 +5,6 @@
 # Written by `./target/release/xtask check-rules --update-fail-open-patterns`.
 1 source-rust/subsystems/compiler/build/evaluation/authority/filesystem/staging.rs
 1 source-rust/subsystems/compiler/build/evaluation/host/bindings/bindings.rs
-1 source-rust/subsystems/compiler/build/inputs/package/provider_selections.rs
 1 source-rust/subsystems/compiler/build/inputs/source/source_imports/files/files.rs
 1 source-rust/subsystems/compiler/build/inputs/trees/materialization.rs
 1 source-rust/subsystems/compiler/build/planning/package_review/policy.rs
@@ -206,8 +205,6 @@
 1 source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/execution_and_snapshot.omg
 6 source/subsystems/compiler/build/inputs/build_execution/build-observations/observations.omg
 1 source/subsystems/compiler/build/inputs/declarations/build-declarations-and-library/build_declarations.omg
-1 source/subsystems/compiler/build/inputs/package/compilation-inputs/package_inputs_core.omg
-2 source/subsystems/compiler/build/inputs/package_construction.omg
 2 source/subsystems/compiler/build/inputs/source/anonymous-owner/anonymous_owner.omg
 1 source/subsystems/compiler/build/inputs/source/core-artifact-store/declaration_queries.omg
 1 source/subsystems/compiler/build/inputs/source/import-resolution/file_imports.omg

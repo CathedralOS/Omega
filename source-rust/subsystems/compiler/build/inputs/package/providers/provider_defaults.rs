@@ -1,7 +1,7 @@
 // Rejoins dependency-owned default provider selections from a completed `PackageBuildHandoff` after verifying source custody and deployment target match.
 
-use super::provider_selections::VerifiedSourceTable;
-use super::{PackageBuildHandoff, PackageCompilationInputs, SelectedPaths};
+use crate::package::provider_selections::VerifiedSourceTable;
+use crate::package::{PackageBuildHandoff, PackageCompilationInputs, SelectedPaths};
 use diagnostics::Diagnostic;
 use retained_product_selections::{
     RetainedOperatorFamily, RetainedProviderSelection, RetainedProviderSubject,
@@ -10,12 +10,12 @@ use source_admission::RetainedDeclaration;
 use source_admission::SourceFile;
 use source_admission::SourceResolutionStratum;
 
-pub(super) struct CompletedProviderDefaults<'a> {
+pub(in crate::package) struct CompletedProviderDefaults<'a> {
     supplier: &'a PackageBuildHandoff, // Guaranteed to have non-empty `provider_selections` and a present `selection_observation`.
 }
 
 impl<'a> CompletedProviderDefaults<'a> {
-    pub(super) fn from_package(
+    pub(in crate::package) fn from_package(
         bundle: &'a PackageBuildHandoff,
     ) -> Result<Option<Self>, &'static str> {
         if bundle.provider_selections().is_empty() {
@@ -119,7 +119,7 @@ impl<'a> CompletedProviderDefaults<'a> {
         Ok(())
     }
 
-    pub(super) fn admit_with_cache(
+    pub(in crate::package) fn admit_with_cache(
         &self,
         inputs: &PackageCompilationInputs,
         verified_sources: &mut VerifiedSourceTable,
@@ -127,7 +127,7 @@ impl<'a> CompletedProviderDefaults<'a> {
         self.admit_with_cache_for_targets(inputs, verified_sources, &[])
     }
 
-    pub(super) fn admit_with_cache_for_targets(
+    pub(in crate::package) fn admit_with_cache_for_targets(
         &self,
         inputs: &PackageCompilationInputs,
         verified_sources: &mut VerifiedSourceTable,

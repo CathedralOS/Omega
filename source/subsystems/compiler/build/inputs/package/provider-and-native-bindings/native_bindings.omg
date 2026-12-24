@@ -1,5 +1,5 @@
 // Build inputs native output validation and target-filtered binding materialization.
-// Mirrors: `source-rust/subsystems/compiler/build/inputs/package/native_bindings.rs`
+// Mirrors: `source-rust/subsystems/compiler/build/inputs/package/providers/native_bindings.rs`
 // Validation status codes:
 // 0 = Ok, 1 = InvalidDeclaration, 2 = LostFormationOrEval, 3 = InvalidEval
 // Append status codes:

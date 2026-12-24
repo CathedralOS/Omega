@@ -31,7 +31,6 @@
 57 bootstrap/omega/compiler/scalar_compilation.epsilon
 1 bootstrap/omega/compiler/source-to-tokens/scan.epsilon
 1 source/subsystems/compiler/build/evaluation/authority/program/ipc_codec.omg
-1 source/subsystems/compiler/build/inputs/package/bundled-record/bundled_record_codec.omg
 1 source/subsystems/compiler/build/inputs/source/source-consumption/checked_sources.omg
 1 source/subsystems/compiler/build/inputs/source/source-snapshot/source_snapshot_core.omg
 1 source/subsystems/compiler/build/inputs/trees/captured_source.omg

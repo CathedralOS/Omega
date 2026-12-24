@@ -15,31 +15,35 @@
 // attachments bypass closure and custody validation when rejoined through
 // `PackageCompilationInputs::from_parts`.
 
-// Sibling modules: caller-supplied binding carriers live in `bindings.rs`;
-// `construction.rs` validates and canonicalizes the package graph;
-// `dependency_graph.rs` computes reachable closures and cycle checks;
-// `build_handoffs.rs`, `provider_selections.rs`, `provider_defaults.rs`, and
-// `native_bindings.rs` attach and admit dependency Build outputs; and
-// `errors.rs` defines `PackageCompilationInputError`.
+// Directory map (mirrors `source/subsystems/compiler/build/inputs/package/`):
+// - `graph/`: package graph validation (`construction`) and reachable dependency
+//   closures/cycles (`dependency_graph`).
+// - `entries/`: caller-supplied binding carriers (`bindings`), entered Build
+//   files (`build_entries`), and dependency Build handoffs (`build_handoffs`).
+// - `providers/`: provider selection admission (`provider_selections`), defaults
+//   (`provider_defaults`), provider identities (`provider_identity`), and native
+//   bindings (`native_bindings`).
+// - `identity/`: compilation input and native output identity digests
+//   (`input_identity`, `native_output_identity`).
+// - root: `package.rs` (canonical entry point), `bundled_record.rs` (wire record
+//   codec), and `errors.rs` (`PackageCompilationInputError`).
 
-mod bindings;
-mod build_entries;
-mod build_handoffs;
-pub use build_entries::PackageBuildEntries;
 #[doc(hidden)]
 pub mod bundled_record;
-mod construction;
-mod dependency_graph;
+mod entries;
 mod errors;
-mod input_identity;
-mod native_bindings;
-mod native_output_identity;
-mod provider_defaults;
-mod provider_identity;
-mod provider_selections;
+mod graph;
+mod identity;
+mod providers;
+
+pub use build_entries::PackageBuildEntries;
 use build_model::receipts::NativeBuildEvaluation;
+use entries::{bindings, build_entries, build_handoffs};
+use graph::{construction, dependency_graph};
+use identity::native_output_identity;
 pub use native_bindings::NativeBindingProducer;
 pub(crate) use provider_selections::VerifiedSourceTable;
+use providers::{native_bindings, provider_defaults, provider_identity, provider_selections};
 
 pub use bindings::{
     IndependentComponentDescription, PackageDependencyBinding, PackageSourceBinding,

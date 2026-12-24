@@ -34,7 +34,9 @@ impl Record for PackageBuildEntries {
                 if files.last().is_none_or(|(last, _)| *last < name) {
                     files.push((name, entry));
                 } else {
-                    match super::search_sorted_by(&files, |(existing, _)| existing.cmp(&name)) {
+                    match crate::package::search_sorted_by(&files, |(existing, _)| {
+                        existing.cmp(&name)
+                    }) {
                         Ok(_) => return Err(input.error("duplicate map key")),
                         Err(index) => files.insert(index, (name, entry)),
                     }
@@ -114,7 +116,10 @@ impl PackageBuildEntries {
         Ok(())
     }
 
-    pub(super) fn hash_into(&self, digest: &mut crate::digest_encoder::DomainDigestEncoder) {
+    pub(in crate::package) fn hash_into(
+        &self,
+        digest: &mut crate::digest_encoder::DomainDigestEncoder,
+    ) {
         digest.u64(self.files.len() as u64);
         for (name, (content, span)) in &self.files {
             digest.bytes(name.as_bytes());
@@ -128,16 +133,18 @@ impl PackageBuildEntries {
         self.files.iter().map(|(name, _)| Path::new(name))
     }
 
-    pub(super) fn contains(&self, path: &Path) -> bool {
+    pub(in crate::package) fn contains(&self, path: &Path) -> bool {
         path.to_str().is_some_and(|name| {
             // Stored keys always use `/` separators, so normalize native
             // separators on Windows before binary-searching.
             if std::path::MAIN_SEPARATOR == '/' {
-                super::lookup_sorted_by(&self.files, |(existing, _)| existing.as_str().cmp(name))
-                    .is_some()
+                crate::package::lookup_sorted_by(&self.files, |(existing, _)| {
+                    existing.as_str().cmp(name)
+                })
+                .is_some()
             } else {
                 let normalized = name.replace(std::path::MAIN_SEPARATOR, "/");
-                super::lookup_sorted_by(&self.files, |(existing, _)| {
+                crate::package::lookup_sorted_by(&self.files, |(existing, _)| {
                     existing.as_str().cmp(normalized.as_str())
                 })
                 .is_some()

@@ -1,5 +1,5 @@
 // Build inputs retained provider source admission cache and reached source-seed collection.
-// Mirrors: `source-rust/subsystems/compiler/build/inputs/package/{provider_selections,provider_defaults}.rs`
+// Mirrors: `source-rust/subsystems/compiler/build/inputs/package/providers/{provider_selections,provider_defaults}.rs`
 // AdmitStatus codes: 0 = Admitted (cache miss verified), 1 = CacheHit, 2 = DigestMismatch, 3 = CacheFull
 // Stratum codes: 0 = Base, 1 = CurrentActivationExtension, 2 = DependencyActivationExtension
 public data SourceAdmitKey [copy] {
@@ -143,7 +143,7 @@ machine find_cached_slot(
                     let middle_index: u64 = low_index + half_span;
                     transition compare_source_admit_key(verified_entries[middle_index].key, target_key) < 0i8 {
                         true -> find_cached_slot(verified_entries, target_key, middle_index + 1u64, remaining_minus_one - half_span),
-                        _ -> find_cached_slot(verified_entries, target_key, low_index, half_span)
+                        false -> find_cached_slot(verified_entries, target_key, low_index, half_span)
                     }
                 },
                 false -> low_index
@@ -206,7 +206,7 @@ machine shift_verified_entries_right(
             verified_entries[move_index] = verified_entries[move_index - 1u64];
             shift_verified_entries_right(verified_entries, insert_index, move_index - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -356,7 +356,7 @@ machine find_u32_slot(
                     let middle_index: u64 = low_index + half_span;
                     transition values[middle_index] < target {
                         true -> find_u32_slot(values, target, middle_index + 1u64, remaining_minus_one - half_span),
-                        _ -> find_u32_slot(values, target, low_index, half_span)
+                        false -> find_u32_slot(values, target, low_index, half_span)
                     }
                 },
                 false -> low_index
@@ -490,7 +490,7 @@ machine shift_u32_right(
             values[move_index] = values[move_index - 1u64];
             shift_u32_right(values, insert_index, move_index - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

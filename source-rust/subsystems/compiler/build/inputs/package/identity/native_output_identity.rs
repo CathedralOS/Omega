@@ -1,6 +1,6 @@
 // Encodes the native declarations, evaluated locators, and Build evaluation custody of a `PackageBuildHandoff` into a deterministic domain-separated digest.
 
-use super::PackageBuildHandoff;
+use crate::package::PackageBuildHandoff;
 use build_consent::filesystem_authority::observation_codec::push_framed;
 use semantic_vocabulary::{ForeignLocatorCandidate, NativeBindingLocator};
 
@@ -88,7 +88,7 @@ fn choices(bundle: &PackageBuildHandoff, output: &mut Vec<u8>) {
     }
 }
 
-pub(super) fn digest(bundle: &PackageBuildHandoff) -> [u8; 32] {
+pub(in crate::package) fn digest(bundle: &PackageBuildHandoff) -> [u8; 32] {
     let mut digest =
         crate::digest_encoder::DomainDigestEncoder::new(b"omega-package-native-outputs-v4\0");
     let anchors = bundle
@@ -96,17 +96,13 @@ pub(super) fn digest(bundle: &PackageBuildHandoff) -> [u8; 32] {
         .iter()
         .map(|declaration| &declaration.requirement)
         .collect::<Vec<_>>();
-    digest.raw(&super::provider_identity::retained_declarations_digest(
-        &anchors,
-    ));
+    digest.raw(&crate::package::provider_identity::retained_declarations_digest(&anchors));
     let applications = bundle
         .native_declarations()
         .iter()
         .map(|declaration| declaration.application.as_ref())
         .collect::<Vec<_>>();
-    digest.raw(&super::provider_identity::product_applications_digest(
-        &applications,
-    ));
+    digest.raw(&crate::package::provider_identity::product_applications_digest(&applications));
     let mut bytes = Vec::with_capacity(16);
     choices(bundle, &mut bytes);
     digest.bytes(&bytes);

@@ -2,7 +2,7 @@
     Package source binding reuse checks, metadata fallback selection, and
     independent component supplier normalization and record decoding.
 
-    Mirrors `source-rust/subsystems/compiler/build/inputs/package/bindings.rs`
+    Mirrors `source-rust/subsystems/compiler/build/inputs/package/entries/bindings.rs`
     over flat zero-allocation structures with structural totality proofs.
 */
 

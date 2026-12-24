@@ -127,10 +127,10 @@ machine digest32_eq(
         terminates by 32u64 - idx {
         transition idx == 32u64 {
             true -> true,
-            _ -> {
+            false -> {
                 transition a[idx] != b[idx] {
                     true -> false,
-                    _ -> walk(a, b, idx + 1u64)
+                    false -> walk(a, b, idx + 1u64)
                 }
             }
         }
@@ -144,7 +144,7 @@ public machine name_spans_equal(
 ) -> bool8 {
     transition a.len != b.len {
         true -> false,
-        _ -> {
+        false -> {
             transition a.offset <= pool.length && b.offset <= pool.length {
                 false -> false,
                 true -> {
@@ -172,10 +172,10 @@ public machine name_spans_equal(
         terminates by len - idx {
         transition idx == len {
             true -> true,
-            _ -> {
+            false -> {
                 transition pool[a_off + idx] != pool[b_off + idx] {
                     true -> false,
-                    _ -> walk(pool, a_off, b_off, len, idx + 1u64)
+                    false -> walk(pool, a_off, b_off, len, idx + 1u64)
                 }
             }
         }
@@ -205,7 +205,7 @@ machine lookup_package_index(
         terminates by span {
         transition span == 0u64 {
             true -> SortedLookupResult { found: false, index: lo },
-            _ -> {
+            false -> {
                 let half: u64 = span / 2u64;
                 transition half < span && half <= pkg_len - lo {
                     true -> {
@@ -213,21 +213,21 @@ machine lookup_package_index(
                         let cur: u64 = packages[mid].package_id;
                         transition cur == target_id {
                             true -> SortedLookupResult { found: true, index: mid },
-                            _ -> {
+                            false -> {
                                 transition cur < target_id {
                                     true -> {
                                         let rem: u64 = span - half;
                                         transition rem >= 1u64 {
                                             true -> bsearch(packages, pkg_len, target_id, mid + 1u64, rem - 1u64),
-                                            _ -> SortedLookupResult { found: false, index: lo }
+                                            false -> SortedLookupResult { found: false, index: lo }
                                         }
                                     },
-                                    _ -> bsearch(packages, pkg_len, target_id, lo, half)
+                                    false -> bsearch(packages, pkg_len, target_id, lo, half)
                                 }
                             }
                         }
                     },
-                    _ -> SortedLookupResult { found: false, index: lo }
+                    false -> SortedLookupResult { found: false, index: lo }
                 }
             }
         }
@@ -251,7 +251,7 @@ machine hash_package_rows(
     terminates by packages.length - idx {
     transition idx == packages.length {
         true -> EdgeCount::Valid { count: dep_total },
-        _ -> {
+        false -> {
             let p: PackageSourceRecord = packages[idx];
             |dde|::dde_raw(enc, @p.package_digest[..]);
             transition {
@@ -272,10 +272,10 @@ machine hash_span_bytes(
         true -> {
             transition span.len <= pool.length - span.offset {
                 true -> |dde|::dde_bytes(enc, @pool[span.offset..span.offset + span.len]),
-                _ -> |dde|::dde_u64(enc, 0u64)
+                false -> |dde|::dde_u64(enc, 0u64)
             }
         },
-        _ -> |dde|::dde_u64(enc, 0u64)
+        false -> |dde|::dde_u64(enc, 0u64)
     }
 }
 
@@ -294,7 +294,7 @@ machine hash_edges_slice(
     terminates by len - idx {
     transition idx == len {
         true -> {},
-        _ -> {
+        false -> {
             let e: PackageEdgeRecord = edges[start + idx];
             |dde|::dde_raw(enc, @requester_digest[..]);
             hash_span_bytes(enc, pool, e.alias);
@@ -314,10 +314,10 @@ machine hash_one_package_edges(
         true -> {
             transition p.product_dep_len <= edges.length - p.product_dep_start {
                 true -> hash_edges_slice(enc, pool, @p.package_digest, edges, p.product_dep_start, p.product_dep_len, 0u64),
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -334,7 +334,7 @@ machine hash_all_package_edges(
     terminates by pkg_len - idx {
     transition idx == pkg_len {
         true -> {},
-        _ -> {
+        false -> {
             hash_one_package_edges(enc, pool, packages[idx], edges);
             hash_all_package_edges(enc, pool, packages, pkg_len, edges, idx + 1u64)
         }
@@ -371,7 +371,7 @@ machine packages_strictly_sorted(
                 true ->
                     match packages[idx].package_id < packages[next].package_id {
                         true -> packages_strictly_sorted(packages, pkg_len, next),
-                        _ -> false
+                        false -> false
                     }
             }
         }
@@ -504,7 +504,7 @@ machine edges_slices_equal(
     terminates by len - idx {
     transition idx == len {
         true -> true,
-        _ -> {
+        false -> {
             let ea: PackageEdgeRecord = edges_a[a_start + idx];
             let eb: PackageEdgeRecord = edges_b[b_start + idx];
             let same: bool8 = ea.target_id == eb.target_id && ea.max_reach == eb.max_reach && name_spans_equal(pool, ea.alias, eb.alias) && digest32_eq(
@@ -513,7 +513,7 @@ machine edges_slices_equal(
             );
             transition !same {
                 true -> false,
-                _ -> edges_slices_equal(pool, edges_a, a_start, edges_b, b_start, len, idx + 1u64)
+                false -> edges_slices_equal(pool, edges_a, a_start, edges_b, b_start, len, idx + 1u64)
             }
         }
     }
@@ -538,7 +538,7 @@ machine package_records_match(
     ) && digest32_eq(@a.captured_build_digest, @b.captured_build_digest) && a.product_dep_len == b.product_dep_len;
     transition !hdr {
         true -> false,
-        _ -> {
+        false -> {
             transition a.product_dep_start <= edges_a.length && b.product_dep_start <= edges_b.length {
                 false -> false,
                 true -> {
@@ -565,11 +565,11 @@ machine other_owns_same_root(
     terminates by other_len - idx {
     transition idx == other_len {
         true -> false,
-        _ -> {
+        false -> {
             let o: PackageSourceRecord = other_pkgs[idx];
             transition o.package_id != pkg_id && name_spans_equal(pool, o.source_root, root_span) {
                 true -> true,
-                _ -> other_owns_same_root(pool, pkg_id, root_span, other_pkgs, other_len, idx + 1u64)
+                false -> other_owns_same_root(pool, pkg_id, root_span, other_pkgs, other_len, idx + 1u64)
             }
         }
     }
@@ -595,7 +595,7 @@ public machine require_same_shared_product_sources(
             0u64
         ) || !all_source_roots_in_bounds(pool, pkgs_b, len_b, 0u64) {
         true -> PKG_ERR_INVALID_INPUT,
-        _ -> walk(pool, entries, pkgs_a, len_a, edges_a, pkgs_b, len_b, edges_b, 0u64)
+        false -> walk(pool, entries, pkgs_a, len_a, edges_a, pkgs_b, len_b, edges_b, 0u64)
     }
 
     machine walk(
@@ -615,19 +615,19 @@ public machine require_same_shared_product_sources(
         terminates by len_a - idx {
         transition idx == len_a {
             true -> PKG_OK,
-            _ -> {
+            false -> {
                 let rec: PackageSourceRecord = pkgs_a[idx];
                 let hit: SortedLookupResult = lookup_package_index(pkgs_b, len_b, rec.package_id);
                 let agrees: bool8 = match hit.found && hit.index < len_b {
                     true -> package_records_match(pool, entries, rec, edges_a, pkgs_b[hit.index], edges_b),
-                    _ -> true
+                    false -> true
                 };
                 transition !agrees {
                     true -> PKG_ERR_SHARED_SOURCE_DISAGREEMENT,
-                    _ -> {
+                    false -> {
                         transition other_owns_same_root(pool, rec.package_id, rec.source_root, pkgs_b, len_b, 0u64) {
                             true -> PKG_ERR_SHARED_ROOT_DIFFERENT_OWNER,
-                            _ -> walk(pool, entries, pkgs_a, len_a, edges_a, pkgs_b, len_b, edges_b, idx + 1u64)
+                            false -> walk(pool, entries, pkgs_a, len_a, edges_a, pkgs_b, len_b, edges_b, idx + 1u64)
                         }
                     }
                 }
@@ -650,11 +650,11 @@ machine find_edge_by_alias(
     terminates by len - idx {
     transition idx == len {
         true -> SortedLookupResult { found: false, index: 0u64 },
-        _ -> {
+        false -> {
             let pos: u64 = start + idx;
             transition name_spans_equal(pool, edges[pos].alias, alias) {
                 true -> SortedLookupResult { found: true, index: pos },
-                _ -> find_edge_by_alias(pool, edges, start, len, alias, idx + 1u64)
+                false -> find_edge_by_alias(pool, edges, start, len, alias, idx + 1u64)
             }
         }
     }
@@ -674,11 +674,11 @@ public machine validate_dependency_acquisitions(
     requires acq_len <= acquisitions.length {
     transition !packages_strictly_sorted(packages, pkg_len, 0u64) {
         true -> PKG_ERR_INVALID_INPUT,
-        _ -> {
+        false -> {
             let root_hit: SortedLookupResult = lookup_package_index(packages, pkg_len, root_id);
             transition !root_hit.found || root_hit.index >= pkg_len {
                 true -> PKG_ERR_ACQ_UNKNOWN_PACKAGE,
-                _ -> {
+                false -> {
                     let root: PackageSourceRecord = packages[root_hit.index];
                     walk(pool, root, packages, pkg_len, edges, acquisitions, acq_len, 0u64, 0u64, 0u64)
                 }
@@ -708,39 +708,39 @@ public machine validate_dependency_acquisitions(
             true -> {
                 transition prod_count == root.product_dep_len && build_count == root.build_dep_len {
                     true -> PKG_OK,
-                    _ -> PKG_ERR_ACQ_INCOMPLETE_GRAPH
+                    false -> PKG_ERR_ACQ_INCOMPLETE_GRAPH
                 }
             },
-            _ -> {
+            false -> {
                 let a: AcquisitionRecord = acquisitions[idx];
                 transition !a.is_dependency_request {
                     true -> PKG_ERR_ACQ_NOT_DEPENDENCY,
-                    _ -> {
+                    false -> {
                         transition !purpose_is_valid(a.purpose) {
                             true -> PKG_ERR_ACQ_ALIAS_OR_PURPOSE_MISMATCH,
-                            _ -> {
+                            false -> {
                                 let expected_ord: u64 = match a.purpose == PURPOSE_PRODUCT {
                                     true -> prod_count,
-                                    _ -> build_count
+                                    false -> build_count
                                 };
                                 transition a.request_ordinal != expected_ord {
                                     true -> PKG_ERR_ACQ_WRONG_ORDER,
-                                    _ -> {
+                                    false -> {
                                         let dep_hit: SortedLookupResult = lookup_package_index(packages, pkg_len, a.package_id);
                                         transition !dep_hit.found || dep_hit.index >= pkg_len {
                                             true -> PKG_ERR_ACQ_UNKNOWN_PACKAGE,
-                                            _ -> {
+                                            false -> {
                                                 let effective_alias: NameSpan = match a.has_alias {
                                                     true -> a.alias,
-                                                    _ -> packages[dep_hit.index].canonical_name
+                                                    false -> packages[dep_hit.index].canonical_name
                                                 };
                                                 let e_start: u64 = match a.purpose == PURPOSE_PRODUCT {
                                                     true -> root.product_dep_start,
-                                                    _ -> root.build_dep_start
+                                                    false -> root.build_dep_start
                                                 };
                                                 let e_len: u64 = match a.purpose == PURPOSE_PRODUCT {
                                                     true -> root.product_dep_len,
-                                                    _ -> root.build_dep_len
+                                                    false -> root.build_dep_len
                                                 };
                                                 transition e_start <= edges.length {
                                                     false -> PKG_ERR_ACQ_ALIAS_OR_PURPOSE_MISMATCH,
@@ -758,14 +758,14 @@ public machine validate_dependency_acquisitions(
                                                                 );
                                                                 transition !e_hit.found || e_hit.index >= edges.length {
                                                                     true -> PKG_ERR_ACQ_REACH_MISMATCH,
-                                                                    _ -> {
+                                                                    false -> {
                                                                         let edge: PackageEdgeRecord = edges[e_hit.index];
                                                                         transition edge.max_reach != a.max_reach {
                                                                             true -> PKG_ERR_ACQ_REACH_MISMATCH,
-                                                                            _ -> {
+                                                                            false -> {
                                                                                 transition edge.target_id != a.package_id {
                                                                                     true -> PKG_ERR_ACQ_ALIAS_OR_PURPOSE_MISMATCH,
-                                                                                    _ -> {
+                                                                                    false -> {
                                                                                         transition a.purpose == PURPOSE_PRODUCT {
                                                                                             true ->
                                                                                                 walk(
@@ -780,7 +780,7 @@ public machine validate_dependency_acquisitions(
                                                                                                     prod_count + 1u64,
                                                                                                     build_count
                                                                                                 ),
-                                                                                            _ ->
+                                                                                            false ->
                                                                                                 walk(
                                                                                                     pool,
                                                                                                     root,
@@ -830,11 +830,11 @@ public machine validate_execution_context(
     requires handoff_len <= handoffs.length {
     transition !purpose_is_valid(compilation_purpose) {
         true -> PKG_ERR_INVALID_INPUT,
-        _ -> {
+        false -> {
             let build_mismatch: bool8 = compilation_purpose == PURPOSE_BUILD && (!has_build_profile || !has_selected_target || selected_target != build_profile);
             transition build_mismatch {
                 true -> PKG_ERR_BUILD_EXEC_PROFILE_MISMATCH,
-                _ -> check_handoffs(has_selected_target, selected_target, has_build_profile, build_profile, handoffs, handoff_len, 0u64)
+                false -> check_handoffs(has_selected_target, selected_target, has_build_profile, build_profile, handoffs, handoff_len, 0u64)
             }
         }
     }
@@ -853,19 +853,19 @@ public machine validate_execution_context(
         terminates by handoff_len - idx {
         transition idx == handoff_len {
             true -> PKG_OK,
-            _ -> {
+            false -> {
                 let h: HandoffExecRow = handoffs[idx];
                 transition !purpose_is_valid(h.purpose) {
                     true -> PKG_ERR_INVALID_INPUT,
-                    _ -> {
+                    false -> {
                         let exec_bad: bool8 = has_build_profile && h.has_exec_profile && h.exec_profile != build_profile;
                         transition exec_bad {
                             true -> PKG_ERR_HANDOFF_EXEC_PROFILE_MISMATCH,
-                            _ -> {
+                            false -> {
                                 let target_bad: bool8 = h.purpose == PURPOSE_PRODUCT && has_selected_target && h.target_profile != selected_target;
                                 transition target_bad {
                                     true -> PKG_ERR_HANDOFF_TARGET_MISMATCH,
-                                    _ ->
+                                    false ->
                                         check_handoffs(
                                             has_selected_target,
                                             selected_target,
@@ -895,10 +895,10 @@ machine all_bindings_have_no_terminal_permissions(
     terminates by len - idx {
     transition idx == len {
         true -> true,
-        _ -> {
+        false -> {
             transition bindings[idx].terminal_permission_count != 0u64 {
                 true -> false,
-                _ -> all_bindings_have_no_terminal_permissions(bindings, len, idx + 1u64)
+                false -> all_bindings_have_no_terminal_permissions(bindings, len, idx + 1u64)
             }
         }
     }
@@ -917,7 +917,7 @@ public machine same_provider_review_inputs(
     requires len_b <= bindings_b.length {
     transition !same_source_review || !same_component_descriptions {
         true -> false,
-        _ -> {
+        false -> {
             all_bindings_have_no_terminal_permissions(bindings_a, len_a, 0u64) && all_bindings_have_no_terminal_permissions(bindings_b, len_b, 0u64)
         }
     }
@@ -946,7 +946,7 @@ machine search_binding_role(
         terminates by span {
         transition span == 0u64 {
             true -> SortedLookupResult { found: false, index: lo },
-            _ -> {
+            false -> {
                 let half: u64 = span / 2u64;
                 transition half < span && half <= len - lo {
                     true -> {
@@ -954,21 +954,21 @@ machine search_binding_role(
                         let r: u64 = rows[mid].role;
                         transition r == role {
                             true -> SortedLookupResult { found: true, index: mid },
-                            _ -> {
+                            false -> {
                                 transition r < role {
                                     true -> {
                                         let rem: u64 = span - half;
                                         transition rem >= 1u64 {
                                             true -> bsearch(rows, len, role, mid + 1u64, rem - 1u64),
-                                            _ -> SortedLookupResult { found: false, index: lo }
+                                            false -> SortedLookupResult { found: false, index: lo }
                                         }
                                     },
-                                    _ -> bsearch(rows, len, role, lo, half)
+                                    false -> bsearch(rows, len, role, lo, half)
                                 }
                             }
                         }
                     },
-                    _ -> SortedLookupResult { found: false, index: lo }
+                    false -> SortedLookupResult { found: false, index: lo }
                 }
             }
         }
@@ -990,7 +990,7 @@ machine shift_bindings_right(
         true -> {
             out[pos] = val;
         },
-        _ -> {
+        false -> {
             out[cur] = out[cur - 1u64];
             shift_bindings_right(out, len, pos, cur - 1u64, val)
         }
@@ -1010,7 +1010,7 @@ machine binding_role_seen_before(
         true ->
             match input[idx].role == role {
                 true -> true,
-                _ -> binding_role_seen_before(input, limit, role, idx + 1u64)
+                false -> binding_role_seen_before(input, limit, role, idx + 1u64)
             }
     }
 }
@@ -1027,11 +1027,11 @@ public machine attach_accepted_semantic_bindings(
     requires input_len <= input.length {
     transition !packages_strictly_sorted(packages, pkg_len, 0u64) {
         true -> AttachOutcome { status: PKG_ERR_INVALID_INPUT, len: 0u64 },
-        _ -> {
+        false -> {
             let pre_status: u8 = validate_bindings(packages, pkg_len, input, input_len, out.length, 0u64);
             transition pre_status != PKG_OK {
                 true -> AttachOutcome { status: pre_status, len: 0u64 },
-                _ -> walk(packages, pkg_len, input, input_len, out, 0u64, 0u64)
+                false -> walk(packages, pkg_len, input, input_len, out, 0u64, 0u64)
             }
         }
     }
@@ -1050,17 +1050,17 @@ public machine attach_accepted_semantic_bindings(
         terminates by input_len - idx {
         transition idx == input_len {
             true -> PKG_OK,
-            _ -> {
+            false -> {
                 let b: SemanticBindingEntry = input[idx];
                 transition !lookup_package_index(packages, pkg_len, b.package_id).found {
                     true -> PKG_ERR_FOREIGN_SEMANTIC_BINDING,
-                    _ -> {
+                    false -> {
                         transition binding_role_seen_before(input, idx, b.role, 0u64) {
                             true -> PKG_ERR_DUPLICATE_SEMANTIC_BINDING_ROLE,
-                            _ -> {
+                            false -> {
                                 transition idx >= out_cap {
                                     true -> PKG_ERR_CAPACITY,
-                                    _ -> validate_bindings(packages, pkg_len, input, input_len, out_cap, idx + 1u64)
+                                    false -> validate_bindings(packages, pkg_len, input, input_len, out_cap, idx + 1u64)
                                 }
                             }
                         }
@@ -1086,18 +1086,18 @@ public machine attach_accepted_semantic_bindings(
         terminates by input_len - idx {
         transition idx == input_len {
             true -> AttachOutcome { status: PKG_OK, len: len },
-            _ -> {
+            false -> {
                 let b: SemanticBindingEntry = input[idx];
                 transition !lookup_package_index(packages, pkg_len, b.package_id).found {
                     true -> AttachOutcome { status: PKG_ERR_FOREIGN_SEMANTIC_BINDING, len: len },
-                    _ -> {
+                    false -> {
                         let hit: SortedLookupResult = search_binding_role(@out[..], len, b.role);
                         transition hit.found {
                             true -> AttachOutcome { status: PKG_ERR_DUPLICATE_SEMANTIC_BINDING_ROLE, len: len },
-                            _ -> {
+                            false -> {
                                 transition len == out.length {
                                     true -> AttachOutcome { status: PKG_ERR_CAPACITY, len: len },
-                                    _ -> {
+                                    false -> {
                                         shift_bindings_right(out, len, hit.index, len, b);
                                         walk(packages, pkg_len, input, input_len, out, idx + 1u64, len + 1u64)
                                     }
@@ -1124,10 +1124,10 @@ machine edge_slice_contains_target(
     terminates by len - idx {
     transition idx == len {
         true -> false,
-        _ -> {
+        false -> {
             transition edges[start + idx].target_id == target_id {
                 true -> true,
-                _ -> edge_slice_contains_target(edges, start, len, target_id, idx + 1u64)
+                false -> edge_slice_contains_target(edges, start, len, target_id, idx + 1u64)
             }
         }
     }
@@ -1147,11 +1147,11 @@ machine suppliers_are_valid(
     terminates by s_len - idx {
     transition idx == s_len {
         true -> true,
-        _ -> {
+        false -> {
             let sup: u64 = suppliers[s_start + idx];
             transition sup == pkg.package_id {
                 true -> false,
-                _ -> {
+                false -> {
                     transition pkg.product_dep_start <= edges.length {
                         false -> false,
                         true -> {
@@ -1160,7 +1160,7 @@ machine suppliers_are_valid(
                                 true -> {
                                     transition !edge_slice_contains_target(edges, pkg.product_dep_start, pkg.product_dep_len, sup, 0u64) {
                                         true -> false,
-                                        _ -> suppliers_are_valid(pkg, edges, suppliers, s_start, s_len, idx + 1u64)
+                                        false -> suppliers_are_valid(pkg, edges, suppliers, s_start, s_len, idx + 1u64)
                                     }
                                 }
                             }
@@ -1195,7 +1195,7 @@ machine search_comp_pkg(
         terminates by span {
         transition span == 0u64 {
             true -> SortedLookupResult { found: false, index: lo },
-            _ -> {
+            false -> {
                 let half: u64 = span / 2u64;
                 transition half < span && half <= len - lo {
                     true -> {
@@ -1203,21 +1203,21 @@ machine search_comp_pkg(
                         let p: u64 = rows[mid].package_id;
                         transition p == pkg_id {
                             true -> SortedLookupResult { found: true, index: mid },
-                            _ -> {
+                            false -> {
                                 transition p < pkg_id {
                                     true -> {
                                         let rem: u64 = span - half;
                                         transition rem >= 1u64 {
                                             true -> bsearch(rows, len, pkg_id, mid + 1u64, rem - 1u64),
-                                            _ -> SortedLookupResult { found: false, index: lo }
+                                            false -> SortedLookupResult { found: false, index: lo }
                                         }
                                     },
-                                    _ -> bsearch(rows, len, pkg_id, lo, half)
+                                    false -> bsearch(rows, len, pkg_id, lo, half)
                                 }
                             }
                         }
                     },
-                    _ -> SortedLookupResult { found: false, index: lo }
+                    false -> SortedLookupResult { found: false, index: lo }
                 }
             }
         }
@@ -1239,7 +1239,7 @@ machine shift_comps_right(
         true -> {
             out[pos] = val;
         },
-        _ -> {
+        false -> {
             out[cur] = out[cur - 1u64];
             shift_comps_right(out, len, pos, cur - 1u64, val)
         }
@@ -1259,7 +1259,7 @@ machine comp_pkg_seen_before(
         true ->
             match input[idx].package_id == pkg_id {
                 true -> true,
-                _ -> comp_pkg_seen_before(input, limit, pkg_id, idx + 1u64)
+                false -> comp_pkg_seen_before(input, limit, pkg_id, idx + 1u64)
             }
     }
 }
@@ -1279,11 +1279,11 @@ public machine attach_independent_component_descriptions(
     requires input_len <= input.length {
     transition !packages_strictly_sorted(packages, pkg_len, 0u64) {
         true -> AttachOutcome { status: PKG_ERR_INVALID_INPUT, len: 0u64 },
-        _ -> {
+        false -> {
             let pre_status: u8 = validate_comps(root_id, packages, pkg_len, edges, suppliers, input, input_len, out.length, 0u64);
             transition pre_status != PKG_OK {
                 true -> AttachOutcome { status: pre_status, len: 0u64 },
-                _ -> walk(root_id, packages, pkg_len, edges, suppliers, input, input_len, out, 0u64, 0u64)
+                false -> walk(root_id, packages, pkg_len, edges, suppliers, input, input_len, out, 0u64, 0u64)
             }
         }
     }
@@ -1305,18 +1305,18 @@ public machine attach_independent_component_descriptions(
         terminates by input_len - idx {
         transition idx == input_len {
             true -> PKG_OK,
-            _ -> {
+            false -> {
                 let d: ComponentDescEntry = input[idx];
                 transition d.package_id == root_id {
                     true -> PKG_ERR_ROOT_COMPONENT_DESC,
-                    _ -> {
+                    false -> {
                         let p_hit: SortedLookupResult = lookup_package_index(packages, pkg_len, d.package_id);
                         transition !p_hit.found || p_hit.index >= pkg_len {
                             true -> PKG_ERR_FOREIGN_COMPONENT_DESC,
-                            _ -> {
+                            false -> {
                                 let sup_ok: bool8 = match d.supplier_len == 0u64 {
                                     true -> true,
-                                    _ ->
+                                    false ->
                                         match d.supplier_start <= suppliers.length {
                                             false -> false,
                                             true ->
@@ -1328,13 +1328,13 @@ public machine attach_independent_component_descriptions(
                                 };
                                 transition !sup_ok {
                                     true -> PKG_ERR_FOREIGN_COMPONENT_SUPPLIER,
-                                    _ -> {
+                                    false -> {
                                         transition comp_pkg_seen_before(input, idx, d.package_id, 0u64) {
                                             true -> PKG_ERR_DUPLICATE_COMPONENT_DESC,
-                                            _ -> {
+                                            false -> {
                                                 transition idx >= out_cap {
                                                     true -> PKG_ERR_CAPACITY,
-                                                    _ -> validate_comps(root_id, packages, pkg_len, edges, suppliers, input, input_len, out_cap, idx + 1u64)
+                                                    false -> validate_comps(root_id, packages, pkg_len, edges, suppliers, input, input_len, out_cap, idx + 1u64)
                                                 }
                                             }
                                         }
@@ -1367,18 +1367,18 @@ public machine attach_independent_component_descriptions(
         terminates by input_len - idx {
         transition idx == input_len {
             true -> AttachOutcome { status: PKG_OK, len: len },
-            _ -> {
+            false -> {
                 let d: ComponentDescEntry = input[idx];
                 transition d.package_id == root_id {
                     true -> AttachOutcome { status: PKG_ERR_ROOT_COMPONENT_DESC, len: len },
-                    _ -> {
+                    false -> {
                         let p_hit: SortedLookupResult = lookup_package_index(packages, pkg_len, d.package_id);
                         transition !p_hit.found || p_hit.index >= pkg_len {
                             true -> AttachOutcome { status: PKG_ERR_FOREIGN_COMPONENT_DESC, len: len },
-                            _ -> {
+                            false -> {
                                 let sup_ok: bool8 = match d.supplier_len == 0u64 {
                                     true -> true,
-                                    _ ->
+                                    false ->
                                         match d.supplier_start <= suppliers.length {
                                             false -> false,
                                             true ->
@@ -1390,14 +1390,14 @@ public machine attach_independent_component_descriptions(
                                 };
                                 transition !sup_ok {
                                     true -> AttachOutcome { status: PKG_ERR_FOREIGN_COMPONENT_SUPPLIER, len: len },
-                                    _ -> {
+                                    false -> {
                                         let hit: SortedLookupResult = search_comp_pkg(@out[..], len, d.package_id);
                                         transition hit.found {
                                             true -> AttachOutcome { status: PKG_ERR_DUPLICATE_COMPONENT_DESC, len: len },
-                                            _ -> {
+                                            false -> {
                                                 transition len == out.length {
                                                     true -> AttachOutcome { status: PKG_ERR_CAPACITY, len: len },
-                                                    _ -> {
+                                                    false -> {
                                                         shift_comps_right(out, len, hit.index, len, d);
                                                         walk(root_id, packages, pkg_len, edges, suppliers, input, input_len, out, idx + 1u64, len + 1u64)
                                                     }
@@ -1443,17 +1443,17 @@ machine count_components(
         terminates by len - idx {
         transition idx == len {
             true -> count,
-            _ -> {
+            false -> {
                 let ch: u8 = pool[off + idx];
                 transition ch == 47u8 {
                     true -> walk(pool, off, len, idx + 1u64, count, false),
-                    _ -> {
+                    false -> {
                         transition in_seg {
                             true -> walk(pool, off, len, idx + 1u64, count, true),
-                            _ -> {
+                            false -> {
                                 transition count < len {
                                     true -> walk(pool, off, len, idx + 1u64, count + 1u64, true),
-                                    _ -> count
+                                    false -> count
                                 }
                             }
                         }
@@ -1477,14 +1477,14 @@ machine dir_prefix_matches(
                 true -> {
                     transition prefix.len == 0u64 || candidate.len < prefix.len {
                         true -> false,
-                        _ -> {
+                        false -> {
                             let head: NameSpan = NameSpan { offset: candidate.offset, len: prefix.len };
                             transition !name_spans_equal(pool, head, prefix) {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     transition candidate.len == prefix.len {
                                         true -> true,
-                                        _ -> {
+                                        false -> {
                                             let p_end: u64 = prefix.offset + prefix.len;
                                             let boundary: u64 = candidate.offset + prefix.len;
                                             let last_off: u64 = p_end - 1u64;
@@ -1492,7 +1492,7 @@ machine dir_prefix_matches(
                                                 true -> {
                                                     pool[last_off] == 47u8 || pool[boundary] == 47u8
                                                 },
-                                                _ -> false
+                                                false -> false
                                             }
                                         }
                                     }
@@ -1536,7 +1536,7 @@ public machine package_for_source(
                     package_id: best_pkg,
                     component_depth: best_depth
                 },
-            _ -> {
+            false -> {
                 let p: PackageSourceRecord = packages[idx];
                 transition dir_prefix_matches(pool, source_span, p.source_root) {
                     false -> walk(pool, packages, pkg_len, source_span, idx + 1u64, best_found, best_pkg, best_depth),
@@ -1545,7 +1545,7 @@ public machine package_for_source(
                         let better: bool8 = !best_found || depth >= best_depth;
                         transition better {
                             true -> walk(pool, packages, pkg_len, source_span, idx + 1u64, true, p.package_id, depth),
-                            _ -> walk(pool, packages, pkg_len, source_span, idx + 1u64, best_found, best_pkg, best_depth)
+                            false -> walk(pool, packages, pkg_len, source_span, idx + 1u64, best_found, best_pkg, best_depth)
                         }
                     }
                 }

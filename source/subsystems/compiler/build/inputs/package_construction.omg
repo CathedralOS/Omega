@@ -3,7 +3,7 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 Build/inputs/package_construction.omg:
 1:1 Omega port of `PackageCompilationInputs::new`, `compatible_nested_capture`,
 and toolchain root disjointness validation from
-`source-rust/subsystems/compiler/build/inputs/package/construction.rs`.
+`source-rust/subsystems/compiler/build/inputs/package/graph/construction.rs`.
 */
 
 use build_handoffs.omg as handoffs;
@@ -83,7 +83,7 @@ public machine bytes_equal(
     reaches none {
     transition left.length != right.length {
         true -> false,
-        _ -> check_at(left, right, 0u64)
+        false -> check_at(left, right, 0u64)
     }
 
     machine check_at(
@@ -94,23 +94,29 @@ public machine bytes_equal(
         requires left.length == right.length && byte_index <= left.length
         reaches none
         terminates by left.length - byte_index {
-        transition {
-            left.length >= 8u64 && byte_index <= left.length - 8u64 ->
-                match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
-                    true -> check_at(left, right, byte_index + 8u64),
-                    false -> false
-                },
-            left.length >= 4u64 && byte_index <= left.length - 4u64 ->
-                match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
-                    true -> check_at(left, right, byte_index + 4u64),
-                    false -> false
-                },
-            byte_index < left.length ->
-                match left[byte_index] == right[byte_index] {
-                    false -> false,
-                    true -> check_at(left, right, byte_index + 1u64)
-                },
-            _ -> true
+        transition byte_index >= left.length {
+            true -> true,
+            false ->
+                match left.length >= 8u64 && byte_index <= left.length - 8u64 {
+                    true ->
+                        match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
+                            true -> check_at(left, right, byte_index + 8u64),
+                            false -> false
+                        },
+                    false ->
+                        match left.length >= 4u64 && byte_index <= left.length - 4u64 {
+                            true ->
+                                match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
+                                    true -> check_at(left, right, byte_index + 4u64),
+                                    false -> false
+                                },
+                            false ->
+                                match left[byte_index] == right[byte_index] {
+                                    false -> false,
+                                    true -> check_at(left, right, byte_index + 1u64)
+                                }
+                        }
+                }
         }
     }
 }
@@ -205,21 +211,21 @@ public machine path_has_component_prefix(
     reaches none {
     transition prefix.length == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             transition candidate.length < prefix.length {
                 true -> false,
-                _ -> {
+                false -> {
                     let prefix_matches: bool8 = bytes_equal(@candidate[0u64..prefix.length], prefix);
                     transition !prefix_matches {
                         true -> false,
-                        _ -> {
+                        false -> {
                             transition candidate.length == prefix.length {
                                 true -> true,
-                                _ -> {
+                                false -> {
                                     // If prefix already ends with '/' (root "/"), any child matches.
                                     transition prefix[prefix.length - 1u64] == 47u8 {
                                         true -> true,
-                                        _ -> {
+                                        false -> {
                                             candidate[prefix.length] == 47u8
                                         }
                                     }
@@ -245,7 +251,7 @@ public machine is_local_package_root_excluded(
     ];
     transition bytes_equal(component, @dot_git[..]) || bytes_equal(component, @build_dir[..]) {
         true -> true,
-        _ -> equals_ascii_case_insensitive(component, @lock_file[..])
+        false -> equals_ascii_case_insensitive(component, @lock_file[..])
     }
 
     machine equals_ascii_case_insensitive(
@@ -255,7 +261,7 @@ public machine is_local_package_root_excluded(
         reaches none {
         transition left.length != right.length {
             true -> false,
-            _ -> check_at(left, right, 0u64)
+            false -> check_at(left, right, 0u64)
         }
 
         machine check_at(
@@ -273,7 +279,7 @@ public machine is_local_package_root_excluded(
                         true -> check_at(left, right, byte_index + 1u64)
                     }
                 },
-                _ -> true
+                false -> true
             }
         }
     }
@@ -291,10 +297,10 @@ machine first_component_end(
         true -> {
             transition relative_path[byte_index] == 47u8 {
                 true -> byte_index,
-                _ -> first_component_end(relative_path, byte_index + 1u64)
+                false -> first_component_end(relative_path, byte_index + 1u64)
             }
         },
-        _ -> relative_path.length
+        false -> relative_path.length
     }
 }
 
@@ -305,15 +311,15 @@ machine capture_nodes_equal(
     reaches none {
     transition parent_entry.node_kind != child_entry.node_kind {
         true -> false,
-        _ -> {
+        false -> {
             transition parent_entry.node_kind == NODE_DIRECTORY {
                 true -> true,
-                _ -> {
+                false -> {
                     transition parent_entry.node_kind == NODE_SYMLINK {
                         true -> {
                             |handoffs|::compare_digest_bytes(@parent_entry.content_digest, @child_entry.content_digest) == 0i8
                         },
-                        _ -> {
+                        false -> {
                             transition parent_entry.node_kind == NODE_FILE {
                                 true -> {
                                     parent_entry.executable == child_entry.executable && |handoffs|::compare_digest_bytes(
@@ -321,7 +327,7 @@ machine capture_nodes_equal(
                                         @child_entry.content_digest
                                     ) == 0i8
                                 },
-                                _ -> false
+                                false -> false
                             }
                         }
                     }
@@ -344,10 +350,10 @@ public machine compatible_nested_capture(
     // 0 = conflict, 1 = disjoint (no child directory), 2 = child directory present
     transition ancestor_state == 0u8 {
         true -> false,
-        _ -> {
+        false -> {
             transition ancestor_state == 1u8 {
                 true -> true,
-                _ -> match_nested_members(parent_entries, parent_paths, relative_mount, child_entries, child_paths, 0u64, 0u64)
+                false -> match_nested_members(parent_entries, parent_paths, relative_mount, child_entries, child_paths, 0u64, 0u64)
             }
         }
     }
@@ -377,7 +383,7 @@ public machine compatible_nested_capture(
                             true -> {
                                 transition entry.node_kind != NODE_DIRECTORY {
                                     true -> 0u8,
-                                    _ -> {
+                                    false -> {
                                         let is_exact_mount: bool8 = bytes_equal(entry_path, relative_mount);
                                         check_ancestors(
                                             parent_entries,
@@ -393,7 +399,7 @@ public machine compatible_nested_capture(
                     }
                 }
             },
-            _ -> {
+            false -> {
                 match has_child_directory {
                     true -> 2u8,
                     false -> 1u8
@@ -443,7 +449,7 @@ public machine compatible_nested_capture(
                                             parent_index + 1u64,
                                             child_index
                                         ),
-                                    _ -> {
+                                    false -> {
                                         transition child_index < child_entries.length {
                                             false -> false,
                                             true -> {
@@ -479,7 +485,7 @@ public machine compatible_nested_capture(
                     }
                 }
             },
-            _ -> {
+            false -> {
                 child_index == child_entries.length
             }
         }
@@ -501,7 +507,7 @@ machine clear_u64_slice(
             dst[index] = 0u64;
             clear_u64_slice(dst, index + 1u64, count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -664,12 +670,12 @@ public machine validate_toolchain_disjoint(
                                     status: CONSTRUCT_ERR_TOOLCHAIN_OVERLAP,
                                     failing_index: package_index
                                 },
-                            _ -> check_at(packages, string_pool, toolchain_root, package_index + 1u64)
+                            false -> check_at(packages, string_pool, toolchain_root, package_index + 1u64)
                         }
                     }
                 }
             },
-            _ -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
+            false -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
         }
     }
 }
@@ -708,16 +714,16 @@ public machine validate_package_construction(
     reaches none {
     transition root_role == |graph|::DECL_WORKSPACE || root_role > |graph|::DECL_SHARED_LIBRARY {
         true -> ConstructionValidationResult { status: CONSTRUCT_ERR_INVALID_ROOT_ROLE, failing_index: 0u64 },
-        _ -> {
+        false -> {
             transition packages.length >= MAX_U64 || dependencies.length > MAX_U64 - packages.length || packages.length > digest_slots.length
                     || packages.length > nodes.length || dependencies.length > links.length {
                 true -> ConstructionValidationResult { status: CONSTRUCT_ERR_CAPACITY_EXCEEDED, failing_index: 0u64 },
-                _ -> {
+                false -> {
                     clear_u64_slice(digest_slots, 0u64, digest_slots.length);
                     let package_check: ConstructionValidationResult = validate_packages(root_package, packages, string_pool, 0u64, digest_slots, true);
                     transition package_check.status != CONSTRUCT_OK {
                         true -> package_check,
-                        _ -> {
+                        false -> {
                             let overlap_check: ConstructionValidationResult = match packages.length <= 1u64 || acquired_roots_sorted_and_disjoint(
                                     packages,
                                     string_pool,
@@ -728,14 +734,14 @@ public machine validate_package_construction(
                             };
                             transition overlap_check.status != CONSTRUCT_OK {
                                 true -> overlap_check,
-                                _ -> {
+                                false -> {
                                     let root_index: u64 = lookup_digest_indexed(packages, @digest_slots[..], root_package);
                                     transition root_index == packages.length {
                                         true -> ConstructionValidationResult {
                                                 status: CONSTRUCT_ERR_MISSING_ROOT_PACKAGE,
                                                 failing_index: 0u64
                                             },
-                                        _ -> {
+                                        false -> {
                                             reset_nodes(nodes, packages.length, dependencies.length, 0u64);
                                             let dep_check: ConstructionValidationResult = validate_dependencies(
                                                 root_package,
@@ -749,7 +755,7 @@ public machine validate_package_construction(
                                             );
                                             transition dep_check.status != CONSTRUCT_OK {
                                                 true -> dep_check,
-                                                _ -> {
+                                                false -> {
                                                     nodes[root_index].mark = ACTIVE;
                                                     walk(
                                                         @mutable nodes[0u64..packages.length],
@@ -792,7 +798,7 @@ public machine validate_package_construction(
                             status: CONSTRUCT_ERR_NON_ROOT_METADATA,
                             failing_index: package_index
                         },
-                    _ -> {
+                    false -> {
                         let name_start: u64 = row.name_offset;
                         let name_length: u64 = row.name_length;
                         let root_start: u64 = row.source_root_offset;
@@ -806,7 +812,7 @@ public machine validate_package_construction(
                                     status: CONSTRUCT_ERR_INVALID_SPAN,
                                     failing_index: package_index
                                 },
-                            _ -> {
+                            false -> {
                                 let name_end: u64 = name_start + name_length;
                                 let root_end: u64 = root_start + root_length;
                                 let acq_end: u64 = acq_start + acq_length;
@@ -818,18 +824,18 @@ public machine validate_package_construction(
                                             status: CONSTRUCT_ERR_INVALID_PACKAGE_NAME,
                                             failing_index: package_index
                                         },
-                                    _ -> {
+                                    false -> {
                                         let captured_root_ok: bool8 = (!row.has_captured_source) || (source_root.length > 0u64 && source_root[0u64] == 47u8);
                                         transition !captured_root_ok {
                                             true -> ConstructionValidationResult {
                                                     status: CONSTRUCT_ERR_RELATIVE_CAPTURED_ROOT,
                                                     failing_index: package_index
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 let preparing_check: u8 = check_preparing_root(row, source_root, string_pool);
                                                 transition preparing_check != CONSTRUCT_OK {
                                                     true -> ConstructionValidationResult { status: preparing_check, failing_index: package_index },
-                                                    _ -> {
+                                                    false -> {
                                                         let roots_strictly_ascending: bool8 = match package_index == 0u64 {
                                                             true -> true,
                                                             false ->
@@ -899,7 +905,7 @@ public machine validate_package_construction(
                     }
                 }
             },
-            _ -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
+            false -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
         }
     }
 
@@ -911,10 +917,10 @@ public machine validate_package_construction(
         reaches none {
         transition !row.has_preparing_source {
             true -> CONSTRUCT_OK,
-            _ -> {
+            false -> {
                 transition !row.has_captured_source {
                     true -> CONSTRUCT_ERR_PREPARING_ROOT_MISMATCH,
-                    _ -> {
+                    false -> {
                         let prep_start: u64 = row.preparing_root_offset;
                         let prep_length: u64 = row.preparing_root_length;
                         transition prep_start <= string_pool.length && prep_length <= string_pool.length - prep_start {
@@ -951,7 +957,7 @@ public machine validate_package_construction(
                 let prior: PackageSourceRow = packages[prior_index];
                 transition |handoffs|::compare_digest_bytes(@prior.package_digest, current_digest) == 0i8 {
                     true -> CONSTRUCT_ERR_DUPLICATE_PACKAGE_IDENTITY,
-                    _ -> {
+                    false -> {
                         let root_start: u64 = prior.source_root_offset;
                         let root_length: u64 = prior.source_root_length;
                         let acq_start: u64 = prior.acquired_root_offset;
@@ -964,10 +970,10 @@ public machine validate_package_construction(
                                 let acq_end: u64 = acq_start + acq_length;
                                 transition bytes_equal(@string_pool[root_start..root_end], current_source_root) {
                                     true -> CONSTRUCT_ERR_DUPLICATE_SOURCE_ROOT,
-                                    _ -> {
+                                    false -> {
                                         transition bytes_equal(@string_pool[acq_start..acq_end], current_acquired_root) {
                                             true -> CONSTRUCT_ERR_DUPLICATE_ACQUIRED_ROOT,
-                                            _ ->
+                                            false ->
                                                 check_prior_duplicates(
                                                     packages,
                                                     string_pool,
@@ -985,7 +991,7 @@ public machine validate_package_construction(
                     }
                 }
             },
-            _ -> CONSTRUCT_OK
+            false -> CONSTRUCT_OK
         }
     }
 
@@ -1039,10 +1045,10 @@ public machine validate_package_construction(
                 let pair_check: u8 = check_child_against_parents(packages, string_pool, capture_entries, capture_paths, child_index, 0u64);
                 transition pair_check != CONSTRUCT_OK {
                     true -> ConstructionValidationResult { status: pair_check, failing_index: child_index },
-                    _ -> validate_root_overlaps(packages, string_pool, capture_entries, capture_paths, child_index + 1u64)
+                    false -> validate_root_overlaps(packages, string_pool, capture_entries, capture_paths, child_index + 1u64)
                 }
             },
-            _ -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
+            false -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
         }
     }
 
@@ -1061,7 +1067,7 @@ public machine validate_package_construction(
             true -> {
                 transition parent_index == child_index {
                     true -> check_child_against_parents(packages, string_pool, capture_entries, capture_paths, child_index, parent_index + 1u64),
-                    _ -> {
+                    false -> {
                         let parent_row: PackageSourceRow = packages[parent_index];
                         let child_row: PackageSourceRow = packages[child_index];
                         let parent_start: u64 = parent_row.acquired_root_offset;
@@ -1128,7 +1134,7 @@ public machine validate_package_construction(
                     }
                 }
             },
-            _ -> CONSTRUCT_OK
+            false -> CONSTRUCT_OK
         }
     }
 
@@ -1242,21 +1248,21 @@ public machine validate_package_construction(
                                     status: CONSTRUCT_ERR_INVALID_ALIAS,
                                     failing_index: edge_index
                                 },
-                            _ -> {
+                            false -> {
                                 let req_index: u64 = lookup_digest_indexed(packages, digest_slots, @edge.requester);
                                 transition req_index == packages.length {
                                     true -> ConstructionValidationResult {
                                             status: CONSTRUCT_ERR_MISSING_REQUESTER,
                                             failing_index: edge_index
                                         },
-                                    _ -> {
+                                    false -> {
                                         let tgt_index: u64 = lookup_digest_indexed(packages, digest_slots, @edge.target);
                                         transition tgt_index == packages.length {
                                             true -> ConstructionValidationResult {
                                                     status: CONSTRUCT_ERR_MISSING_TARGET,
                                                     failing_index: edge_index
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 let invalid_purpose: bool8 = edge.purpose != |graph|::PURPOSE_PRODUCT && edge.purpose != |graph|::PURPOSE_BUILD;
                                                 let non_root_build: bool8 = edge.purpose == |graph|::PURPOSE_BUILD && |handoffs|::compare_digest_bytes(
                                                     @edge.requester,
@@ -1268,7 +1274,7 @@ public machine validate_package_construction(
                                                             status: CONSTRUCT_ERR_NON_ROOT_BUILD_DEPENDENCY,
                                                             failing_index: edge_index
                                                         },
-                                                    _ -> {
+                                                    false -> {
                                                         // Already ordered aliases append in constant time.
                                                         let last: u64 = nodes[req_index].last;
                                                         let append: bool8 = match last < edge_index {
@@ -1324,7 +1330,7 @@ public machine validate_package_construction(
                     }
                 }
             },
-            _ -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
+            false -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
         }
     }
 

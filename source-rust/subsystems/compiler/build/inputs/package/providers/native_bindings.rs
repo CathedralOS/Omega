@@ -1,6 +1,6 @@
 // Validates and admits dependency Build native bindings (`NativeBuildOutputs`), rejoining each retained declaration to its verified product source before materialization.
 
-use super::PackageBuildHandoff;
+use crate::package::PackageBuildHandoff;
 use retained_product_selections::CapturedNativeDeclaration;
 use semantic_vocabulary::PackageKeyIdentity;
 pub use semantic_vocabulary::source_selections::NativeBindingProducer;
@@ -8,10 +8,10 @@ use source_declarations::declaration_selection::CapturedNativeIntent;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(super) struct NativeBuildOutputs {
+pub(in crate::package) struct NativeBuildOutputs {
     pub declarations: Vec<CapturedNativeDeclaration>, // Checked Product-scope `State` declarations owned by the supplying package.
     pub intents: Vec<CapturedNativeIntent>, // Each `intent.declaration` indexes `declarations`; non-empty requires `evaluation.is_some()`.
-    pub evaluation: Option<Arc<super::NativeBuildEvaluation>>, // Completed Terminal evaluation custody backing `intents`.
+    pub evaluation: Option<Arc<crate::package::NativeBuildEvaluation>>, // Completed Terminal evaluation custody backing `intents`.
 }
 
 impl NativeBuildOutputs {
@@ -19,7 +19,7 @@ impl NativeBuildOutputs {
         package: PackageKeyIdentity,
         declarations: Vec<CapturedNativeDeclaration>,
         intents: Vec<CapturedNativeIntent>,
-        evaluation: Option<Arc<super::NativeBuildEvaluation>>,
+        evaluation: Option<Arc<crate::package::NativeBuildEvaluation>>,
     ) -> Result<Self, String> {
         if declarations.iter().any(|declaration| {
             declaration.source.producer.package != package
@@ -108,7 +108,7 @@ impl PackageBuildHandoff {
     }
 }
 
-impl super::PackageCompilationInputs {
+impl crate::package::PackageCompilationInputs {
     /// Admit retained native declarations against the selected Product dependencies.
     /// The consuming source resolves their symbol handles in its own typing arena.
     pub fn product_native_bindings(
@@ -117,7 +117,8 @@ impl super::PackageCompilationInputs {
         Vec<source_compiler::compile_product::PackageNativeBindings<'_>>,
         Vec<diagnostics::Diagnostic>,
     > {
-        let mut verified_sources = super::provider_selections::VerifiedSourceTable::default();
+        let mut verified_sources =
+            crate::package::provider_selections::VerifiedSourceTable::default();
         self.dependency_build_handoff_instances()
             .filter(|(scope, _)| *scope == crate::build_declarations::DependencyPurpose::Product)
             .map(|(_, handoff)| {
@@ -138,7 +139,7 @@ impl super::PackageCompilationInputs {
     fn admit_package_native_declarations(
         &self,
         handoff: &PackageBuildHandoff,
-        verified_sources: &mut super::provider_selections::VerifiedSourceTable,
+        verified_sources: &mut crate::package::provider_selections::VerifiedSourceTable,
     ) -> Result<Vec<CapturedNativeDeclaration>, Vec<diagnostics::Diagnostic>> {
         handoff
             .native_declarations()

@@ -1,6 +1,6 @@
 // Canonical package provider identity encoding, zero-clone source pool interning,
 // and dependency provider default reach/custody admission rules.
-// Mirrors `source-rust/subsystems/compiler/build/inputs/package/{provider_identity,provider_defaults,native_output_identity}.rs`.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/package/{providers/provider_identity,providers/provider_defaults,identity/native_output_identity}.rs`.
 
 public const CHOICE_ENCODING_DECLARATIONS: u8 = 0u8;
 public const CHOICE_ENCODING_OPERATOR_FAMILIES: u8 = 1u8;
