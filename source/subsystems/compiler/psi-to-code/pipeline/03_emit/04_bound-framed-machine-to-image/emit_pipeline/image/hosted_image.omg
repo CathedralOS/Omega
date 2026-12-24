@@ -18,6 +18,8 @@ use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
+use {encoding_and_layout_aarch64_opt}/arithmetic.omg as a64_opt;
+use {encoding_and_layout_aarch64_opt}/ldpstp.omg as a64_ldp;
 
 machine emit_hosted_image(
     text_store: @mutable [u8],
@@ -444,7 +446,8 @@ machine emit_hosted_image(
                             bslot,
                             @mutable ws.flags_dead_after_cache[..blen]
                         );
-                        let after_insts: |text|::EncodeCursor = encode_block_insts(
+                        let call_patches_before: u64 = ws.call_patch_count;
+                        let raw_after_insts: |text|::EncodeCursor = encode_block_insts(
                             text_store,
                             @flag_events[..ilen],
                             dead,
@@ -461,6 +464,17 @@ machine emit_hosted_image(
                             call_patch_offsets,
                             calls
                         );
+                        let opt_text_len: u64 = match raw_after_insts.status == |pipeline|::EMIT_OK && prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64
+                                && ws.call_patch_count == call_patches_before && raw_after_insts.text_len <= text_store.length {
+                            true -> optimize_a64_block_text(text_store, cursor.text_len, raw_after_insts.text_len),
+                            false -> raw_after_insts.text_len
+                        };
+                        let after_insts: |text|::EncodeCursor = |text|::EncodeCursor {
+                            status: raw_after_insts.status,
+                            site: raw_after_insts.site,
+                            text_len: opt_text_len,
+                            encoded_count: raw_after_insts.encoded_count
+                        };
                         transition after_insts.status != |pipeline|::EMIT_OK {
                             true -> after_insts,
                             false -> {
@@ -1019,6 +1033,107 @@ machine emit_hosted_image(
                     call_patch_offsets,
                     calls
                 )
+        }
+    }
+}
+
+// Run `post_alloc_opt/aarch64` (`fold_register_operations` -> `ldp/stp` pairing +
+// post-index + vector stream -> post-pairing `fold_store_to_load`) over one
+// emitted AArch64 basic block before its terminator is emitted and before the
+// next block's offset is recorded. Fail closed (leave bytes untouched) on any
+// block exceeding 256 words or containing any branch, barrier, or PC-relative
+// instruction so zero relocations or intra-block branch offsets can shift.
+machine optimize_a64_block_text(
+    text_store: @mutable [u8],
+    start_len: u64,
+    end_len: u64
+) -> u64 {
+    transition start_len >= end_len || end_len > text_store.length || ((end_len - start_len) & 3u64) != 0u64 {
+        true -> end_len,
+        false -> {
+            let word_count: u64 = (end_len - start_len) >> 2u64;
+            transition word_count < 2u64 || word_count > 256u64 {
+                true -> end_len,
+                false -> {
+                    mutable words: [u32; 256u64];
+                    let safe: bool8 = decode_and_check_block(text_store, start_len, end_len, word_count, 0u64, @mutable words[..word_count]);
+                    transition !safe {
+                        true -> end_len,
+                        false -> {
+                            let changed: bool8 = |a64_opt|::optimize_aarch64_region_and_forward(@mutable words[..word_count]);
+                            transition !changed {
+                                true -> end_len,
+                                false -> compact_a64_words(@words[..word_count], 0u64, text_store, start_len, end_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_and_check_block(
+        src: @[u8],
+        off: u64,
+        end_limit: u64,
+        count: u64,
+        idx: u64,
+        out: @mutable [u32]
+    ) -> bool8
+        requires idx <= count && count == out.length && off <= end_limit && end_limit <= src.length
+        terminates by count - idx {
+        transition idx >= count {
+            true -> true,
+            false -> {
+                transition end_limit < 4u64 || off > end_limit - 4u64 {
+                    true -> false,
+                    false -> {
+                        let word: u32 = (src[off] as u32) | ((src[off + 1u64] as u32) <<% 8u32) | ((src[off + 2u64] as u32) <<% 16u32) | ((src[off + 3u64] as u32) <<% 24u32);
+                        let pc_rel_or_branch: bool8 = word == |a64_ldp|::WORD_ELIDED || |a64_ldp|::decode_aarch64(word).is_barrier || (word & 0x1f00_0000u32) == 0x1000_0000u32
+                            || (word & 0x3b00_0000u32) == 0x1800_0000u32 || (word & 0x7c00_0000u32) == 0x1400_0000u32 || (word & 0xff00_0010u32) == 0x5400_0000u32
+                            || (word & 0x7e00_0000u32) == 0x3400_0000u32 || (word & 0x7e00_0000u32) == 0x3600_0000u32;
+                        transition pc_rel_or_branch {
+                            true -> false,
+                            false -> {
+                                out[idx] = word;
+                                decode_and_check_block(src, off + 4u64, end_limit, count, idx + 1u64, out)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compact_a64_words(
+        words: @[u32],
+        idx: u64,
+        dst: @mutable [u8],
+        write_off: u64,
+        end_limit: u64
+    ) -> u64
+        requires idx <= words.length && write_off <= end_limit && end_limit <= dst.length
+        terminates by words.length - idx {
+        transition idx >= words.length {
+            true -> write_off,
+            false -> {
+                let word: u32 = words[idx];
+                transition word == |a64_ldp|::WORD_ELIDED {
+                    true -> compact_a64_words(words, idx + 1u64, dst, write_off, end_limit),
+                    false -> {
+                        transition end_limit < 4u64 || write_off > end_limit - 4u64 {
+                            true -> end_limit,
+                            false -> {
+                                dst[write_off] = (word & 255u32) as u8;
+                                dst[write_off + 1u64] = ((word >> 8u32) & 255u32) as u8;
+                                dst[write_off + 2u64] = ((word >> 16u32) & 255u32) as u8;
+                                dst[write_off + 3u64] = ((word >> 24u32) & 255u32) as u8;
+                                compact_a64_words(words, idx + 1u64, dst, write_off + 4u64, end_limit)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -7,6 +7,7 @@
 // - `passes/aarch64_fusion_and_memory.omg`: AArch64 shifted/extended ALU/compare/csel fusion and memory rewrites
 // - `passes/trailing_branches_and_cfg.omg`: compaction, use counts, trailing branch fusion, and edge threading
 use passes/constant_track.omg as ctrack;
+use passes/leaf_inline.omg;
 use passes/chain_reassociation.omg as chain;
 use passes/constant_fold_and_bits.omg as cfold;
 use passes/aarch64_fusion_and_memory.omg as a64fuse;
@@ -2845,6 +2846,7 @@ public machine rewrite_with_workspace(
                 false -> {}
             };
             transition {
+                !alpha && |leaf_inline|::inline_leaf_calls(program) && pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
                 local && !rewrite_functions(program, 0, functions, FunctionPass::Local, @mutable workspace.constants, @mutable workspace.functions) ->
                     match program.admitted {
                         false -> program.refusal_code,
