@@ -1,6 +1,7 @@
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
 use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
+use {backend_isa_aarch64}/memory/byte_loops_and_ieee_float.omg as arm64_bytes;
 use {native_image}/imports_and_thunks.omg as thk;
 use {native_machine_forms}/entry.omg as publication;
 use emit_pipeline.omg as pipeline;
@@ -1289,6 +1290,62 @@ machine encode_aarch64_instruction(
                                     }
                             }
                         }
+                    }
+                }
+            }
+        },
+        op == |machine_forms|::OP_COPY_BYTES -> {
+            transition cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
+                true -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let encoded: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_const_vector_copy_bytes_a64(
+                        lhs,
+                        rhs,
+                        inst.immediate_value,
+                        dst,
+                        @mutable text_store[cursor.text_len..]
+                    );
+                    transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                        true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
+                        false ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            }
+                    }
+                }
+            }
+        },
+        op == |machine_forms|::OP_ZERO_BYTES -> {
+            transition cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
+                true -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let encoded: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_const_zero_bytes_a64(
+                        dst,
+                        inst.immediate_value,
+                        @mutable text_store[cursor.text_len..]
+                    );
+                    transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                        true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
+                        false ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            }
                     }
                 }
             }
