@@ -88,7 +88,7 @@ pub fn analyze_source_rewrites(
 
     let compiled = crate::compile_product::compile_product_via_side_tables(&source, None, timings)?;
     let checked = compiled.summary.closure().elaboration();
-    let module = &checked.module;
+    let module = compiled.summary.module();
     let mut parsed = source.parsed;
     let mut source_items = parsed.syntax.take_selected_items(&parsed.files)?;
     parsed
@@ -963,7 +963,9 @@ fn syntax_machine_is_call_free_leaf(
             | ExpressionNode::Name { .. } => true,
             ExpressionNode::Unary(unary) => expr_is_pure_leaf(syntax, unary.operand),
             ExpressionNode::Binary(binary) => {
-                expr_is_pure_leaf(syntax, binary.left) && expr_is_pure_leaf(syntax, binary.right)
+                binary.policy.operator_suffix() != "!"
+                    && expr_is_pure_leaf(syntax, binary.left)
+                    && expr_is_pure_leaf(syntax, binary.right)
             }
             ExpressionNode::Cast(cast_handle) => {
                 expr_is_pure_leaf(syntax, syntax.expressions.cast(*cast_handle).value)
