@@ -274,8 +274,8 @@ fn page_ends(count: usize, layout: &Layout<'_, '_>) -> PageEnds {
     };
     let retained = units.iter().filter(|unit| unit.is_some()).count();
     let fresh = count - retained;
-    // Aim for ~4 pages per worker so uneven file sizes balance across rayon
-    // without creating a separate page for every small file.
+    // Single-core parsing packs each contiguous run of fresh files onto one
+    // shared page, splitting only where a retained unit owns its own page.
     let page_budget = 1usize;
     let files_per_page = fresh.div_ceil(page_budget).max(1);
     if retained == 0 || files_per_page == 1 {
