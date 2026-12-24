@@ -144,6 +144,8 @@ public machine test_operand_graph_reuse_and_refusals()
     // Both child handles point at the same next row. A tree walk would
     // revisit the leaf exponentially. The page has only 301 expressions.
     mutable rows: [|syntax|::ExpressionNode; 301];
+    mutable calls: [|syntax|::TableCallExpression; 1];
+    mutable integers: [|syntax|::TableIntegerExpression; 4];
     mutable work: [|review|::Work; 301];
     mutable bindings: [|review|::Resolution; 301];
     let empty: [|page|::PageHandle; 0] = [];
@@ -264,6 +266,8 @@ public machine test_proof_call_signature_and_page_generation()
     satisfies ContractOperandTests::run
     crashes? Trap {
     mutable rows: [|syntax|::ExpressionNode; 2];
+    mutable calls: [|syntax|::TableCallExpression; 1];
+    mutable integers: [|syntax|::TableIntegerExpression; 4];
     mutable bindings: [|review|::Resolution; 2];
     mutable work: [|review|::Work; 2];
     mutable arguments: [|page|::PageHandle; 1] = [handle(2)];
