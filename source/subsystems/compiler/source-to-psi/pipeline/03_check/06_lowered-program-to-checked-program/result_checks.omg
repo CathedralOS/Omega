@@ -1166,6 +1166,197 @@ machine proves_upper_param_offset_bound(
     }
 }
 
+machine proves_exact_param_offset_bound(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_id: u32,
+    block_id: u32,
+    value_id: u32,
+    param_local: u32,
+    is_length: bool8,
+    offset: u64,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+    let idx: u64 = unwrapped as u64;
+    let owner: u64 = (machine_id as u64) -| 1u64;
+    transition machine_id == 0u32 || owner >= program.machines.length || idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+        true -> false,
+        false -> {
+            let row: |lpir|::LoweredInst = program.insts[idx - 1u64];
+            let ret_ty: u32 = program.machines[owner].return_type;
+            transition row.op == |lpir|::OP_BLOCK_PARAM {
+                true -> all_phi_arms_exact(program, facts, workspace, machine_id, block_id, ret_ty, idx, param_local, is_length, offset, verdict),
+                false -> leaf_exact(program, facts, ret_ty, unwrapped, param_local, is_length, offset, verdict)
+            }
+        }
+    }
+
+    machine leaf_exact(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        ret_ty: u32,
+        value_id: u32,
+        param_local: u32,
+        is_length: bool8,
+        offset: u64,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+        let idx: u64 = unwrapped as u64;
+        transition idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+            true -> false,
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[idx - 1u64];
+                transition {
+                    offset == 0u64 -> matches_exact_param(program, facts, unwrapped, param_local, is_length),
+                    idx > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[idx - 1u64] -> false,
+                    row.op == |lpir|::OP_ADD && row.imm_u64 == 0u64 && row.type_id == ret_ty ->
+                        (matches_exact_const(verdict, row.arg_b, offset) && matches_exact_param(program, facts, row.arg_a, param_local, is_length))
+                            || (matches_exact_const(verdict, row.arg_a, offset) && matches_exact_param(program, facts, row.arg_b, param_local, is_length)),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine matches_exact_param(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        val: u32,
+        param_local: u32,
+        is_length: bool8
+    ) -> bool8 {
+        let u: u32 = |branch_bounds|::unique_immutable_init(program, val);
+        let id: u64 = u as u64;
+        transition id == 0u64 || id > program.insts.length {
+            true -> false,
+            false -> {
+                let inst: |lpir|::LoweredInst = program.insts[id - 1u64];
+                match is_length {
+                    true -> inst.op == |lpir|::OP_COLLECTION_LENGTH && |branch_bounds|::stable_collection_local(program, facts, inst.arg_a) == param_local,
+                    false -> |branch_bounds|::stable_local(program, u) == param_local || (inst.op == |lpir|::OP_PARAM && inst.arg_a == param_local)
+                }
+            }
+        }
+    }
+
+    machine matches_exact_const(
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val: u32,
+        offset: u64
+    ) -> bool8 {
+        let id: u64 = val as u64;
+        id > 0u64 && id <= verdict.ranges.length && verdict.ranges[id - 1u64].known && verdict.ranges[id - 1u64].minimum == (offset as i128) && verdict.ranges[id - 1u64].maximum == (offset as i128)
+    }
+
+    machine all_phi_arms_exact(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        block_id: u32,
+        ret_ty: u32,
+        pid: u64,
+        param_local: u32,
+        is_length: bool8,
+        offset: u64,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        let m_slot: u64 = (machine_id as u64) -| 1u64;
+        let b_slot: u64 = (block_id as u64) -| 1u64;
+        transition m_slot >= program.machines.length || block_id == 0u32 || b_slot >= program.blocks.length {
+            true -> false,
+            false -> {
+                let owner_row: |lpir|::LoweredMachine = program.machines[m_slot];
+                let start: u64 = owner_row.block_start as u64;
+                let local_slot: u64 = b_slot -| start;
+                transition b_slot < start || local_slot >= workspace.pred_offsets.length || local_slot + 1u64 >= workspace.pred_offsets.length {
+                    true -> false,
+                    false -> {
+                        let edge_start: u64 = workspace.pred_offsets[local_slot];
+                        let edge_end: u64 = workspace.pred_offsets[local_slot + 1u64];
+                        transition edge_start >= edge_end || edge_end > workspace.pred_sources.length {
+                            true -> false,
+                            false ->
+                                scan_arms(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    owner_row,
+                                    ret_ty,
+                                    pid,
+                                    param_local,
+                                    is_length,
+                                    offset,
+                                    verdict,
+                                    edge_start,
+                                    edge_end,
+                                    false
+                                )
+                        }
+                    }
+                }
+            }
+        }
+
+        machine scan_arms(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            owner_row: |lpir|::LoweredMachine,
+            ret_ty: u32,
+            pid: u64,
+            param_local: u32,
+            is_length: bool8,
+            offset: u64,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            edge: u64,
+            end: u64,
+            saw_arm: bool8
+        ) -> bool8
+            requires edge <= end && end <= workspace.pred_sources.length
+            terminates by end - edge {
+            transition edge >= end {
+                true -> saw_arm,
+                false -> {
+                    let src_local: u64 = workspace.pred_sources[edge];
+                    let src_abs: u64 = (owner_row.block_start as u64) +| src_local;
+                    transition {
+                        src_local >= (owner_row.block_count as u64) || src_local >= workspace.normal_exit.length || src_abs >= program.blocks.length -> false,
+                        !workspace.normal_exit[src_local] ->
+                            scan_arms(program, facts, workspace, owner_row, ret_ty, pid, param_local, is_length, offset, verdict, edge + 1u64, end, saw_arm),
+                        _ -> {
+                            let jump: |lpir|::LoweredBlock = program.blocks[src_abs];
+                            transition jump.terminator_kind == |lpir|::TERM_JUMP && jump.term_val_a != 0u32 && (jump.term_val_a as u64) < pid
+                                    && leaf_exact(program, facts, ret_ty, jump.term_val_a, param_local, is_length, offset, verdict) {
+                                false -> false,
+                                true ->
+                                    scan_arms(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        owner_row,
+                                        ret_ty,
+                                        pid,
+                                        param_local,
+                                        is_length,
+                                        offset,
+                                        verdict,
+                                        edge + 1u64,
+                                        end,
+                                        true
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine proves_all_result_upper_bounds(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -1209,6 +1400,20 @@ machine proves_all_result_upper_bounds(
                     false -> true,
                     true ->
                         match {
+                            row.equal && row.strict -> false,
+                            row.equal ->
+                                proves_exact_param_offset_bound(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_id,
+                                    block_id,
+                                    value_id,
+                                    row.param_local,
+                                    row.is_length,
+                                    row.offset,
+                                    verdict
+                                ),
                             row.strict && row.offset != 0u64 -> false,
                             row.strict ->
                                 |call_preconditions|::proves_value_below_param(

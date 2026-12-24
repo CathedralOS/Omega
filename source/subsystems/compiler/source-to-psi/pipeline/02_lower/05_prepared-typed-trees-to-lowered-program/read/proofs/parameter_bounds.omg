@@ -2083,8 +2083,12 @@ machine retain_result_upper_param(
     let reversed_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
     let direct_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
     let reversed_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
-    let direct: bool8 = direct_le || direct_lt;
-    let reversed: bool8 = reversed_ge || reversed_gt;
+    let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
+    let lhs_slot: u64 = (lhs.arena_index as u64) -| 1u64;
+    let lhs_is_res: bool8 = lhs.arena_index > 0u32 && lhs.generation == generation && lhs_slot < resolved.result_owner.length && lhs_slot < typed.expr_types.length
+        && typed.expr_types[lhs_slot] == carrier && resolved.result_owner[lhs_slot] != 0u32 && resolved.result_owner[lhs_slot] == target.sym_id;
+    let direct: bool8 = direct_le || direct_lt || (is_eq && lhs_is_res);
+    let reversed: bool8 = reversed_ge || reversed_gt || (is_eq && !lhs_is_res);
     let strict: bool8 = direct_lt || reversed_gt;
     let res_handle: |rel|::PageHandle = match direct {
         true -> lhs,
@@ -2106,7 +2110,8 @@ machine retain_result_upper_param(
         (!direct && !reversed) || owner >= program.result_upper_param.length || owner >= program.result_upper_param_is_length.length -> false,
         |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
         !is_res || resolved_target.param_local == |ir|::LOCAL_NONE || (strict && resolved_target.offset != 0u64) -> false,
-        _ -> |ir|::append_result_upper_bound_strict(program, owner, resolved_target.param_local, resolved_target.is_length, resolved_target.offset, strict)
+        _ ->
+            |ir|::append_result_upper_bound_exact(program, owner, resolved_target.param_local, resolved_target.is_length, resolved_target.offset, strict, is_eq)
     }
 
     machine match_param_target(
