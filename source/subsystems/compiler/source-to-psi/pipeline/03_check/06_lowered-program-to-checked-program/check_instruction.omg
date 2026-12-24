@@ -783,7 +783,7 @@ machine check_instruction(
                                 0u32,
                                 false
                             ).proved));
-                            let result: |cverdict|::Interval = match sum {
+                            let base_result: |cverdict|::Interval = match sum {
                                 true -> {
                                     |cverdict|::set_value_range(verdict, inst.arg_a, a);
                                     |cverdict|::set_value_range(verdict, inst.arg_b, b);
@@ -814,6 +814,27 @@ machine check_instruction(
                                     }
                                 },
                                 false -> independent
+                            };
+                            let lin_upper: |record_index|::LinearSumUpper = match base_result.known && op == |lpir|::OP_ADD && !is_signed && inst.type_id == |lowered_types|::TYPE_U64
+                                    && base_result.minimum >= 0i128 && program.guard_count > 0u64 && block_local_slot < workspace.dominators.length {
+                                true ->
+                                    |record_index|::linear_sum_upper_bound(
+                                        program,
+                                        facts,
+                                        machine_idx,
+                                        inst,
+                                        @workspace.branches[..],
+                                        @workspace.dominators[block_local_slot]
+                                    ),
+                                false -> |record_index|::LinearSumUpper { .. }
+                            };
+                            let result: |cverdict|::Interval = match lin_upper.known && (lin_upper.maximum as i128) >= base_result.minimum && (lin_upper.maximum as i128) < base_result.maximum {
+                                true -> |cverdict|::Interval {
+                                        known: true,
+                                        minimum: base_result.minimum,
+                                        maximum: lin_upper.maximum as i128
+                                    },
+                                false -> base_result
                             };
                             match (result.known) {
                                 true -> {

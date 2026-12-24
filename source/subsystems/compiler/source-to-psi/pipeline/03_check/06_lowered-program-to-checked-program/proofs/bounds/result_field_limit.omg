@@ -539,6 +539,32 @@ machine preserved_input(
     }
 }
 
+machine identity_scalar_argument(
+    program: @|ir|::LoweredProgram,
+    callee: u64,
+    call_id: u64,
+    call: |ir|::LoweredInst,
+    field: u32,
+    index: u64
+) -> u32
+    requires callee < program.machines.length && index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
+    terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+    transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
+        true -> 0u32,
+        false -> {
+            let row: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+            let arg: u32 = match row.owner == callee && row.position == field && !row.source_has_field && !row.result_is_length {
+                true -> |result_fields|::parameter_argument(program, program.machines[callee], call, call_id, row.parameter),
+                false -> 0u32
+            };
+            transition arg != 0u32 {
+                true -> arg,
+                false -> identity_scalar_argument(program, callee, call_id, call, field, index + 1u64)
+            }
+        }
+    }
+}
+
 machine visit_call_record(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -569,10 +595,22 @@ machine visit_call_record(
             // refer to the field of the original return value.
             mutable source: |ir|::EnsuresFieldBound = goal;
             source.prefix_offsets[0] = field;
+            let id_arg: u32 = identity_scalar_argument(program, cid - 1u64, call_id, call_inst, field, 0u64);
             transition {
                 callee.return_type != call_inst.type_id -> false,
                 goal.value_param != 0 && preserved_input(program, facts, source, cid - 1, call_id, call_inst, 0) ->
                     visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
+                id_arg != 0u32 -> {
+                    pending[slot] = Value {
+                        effect: 0,
+                        id: id_arg,
+                        record: 0,
+                        field: 0,
+                        block_idx: item.block_idx,
+                        block_local: item.block_local
+                    };
+                    visit(program, facts, workspace, verdict, goal, pending, count, remaining - 1u64)
+                },
                 _ ->
                     scan_callee_bounds(
                         program,
