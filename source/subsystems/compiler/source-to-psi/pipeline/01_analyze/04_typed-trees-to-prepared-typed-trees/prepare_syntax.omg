@@ -4258,18 +4258,42 @@ machine finish_prep_expr(
                                             |pside|::const_none()
                                         },
                                         selected != 0 -> {
-                                            prepare_call_expression(
-                                                caller,
-                                                tables,
-                                                resolved,
-                                                expr_slot,
-                                                CallSite { arity: 2, .. },
-                                                typed,
-                                                selected,
-                                                expr_span_start(tables, expr_slot),
-                                                expr_span_end(tables, expr_slot),
-                                                prepared
-                                            );
+                                            let selected_slot: u64 = (selected as u64) -| 1u64;
+                                            let selected_parent: u32 = match selected_slot < resolved.symbol_parent.length {
+                                                true -> resolved.symbol_parent[selected_slot],
+                                                false -> 0u32
+                                            };
+                                            let parent_slot: u64 = (selected_parent as u64) -| 1u64;
+                                            let is_policy_module: bool8 = selected_parent > 0u32 && parent_slot < typed.numeric_policy_modules.length
+                                                && typed.numeric_policy_modules[parent_slot];
+                                            let rt: |tside|::RuntimeType = |tside|::runtime_type(@typed.pool, result_type);
+                                            let domain_slot: u64 = (rt.domain as u64) -| 1u64;
+                                            let arith_policy: u8 = match rt.domain > 0u32 && domain_slot < typed.domain_predicates.length {
+                                                true -> typed.domain_predicates[domain_slot].arithmetic_policy,
+                                                false -> 0u8
+                                            };
+                                            let is_div_rem: bool8 = expression.operator in |exprs|::BinaryOperator::Divide || expression.operator in |exprs|::BinaryOperator::Modulo;
+                                            let inline_policy_div_rem: bool8 = is_policy_module && is_div_rem && (arith_policy == 1u8 || arith_policy == 2u8)
+                                                && |tside|::type_kind(@typed.pool, rt.carrier) == |tside|::TY_KIND_INT && |tside|::type_data_b(
+                                                @typed.pool,
+                                                rt.carrier
+                                            ) != 0u32;
+                                            match inline_policy_div_rem {
+                                                true -> {},
+                                                false ->
+                                                    prepare_call_expression(
+                                                        caller,
+                                                        tables,
+                                                        resolved,
+                                                        expr_slot,
+                                                        CallSite { arity: 2, .. },
+                                                        typed,
+                                                        selected,
+                                                        expr_span_start(tables, expr_slot),
+                                                        expr_span_end(tables, expr_slot),
+                                                        prepared
+                                                    )
+                                            };
                                             |pside|::const_none()
                                         },
                                         require_const && (left.kind == |pside|::CONST_DEFERRED_CALL || right.kind == |pside|::CONST_DEFERRED_CALL) && left.kind != |pside|::CONST_NONE && right.kind != |pside|::CONST_NONE ->
