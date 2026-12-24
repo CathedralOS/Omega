@@ -16,6 +16,7 @@ use physical_recipes::hosted_entry::{
 pub fn encode_hosted_entry<Origin>(
     plan: HostedEntryProgram<Origin>,
 ) -> Result<EncodedHostedEntry, &'static str> {
+    let call_overhead = plan.call_overhead();
     let (contract, operations) = plan.into_parts();
     let architecture = NativeAdapterArch::from_architecture(contract.target.architecture)
         .map_err(|_| "hosted entry requires x86-64 or AArch64")?;
@@ -233,6 +234,7 @@ pub fn encode_hosted_entry<Origin>(
         fixups,
         imports: contract.imports,
         effects: contract.effects,
+        call_overhead,
     })
 }
 

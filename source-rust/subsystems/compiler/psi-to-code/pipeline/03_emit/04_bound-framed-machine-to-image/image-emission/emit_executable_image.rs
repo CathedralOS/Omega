@@ -590,7 +590,13 @@ pub(super) fn macho_stack_size(artifact: &ObjectArtifact) -> Result<u64, Diagnos
                     physical_recipes::hosted_program::HostedStackBacking::Loader
                 )
             })
-            .map_or(0, |entry| entry.context().demand.known_stack_bytes())
+            .map_or(0, |entry| {
+                entry
+                    .context()
+                    .demand
+                    .known_stack_bytes()
+                    .saturating_add(entry.program().call_overhead)
+            })
     };
     let platform = artifact
         .profile
@@ -630,7 +636,12 @@ fn pe_stack_reserve(artifact: &ObjectArtifact) -> Result<u64, Diagnostic> {
     }
     artifact
         .target
-        .loader_stack_supply_bytes(context.demand.known_stack_bytes())
+        .loader_stack_supply_bytes(
+            context
+                .demand
+                .known_stack_bytes()
+                .saturating_add(entry.program().call_overhead),
+        )
         .ok_or_else(|| {
             Diagnostic::error("hosted loader-stack entry: stack reserve overflows")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)

@@ -1193,9 +1193,9 @@ impl NativeTarget {
         self.macho_stack_size_for_platform(frame_bytes, MachoPlatform::Macos)
     }
 
-    /// LC_MAIN stack size for a specific Darwin platform. On iOS, the OS main-thread
-    /// default is 1 MiB (`IOS_LOADER_STACK_LIMIT_BYTES`), so programs needing more than
-    /// 1 MiB (including headroom) must declare an explicit `LC_MAIN.stacksize`.
+    /// LC_MAIN stack size for a specific Darwin platform. On iOS, the OS hard
+    /// main-thread stack limit is 1 MiB (`IOS_LOADER_STACK_LIMIT_BYTES`);
+    /// fail closed (`None`) when `frame_bytes + headroom` exceeds 1 MiB.
     pub fn macho_stack_size_for_platform(
         &self,
         frame_bytes: u64,
@@ -1204,11 +1204,11 @@ impl NativeTarget {
         if self.object_format != ObjectFormat::MachO {
             return None;
         }
-        let default_limit = if platform.is_ios() {
-            IOS_LOADER_STACK_LIMIT_BYTES
-        } else {
-            POSIX_LOADER_STACK_LIMIT_BYTES
-        };
+        if platform.is_ios() {
+            let needed = frame_bytes.checked_add(LOADER_STACK_HEADROOM_BYTES)?;
+            return (needed <= IOS_LOADER_STACK_LIMIT_BYTES).then_some(0);
+        }
+        let default_limit = POSIX_LOADER_STACK_LIMIT_BYTES;
         let supply = frame_bytes
             .checked_add(LOADER_STACK_HEADROOM_BYTES)?
             .checked_next_multiple_of(LOADER_STACK_HEADROOM_BYTES)?

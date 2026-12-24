@@ -61,5 +61,16 @@ pub(crate) fn image_request(
                 },
             )
         })?;
+    if proposal
+        .target_profile()
+        .macho_platform()
+        .is_some_and(target::MachoPlatform::is_ios)
+        && image.code_signature_identifier().is_none()
+    {
+        return Err(diagnostics::error_in_context(
+            "Terminal native proposal",
+            "iOS application emission requires a code signature identifier",
+        ));
+    }
     Ok(image)
 }
