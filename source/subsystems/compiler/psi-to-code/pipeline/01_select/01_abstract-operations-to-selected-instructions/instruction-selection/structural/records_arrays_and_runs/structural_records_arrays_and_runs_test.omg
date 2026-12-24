@@ -261,11 +261,17 @@ public machine test_record_establish_all_five_paths()
     mutable slots: [|ral|::RaLocalSlot; 8];
     mutable pointers: [|ral|::RaPlacePointer; 16];
     mutable fragments: [|ral|::RaTransportFragment; 16];
+    mutable frag_scratch: [|rr|::ByteRange; 16];
+    mutable cov_scratch: [|rr|::ByteRange; 32];
+    mutable sorted_cov_scratch: [|rr|::ByteRange; 32];
+    mutable merged_scratch: [|rr|::ByteRange; 32];
+    mutable raw_chunks_scratch: [|ral|::RaZeroChunk; 64];
+    mutable coal_chunks_scratch: [|ral|::RaZeroChunk; 64];
 
     let empty_fields: [|ral|::RaFieldSpec; 1] = [scalar_field(0u32, 8u32, 5u32, true)];
 
     // Path 1: Pooled byte literal -> ImageAddressByteLiteral, 0 slots, pointer registered.
-    let s_lit: |ral|::RaStatus = |ral|::emit_record_establish(
+    let s_lit: |ral|::RaStatus = |ral|::emit_record_establish_into(
         @mutable st,
         @mutable insts[..],
         @mutable footprints[..],
@@ -296,7 +302,13 @@ public machine test_record_establish_all_five_paths()
             return_dest_place: 0u32
         },
         @empty_fields[..],
-        0u64
+        0u64,
+        @mutable frag_scratch[..],
+        @mutable cov_scratch[..],
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
     );
     assert_true(|ral|::ra_status_is_ok(s_lit) && st.inst_len == 1u64 && st.slot_len == 0u64 && st.pointer_len == 1u64);
     assert_true(
@@ -308,7 +320,7 @@ public machine test_record_establish_all_five_paths()
 
     // Path 2: Immutable wrapper record reuses unique source pointer (place 10 -> place 11), 0 new insts!
     let wrap_fields: [|ral|::RaFieldSpec; 1] = [|ral|::RaFieldSpec { kind: |ral|::RaFieldValueKind::Structural, byte_offset: 0u32, field_byte_size: 16u32, field_alignment: 8u32, value_id: 0u32, scalar_reg: 0u32, scalar_resolved: false, scalar_is_gpr_class: false, scalar_is_wide: false, wide_src_slot: 0u32, scalar_matches_expected: false, has_scalar_fragments: false, has_codec: false, codec_byte_size: 0u32, codec_is_canonical: false, register_shape_matches: false, src_place: 10u32, src_path_len: 0u32, src_is_owned: true }];
-    let s_wrap: |ral|::RaStatus = |ral|::emit_record_establish(
+    let s_wrap: |ral|::RaStatus = |ral|::emit_record_establish_into(
         @mutable st,
         @mutable insts[..],
         @mutable footprints[..],
@@ -339,7 +351,13 @@ public machine test_record_establish_all_five_paths()
             return_dest_place: 0u32
         },
         @wrap_fields[..],
-        1u64
+        1u64,
+        @mutable frag_scratch[..],
+        @mutable cov_scratch[..],
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
     );
     assert_true(|ral|::ra_status_is_ok(s_wrap) && st.inst_len == 1u64 && st.pointer_len == 2u64 && st.pending_provenance_count == 1u64);
     assert_true(pointers[1u64].place == 11u32 && pointers[1u64].pointer_reg == pointers[0u64].pointer_reg);
@@ -351,7 +369,7 @@ public machine test_record_establish_all_five_paths()
         scalar_field(4u32, 4u32, 6u32, true),
         scalar_field(8u32, 4u32, 7u32, false)
     ];
-    let s_frag: |ral|::RaStatus = |ral|::emit_record_establish(
+    let s_frag: |ral|::RaStatus = |ral|::emit_record_establish_into(
         @mutable st,
         @mutable insts[..],
         @mutable footprints[..],
@@ -382,7 +400,13 @@ public machine test_record_establish_all_five_paths()
             return_dest_place: 0u32
         },
         @frag_fields[..],
-        3u64
+        3u64,
+        @mutable frag_scratch[..],
+        @mutable cov_scratch[..],
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
     );
     assert_true(|ral|::ra_status_is_ok(s_frag) && st.slot_len == 0u64 && st.fragment_len == 2u64);
     assert_true(fragments[0u64].place == 12u32 && fragments[0u64].byte_offset == 0u32 && fragments[0u64].byte_size == 8u32);
@@ -396,7 +420,7 @@ public machine test_record_establish_all_five_paths()
         scalar_field(8u32, 8u32, 9u32, true)
     ];
     let inst_before_dir: u64 = st.inst_len;
-    let s_dir: |ral|::RaStatus = |ral|::emit_record_establish(
+    let s_dir: |ral|::RaStatus = |ral|::emit_record_establish_into(
         @mutable st,
         @mutable insts[..],
         @mutable footprints[..],
@@ -427,7 +451,13 @@ public machine test_record_establish_all_five_paths()
             return_dest_place: 50u32
         },
         @dense16[..],
-        2u64
+        2u64,
+        @mutable frag_scratch[..],
+        @mutable cov_scratch[..],
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
     );
     // Dense 16B skips zeroing -> only 2 Store insts directly to result_pointer=99!
     assert_true(|ral|::ra_status_is_ok(s_dir) && st.slot_len == 0u64 && st.inst_len >= inst_before_dir && (st.inst_len - inst_before_dir) == 2u64);
@@ -441,7 +471,7 @@ public machine test_record_establish_all_five_paths()
         scalar_field(16u32, 8u32, 3u32, true)
     ];
     let inst_before_pad: u64 = st.inst_len;
-    let s_pad: |ral|::RaStatus = |ral|::emit_record_establish(
+    let s_pad: |ral|::RaStatus = |ral|::emit_record_establish_into(
         @mutable st,
         @mutable insts[..],
         @mutable footprints[..],
@@ -472,7 +502,13 @@ public machine test_record_establish_all_five_paths()
             return_dest_place: 0u32
         },
         @padded24[..],
-        3u64
+        3u64,
+        @mutable frag_scratch[..],
+        @mutable cov_scratch[..],
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
     );
     assert_true(|ral|::ra_status_is_ok(s_pad) && st.slot_len == 1u64 && st.inst_len >= inst_before_pad && (st.inst_len - inst_before_pad) == 6u64);
 }
@@ -486,6 +522,12 @@ public machine test_structural_array_establish_and_whole_shape_check()
     mutable slots: [|ral|::RaLocalSlot; 8];
     mutable pointers: [|ral|::RaPlacePointer; 8];
     mutable fragments: [|ral|::RaTransportFragment; 8];
+    mutable frag_scratch: [|rr|::ByteRange; 16];
+    mutable cov_scratch: [|rr|::ByteRange; 32];
+    mutable sorted_cov_scratch: [|rr|::ByteRange; 32];
+    mutable merged_scratch: [|rr|::ByteRange; 32];
+    mutable raw_chunks_scratch: [|ral|::RaZeroChunk; 64];
+    mutable coal_chunks_scratch: [|ral|::RaZeroChunk; 64];
 
     // Seed place 1 with pointer, place 2 with 2 out-of-order fragments covering [0..16),
     // place 3 with gapped fragments [0..4) + [8..16).
@@ -521,9 +563,9 @@ public machine test_structural_array_establish_and_whole_shape_check()
     };
     st.fragment_len = 4u64;
 
-    assert_true(|ral|::structural_operand_writes_whole_shape(@pointers[..], 1u64, @fragments[..], 4u64, 1u32, 0u32, 16u32));
-    assert_true(|ral|::structural_operand_writes_whole_shape(@pointers[..], 1u64, @fragments[..], 4u64, 2u32, 0u32, 16u32));
-    assert_true(!|ral|::structural_operand_writes_whole_shape(@pointers[..], 1u64, @fragments[..], 4u64, 3u32, 0u32, 16u32));
+    assert_true(|ral|::structural_operand_writes_whole_shape_into(@pointers[..], 1u64, @fragments[..], 4u64, 1u32, 0u32, 16u32, @mutable frag_scratch[..]));
+    assert_true(|ral|::structural_operand_writes_whole_shape_into(@pointers[..], 1u64, @fragments[..], 4u64, 2u32, 0u32, 16u32, @mutable frag_scratch[..]));
+    assert_true(!|ral|::structural_operand_writes_whole_shape_into(@pointers[..], 1u64, @fragments[..], 4u64, 3u32, 0u32, 16u32, @mutable frag_scratch[..]));
 
     // Dense 2-element structural array with live_length=2 (8 + 16 + 16 = 40 bytes):
     // both elements write whole 16B shape => covered collapses to [0, 40) => ZERO zero-fill stores!
@@ -532,7 +574,7 @@ public machine test_structural_array_establish_and_whole_shape_check()
         |ral|::StructuralArrayElementSpec { src_place: 1u32, src_path_len: 0u32, byte_offset: 8u32 },
         |ral|::StructuralArrayElementSpec { src_place: 2u32, src_path_len: 0u32, byte_offset: 24u32 }
     ];
-    let sa_ok: |ral|::RaStatus = |ral|::emit_structural_array_establish(
+    let sa_ok: |ral|::RaStatus = |ral|::emit_structural_array_establish_into(
         @mutable st,
         @mutable insts[..],
         @mutable footprints[..],
@@ -553,7 +595,13 @@ public machine test_structural_array_establish_and_whole_shape_check()
             literal_alignment: 0u64
         },
         @elems[..],
-        2u64
+        2u64,
+        @mutable frag_scratch[..],
+        @mutable cov_scratch[..],
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
     );
     assert_true(|ral|::ra_status_is_ok(sa_ok));
     assert_true(st.inst_len == 5u64 && st.slot_len == 1u64 && st.pointer_len == 2u64);
@@ -589,7 +637,7 @@ public machine test_structural_array_establish_and_whole_shape_check()
     );
 
     // Negative twin: pooled byte literal with mismatched byte length fails closed.
-    let sa_bad: |ral|::RaStatus = |ral|::emit_structural_array_establish(
+    let sa_bad: |ral|::RaStatus = |ral|::emit_structural_array_establish_into(
         @mutable st,
         @mutable insts[..],
         @mutable footprints[..],
@@ -610,7 +658,13 @@ public machine test_structural_array_establish_and_whole_shape_check()
             literal_alignment: 8u64
         },
         @elems[..],
-        2u64
+        2u64,
+        @mutable frag_scratch[..],
+        @mutable cov_scratch[..],
+        @mutable sorted_cov_scratch[..],
+        @mutable merged_scratch[..],
+        @mutable raw_chunks_scratch[..],
+        @mutable coal_chunks_scratch[..]
     );
     assert_true(
         match sa_bad {
@@ -720,7 +774,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
     init_20_reversed_fragments(@mutable frags20[..], 0u64);
     mutable frag_scratch20: [|rr|::ByteRange; 20];
     assert_true(|ral|::structural_operand_writes_whole_shape_into(@empty_ptrs[..], 0u64, @frags20[..], 20u64, 9u32, 0u32, 80u32, @mutable frag_scratch20[..]));
-    // Negative twins: undersized 16-entry scratch and legacy facade both return false conservatively.
+    // Negative twin: undersized 16-entry scratch returns false conservatively.
     assert_true(!|ral|::structural_operand_writes_whole_shape_into(
         @empty_ptrs[..],
         0u64,
@@ -731,7 +785,6 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
         80u32,
         @mutable frag_scratch20[0u64..16u64]
     ));
-    assert_true(!|ral|::structural_operand_writes_whole_shape(@empty_ptrs[..], 0u64, @frags20[..], 20u64, 9u32, 0u32, 80u32));
 
     // 2. 40-field fully-covered 320B record (> legacy 32 covered-range cap):
     //    _into proves full coverage and emits 0 ZeroBytes instructions (FrameAddress + 40 Stores = 41).
@@ -791,22 +844,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
     );
     assert_true(|ral|::ra_status_is_ok(s_rec) && st_rec.inst_len == 41u64 && !has_zero_bytes_inst(@insts_rec[..], st_rec.inst_len, 0u64));
 
-    // Negative twins: legacy facade caps cov at 32 ranges (redundantly zeroing fields 32..40 -> 44 insts vs 41),
-    // and undersized sorted_cov_scratch (32 < 40) falls back to bulk ZeroBytes.
-    mutable st_rec_leg: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 10u32);
-    let s_rec_leg: |ral|::RaStatus = |ral|::emit_record_establish(
-        @mutable st_rec_leg,
-        @mutable insts_rec[..],
-        @mutable fps_rec[..],
-        @mutable slots_rec[..],
-        @mutable ptrs_rec[..],
-        @mutable rec_frags[..],
-        rec_spec,
-        @fields40[..],
-        40u64
-    );
-    assert_true(|ral|::ra_status_is_ok(s_rec_leg) && st_rec_leg.inst_len == 44u64);
-
+    // Negative twin: undersized sorted_cov_scratch (32 < 40) falls back to bulk ZeroBytes.
     mutable st_rec_short: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 10u32);
     let s_rec_short: |ral|::RaStatus = |ral|::emit_record_establish_into(
         @mutable st_rec_short,
