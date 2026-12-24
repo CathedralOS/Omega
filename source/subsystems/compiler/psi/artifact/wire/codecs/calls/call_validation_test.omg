@@ -1,5 +1,6 @@
 // Unit & parity tests for `task_activation.omg` and `installed_interrupts.omg`.
 
+use {omega_arena}/direct_probe.omg as dp;
 use codecs/machines/task_activation.omg as ta;
 use codecs/providers/installed_interrupts.omg as ii;
 
@@ -18,11 +19,11 @@ data TaskActivationFixture {
     crossings_len: u64;
     live_carry: [|ta|::ActivationLiveCarry; 8];
     live_carry_len: u64;
-    owned_preps: [u32; 8];
+    owned_preps: [|dp|::DirectProbeSlotU32Tag; 16];
     frame_keys: [|ta|::FrameKeyEntry; 8];
-    frame_states: [u32; 8];
+    frame_states: [|dp|::DirectProbeSlotU32Tag; 16];
     coords: [|ta|::ActivationUnresolvedCall; 8];
-    places: [u32; 8];
+    places: [|dp|::DirectProbeSlotU32Tag; 16];
 }
 
 public trait CallValidationTests {
@@ -191,11 +192,11 @@ public machine test_task_activation_unbounded_slices()
     init_frames(@mutable frames[..], 0u64);
     init_demands(@mutable demands[..], 0u64);
 
-    mutable owned_preps: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable owned_preps: [|dp|::DirectProbeSlotU32Tag; 128] = zero_value::<[|dp|::DirectProbeSlotU32Tag; 128]>();
     mutable frame_keys: [|ta|::FrameKeyEntry; 40] = zero_value::<[|ta|::FrameKeyEntry; 40]>();
-    mutable frame_states: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable frame_states: [|dp|::DirectProbeSlotU32Tag; 128] = zero_value::<[|dp|::DirectProbeSlotU32Tag; 128]>();
     mutable coords: [|ta|::ActivationUnresolvedCall; 40] = zero_value::<[|ta|::ActivationUnresolvedCall; 40]>();
-    mutable places: [u32; 40] = zero_value::<[u32; 40]>();
+    mutable places: [|dp|::DirectProbeSlotU32Tag; 128] = zero_value::<[|dp|::DirectProbeSlotU32Tag; 128]>();
 
     // Positive: full 40-demand / 40-frame / 40-state / 40-call / 40-coord / 20-crossing / 40-place module passes.
     assert_ok(|ta|::ta_validate_module_slice(
@@ -222,7 +223,7 @@ public machine test_task_activation_unbounded_slices()
         @unresolved[..],
         @crossings[..],
         @live_carry[..],
-        @mutable owned_preps[..39u64],
+        @mutable owned_preps[..64u64],
         @mutable frame_keys[..],
         @mutable frame_states[..],
         @mutable coords[..],
@@ -252,7 +253,7 @@ public machine test_task_activation_unbounded_slices()
         @live_carry[..],
         @mutable owned_preps[..],
         @mutable frame_keys[..],
-        @mutable frame_states[..39u64],
+        @mutable frame_states[..64u64],
         @mutable coords[..],
         @mutable places[..]
     ) == |ta|::TA_ERR_OVERFLOW);
@@ -282,7 +283,7 @@ public machine test_task_activation_unbounded_slices()
         @mutable frame_keys[..],
         @mutable frame_states[..],
         @mutable coords[..],
-        @mutable places[..39u64]
+        @mutable places[..64u64]
     ) == |ta|::TA_ERR_OVERFLOW);
 
     // Negative: duplicate unresolved coord beyond index 32 is rejected by sorted lookup.
@@ -502,7 +503,7 @@ public machine test_installed_interrupts_validation_and_refusals()
     mutable ii_cbs: [|ii|::InterruptCallbackSpec; 4] = zero_value::<[|ii|::InterruptCallbackSpec; 4]>();
     mutable scratch_calls: [|ii|::InterruptInstallCall; 4] = zero_value::<[|ii|::InterruptInstallCall; 4]>();
     mutable scratch_matched: [bool8; 4] = zero_value::<[bool8; 4]>();
-    mutable scratch_cb_ids: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable scratch_cb_ids: [|dp|::DirectProbeSlotU32Tag; 16] = zero_value::<[|dp|::DirectProbeSlotU32Tag; 16]>();
     // Fast path: 0 calls and 0 registrations passes immediately.
     assert_ok(|ii|::ii_validate_installed_interrupts_slice(
         @ii_calls[0u64..0u64],
@@ -611,7 +612,7 @@ public machine test_installed_interrupts_unbounded_slices()
 
     mutable calls_buf: [|ii|::InterruptInstallCall; 48] = zero_value::<[|ii|::InterruptInstallCall; 48]>();
     mutable calls_matched: [bool8; 48] = zero_value::<[bool8; 48]>();
-    mutable cb_ids_buf: [u32; 58] = zero_value::<[u32; 58]>();
+    mutable cb_ids_buf: [|dp|::DirectProbeSlotU32Tag; 128] = zero_value::<[|dp|::DirectProbeSlotU32Tag; 128]>();
 
     // Positive: 48 calls + 58 callback IDs pass.
     assert_ok(|ii|::ii_validate_installed_interrupts_slice(
@@ -650,7 +651,7 @@ public machine test_installed_interrupts_unbounded_slices()
         @cbs[..],
         @mutable calls_buf[..],
         @mutable calls_matched[..],
-        @mutable cb_ids_buf[..57u64]
+        @mutable cb_ids_buf[..64u64]
     ) == |ii|::II_ERR_OVERFLOW);
 
     // Negative: leftover unmatched install call beyond index 32.

@@ -1,0 +1,308 @@
+// Tier 6A O(1) delta-admission verifier for per-machine modular proof reuse.
+//
+// Combines Section 6 v2 per-machine digests (`interface_summary.omg`), a
+// reverse-caller `CsrTable` (`omega_arena/csr_table.omg`), and O(1)-cleared
+// `EpochMarks` (`omega_arena/epoch_marks.omg`) to classify every machine in
+// linear time as:
+// - `DELTA_ADMIT_REUSE`: unchanged body and ABI, equal module declaration
+//   tables, and no direct callee with a changed ABI.
+// - `DELTA_ADMIT_RECHECK_BODY`: body digest changed while `abi_hash` stayed
+//   equal; callers are not invalidated.
+// - `DELTA_ADMIT_RECHECK_ABI`: own `abi_hash` changed, a direct callee's
+//   `abi_hash` changed, module declaration tables changed, or a digest was zero.
+//
+// Fails closed on mismatched slice lengths, zero digests, unequal declaration
+// tables, or malformed CSR ranges.
+
+use {omega_arena}/csr_table.omg as csr;
+use {omega_arena}/epoch_marks.omg as em;
+use loading_and_sections.omg as loading;
+
+public const DELTA_OK: u8 = 0u8;
+public const DELTA_ERR_LENGTH_MISMATCH: u8 = 1u8;
+public const DELTA_ERR_BAD_CSR: u8 = 2u8;
+public const DELTA_ERR_MARKS_TOO_SMALL: u8 = 3u8;
+
+public const DELTA_ADMIT_REUSE: u8 = 0u8;
+public const DELTA_ADMIT_RECHECK_BODY: u8 = 1u8;
+public const DELTA_ADMIT_RECHECK_ABI: u8 = 2u8;
+
+public data DeltaAdmitResult [copy] {
+    status: u8;
+    reused_count: u64;
+    recheck_body_count: u64;
+    recheck_abi_count: u64;
+}
+
+machine delta_result_err(
+    status: u8
+) -> DeltaAdmitResult {
+    DeltaAdmitResult {
+        status: status,
+        reused_count: 0u64,
+        recheck_body_count: 0u64,
+        recheck_abi_count: 0u64
+    }
+}
+
+public machine delta_admit_compute(
+    machine_count: u32,
+    declarations_equal: bool8,
+    prev_abi: @[u64],
+    next_abi: @[u64],
+    prev_content: @[[u8; 32]],
+    next_content: @[[u8; 32]],
+    rev_csr_header: @|csr|::CsrHeader,
+    rev_csr_offsets: @[u32],
+    rev_csr_callers: @[u32],
+    dirty_header: @mutable |em|::EpochMarksHeader,
+    dirty_marks: @mutable [u32],
+    verdicts_out: @mutable [u8]
+) -> DeltaAdmitResult {
+    let count: u64 = machine_count as u64;
+    transition {
+        prev_abi.length < count || next_abi.length < count || prev_content.length < count || next_content.length < count || verdicts_out.length < count ->
+            delta_result_err(DELTA_ERR_LENGTH_MISMATCH),
+        rev_csr_header.row_count != machine_count || (count + 1u64) > rev_csr_offsets.length || (rev_csr_header.item_count as u64) > rev_csr_callers.length || rev_csr_offsets[0u64] != 0u32 || rev_csr_offsets[count] != rev_csr_header.item_count ->
+            delta_result_err(DELTA_ERR_BAD_CSR),
+        !|em|::epoch_marks_clear_and_resize(dirty_header, dirty_marks, count) -> delta_result_err(DELTA_ERR_MARKS_TOO_SMALL),
+        !declarations_equal -> {
+            fill_verdicts_abi(verdicts_out, count, 0u64);
+            DeltaAdmitResult {
+                status: DELTA_OK,
+                reused_count: 0u64,
+                recheck_body_count: 0u64,
+                recheck_abi_count: count
+            }
+        },
+        _ -> {
+            let zero32: [u8; 32] = |loading|::bytes32_zero();
+            let mark_status: u8 = mark_abi_changes(
+                machine_count,
+                count,
+                prev_abi,
+                next_abi,
+                prev_content,
+                next_content,
+                zero32,
+                rev_csr_header,
+                rev_csr_offsets,
+                rev_csr_callers,
+                dirty_header,
+                dirty_marks,
+                0u32
+            );
+            transition mark_status != DELTA_OK {
+                true -> delta_result_err(mark_status),
+                false -> classify_machines(count, prev_content, next_content, zero32, dirty_header, dirty_marks, verdicts_out, 0u64, 0u64, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine fill_verdicts_abi(
+        verdicts: @mutable [u8],
+        limit: u64,
+        index: u64
+    )
+        requires limit <= verdicts.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                verdicts[index] = DELTA_ADMIT_RECHECK_ABI;
+                fill_verdicts_abi(verdicts, limit, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine mark_direct_callers(
+        callers: @[u32],
+        dirty_header: @mutable |em|::EpochMarksHeader,
+        dirty_marks: @mutable [u32],
+        index: u64,
+        end: u64
+    ) -> u8
+        requires index <= end && end <= callers.length
+        terminates by end - index {
+        transition index < end {
+            true -> {
+                let caller: u32 = callers[index];
+                let marked: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(dirty_header, dirty_marks, caller);
+                transition !marked.ok {
+                    true -> DELTA_ERR_BAD_CSR,
+                    false -> mark_direct_callers(callers, dirty_header, dirty_marks, index + 1u64, end)
+                }
+            },
+            false -> DELTA_OK
+        }
+    }
+
+    machine mark_abi_changes(
+        machine_count: u32,
+        count: u64,
+        prev_abi: @[u64],
+        next_abi: @[u64],
+        prev_content: @[[u8; 32]],
+        next_content: @[[u8; 32]],
+        zero32: [u8; 32],
+        rev_csr_header: @|csr|::CsrHeader,
+        rev_csr_offsets: @[u32],
+        rev_csr_callers: @[u32],
+        dirty_header: @mutable |em|::EpochMarksHeader,
+        dirty_marks: @mutable [u32],
+        callee: u32
+    ) -> u8
+        requires count == machine_count as u64
+            && prev_abi.length >= count
+            && next_abi.length >= count
+            && prev_content.length >= count
+            && next_content.length >= count
+            && callee <= machine_count
+        terminates by machine_count - callee {
+        transition callee < machine_count {
+            true -> {
+                let idx: u64 = callee as u64;
+                let abi_invalid: bool8 = prev_abi[idx] == 0u64 || next_abi[idx] == 0u64 || prev_abi[idx] != next_abi[idx] || |loading|::bytes32_eq(
+                    prev_content[idx],
+                    zero32
+                ) || |loading|::bytes32_eq(next_content[idx], zero32);
+                transition abi_invalid {
+                    false ->
+                        mark_abi_changes(
+                            machine_count,
+                            count,
+                            prev_abi,
+                            next_abi,
+                            prev_content,
+                            next_content,
+                            zero32,
+                            rev_csr_header,
+                            rev_csr_offsets,
+                            rev_csr_callers,
+                            dirty_header,
+                            dirty_marks,
+                            callee + 1u32
+                        ),
+                    true -> {
+                        let self_mark: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(dirty_header, dirty_marks, callee);
+                        let range: |csr|::CsrRowRange = |csr|::csr_row_range(rev_csr_header, rev_csr_offsets, rev_csr_callers.length, callee);
+                        transition !self_mark.ok || !range.valid || range.start > range.end || range.end > rev_csr_callers.length {
+                            true -> DELTA_ERR_BAD_CSR,
+                            false -> {
+                                let caller_status: u8 = mark_direct_callers(rev_csr_callers, dirty_header, dirty_marks, range.start, range.end);
+                                transition caller_status != DELTA_OK {
+                                    true -> caller_status,
+                                    false ->
+                                        mark_abi_changes(
+                                            machine_count,
+                                            count,
+                                            prev_abi,
+                                            next_abi,
+                                            prev_content,
+                                            next_content,
+                                            zero32,
+                                            rev_csr_header,
+                                            rev_csr_offsets,
+                                            rev_csr_callers,
+                                            dirty_header,
+                                            dirty_marks,
+                                            callee + 1u32
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            false -> DELTA_OK
+        }
+    }
+
+    machine classify_machines(
+        count: u64,
+        prev_content: @[[u8; 32]],
+        next_content: @[[u8; 32]],
+        zero32: [u8; 32],
+        dirty_header: @|em|::EpochMarksHeader,
+        dirty_marks: @[u32],
+        verdicts_out: @mutable [u8],
+        index: u64,
+        reused: u64,
+        recheck_body: u64,
+        recheck_abi: u64
+    ) -> DeltaAdmitResult
+        requires count <= 4294967295u64
+            && prev_content.length >= count
+            && next_content.length >= count
+            && verdicts_out.length >= count
+            && index <= count
+            && reused <= index
+            && recheck_body <= index
+            && recheck_abi <= index
+        terminates by count - index {
+        transition index < count {
+            true -> {
+                let id: u32 = index as u32;
+                let dirty: bool8 = |em|::epoch_marks_is_marked(dirty_header, dirty_marks, id);
+                let body_changed: bool8 = !|loading|::bytes32_eq(prev_content[index], next_content[index]) || |loading|::bytes32_eq(prev_content[index], zero32)
+                    || |loading|::bytes32_eq(next_content[index], zero32);
+                transition {
+                    dirty -> {
+                        verdicts_out[index] = DELTA_ADMIT_RECHECK_ABI;
+                        classify_machines(
+                            count,
+                            prev_content,
+                            next_content,
+                            zero32,
+                            dirty_header,
+                            dirty_marks,
+                            verdicts_out,
+                            index + 1u64,
+                            reused,
+                            recheck_body,
+                            recheck_abi + 1u64
+                        )
+                    },
+                    body_changed -> {
+                        verdicts_out[index] = DELTA_ADMIT_RECHECK_BODY;
+                        classify_machines(
+                            count,
+                            prev_content,
+                            next_content,
+                            zero32,
+                            dirty_header,
+                            dirty_marks,
+                            verdicts_out,
+                            index + 1u64,
+                            reused,
+                            recheck_body + 1u64,
+                            recheck_abi
+                        )
+                    },
+                    _ -> {
+                        verdicts_out[index] = DELTA_ADMIT_REUSE;
+                        classify_machines(
+                            count,
+                            prev_content,
+                            next_content,
+                            zero32,
+                            dirty_header,
+                            dirty_marks,
+                            verdicts_out,
+                            index + 1u64,
+                            reused + 1u64,
+                            recheck_body,
+                            recheck_abi
+                        )
+                    }
+                }
+            },
+            false -> DeltaAdmitResult {
+                    status: DELTA_OK,
+                    reused_count: reused,
+                    recheck_body_count: recheck_body,
+                    recheck_abi_count: recheck_abi
+                }
+        }
+    }
+}
