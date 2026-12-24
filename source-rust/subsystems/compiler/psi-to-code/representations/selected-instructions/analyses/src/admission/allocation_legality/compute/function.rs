@@ -3,7 +3,10 @@
 
 use register_model::{ValidatedPhysicalRegisterModel, ValidatedRegisterReservationProfile};
 
-use super::{early_clobbers, fixed_views, live_points, view_candidates::CandidateViews};
+use super::{
+    early_clobbers, fixed_views, live_points,
+    view_candidates::{CandidateViews, CandidateViewsScratch},
+};
 use crate::{AllocationLegalityError, ValidatedAllocatorAvailability};
 use register_homes::{FunctionAllocationLegality, VirtualRegisterAllocationLegality};
 use selected_instructions::{ArchitecturalUnitLiveRange, FunctionLiveRanges, LiveRangePoint};
@@ -147,6 +150,7 @@ fn unchanged_point_limit(
 pub struct LegalityScratch {
     write_points: Vec<LiveRangePoint>,
     boundaries: Vec<LiveRangePoint>,
+    views_pool: Vec<CandidateViewsScratch>,
 }
 
 pub(crate) fn compute_reusing(
@@ -265,113 +269,125 @@ pub(crate) fn compute_reusing_with_scratch(
     };
     let write_points = &mut scratch.write_points;
     let boundaries = &mut scratch.boundaries;
+    let views_pool = &mut scratch.views_pool;
     write_points.clear();
     boundaries.clear();
-    let mut register_legality =
-        |reg_index: usize,
-         register: &selected_instructions::VirtualLiveRange|
-         -> Result<VirtualRegisterAllocationLegality, AllocationLegalityError> {
-            let class_index = usize::from(register.class.0);
-            let prepared = availability.classes.get(class_index).ok_or(
-                AllocationLegalityError::UnknownClass {
-                    function: function_index,
-                    register: register.virtual_register.0,
-                    class: register.class.0,
-                },
-            )?;
-            let allow_vl = prepared.requires_vl_check()
-                && evex_eligible
-                    .get(register.virtual_register.0 as usize)
-                    .copied()
-                    .unwrap_or(false);
-            let occurrences = function.occurrences(register);
-            let fixed_constraints = function.fixed_constraints(register);
-            let fragments = function.fragments(register);
-            // Changes to an opcode or its guard need not move an occurrence.
-            if let Some((prev_ranges, prev_legality, limit)) = reuse_state
-                && !prepared.requires_vl_check()
-                && fragments.last().is_none_or(|f| f.end <= limit)
-                && let Some(prev_reg) = prev_ranges.virtual_registers.get(reg_index)
-                && let Some(prev_leg) = prev_legality.virtual_registers.get(reg_index)
-                && prev_reg.virtual_register == register.virtual_register
-                && prev_reg.class == register.class
-                && prev_leg.virtual_register == register.virtual_register
-                && prev_leg.class == register.class
-                && prev_leg
-                    .spans
-                    .iter()
-                    .all(|span| !span.candidates.is_empty())
-                && prev_ranges.fragments(prev_reg) == fragments
-                && prev_ranges.fixed_constraints(prev_reg) == fixed_constraints
-                && prev_ranges.occurrences(prev_reg) == occurrences
-            {
-                return Ok(prev_leg.clone());
-            }
-            let available = availability.unconstrained_views(register.class).ok_or(
-                AllocationLegalityError::UnknownClass {
-                    function: function_index,
-                    register: register.virtual_register.0,
-                    class: register.class.0,
-                },
-            )?;
-            let entry_point = fragments
-                .first()
-                .map(|fragment| (fragment.block, fragment.start));
-            if banks.is_empty() {
-                banks.resize_with(availability.classes.len(), || [None, None]);
-            }
-            let candidates = banks[class_index][usize::from(allow_vl)].get_or_insert_with(|| {
-                Box::new(CandidateViews::new(
-                    function,
-                    prepared.get(allow_vl),
-                    physical,
-                    reservations,
-                ))
-            });
-            let spans = live_points::compute_with_scratch(
-                function_index,
-                register,
-                occurrences,
-                fixed_constraints,
-                fragments,
-                available,
-                entry_point,
-                candidates,
-                &after_direct_call,
-                write_points,
-                boundaries,
-            )?;
-            let early_reg_slot = register.virtual_register.0 as usize;
-            let early_slice = if early_reg_slot + 1 < early_offsets.len() {
-                &early_items[early_offsets[early_reg_slot]..early_offsets[early_reg_slot + 1]]
-            } else {
-                &[][..]
+    let result = (|| -> Result<FunctionAllocationLegality, AllocationLegalityError> {
+        let mut register_legality =
+            |reg_index: usize,
+             register: &selected_instructions::VirtualLiveRange|
+             -> Result<VirtualRegisterAllocationLegality, AllocationLegalityError> {
+                let class_index = usize::from(register.class.0);
+                let prepared = availability.classes.get(class_index).ok_or(
+                    AllocationLegalityError::UnknownClass {
+                        function: function_index,
+                        register: register.virtual_register.0,
+                        class: register.class.0,
+                    },
+                )?;
+                let allow_vl = prepared.requires_vl_check()
+                    && evex_eligible
+                        .get(register.virtual_register.0 as usize)
+                        .copied()
+                        .unwrap_or(false);
+                let occurrences = function.occurrences(register);
+                let fixed_constraints = function.fixed_constraints(register);
+                let fragments = function.fragments(register);
+                // Changes to an opcode or its guard need not move an occurrence.
+                if let Some((prev_ranges, prev_legality, limit)) = reuse_state
+                    && !prepared.requires_vl_check()
+                    && fragments.last().is_none_or(|f| f.end <= limit)
+                    && let Some(prev_reg) = prev_ranges.virtual_registers.get(reg_index)
+                    && let Some(prev_leg) = prev_legality.virtual_registers.get(reg_index)
+                    && prev_reg.virtual_register == register.virtual_register
+                    && prev_reg.class == register.class
+                    && prev_leg.virtual_register == register.virtual_register
+                    && prev_leg.class == register.class
+                    && prev_leg
+                        .spans
+                        .iter()
+                        .all(|span| !span.candidates.is_empty())
+                    && prev_ranges.fragments(prev_reg) == fragments
+                    && prev_ranges.fixed_constraints(prev_reg) == fixed_constraints
+                    && prev_ranges.occurrences(prev_reg) == occurrences
+                {
+                    return Ok(prev_leg.clone());
+                }
+                let available = availability.unconstrained_views(register.class).ok_or(
+                    AllocationLegalityError::UnknownClass {
+                        function: function_index,
+                        register: register.virtual_register.0,
+                        class: register.class.0,
+                    },
+                )?;
+                let entry_point = fragments
+                    .first()
+                    .map(|fragment| (fragment.block, fragment.start));
+                if banks.is_empty() {
+                    banks.resize_with(availability.classes.len(), || [None, None]);
+                }
+                let candidates =
+                    banks[class_index][usize::from(allow_vl)].get_or_insert_with(|| {
+                        let recycled = views_pool.pop().unwrap_or_default();
+                        Box::new(CandidateViews::new_reusing(
+                            function,
+                            prepared.get(allow_vl),
+                            physical,
+                            reservations,
+                            recycled,
+                        ))
+                    });
+                let spans = live_points::compute_with_scratch(
+                    function_index,
+                    register,
+                    occurrences,
+                    fixed_constraints,
+                    fragments,
+                    available,
+                    entry_point,
+                    candidates,
+                    &after_direct_call,
+                    write_points,
+                    boundaries,
+                )?;
+                let early_reg_slot = register.virtual_register.0 as usize;
+                let early_slice = if early_reg_slot + 1 < early_offsets.len() {
+                    &early_items[early_offsets[early_reg_slot]..early_offsets[early_reg_slot + 1]]
+                } else {
+                    &[][..]
+                };
+                let early_clobber_points = early_clobbers::compute(
+                    function_index,
+                    early_slice,
+                    register,
+                    fixed_constraints,
+                    candidates,
+                )?;
+                let entry_transitions = fixed_views::entry_transitions(fixed_constraints);
+                Ok(VirtualRegisterAllocationLegality {
+                    virtual_register: register.virtual_register,
+                    class: register.class,
+                    spans,
+                    early_clobber_points,
+                    entry_transitions,
+                })
             };
-            let early_clobber_points = early_clobbers::compute(
-                function_index,
-                early_slice,
-                register,
-                fixed_constraints,
-                candidates,
-            )?;
-            let entry_transitions = fixed_views::entry_transitions(fixed_constraints);
-            Ok(VirtualRegisterAllocationLegality {
-                virtual_register: register.virtual_register,
-                class: register.class,
-                spans,
-                early_clobber_points,
-                entry_transitions,
-            })
-        };
-    // A fallible `collect` cannot presize its rows; the register count is known.
-    let mut virtual_registers = Vec::with_capacity(function.virtual_registers.len());
-    for (reg_index, register) in function.virtual_registers.iter().enumerate() {
-        virtual_registers.push(register_legality(reg_index, register)?);
+        // A fallible `collect` cannot presize its rows; the register count is known.
+        let mut virtual_registers = Vec::with_capacity(function.virtual_registers.len());
+        for (reg_index, register) in function.virtual_registers.iter().enumerate() {
+            virtual_registers.push(register_legality(reg_index, register)?);
+        }
+        Ok(FunctionAllocationLegality {
+            machine: function.machine,
+            virtual_registers,
+        })
+    })();
+    for pair in banks {
+        for slot in pair.into_iter().flatten() {
+            views_pool.push(slot.into_scratch());
+        }
     }
-    Ok(FunctionAllocationLegality {
-        machine: function.machine,
-        virtual_registers,
-    })
+    result
 }
 
 #[cfg(test)]

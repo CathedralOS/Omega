@@ -41,7 +41,6 @@ pub use identity::{
     machine_effect_catalog_identity, saturating_family_tag, trapping_family_tag,
 };
 use register_model::RegisterConstraintFamily::SystemCall;
-use register_model::find_register_constraint;
 use register_model::{RegisterConstraintCatalogIdentity, RegisterConstraintKey, RegisterViewId};
 use target::NativeTarget;
 
@@ -83,11 +82,9 @@ pub fn validate_machine_effect_catalog(
         return Err(MachineEffectCatalogValidationError::DeclarationRosterMismatch);
     }
     for declaration in &catalog.declarations {
-        let row =
-            find_register_constraint(&constraints.catalog().constraints, declaration.constraint)
-                .ok_or(MachineEffectCatalogValidationError::UnknownConstraint(
-                    declaration.semantic,
-                ))?;
+        let row = constraints.constraint(declaration.constraint).ok_or(
+            MachineEffectCatalogValidationError::UnknownConstraint(declaration.semantic),
+        )?;
         validate_declaration(catalog.target.architecture, row, declaration)?;
     }
     let identity = machine_effect_catalog_identity(&catalog);

@@ -11,11 +11,9 @@ pub(crate) fn select<'a>(
     constraints: &'a PreparedRegisterConstraintCatalog,
     keys: &TargetRegisterEnvironmentConstraintKeys,
 ) -> Result<&'a RegisterInstructionConstraint, PressureRematerializationError> {
-    let row = register_model::find_register_constraint(
-        &constraints.catalog().constraints,
-        keys.materialize_i64,
-    )
-    .ok_or(PressureRematerializationError::MaterializeConstraintMismatch)?;
+    let row = constraints
+        .constraint(keys.materialize_i64)
+        .ok_or(PressureRematerializationError::MaterializeConstraintMismatch)?;
     let [result] = row.operands.as_slice() else {
         return Err(PressureRematerializationError::MaterializeConstraintMismatch);
     };

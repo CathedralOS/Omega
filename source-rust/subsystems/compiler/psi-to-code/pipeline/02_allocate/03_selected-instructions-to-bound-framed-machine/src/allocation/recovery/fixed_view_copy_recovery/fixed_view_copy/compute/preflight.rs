@@ -53,11 +53,9 @@ pub(crate) fn copy_row<'a>(
     constraints: &'a PreparedRegisterConstraintCatalog,
     selected_keys: &TargetRegisterEnvironmentConstraintKeys,
 ) -> Result<&'a RegisterInstructionConstraint, FixedViewCopyError> {
-    let row = register_model::find_register_constraint(
-        &constraints.catalog().constraints,
-        selected_keys.copy_i64,
-    )
-    .ok_or(FixedViewCopyError::CopyConstraintMismatch)?;
+    let row = constraints
+        .constraint(selected_keys.copy_i64)
+        .ok_or(FixedViewCopyError::CopyConstraintMismatch)?;
     if !crate::allocation::rewrites::declares_pair(
         row,
         RegisterOperandAccess::Use,

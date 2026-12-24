@@ -158,6 +158,7 @@ fn validate_catalog_roots(
     Ok(())
 }
 
+#[inline]
 fn check_operands(
     function: &SelectedFunction,
     operands: &[selected_instructions::SelectedOperand],
@@ -170,43 +171,63 @@ fn check_operands(
             required.len()
         ));
     }
+    let vregs = function.virtual_registers.as_slice();
     for (operand, expected) in operands.iter().zip(required) {
-        let number = expected.operand;
         let register_id = operand.virtual_register;
-        let register = function
-            .virtual_registers
-            .get(register_id.0 as usize)
-            .ok_or_else(|| {
-                format!(
-                    "operand {number} refers to missing virtual register {}",
-                    register_id.0
-                )
-            })?;
-
-        check_operand_field(number, "number", number, operand.operand)?;
-        check_operand_field(number, "access", expected.access, operand.access)?;
-        check_operand_field(number, "register class", expected.class, operand.class)?;
-        check_operand_field(
-            number,
-            "fixed register view",
-            expected.fixed_view,
-            operand.fixed_view,
-        )?;
-        check_operand_field(number, "tied operand", expected.tied_to, operand.tied_to)?;
-        check_operand_field(
-            number,
-            "early clobber",
-            expected.early_clobber,
-            operand.early_clobber,
-        )?;
-        check_operand_field(number, "virtual register ID", register_id.0, register.id.0)?;
-        check_operand_field(
-            number,
-            "declared register class",
-            expected.class,
-            register.class,
-        )?;
+        if operand.operand == expected.operand
+            && operand.access == expected.access
+            && operand.class == expected.class
+            && operand.fixed_view == expected.fixed_view
+            && operand.tied_to == expected.tied_to
+            && operand.early_clobber == expected.early_clobber
+            && let Some(register) = vregs.get(register_id.0 as usize)
+            && register.id.0 == register_id.0
+            && register.class == expected.class
+        {
+            continue;
+        }
+        return check_operands_mismatch(vregs, operand, expected);
     }
+    Ok(())
+}
+
+#[cold]
+fn check_operands_mismatch(
+    vregs: &[selected_instructions::VirtualRegister],
+    operand: &selected_instructions::SelectedOperand,
+    expected: &register_model::RegisterOperandConstraint,
+) -> Result<(), String> {
+    let number = expected.operand;
+    let register_id = operand.virtual_register;
+    let register = vregs.get(register_id.0 as usize).ok_or_else(|| {
+        format!(
+            "operand {number} refers to missing virtual register {}",
+            register_id.0
+        )
+    })?;
+    check_operand_field(number, "number", number, operand.operand)?;
+    check_operand_field(number, "access", expected.access, operand.access)?;
+    check_operand_field(number, "register class", expected.class, operand.class)?;
+    check_operand_field(
+        number,
+        "fixed register view",
+        expected.fixed_view,
+        operand.fixed_view,
+    )?;
+    check_operand_field(number, "tied operand", expected.tied_to, operand.tied_to)?;
+    check_operand_field(
+        number,
+        "early clobber",
+        expected.early_clobber,
+        operand.early_clobber,
+    )?;
+    check_operand_field(number, "virtual register ID", register_id.0, register.id.0)?;
+    check_operand_field(
+        number,
+        "declared register class",
+        expected.class,
+        register.class,
+    )?;
     Ok(())
 }
 
@@ -397,13 +418,20 @@ fn compute_instruction(
         &constraint,
         exact_declaration(function.machine, instruction, declarations_by_key)?,
     )?;
+    let unit_list = |slice: &[register_model::RegisterUnitId]| {
+        if slice.is_empty() {
+            register_model::RegisterUnitList::new()
+        } else {
+            register_model::RegisterUnitList::from_slice(slice)
+        }
+    };
     Ok(InstructionMachineEffects {
         instruction: instruction.id,
         kind: instruction.kind,
         constraint: instruction.constraint,
-        unit_uses: register_model::RegisterUnitList::from_slice(&instruction.implicit_uses),
-        unit_defs: register_model::RegisterUnitList::from_slice(&instruction.implicit_defs),
-        unit_clobbers: register_model::RegisterUnitList::from_slice(&instruction.clobbers),
+        unit_uses: unit_list(&instruction.implicit_uses),
+        unit_defs: unit_list(&instruction.implicit_defs),
+        unit_clobbers: unit_list(&instruction.clobbers),
         memory: declaration.memory,
         trap: declaration.trap,
         barrier: declaration.barrier,
@@ -435,17 +463,9 @@ fn exact_declaration<'a>(
 }
 
 #[inline]
-fn mix_u64(mut value: u64) -> u64 {
-    value ^= value >> 33;
-    value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    value ^= value >> 33;
-    value = value.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
-    value ^ (value >> 33)
-}
-
-#[inline]
 fn hash_constraint_key(key: register_model::RegisterConstraintKey) -> u64 {
-    mix_u64((u64::from(key.family.tag()) << 32) | u64::from(key.variant))
+    ((u64::from(key.family.tag()) << 32) | u64::from(key.variant))
+        .wrapping_mul(0x517c_c1b7_2722_0a95)
 }
 
 #[inline]
@@ -455,7 +475,7 @@ fn hash_declaration_key(
 ) -> u64 {
     let mut hasher = SemanticKeyHasher(0);
     std::hash::Hash::hash(&semantic, &mut hasher);
-    mix_u64(hasher.0 ^ hash_constraint_key(constraint).rotate_left(17))
+    (hasher.0 ^ hash_constraint_key(constraint).rotate_left(17)).wrapping_mul(0x517c_c1b7_2722_0a95)
 }
 
 struct SemanticKeyHasher(u64);
@@ -468,24 +488,24 @@ impl std::hash::Hasher for SemanticKeyHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
         for &byte in bytes {
-            self.0 = self.0.wrapping_mul(0x100_0000_01b3) ^ u64::from(byte);
+            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
         }
     }
     #[inline]
     fn write_u8(&mut self, value: u8) {
-        self.0 = self.0.wrapping_mul(0x100_0000_01b3) ^ u64::from(value);
+        self.0 = (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
     #[inline]
     fn write_u16(&mut self, value: u16) {
-        self.0 = self.0.wrapping_mul(0x100_0000_01b3) ^ u64::from(value);
+        self.0 = (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
     #[inline]
     fn write_u32(&mut self, value: u32) {
-        self.0 = self.0.wrapping_mul(0x100_0000_01b3) ^ u64::from(value);
+        self.0 = (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
     #[inline]
     fn write_u64(&mut self, value: u64) {
-        self.0 = self.0.wrapping_mul(0x100_0000_01b3) ^ value;
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
     #[inline]
     fn write_usize(&mut self, value: usize) {

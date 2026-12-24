@@ -184,31 +184,33 @@ pub(super) fn interference_with_domains_scratch(
     if rows.len() <= 1 {
         return VirtualInterferences::new();
     }
-    let mut max_block_id = 0usize;
-    let mut total_intervals = 0usize;
-    for range in rows {
-        for fragment in &virtual_fragments[range.fragments.as_range()] {
-            if fragment.start < fragment.end {
-                total_intervals += 1;
-                let bid = fragment.block.0 as usize;
-                if bid > max_block_id {
-                    max_block_id = bid;
-                }
-            }
-        }
-    }
-    if total_intervals == 0 {
-        return VirtualInterferences::new();
-    }
-
     let rows_sorted = rows
         .windows(2)
         .all(|pair| pair[0].virtual_register < pair[1].virtual_register);
 
+    // Derive `max_block_id` directly from `block_domains` (O(B)) instead of
+    // scanning every fragment (O(F)) before the full/partial classification pass.
+    let mut max_block_id = 0usize;
+    let domain_max_block_id = if !block_domains.is_empty() {
+        let mut max_id = 0usize;
+        for domain in block_domains {
+            let bid = domain.block.0 as usize;
+            if bid > max_id {
+                max_id = bid;
+            }
+        }
+        Some(max_id)
+    } else {
+        None
+    };
+
     // Fast path when block IDs are dense (< 65536) and block domains are known: partition each
     // block's fragments into full-block live ranges (OR'd via word-parallel bitsets) and partial
     // fragments (linear-scanned up to `LINEAR_SCAN_LIMIT` or queried via an interval tree).
-    if max_block_id < 65536 && !block_domains.is_empty() {
+    if let Some(d_max) = domain_max_block_id
+        && d_max < 65536
+    {
+        max_block_id = d_max;
         let num_slots = max_block_id + 1;
         let word_count = rows.len().div_ceil(64);
         scratch.block_bounds.clear();
@@ -231,10 +233,12 @@ pub(super) fn interference_with_domains_scratch(
         scratch.partial_counts.resize(num_slots, 0u32);
         let partial_counts = &mut scratch.partial_counts;
         let mut total_partials = 0usize;
+        let mut any_interval = false;
         for (row, range) in rows.iter().enumerate() {
             let w = (row >> 6) as u32;
             for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
+                    any_interval = true;
                     let bid = fragment.block.0 as usize;
                     let (b_start, b_end) = block_bounds[bid];
                     if b_start < b_end && fragment.start.0 <= b_start && fragment.end.0 >= b_end {
@@ -250,6 +254,9 @@ pub(super) fn interference_with_domains_scratch(
                     }
                 }
             }
+        }
+        if !any_interval {
+            return VirtualInterferences::new();
         }
 
         let mut total_full_words = 0usize;
@@ -453,6 +460,24 @@ pub(super) fn interference_with_domains_scratch(
         }
     }
 
+    if domain_max_block_id.is_none() {
+        let mut any_interval = false;
+        for range in rows {
+            for fragment in &virtual_fragments[range.fragments.as_range()] {
+                if fragment.start < fragment.end {
+                    any_interval = true;
+                    let bid = fragment.block.0 as usize;
+                    if bid > max_block_id {
+                        max_block_id = bid;
+                    }
+                }
+            }
+        }
+        if !any_interval {
+            return VirtualInterferences::new();
+        }
+    }
+
     let mut pairs = VirtualInterferences::new();
     scratch.seen.clear();
     scratch.seen.resize(rows.len(), u32::MAX);
@@ -480,6 +505,7 @@ pub(super) fn interference_with_domains_scratch(
         scratch.cursors.clear();
         scratch.cursors.extend_from_slice(&offsets[..num_slots]);
         let cursors = &mut scratch.cursors;
+        let total_intervals = offsets[num_slots] as usize;
         scratch.intervals.clear();
         scratch.intervals.resize(
             total_intervals,

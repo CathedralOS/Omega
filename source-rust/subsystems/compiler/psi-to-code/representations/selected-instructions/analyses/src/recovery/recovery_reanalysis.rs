@@ -101,11 +101,13 @@ impl PartialLegalityRecoveryFacts {
         let count = next_plan.functions.len();
         let base_liveness_functions = &base_liveness.plan().functions;
         let base_range_functions = &base_ranges.plan().functions;
-        let (previous_evex, evex) = (
-            (!cached_legality.is_empty())
-                .then(|| allocation_legality::compute::EvexVl::new(prev_plan)),
-            allocation_legality::compute::EvexVl::new(next_plan),
-        );
+        let (previous_evex, evex) = if !cached_legality.is_empty() {
+            let (prev_evex, next_evex) =
+                allocation_legality::compute::EvexVl::new_pair(prev_plan, next_plan);
+            (Some(prev_evex), next_evex)
+        } else {
+            (None, allocation_legality::compute::EvexVl::new(next_plan))
+        };
         let analyze = |index: usize, scratch: &mut ReanalysisScratch| {
             let function = &next_plan.functions[index];
             let abi = next_plan.contracts.function_abi(function.machine);
@@ -481,10 +483,8 @@ impl UnsealedRecoveryFacts {
         let next_plan = selected.selected_plan();
         let count = next_plan.functions.len();
         let availability_unchanged = self.availability == availability.receipt().identity();
-        let (previous_evex, evex) = (
-            allocation_legality::compute::EvexVl::new(prev_plan),
-            allocation_legality::compute::EvexVl::new(next_plan),
-        );
+        let (previous_evex, evex) =
+            allocation_legality::compute::EvexVl::new_pair(prev_plan, next_plan);
         let mut next = Self {
             selected: selected.shared_selected_plan(),
             availability: availability.receipt().identity(),
