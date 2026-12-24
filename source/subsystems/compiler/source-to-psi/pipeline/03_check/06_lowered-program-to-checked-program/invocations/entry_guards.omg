@@ -7242,9 +7242,9 @@ machine find_call_result_offset(
                 let pstart: u64 = callee.param_start as u64;
                 let param_off: u64 = (up_local -| pstart) -| 1u64;
                 let arg_pos: u64 = (call_inst.arg_b as u64) +| param_off;
-                let row_ok: bool8 = row.owner == callee_slot && row.field_offset == 0u32 && !row.is_length && !row.strict && (!require_exact_equal || row.equal)
-                    && up_local > pstart && param_off < (callee.param_count as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length
-                    && program.args[arg_pos] != 0u32;
+                let row_ok: bool8 = row.owner == callee_slot && !row.has_sentinel && row.field_offset == 0u32 && !row.is_length && !row.strict
+                    && (!require_exact_equal || row.equal) && up_local > pstart && param_off < (callee.param_count as u64) && arg_pos < (program.arg_count as u64)
+                    && arg_pos < program.args.length && program.args[arg_pos] != 0u32;
                 transition row_ok {
                     true -> CallOffsetStep {
                             found: true,

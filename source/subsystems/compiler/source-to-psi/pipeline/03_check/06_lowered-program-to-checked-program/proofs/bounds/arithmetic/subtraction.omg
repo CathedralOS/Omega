@@ -513,7 +513,7 @@ machine scan_result_upper_bounds(
         true -> false,
         false -> {
             let row: |ir|::ResultUpperBound = program.result_upper_bounds[index];
-            let matched: bool8 = row.owner == callee_slot && row.field_offset == 0u32 && row.offset == 0u64 && call_upper_param_matches(
+            let matched: bool8 = row.owner == callee_slot && !row.has_sentinel && row.field_offset == 0u32 && row.offset == 0u64 && call_upper_param_matches(
                 program,
                 facts,
                 callee,
