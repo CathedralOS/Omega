@@ -836,7 +836,6 @@
 56 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/bounds/correlated_rem/bounds_correlated_rem.omg
 56 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/bounds/shift_mul_quot/bounds_shift_mul_quot.omg
 92 source/subsystems/compiler/psi/semantics/proofs/bounded/kernel/kernel_decision_rules.omg
-116 source/subsystems/compiler/psi/semantics/proofs/bounded/predicate_denotation/propositional_and_traversal.omg
 64 source/subsystems/compiler/psi/semantics/proofs/bounded/predicate_denotation/propositions_booleans/propositions_booleans.omg
 80 source/subsystems/compiler/psi/semantics/proofs/bounded/predicate_denotation/propositions_equality/propositions_equality.omg
 60 source/subsystems/compiler/psi/semantics/proofs/bounded/predicate_denotation/propositions_float_meaning/propositions_float_meaning.omg
