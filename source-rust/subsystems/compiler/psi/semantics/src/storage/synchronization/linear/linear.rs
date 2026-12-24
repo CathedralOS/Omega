@@ -226,7 +226,7 @@ impl Snapshot {
 }
 
 pub fn component_tokens(module: &TerminalModule, entry: MachineId) -> TokenSummary {
-    flow::collect(module, Some(entry), &|_| None, true)
+    flow::collect(module, Some(entry), |_| None, true)
 }
 
 pub fn token_wait_failure(

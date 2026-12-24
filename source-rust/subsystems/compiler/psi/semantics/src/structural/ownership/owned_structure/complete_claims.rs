@@ -9,12 +9,12 @@ use terminal_psi::{
     StructuralTypeShape,
 };
 
-pub fn validate_complete_claim_frontier<'a>(
-    possible: &ClaimTypes<'_>,
+pub fn validate_complete_claim_frontier<'types, 'a, L: DeclarationLookup<'types>>(
+    possible: &ClaimTypes<'types, L>,
     root: StructuralTypeId,
     region: &[Path],
     claims: impl IntoIterator<Item = &'a [Path]>,
-    selected: &dyn Fn(&[Path], StructuralCaseId) -> bool,
+    selected: &impl Fn(&[Path], StructuralCaseId) -> bool,
 ) -> Result<(), &'static str> {
     let mut held: Vec<&'a [Path]> = claims
         .into_iter()
@@ -28,13 +28,13 @@ pub fn validate_complete_claim_frontier<'a>(
 /// Check a live component using root-relative paths for the region, its
 /// overlapping linear claims and case lookup. The caller resolves the type at
 /// the component prefix. The borrowed claim slots may be reordered.
-pub fn validate_complete_component_claims(
-    possible: &ClaimTypes<'_>,
+pub fn validate_complete_component_claims<'types, L: DeclarationLookup<'types>>(
+    possible: &ClaimTypes<'types, L>,
     component_type: StructuralTypeId,
     prefix: &[Path],
     region: &[Path],
     held: &mut [&[Path]],
-    stored_case: &dyn Fn(&[Path]) -> Option<StructuralCaseId>,
+    stored_case: &impl Fn(&[Path]) -> Option<StructuralCaseId>,
 ) -> Result<(), &'static str> {
     let suffix = region
         .strip_prefix(prefix)
@@ -52,19 +52,16 @@ pub fn validate_complete_component_claims(
     )
 }
 
-type SelectCase<'a> = dyn for<'cases> Fn(
-        &[Path],
-        &'cases [StructuralCaseDeclaration],
-    ) -> Option<&'cases StructuralCaseDeclaration>
-    + 'a;
-
-fn check_frontier(
-    possible: &ClaimTypes<'_>,
+fn check_frontier<'types, L: DeclarationLookup<'types>>(
+    possible: &ClaimTypes<'types, L>,
     root: StructuralTypeId,
     prefix: &[Path],
     region: &[Path],
     held: &mut [&[Path]],
-    select_case: &SelectCase<'_>,
+    select_case: &impl for<'cases> Fn(
+        &[Path],
+        &'cases [StructuralCaseDeclaration],
+    ) -> Option<&'cases StructuralCaseDeclaration>,
 ) -> Result<(), &'static str> {
     let mut frontier =
         super::ClaimFrontier::new(held).ok_or("complete value repeats a live claim path")?;
@@ -142,21 +139,42 @@ impl ClaimRoster {
     }
 }
 
+/// Marker lookup used by row-backed [`ClaimTypes`] values.
+#[derive(Clone, Copy)]
+pub struct NoDeclarationLookup;
+
+/// Monomorphic declaration lookup for prepared [`ClaimTypes`] views.
+pub trait DeclarationLookup<'types> {
+    fn lookup(&self, identity: StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>;
+}
+
+impl<'types> DeclarationLookup<'types> for NoDeclarationLookup {
+    fn lookup(&self, _: StructuralTypeId) -> Option<&'types StructuralTypeDeclaration> {
+        None
+    }
+}
+
+impl<'types, F> DeclarationLookup<'types> for F
+where
+    F: Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
+{
+    fn lookup(&self, identity: StructuralTypeId) -> Option<&'types StructuralTypeDeclaration> {
+        self(identity)
+    }
+}
+
 /// Claim queries over one declaration view: its declarations by identity
 /// and the roster prepared from them.
-pub struct ClaimTypes<'types> {
-    declarations: ClaimDeclarations<'types>,
+pub struct ClaimTypes<'types, L = NoDeclarationLookup> {
+    declarations: ClaimDeclarations<'types, L>,
     // Always sorted ascending by `StructuralTypeId` and aligned 1:1 with `ClaimDeclarations::Rows`.
     roster: std::borrow::Cow<'types, ClaimRoster>,
 }
 
-type DeclarationLookup<'types> =
-    dyn Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration> + 'types;
-
-enum ClaimDeclarations<'types> {
+enum ClaimDeclarations<'types, L> {
     /// Ascending by identity.
     Rows(Vec<&'types StructuralTypeDeclaration>),
-    Lookup(&'types DeclarationLookup<'types>),
+    Lookup(L),
 }
 
 impl<'types> ClaimTypes<'types> {
@@ -184,16 +202,18 @@ impl<'types> ClaimTypes<'types> {
 
     /// Queries over `roster`, which must have been prepared from exactly
     /// the declarations `declaration` finds.
-    pub fn prepared(
-        declaration: &'types DeclarationLookup<'types>,
-        roster: &'types ClaimRoster,
-    ) -> Self {
-        Self {
+    pub fn prepared<L>(declaration: L, roster: &'types ClaimRoster) -> ClaimTypes<'types, L>
+    where
+        L: DeclarationLookup<'types>,
+    {
+        ClaimTypes {
             declarations: ClaimDeclarations::Lookup(declaration),
             roster: std::borrow::Cow::Borrowed(roster),
         }
     }
+}
 
+impl<'types, L: DeclarationLookup<'types>> ClaimTypes<'types, L> {
     pub(super) fn declaration(
         &self,
         identity: StructuralTypeId,
@@ -202,7 +222,7 @@ impl<'types> ClaimTypes<'types> {
             ClaimDeclarations::Rows(rows) => {
                 lookup_slot(rows, identity, |row| row.id).map(|slot| rows[slot])
             }
-            ClaimDeclarations::Lookup(lookup) => lookup(identity),
+            ClaimDeclarations::Lookup(lookup) => lookup.lookup(identity),
         }
     }
 
@@ -220,9 +240,9 @@ impl<'types> ClaimTypes<'types> {
         let (identity, contains_child_claim) = self.roster.present[slot];
         let row = match &self.declarations {
             ClaimDeclarations::Rows(rows) => rows[slot],
-            ClaimDeclarations::Lookup(lookup) => {
-                lookup(identity).ok_or("complete value type is absent")?
-            }
+            ClaimDeclarations::Lookup(lookup) => lookup
+                .lookup(identity)
+                .ok_or("complete value type is absent")?,
         };
         Ok((row, contains_child_claim))
     }
@@ -302,21 +322,24 @@ fn compute_claim_slots(
     Ok(())
 }
 
-pub(crate) fn contains_claim(
+pub(crate) fn contains_claim<'types, L: DeclarationLookup<'types>>(
     current: StructuralTypeId,
-    possible: &ClaimTypes<'_>,
+    possible: &ClaimTypes<'types, L>,
 ) -> Result<bool, &'static str> {
     let (row, present) = possible.claim_at(possible.claim_slot(current)?)?;
     Ok(row.owns_linear_claim || super::unknown_owned_claims(row) || present)
 }
 
-fn visit(
-    possible: &ClaimTypes<'_>,
+fn visit<'types, L: DeclarationLookup<'types>>(
+    possible: &ClaimTypes<'types, L>,
     current: StructuralTypeId,
     path: &mut Vec<Path>,
     region: &[Path],
     frontier: &mut super::ClaimFrontier<'_>,
-    select_case: &SelectCase<'_>,
+    select_case: &impl for<'cases> Fn(
+        &[Path],
+        &'cases [StructuralCaseDeclaration],
+    ) -> Option<&'cases StructuralCaseDeclaration>,
 ) -> Result<(), &'static str> {
     let (row, contains_child_claim) = possible.claim_at(possible.claim_slot(current)?)?;
     if row.owns_linear_claim || super::unknown_owned_claims(row) {

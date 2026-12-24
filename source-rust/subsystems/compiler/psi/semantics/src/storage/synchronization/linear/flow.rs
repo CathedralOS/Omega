@@ -8,8 +8,6 @@ use terminal_psi::{
     StructuralTypeShape, TargetMachineCallable as Target, TerminalMachine, Terminator,
 };
 
-type Resolver<'a> = &'a dyn Fn(BoundaryMachineId) -> Option<TokenCall>;
-
 #[inline]
 fn type_position(
     types: &[terminal_psi::StructuralTypeDeclaration],
@@ -889,9 +887,9 @@ impl State {
         changed
     }
 
-    fn consume(
+    fn consume<F: Fn(BoundaryMachineId) -> Option<TokenCall>>(
         &mut self,
-        analysis: &Analysis<'_>,
+        analysis: &Analysis<'_, F>,
         machine: &TerminalMachine,
         argument: &StructuralArgument,
     ) {
@@ -948,11 +946,11 @@ type CallbackProgram<'a> = (
     Option<terminal_psi::execution::callable_reach::ReachableCallableInvocations>,
 );
 
-struct Analysis<'a> {
+struct Analysis<'a, F> {
     slots: MachineSlots,
     module: &'a TerminalModule,
     entry: Option<MachineId>,
-    resolve: Resolver<'a>,
+    resolve: F,
     summaries: Vec<Option<TokenSummary>>,
     offsets: Vec<usize>,
     task_offset: usize,
@@ -964,7 +962,7 @@ struct Analysis<'a> {
     token_free_module: bool, // True when zero token types, task types, core sync ops, or owned-activation boundaries exist.
 }
 
-impl Analysis<'_> {
+impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
     #[inline]
     fn type_slot(&self, identity: StructuralTypeId) -> Option<usize> {
         type_position(&self.module.types.structural_types, identity)
@@ -2859,7 +2857,7 @@ impl Analysis<'_> {
 pub(super) fn collect(
     module: &TerminalModule,
     entry: Option<MachineId>,
-    resolve: Resolver<'_>,
+    resolve: impl Fn(BoundaryMachineId) -> Option<TokenCall>,
     exporting: bool,
 ) -> TokenSummary {
     let mut result = TokenSummary::default();

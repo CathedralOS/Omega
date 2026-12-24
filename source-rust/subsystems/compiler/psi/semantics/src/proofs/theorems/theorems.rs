@@ -34,11 +34,6 @@ use terminal_psi::{
 
 pub mod data_subjects;
 
-/// The declaration of each sum a contract's sum subjects name, such as
-/// `module_sums` gives from a module's structural types.
-pub type SumShapes<'a> =
-    dyn Fn(StructuralTypeId) -> Result<proof_admission::DataSubjectShape, &'static str> + 'a;
-
 /// The sums of a module's structural types (`data_subjects::sum_shape`).
 pub fn module_sums(
     module: &TerminalModule,
@@ -54,7 +49,7 @@ pub fn no_sums(_: StructuralTypeId) -> Result<proof_admission::DataSubjectShape,
 
 pub fn contract_type(
     contract: &TheoremContract,
-    sums: &SumShapes<'_>,
+    sums: &impl Fn(StructuralTypeId) -> Result<proof_admission::DataSubjectShape, &'static str>,
     budget: &mut proof_admission::Budget,
 ) -> Result<proof_admission::BoundedImplicationType, &'static str> {
     let subjects = contract_subjects(contract)?;
@@ -74,7 +69,7 @@ pub fn contract_type(
 /// Each sum subject with its sum's declaration.
 pub fn contract_data_subjects(
     contract: &TheoremContract,
-    sums: &SumShapes<'_>,
+    sums: &impl Fn(StructuralTypeId) -> Result<proof_admission::DataSubjectShape, &'static str>,
 ) -> Result<Vec<proof_admission::DataSubject>, &'static str> {
     contract
         .data_subjects
@@ -91,7 +86,7 @@ pub fn contract_data_subjects(
 /// The closed implication of each of the contract's own proof parameters.
 fn hypothesis_types(
     contract: &TheoremContract,
-    sums: &SumShapes<'_>,
+    sums: &impl Fn(StructuralTypeId) -> Result<proof_admission::DataSubjectShape, &'static str>,
     budget: &mut proof_admission::Budget,
 ) -> Result<Vec<proof_admission::BoundedImplicationType>, &'static str> {
     contract

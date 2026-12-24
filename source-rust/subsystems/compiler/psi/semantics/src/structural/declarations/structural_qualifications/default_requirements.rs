@@ -278,7 +278,7 @@ impl<'a> DefaultRequirements<'a> {
         root: PlaceId,
         path: &[StructuralPathSegment],
         carrier: StructuralTypeId,
-        demand: DefaultDemand<'_>,
+        demand: DefaultDemand,
     ) -> Judged<Vec<DefaultRequirement>> {
         self.at_except(root, path, carrier, demand, &[])
     }
@@ -291,7 +291,7 @@ impl<'a> DefaultRequirements<'a> {
         root: PlaceId,
         path: &[StructuralPathSegment],
         carrier: StructuralTypeId,
-        demand: DefaultDemand<'_>,
+        demand: DefaultDemand,
         delivered: &[StructuralDomainId],
     ) -> Judged<Vec<DefaultRequirement>> {
         let mut result = Vec::new();
@@ -338,7 +338,7 @@ impl<'a> DefaultRequirements<'a> {
         id: StructuralDomainId,
         carrier: StructuralTypeId,
         path: &[StructuralPathSegment],
-        demand: DefaultDemand<'_>,
+        demand: DefaultDemand,
         delivered: &[StructuralDomainId],
     ) -> Judged<Vec<StructuralDomainId>> {
         let mut named = Vec::new();
@@ -366,7 +366,7 @@ impl<'a> DefaultRequirements<'a> {
                     .content_projection
                     .as_ref()
                     .is_some_and(|projection| match demand {
-                        DefaultDemand::Snapshot(_) => false,
+                        DefaultDemand::Snapshot => false,
                         DefaultDemand::Restoration => true,
                         DefaultDemand::PartialWrite => {
                             !crate::domain_preservation::content_observes_no_storage(
@@ -396,7 +396,7 @@ impl<'a> DefaultRequirements<'a> {
                     // reference display. Restoration on a partial write through
                     // a qualified mutable reference still owes the displayed
                     // domain's predicate.
-                    if matches!(demand, DefaultDemand::Snapshot(_)) {
+                    if matches!(demand, DefaultDemand::Snapshot) {
                         return Err(
                             self.error("a reference display is not a lender's declared default")
                         );
@@ -432,12 +432,7 @@ impl<'a> DefaultRequirements<'a> {
         path: &[StructuralPathSegment],
         carrier: StructuralTypeId,
     ) -> Judged<Vec<DefaultRequirement>> {
-        self.at(
-            root,
-            path,
-            carrier,
-            DefaultDemand::Snapshot(&|_, _, _| None),
-        )
+        self.at(root, path, carrier, DefaultDemand::Snapshot)
     }
 
     /// Declared roots and concrete projected qualification paths that carry
@@ -446,7 +441,7 @@ impl<'a> DefaultRequirements<'a> {
     pub fn declared_snapshot_seeds(
         &self,
     ) -> Judged<Vec<(PlaceId, Vec<StructuralPathSegment>, StructuralTypeId)>> {
-        let demand = DefaultDemand::Snapshot(&|_, _, _| None);
+        let demand = DefaultDemand::Snapshot;
         let mut seeds = Vec::new();
         for (place, ty, memberships) in &self.declared.declared {
             if self
@@ -505,11 +500,12 @@ impl<'a> DefaultRequirements<'a> {
             {
                 continue;
             }
-            self.walk(
+            self.walk_with(
                 *place,
                 &mut Vec::new(),
                 *ty,
-                DefaultDemand::Snapshot(&observed_indices),
+                DefaultDemand::Snapshot,
+                &observed_indices,
                 &mut Vec::new(),
                 &mut result,
             )?;
@@ -541,7 +537,7 @@ impl<'a> DefaultRequirements<'a> {
         path: &[StructuralPathSegment],
         carrier: StructuralTypeId,
     ) -> Judged<Vec<StructuralDomainId>> {
-        let demand = DefaultDemand::Snapshot(&|_, _, _| None);
+        let demand = DefaultDemand::Snapshot;
         let mut named = Vec::new();
         if let Some((_, _, memberships)) = self.declared.row(root)
             && !memberships.is_empty()
@@ -619,7 +615,21 @@ impl<'a> DefaultRequirements<'a> {
         root: PlaceId,
         path: &mut Vec<StructuralPathSegment>,
         carrier: StructuralTypeId,
-        demand: DefaultDemand<'_>,
+        demand: DefaultDemand,
+        active: &mut Vec<StructuralTypeId>,
+        result: &mut Vec<DefaultRequirement>,
+    ) -> Judged<()> {
+        self.walk_with(root, path, carrier, demand, &|_, _, _| None, active, result)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_with(
+        &self,
+        root: PlaceId,
+        path: &mut Vec<StructuralPathSegment>,
+        carrier: StructuralTypeId,
+        demand: DefaultDemand,
+        observed: &impl Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>>,
         active: &mut Vec<StructuralTypeId>,
         result: &mut Vec<DefaultRequirement>,
     ) -> Judged<()> {
@@ -685,7 +695,7 @@ impl<'a> DefaultRequirements<'a> {
                 // coordinates need snapshot identities. Explicit index qualifications
                 // above and the independent restoration obligations remain exact.
                 if all
-                    && let DefaultDemand::Snapshot(observed) = demand
+                    && matches!(demand, DefaultDemand::Snapshot)
                     && let Some(indices) = observed(root, path, *length)
                 {
                     selected.extend(indices.into_iter().filter(|index| index < length));
@@ -700,7 +710,8 @@ impl<'a> DefaultRequirements<'a> {
                 let mut visit = |index| {
                     path.push(StructuralPathSegment::FixedIndex(index));
                     let before = result.len();
-                    let walked = self.walk(root, path, *element, demand, active, result);
+                    let walked =
+                        self.walk_with(root, path, *element, demand, observed, active, result);
                     path.pop();
                     walked.map(|()| result.len() != before)
                 };
@@ -749,13 +760,13 @@ impl<'a> DefaultRequirements<'a> {
                 ..
             } if zero => {}
             StructuralTypeShape::Record { fields, .. } => {
-                self.fields(root, path, fields, demand, active, result)?;
+                self.fields(root, path, fields, demand, observed, active, result)?;
             }
             shape @ (StructuralTypeShape::Sum { .. }
             | StructuralTypeShape::Mixed { .. }
             | StructuralTypeShape::TargetSum { .. }) => {
                 let (common, cases) = shape.sum_members().expect("matched sum shape");
-                self.fields(root, path, common, demand, active, result)?;
+                self.fields(root, path, common, demand, observed, active, result)?;
                 let cases = if zero {
                     let (selected, _) = shape
                         .zero_case()
@@ -766,7 +777,7 @@ impl<'a> DefaultRequirements<'a> {
                 };
                 for case in cases {
                     path.push(StructuralPathSegment::Case(case.id));
-                    self.fields(root, path, &case.fields, demand, active, result)?;
+                    self.fields(root, path, &case.fields, demand, observed, active, result)?;
                     path.pop();
                 }
             }
@@ -784,12 +795,14 @@ impl<'a> DefaultRequirements<'a> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn fields(
         &self,
         root: PlaceId,
         path: &mut Vec<StructuralPathSegment>,
         fields: &[terminal_psi::StructuralFieldDeclaration],
-        demand: DefaultDemand<'_>,
+        demand: DefaultDemand,
+        observed: &impl Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>>,
         active: &mut Vec<StructuralTypeId>,
         result: &mut Vec<DefaultRequirement>,
     ) -> Judged<()> {
@@ -797,7 +810,7 @@ impl<'a> DefaultRequirements<'a> {
             if let terminal_psi::StructuralFieldType::Structural(nested) = field.field_type {
                 path.push(StructuralPathSegment::Field(field.identity));
                 if self.type_has_defaults(nested)? || self.projected_beneath(root, path) {
-                    self.walk(root, path, nested, demand, active, result)?;
+                    self.walk_with(root, path, nested, demand, observed, active, result)?;
                 }
                 path.pop();
             }

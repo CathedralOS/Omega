@@ -270,7 +270,7 @@ pub fn canonical_structural_path_tip<'a>(
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<&'a StructuralTypeDeclaration> {
-    canonical_projection_declaration(declarations, root, path, None, None)
+    canonical_projection_declaration(declarations, root, path, None, None, |_| {})
 }
 
 pub fn canonical_case_leaf_type<'a>(
@@ -301,8 +301,9 @@ pub(crate) fn canonical_storage_dependencies<'a>(
     dependencies: &mut impl Extend<StructuralTypeId>,
     include_root: bool,
 ) -> Option<()> {
-    let mut record = |id| dependencies.extend(std::iter::once(id));
-    canonical_projection_declaration(types, root, path, None, Some((include_root, &mut record)))?;
+    canonical_projection_declaration(types, root, path, None, Some(include_root), |id| {
+        dependencies.extend(std::iter::once(id))
+    })?;
     Some(())
 }
 
@@ -357,7 +358,8 @@ pub(crate) fn canonical_projection_type<'a>(
     path: &[CanonicalStructuralPathSegment],
     storage: Option<&mut Vec<StructuralPathSegment>>,
 ) -> Option<StructuralTypeId> {
-    canonical_projection_declaration(types, root, path, storage, None).map(|selected| selected.id)
+    canonical_projection_declaration(types, root, path, storage, None, |_| {})
+        .map(|selected| selected.id)
 }
 
 fn canonical_projection_declaration<'a>(
@@ -365,14 +367,15 @@ fn canonical_projection_declaration<'a>(
     mut root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
     mut storage: Option<&mut Vec<StructuralPathSegment>>,
-    mut dependencies: Option<(bool, &mut dyn FnMut(StructuralTypeId))>,
+    include_root: Option<bool>,
+    mut on_dependency: impl FnMut(StructuralTypeId),
 ) -> Option<&'a StructuralTypeDeclaration> {
     let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
     for (ordinal, segment) in path.iter().enumerate() {
-        if let Some((include_root, dependencies)) = dependencies.as_mut()
-            && (*include_root || ordinal > 0)
+        if let Some(include_root) = include_root
+            && (include_root || ordinal > 0)
         {
-            dependencies(root);
+            on_dependency(root);
         }
         match segment {
             CanonicalStructuralPathSegment::Referent => {
@@ -428,7 +431,7 @@ fn canonical_projection_declaration<'a>(
                     StructuralTypeShape::FixedArray { element, length }
                         if length
                             .literal()
-                            .map_or(dependencies.is_some(), |length| *index < length) =>
+                            .map_or(include_root.is_some(), |length| *index < length) =>
                     {
                         *element
                     }
@@ -441,14 +444,14 @@ fn canonical_projection_declaration<'a>(
             }
         }
     }
-    if case_fields.is_some() && dependencies.is_none() {
+    if case_fields.is_some() && include_root.is_none() {
         return None;
     }
     let selected = types.unique(root)?;
-    if let Some((include_root, dependencies)) = dependencies
+    if let Some(include_root) = include_root
         && (include_root || !path.is_empty())
     {
-        dependencies(selected.id);
+        on_dependency(selected.id);
     }
     Some(selected)
 }
