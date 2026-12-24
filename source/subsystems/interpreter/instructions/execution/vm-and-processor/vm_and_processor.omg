@@ -81,24 +81,9 @@ public machine execute_activate_task_register_slice(
     |proc|::execute_activate_task_register_slice(state, gdt_entries, gdt_entry_count, gdt_base_address, tss_base, selector)
 }
 
-public machine empty_machine_table(
-) -> |vm|::MachineIndexTable {
-    |vm|::empty_machine_table()
-}
-
-public machine register_machine(
-    table: |vm|::MachineIndexTable,
-    machine_id: u64,
-    machine_idx: u64
-) -> |vm|::MachineIndexTable {
-    |vm|::register_machine(table, machine_id, machine_idx)
-}
-
-public machine lookup_machine_index(
-    table: |vm|::MachineIndexTable,
-    machine_id: u64
-) -> u64 {
-    |vm|::lookup_machine_index(table, machine_id)
+public machine empty_machine_index_state(
+) -> |vm|::MachineIndexState {
+    |vm|::empty_machine_index_state()
 }
 
 public machine init_dense_machine_slice(
