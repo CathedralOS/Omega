@@ -1,6 +1,6 @@
-use expressions/expression_queries.omg as queries;
-use types/value_destinations.omg as destinations;
-use expressions/work_stack.omg as work;
+use expressions/walk/expression_queries.omg as queries;
+use types/values/value_destinations.omg as destinations;
+use expressions/walk/work_stack.omg as work;
 use declarations/mathematical_predicates.omg as predicates;
 use declarations/saved_subjects.omg;
 use types/type_declarations.omg;

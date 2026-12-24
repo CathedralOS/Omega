@@ -1,7 +1,7 @@
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
-use expressions/expression_queries.omg as queries;
+use expressions/walk/expression_queries.omg as queries;
 use build_root_operands.omg;
-use expressions/inferred_call_types.omg;
+use expressions/calls/inferred_call_types.omg;
 use types/type_declarations.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;

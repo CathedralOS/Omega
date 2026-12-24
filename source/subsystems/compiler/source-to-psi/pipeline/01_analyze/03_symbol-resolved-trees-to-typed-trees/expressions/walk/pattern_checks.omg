@@ -1,10 +1,10 @@
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
-use expressions/expression_queries.omg as queries;
-use types/record_fields.omg as records;
-use types/value_destinations.omg as destinations;
-use expressions/work_stack.omg as work;
+use expressions/walk/expression_queries.omg as queries;
+use types/values/record_fields.omg as records;
+use types/values/value_destinations.omg as destinations;
+use expressions/walk/work_stack.omg as work;
 use declarations/saved_subjects.omg;
-use expressions/builtin_operators.omg as ops;
+use expressions/calls/builtin_operators.omg as ops;
 use types/type_declarations.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;

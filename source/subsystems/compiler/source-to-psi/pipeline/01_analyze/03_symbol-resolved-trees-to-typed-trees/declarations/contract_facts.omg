@@ -1,8 +1,8 @@
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
-use types/domain_membership.omg as membership;
+use types/domains/domain_membership.omg as membership;
 use declarations/proof_applications.omg as proofs;
-use expressions/statement_and_expression_worklist.omg as driver;
-use expressions/work_stack.omg as work;
+use expressions/walk/statement_and_expression_worklist.omg as driver;
+use expressions/walk/work_stack.omg as work;
 use type_syntax.omg as entry;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -129,8 +129,8 @@ machine type_predicate_facts(
                             );
                             typed.fact_targets[slot] = selected;
                         },
-    |machines|::ProofFact::Expression -> {}
-};
+                        |machines|::ProofFact::Expression -> {}
+                    };
                     type_predicate_facts(
                         source,
                         tables,

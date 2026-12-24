@@ -1,6 +1,6 @@
 // Check named providers before data or alias arguments are lowered.
 // Either declaration can bind its subject at any type parameter position.
-use types/closed_extents.omg;
+use types/domains/closed_extents.omg;
 use {compiler_foundation}/numerics/integer_carrier.omg as integers;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;

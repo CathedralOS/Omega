@@ -1,6 +1,6 @@
-use expressions/inferred_call_types.omg as inference;
-use expressions/inferred_constructor_arguments.omg as constructors;
-use types/type_compatibility.omg as compatibility;
+use expressions/calls/inferred_call_types.omg as inference;
+use expressions/calls/inferred_constructor_arguments.omg as constructors;
+use types/checks/type_compatibility.omg as compatibility;
 use declarations/saved_subjects.omg;
 use types/type_declarations.omg;
 use {stage03_typing_queries}/result_types.omg as results;

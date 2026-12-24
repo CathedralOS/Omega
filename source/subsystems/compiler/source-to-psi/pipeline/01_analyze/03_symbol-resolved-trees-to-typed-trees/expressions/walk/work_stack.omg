@@ -1,6 +1,6 @@
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
-use expressions/expression_queries.omg as queries;
-use types/record_fields.omg as records;
+use expressions/walk/expression_queries.omg as queries;
+use types/values/record_fields.omg as records;
 use declarations/record_casts.omg;
 use declarations/saved_subjects.omg;
 use types/type_declarations.omg;
@@ -477,8 +477,8 @@ machine push_patterns(
                             push_condition(pattern.guard, stack, typed);
                             push_condition(pattern.condition, stack, typed);
                         },
-    |exprs|::MatchPattern::Wildcard -> {}
-};
+                        |exprs|::MatchPattern::Wildcard -> {}
+                    };
                     push_patterns(tables, terminal, subjects, patterns, remaining - 1, stack, typed)
                 }
             }
@@ -505,18 +505,18 @@ machine push_index_values(
                     let node: |types|::TypeReferenceNode = page.nodes[index - 1];
                     match node {
                         |types|::TypeReferenceNode::ConstExpression { expression } -> push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0, 0, typed),
-    |types|::TypeReferenceNode::Unit -> {},
-    |types|::TypeReferenceNode::Callable -> {},
-    |types|::TypeReferenceNode::Constrained -> {},
-    |types|::TypeReferenceNode::Named -> {},
-    |types|::TypeReferenceNode::StaticSelection -> {},
-    |types|::TypeReferenceNode::ConstructorCarrier -> {},
-    |types|::TypeReferenceNode::SomeOpening -> {},
-    |types|::TypeReferenceNode::Generic -> {},
-    |types|::TypeReferenceNode::Reference -> {},
-    |types|::TypeReferenceNode::Slice -> {},
-    |types|::TypeReferenceNode::FixedArray -> {}
-};
+                        |types|::TypeReferenceNode::Unit -> {},
+                        |types|::TypeReferenceNode::Callable -> {},
+                        |types|::TypeReferenceNode::Constrained -> {},
+                        |types|::TypeReferenceNode::Named -> {},
+                        |types|::TypeReferenceNode::StaticSelection -> {},
+                        |types|::TypeReferenceNode::ConstructorCarrier -> {},
+                        |types|::TypeReferenceNode::SomeOpening -> {},
+                        |types|::TypeReferenceNode::Generic -> {},
+                        |types|::TypeReferenceNode::Reference -> {},
+                        |types|::TypeReferenceNode::Slice -> {},
+                        |types|::TypeReferenceNode::FixedArray -> {}
+                    };
                     push_index_values(page, arguments, remaining - 1, stack, typed)
                 }
             }
