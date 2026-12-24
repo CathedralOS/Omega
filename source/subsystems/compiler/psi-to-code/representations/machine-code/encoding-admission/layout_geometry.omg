@@ -5,8 +5,6 @@
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 
-public const MAX_BLOCKS: u64 = 32u64;
-
 public const TRAMP_NONE: u64 = 18446744073709551615u64;
 public const STATE_FORWARD: u8 = 0u8;
 public const STATE_VISITING: u8 = 1u8;
@@ -33,19 +31,9 @@ public data TrampolineExit [copy] {
     elided_jump: bool8;
 }
 
-public data TrampolineTable {
-    count: u64;
-    exits: [TrampolineExit; 32];
-}
-
 public data BlockOffsetEntry [copy] {
     block_id: u32;
     offset: u64;
-}
-
-public data BlockOffsetTable {
-    count: u64;
-    entries: [BlockOffsetEntry; 32];
 }
 
 public machine branch_size(
@@ -390,28 +378,6 @@ public machine resolve_trampolines_and_elide_into(
     }
 }
 
-public machine resolve_trampolines_and_elide(
-    out: @mutable TrampolineTable,
-    blocks: @[TrampolineBlock]
-) -> bool8 {
-    match blocks.length > MAX_BLOCKS {
-        true -> false,
-        false -> {
-            out.count = blocks.length;
-            mutable next_indices: [u64; 32];
-            mutable exit_block_indices: [u64; 32];
-            mutable path_scratch: [u64; 32];
-            resolve_trampolines_and_elide_into(
-                @mutable out.exits[..],
-                @mutable next_indices[..],
-                @mutable exit_block_indices[..],
-                @mutable path_scratch[..],
-                blocks
-            )
-        }
-    }
-}
-
 public data BlockOffsetInsertOutcome [copy] {
     inserted: bool8;
     count: u64;
@@ -489,16 +455,6 @@ public machine insert_block_offset_into(
     }
 }
 
-public machine insert_block_offset(
-    table: @mutable BlockOffsetTable,
-    block_id: u32,
-    offset: u64
-) -> bool8 {
-    let outcome: BlockOffsetInsertOutcome = insert_block_offset_into(@mutable table.entries[..], table.count, block_id, offset);
-    table.count = outcome.count;
-    outcome.inserted
-}
-
 public machine lookup_block_offset_slice(
     entries: @[BlockOffsetEntry],
     entry_count: u64,
@@ -546,13 +502,6 @@ public machine lookup_block_offset_slice(
             }
         }
     }
-}
-
-public machine lookup_block_offset(
-    table: @BlockOffsetTable,
-    block_id: u32
-) -> |cb|::OptU64 {
-    lookup_block_offset_slice(@table.entries[..], table.count, block_id)
 }
 
 // Inline 256-bit bitset plus open-addressed overflow set mirroring

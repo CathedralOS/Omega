@@ -14,8 +14,12 @@ use validate_encoding.omg as ve;
 use encoding_admission.omg as ep;
 
 public data EaTestBufs {
-    tramps: |lg|::TrampolineTable;
-    offsets: |lg|::BlockOffsetTable;
+    tramp_exits: [|lg|::TrampolineExit; 16];
+    tramp_next: [u64; 16];
+    tramp_exit_idx: [u64; 16];
+    tramp_path: [u64; 16];
+    offset_entries: [|lg|::BlockOffsetEntry; 16];
+    sorted_ids: [u32; 16];
 }
 
 public data EaTestFn = machine(bufs: @mutable EaTestBufs) crashes? Trap;
@@ -110,12 +114,18 @@ public machine test_layout_geometry_and_trampolines(
             jump_target_idx: 3u64
         }
     ];
-    require_ok(|lg|::resolve_trampolines_and_elide(@mutable bufs.tramps, @blocks[..]));
+    require_ok(|lg|::resolve_trampolines_and_elide_into(
+        @mutable bufs.tramp_exits[..],
+        @mutable bufs.tramp_next[..],
+        @mutable bufs.tramp_exit_idx[..],
+        @mutable bufs.tramp_path[..],
+        @blocks[..]
+    ));
     // Trampoline 1 resolves to block 2 (id 30, offset 8), and BOTH block 0 and block 1 elide their fallthrough jumps!
-    require_ok(bufs.tramps.exits[1u64].state == |lg|::STATE_END && bufs.tramps.exits[1u64].target_block_id == 30u32);
-    require_ok(bufs.tramps.exits[0u64].elided_jump && bufs.tramps.exits[1u64].elided_jump);
+    require_ok(bufs.tramp_exits[1u64].state == |lg|::STATE_END && bufs.tramp_exits[1u64].target_block_id == 30u32);
+    require_ok(bufs.tramp_exits[0u64].elided_jump && bufs.tramp_exits[1u64].elided_jump);
     // Cycle blocks 3 & 4 are marked STATE_CYCLE and not elided as a resolved end.
-    require_ok(bufs.tramps.exits[3u64].state == |lg|::STATE_CYCLE && bufs.tramps.exits[4u64].state == |lg|::STATE_CYCLE);
+    require_ok(bufs.tramp_exits[3u64].state == |lg|::STATE_CYCLE && bufs.tramp_exits[4u64].state == |lg|::STATE_CYCLE);
 
     // Multi-hop zero-body fallthrough chain: 0 -> 2 (tramp), 1 -> 3 (tramp), 2 -> 3 (tramp), 3 (non-empty end).
     // All 3 jumps elide in O(1) via contiguous suffix range `(idx + 1)..at_end_limit`.
@@ -149,18 +159,27 @@ public machine test_layout_geometry_and_trampolines(
             jump_target_idx: |lg|::TRAMP_NONE
         }
     ];
-    require_ok(|lg|::resolve_trampolines_and_elide(@mutable bufs.tramps, @chain_blocks[..]));
-    require_ok(bufs.tramps.exits[0u64].elided_jump && bufs.tramps.exits[1u64].elided_jump && bufs.tramps.exits[2u64].elided_jump);
-    require_ok(!bufs.tramps.exits[3u64].elided_jump);
+    require_ok(|lg|::resolve_trampolines_and_elide_into(
+        @mutable bufs.tramp_exits[..],
+        @mutable bufs.tramp_next[..],
+        @mutable bufs.tramp_exit_idx[..],
+        @mutable bufs.tramp_path[..],
+        @chain_blocks[..]
+    ));
+    require_ok(bufs.tramp_exits[0u64].elided_jump && bufs.tramp_exits[1u64].elided_jump && bufs.tramp_exits[2u64].elided_jump);
+    require_ok(!bufs.tramp_exits[3u64].elided_jump);
 
-    // Flat sorted BlockOffsetTable insertion, duplicate rejection, and binary search.
-    bufs.offsets.count = 0u64;
-    require_ok(|lg|::insert_block_offset(@mutable bufs.offsets, 30u32, 64u64));
-    require_ok(|lg|::insert_block_offset(@mutable bufs.offsets, 10u32, 0u64));
-    require_ok(|lg|::insert_block_offset(@mutable bufs.offsets, 20u32, 24u64));
-    require_ok(!|lg|::insert_block_offset(@mutable bufs.offsets, 20u32, 99u64));
-    let f20: |cb|::OptU64 = |lg|::lookup_block_offset(@bufs.offsets, 20u32);
-    let f99: |cb|::OptU64 = |lg|::lookup_block_offset(@bufs.offsets, 99u32);
+    // Flat sorted block-offset slice insertion, duplicate rejection, and binary search.
+    let ins0: |lg|::BlockOffsetInsertOutcome = |lg|::insert_block_offset_into(@mutable bufs.offset_entries[..], 0u64, 30u32, 64u64);
+    require_ok(ins0.inserted && ins0.count == 1u64);
+    let ins1: |lg|::BlockOffsetInsertOutcome = |lg|::insert_block_offset_into(@mutable bufs.offset_entries[..], ins0.count, 10u32, 0u64);
+    require_ok(ins1.inserted && ins1.count == 2u64);
+    let ins2: |lg|::BlockOffsetInsertOutcome = |lg|::insert_block_offset_into(@mutable bufs.offset_entries[..], ins1.count, 20u32, 24u64);
+    require_ok(ins2.inserted && ins2.count == 3u64);
+    let ins_dup: |lg|::BlockOffsetInsertOutcome = |lg|::insert_block_offset_into(@mutable bufs.offset_entries[..], ins2.count, 20u32, 99u64);
+    require_ok(!ins_dup.inserted && ins_dup.count == 3u64);
+    let f20: |cb|::OptU64 = |lg|::lookup_block_offset_slice(@bufs.offset_entries[..], ins2.count, 20u32);
+    let f99: |cb|::OptU64 = |lg|::lookup_block_offset_slice(@bufs.offset_entries[..], ins2.count, 99u32);
     require_ok(f20.some && f20.value == 24u64 && !f99.some);
 
     // Inline 256-bit bitset + open-addressed overflow WidenedBranchSet (mirrors WidenedBranches).
@@ -186,7 +205,6 @@ public machine test_frame_layout_validation(
 )
     satisfies EncodingAdmissionTests::run
     crashes? Trap {
-    let _touch: u64 = bufs.offsets.count;
     // Over-aligned 32B local slot reserves size + (32 - 16) = 48 bytes.
     require_ok(|fa|::reserved_size_bytes(32u32, 32u16, 16u16) == 48u64);
     require_ok(|fa|::reserved_size_bytes(8u32, 8u16, 16u16) == 8u64);
@@ -217,19 +235,19 @@ public machine test_frame_layout_validation(
     ];
     let loans_ok: [u32; 2] = [2u32, 5u32];
     let saves_ok: [|fa|::CalleeSaveSlot; 1] = [|fa|::CalleeSaveSlot { frame_offset_bytes: 80u64, size_bytes: 16u64 }];
-    require_ok(|fa|::validate_frame_layout(spec, @locals[..], @loans_ok[..], @saves_ok[..]) == |fa|::FRAME_OK);
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @locals[..], @loans_ok[..], @saves_ok[..], @mutable bufs.sorted_ids[..]) == |fa|::FRAME_OK);
 
     // Unsorted loans are rejected.
     let loans_unsorted: [u32; 2] = [5u32, 2u32];
-    require_ok(|fa|::validate_frame_layout(spec, @locals[..], @loans_unsorted[..], @saves_ok[..]) == |fa|::FRAME_ERR_LOAN_ORDER);
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @locals[..], @loans_unsorted[..], @saves_ok[..], @mutable bufs.sorted_ids[..]) == |fa|::FRAME_ERR_LOAN_ORDER);
 
     // Unknown loan is rejected.
     let loans_unknown: [u32; 1] = [9u32];
-    require_ok(|fa|::validate_frame_layout(spec, @locals[..], @loans_unknown[..], @saves_ok[..]) == |fa|::FRAME_ERR_UNKNOWN_LOAN);
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @locals[..], @loans_unknown[..], @saves_ok[..], @mutable bufs.sorted_ids[..]) == |fa|::FRAME_ERR_UNKNOWN_LOAN);
 
     // Callee save overlapping locals (offset 72 < 80) is rejected.
     let saves_overlap: [|fa|::CalleeSaveSlot; 1] = [|fa|::CalleeSaveSlot { frame_offset_bytes: 72u64, size_bytes: 16u64 }];
-    require_ok(|fa|::validate_frame_layout(spec, @locals[..], @loans_ok[..], @saves_overlap[..]) == |fa|::FRAME_ERR_CALLEE_SAVE);
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @locals[..], @loans_ok[..], @saves_overlap[..], @mutable bufs.sorted_ids[..]) == |fa|::FRAME_ERR_CALLEE_SAVE);
 
     // Duplicate local slot ID is rejected.
     let dup_locals: [|fa|::LocalSlotSpec; 2] = [
@@ -246,7 +264,7 @@ public machine test_frame_layout_validation(
             alignment_bytes: 8u16
         }
     ];
-    require_ok(|fa|::validate_frame_layout(spec, @dup_locals[..], @loans_ok[0u64..0u64], @saves_ok[..]) == |fa|::FRAME_ERR_DUPLICATE_LOCAL);
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @dup_locals[..], @loans_ok[0u64..0u64], @saves_ok[..], @mutable bufs.sorted_ids[..]) == |fa|::FRAME_ERR_DUPLICATE_LOCAL);
 }
 
 public machine test_frame_address_displacements_and_loans(
@@ -254,7 +272,7 @@ public machine test_frame_address_displacements_and_loans(
 )
     satisfies EncodingAdmissionTests::run
     crashes? Trap {
-    let _touch: u64 = bufs.tramps.count;
+    let _touch: u64 = bufs.tramp_next[0u64];
     // Red-zone resident slot yields negative displacement below unadjusted RSP.
     let rz: |lg|::OptI64 = |fa|::frame_displacement(16u64, 64u64);
     require_ok(rz.some && rz.value == -48i64);
@@ -279,7 +297,6 @@ public machine test_frame_address_padding_reuse(
 )
     satisfies EncodingAdmissionTests::run
     crashes? Trap {
-    let _touch: u64 = bufs.tramps.count;
     // Mirrors `encoding-admission/src/frame_address.rs::padding_requires_an_exact_aligned_reservation` (#17143).
     let skip_align: |fa|::PaddingUseResult = |fa|::check_padding_use(8u64, 16u64, 32u64, 4u64, 8u64);
     require_ok(skip_align.status == |fa|::FRAME_OK && !skip_align.used && skip_align.next_gap_end == 16u64);
@@ -302,7 +319,7 @@ public machine test_frame_address_padding_reuse(
     let exhausted: |fa|::PaddingUseResult = |fa|::check_padding_use(8u64, second.next_gap_end, 32u64, 4u64, 4u64);
     require_ok(exhausted.status == |fa|::FRAME_OK && !exhausted.used);
 
-    // End-to-end validate_frame_layout accepts valid gap reuse and rejects wrong gap offset.
+    // End-to-end validate_frame_layout_with_scratch accepts valid gap reuse and rejects wrong gap offset.
     let spec: |fa|::FrameLayoutSpec = |fa|::FrameLayoutSpec {
         frame_size_bytes: 48u64,
         red_zone_resident_bytes: 0u64,
@@ -354,8 +371,8 @@ public machine test_frame_address_padding_reuse(
     ];
     let empty_loans: [u32; 1] = [0u32];
     let empty_saves: [|fa|::CalleeSaveSlot; 1] = [|fa|::CalleeSaveSlot { frame_offset_bytes: 0u64, size_bytes: 0u64 }];
-    require_ok(|fa|::validate_frame_layout(spec, @ok_locals[..], @empty_loans[0u64..0u64], @empty_saves[0u64..0u64]) == |fa|::FRAME_OK);
-    require_ok(|fa|::validate_frame_layout(spec, @bad_locals[..], @empty_loans[0u64..0u64], @empty_saves[0u64..0u64]) == |fa|::FRAME_ERR_LOCAL_ALIGNMENT);
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @ok_locals[..], @empty_loans[0u64..0u64], @empty_saves[0u64..0u64], @mutable bufs.sorted_ids[..]) == |fa|::FRAME_OK);
+    require_ok(|fa|::validate_frame_layout_with_scratch(spec, @bad_locals[..], @empty_loans[0u64..0u64], @empty_saves[0u64..0u64], @mutable bufs.sorted_ids[..]) == |fa|::FRAME_ERR_LOCAL_ALIGNMENT);
 }
 
 public machine test_wired_current_encoding_and_resolved_layout_admission(
@@ -363,8 +380,6 @@ public machine test_wired_current_encoding_and_resolved_layout_admission(
 )
     satisfies EncodingAdmissionTests::run
     crashes? Trap {
-    require_ok(bufs.tramps.count <= |lg|::MAX_BLOCKS);
-
     // 1. End-to-end current selected-form encoding admission across 6 sub-packages + frame_address + layout_geometry.
     let integrity_ok: |rv|::EncodedIntegrityRoots = |rv|::EncodedIntegrityRoots {
         checked_encoding_matches: true,
@@ -476,6 +491,7 @@ public machine test_wired_current_encoding_and_resolved_layout_admission(
         @frame_locals[..],
         @empty_loans[0u64..0u64],
         @empty_saves[0u64..0u64],
+        @mutable bufs.sorted_ids[..],
         proto_roots,
         1u64,
         @proto_rows[..],
@@ -520,6 +536,7 @@ public machine test_wired_current_encoding_and_resolved_layout_admission(
         @frame_locals[..],
         @empty_loans[0u64..0u64],
         @empty_saves[0u64..0u64],
+        @mutable bufs.sorted_ids[..],
         proto_roots,
         1u64,
         @proto_rows[..],
@@ -562,6 +579,7 @@ public machine test_wired_current_encoding_and_resolved_layout_admission(
         @frame_locals[..],
         @empty_loans[0u64..0u64],
         @empty_saves[0u64..0u64],
+        @mutable bufs.sorted_ids[..],
         proto_roots,
         1u64,
         @proto_rows[..],
@@ -793,7 +811,7 @@ public machine test_wired_encoding_admission_entrypoints(
         false
     );
     require_ok(res.status != |ve|::ENC_ADMIT_OK);
-    let _bufs_used: u64 = bufs.tramps.count;
+    let _bufs_used: u64 = bufs.tramp_next[0u64];
 }
 
 machine fill_trampoline_chain(
@@ -926,8 +944,7 @@ public machine test_layout_geometry_unbounded_slices_exceed_legacy_cap(
         jump_target_idx: 46u64
     };
 
-    // Negative twin: legacy fixed-32 wrapper refuses 48 blocks.
-    require_ok(!|lg|::resolve_trampolines_and_elide(@mutable bufs.tramps, @blocks[..]));
+    let _touch_tramp: u64 = bufs.tramp_next[0u64];
 
     // Negative twin: undersized scratch slice fails closed.
     mutable exits: [|lg|::TrampolineExit; 48];
@@ -1018,7 +1035,7 @@ public machine test_frame_layout_validation_unbounded_scratch_exceeds_legacy_cap
 )
     satisfies EncodingAdmissionTests::run
     crashes? Trap {
-    let _unused: u64 = bufs.offsets.count;
+    let _unused: u32 = bufs.sorted_ids[0u64];
     // 48 locals (> legacy 32-local cap) at 8-byte slots starting at offset 16..400, plus 16-byte callee save at 400..416.
     let spec: |fa|::FrameLayoutSpec = |fa|::FrameLayoutSpec {
         frame_size_bytes: 416u64,
@@ -1035,9 +1052,6 @@ public machine test_frame_layout_validation_unbounded_scratch_exceeds_legacy_cap
     let bad_loans: [u32; 2] = [100u32, 148u32];
     let saves: [|fa|::CalleeSaveSlot; 1] = [|fa|::CalleeSaveSlot { frame_offset_bytes: 400u64, size_bytes: 16u64 }];
     mutable sorted_ids: [u32; 48];
-
-    // Negative twin: legacy fixed-32 wrapper refuses 48 locals with FRAME_ERR_CAPACITY.
-    require_ok(|fa|::validate_frame_layout(spec, @locals[..], @loans[..], @saves[..]) == |fa|::FRAME_ERR_CAPACITY);
 
     // Negative twin: undersized caller scratch slice fails closed with FRAME_ERR_CAPACITY.
     require_ok(|fa|::validate_frame_layout_with_scratch(spec, @locals[..], @loans[..], @saves[..], @mutable sorted_ids[0u64..47u64]) == |fa|::FRAME_ERR_CAPACITY);
