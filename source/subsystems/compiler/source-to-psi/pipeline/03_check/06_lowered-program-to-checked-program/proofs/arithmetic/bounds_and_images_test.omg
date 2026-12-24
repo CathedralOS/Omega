@@ -5,7 +5,7 @@
 
 use bounds_and_images.omg as bounds_prover;
 use linear.omg as linear_prover;
-use arithmetic_entrypoints.omg as arith_ep;
+use arithmetic.omg as arith_ep;
 
 public trait BoundsAndImagesTests {
     machine run()

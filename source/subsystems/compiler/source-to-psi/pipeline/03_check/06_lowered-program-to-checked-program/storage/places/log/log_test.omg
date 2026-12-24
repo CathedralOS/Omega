@@ -3,7 +3,7 @@
 // call identity transfers, and package field moves).
 
 use interning_and_index.omg as idx;
-use log_entrypoints.omg as ep;
+use log.omg as ep;
 use transfers_and_packages.omg as tp;
 
 public trait StorageLogTests {

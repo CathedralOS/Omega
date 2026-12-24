@@ -1,7 +1,7 @@
 use arrivals.omg as arr;
 use callable_arrivals.omg as carr;
 use captured.omg as cap;
-use arrivals_and_captured_contracts_entrypoints.omg as entry;
+use arrivals_and_captured_contracts.omg as entry;
 
 public trait Stage06ArrivalsAndCapturedContractsTests {
     machine run()

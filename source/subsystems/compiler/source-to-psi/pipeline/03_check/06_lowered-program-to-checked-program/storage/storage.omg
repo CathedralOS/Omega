@@ -8,7 +8,7 @@
 // - `places/`: place-level storage, loan, and reaching-definition subpackages.
 // - `storage_test.omg`: Psi + native verification suite.
 
-use {stage06_storage_places}/storage_entrypoints.omg as places;
+use {stage06_storage_places}/places.omg;
 use generic_storage.omg as gsto;
 use loan_tables.omg as lt;
 use owned_cleanup.omg as own;

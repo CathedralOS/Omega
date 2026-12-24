@@ -2,7 +2,7 @@
 
 use fact_tables.omg as ft;
 use reach.omg as rch;
-use search_entrypoints.omg as ep;
+use search.omg as ep;
 
 public trait SearchTests {
     machine run()

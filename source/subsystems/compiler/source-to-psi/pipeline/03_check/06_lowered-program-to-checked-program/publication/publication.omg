@@ -1,13 +1,13 @@
-// 1:1 Omega port of Stage 06 `publication/` (`publication.rs`, `advisories.rs`,
-// and `mathematics.rs`):
-// - `classify_compilation_judgment`: verdict tallying, witness-only retry
-//   classification, and structural invariants (root required, <= 1 signature);
-// - `dedup_span_diagnostics`: first-occurrence `(source_id, start, end, message)`
-//   deduplication in traversal order, always retaining spanless entries;
-// - `goal_form_provision_code` and `optimization_recheck_becomes_defect`;
-// - `append_part_advisories`: warning + trailing-notes grouping and dedup;
-// - `publish_mathematical_carriers`: conflict-checked carrier publication with
-//   sorted fast-path guard.
+// Package entry point for Stage 06 `publication/` (`publication.rs`,
+// `advisories.rs`, and `mathematics.rs`).
+//
+// Directory map:
+// - `publication.omg`: verdict tallying, diagnostic dedup, advisory grouping,
+//   mathematical carrier publication, and verdict-publication entry helpers.
+// - `publication_test.omg`: Psi + native verification suite.
+
+use {stage06_verdict_publication}/advisories_and_math.omg as vp_adv;
+use {stage06_verdict_publication}/verdict_publication.omg as vp_pub;
 
 public const VERDICT_ACCEPTED: u8 = 0u8;
 public const VERDICT_REJECTED: u8 = 1u8;
@@ -306,12 +306,14 @@ public machine optimization_recheck_becomes_defect(
     kind: u8
 ) -> bool8 {
     transition (!is_error || has_exceeded_provision) {
-    true -> false,
-    false -> { transition (kind == RECHECK_INCOMPLETE_PROOF || kind == RECHECK_INCOMPLETE_LAW_PROOF) {
-    true -> false,
-    false -> true
-} }
-}
+        true -> false,
+        false -> {
+            transition (kind == RECHECK_INCOMPLETE_PROOF || kind == RECHECK_INCOMPLETE_LAW_PROOF) {
+                true -> false,
+                false -> true
+            }
+        }
+    }
 }
 
 // --- Advisories (`advisories.rs`) ---
@@ -681,4 +683,38 @@ public machine publish_mathematical_carriers(
             }
         }
     }
+}
+
+public machine verdict_classify_goal_form_provision(
+    cause: u64,
+    has_obligation: bool8
+) -> u64 {
+    |vp_pub|::classify_goal_form_provision(cause, has_obligation)
+}
+
+public machine verdict_reclassifies_optimization_defect(
+    severity: u64,
+    refusal_kind: u64,
+    has_exceeded_provision: bool8
+) -> bool8 {
+    let summary: |vp_adv|::DiagnosticSummary = |vp_adv|::DiagnosticSummary {
+        severity: severity,
+        has_span: true,
+        span_id: 1u64,
+        message_id: 1u64,
+        refusal_kind: refusal_kind,
+        has_exceeded_provision: has_exceeded_provision
+    };
+    |vp_pub|::reclassifies_as_optimization_recheck_defect(summary)
+}
+
+public machine verdict_merge_uniform_arg_state(
+    initial_state: u8,
+    initial_value: u64,
+    has_arg: bool8,
+    incoming_value: u64
+) -> u8 {
+    let slot: |vp_pub|::UniformArgSlot = |vp_pub|::UniformArgSlot { state: initial_state, value_id: initial_value };
+    let merged: |vp_pub|::UniformArgSlot = |vp_pub|::merge_uniform_arg_slot(slot, has_arg, incoming_value);
+    merged.state
 }

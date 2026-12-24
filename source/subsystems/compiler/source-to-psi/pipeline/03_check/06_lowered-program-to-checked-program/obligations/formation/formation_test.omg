@@ -2,7 +2,7 @@
 // passes: clause application prefix checkpointing and content projections.
 use clause_applications.omg as clauses;
 use content_projections.omg as proj;
-use formation_entrypoints.omg as ep;
+use formation.omg as ep;
 
 public data Trap {}
 

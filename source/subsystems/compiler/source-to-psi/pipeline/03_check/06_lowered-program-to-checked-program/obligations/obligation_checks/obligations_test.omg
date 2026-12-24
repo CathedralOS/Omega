@@ -4,7 +4,7 @@
 use {omega_arena}/epoch_marks.omg as marks;
 use batch_and_inputs.omg as bi;
 use formation_and_extents.omg as fe;
-use obligation_checks_entrypoints.omg as ep;
+use obligation_checks.omg as ep;
 
 public trait Stage06ObligationsTests {
     machine run()

@@ -3,7 +3,7 @@
 
 use selectors_and_extents.omg as sel;
 use observations.omg as obs;
-use reads_entrypoints.omg as ep;
+use reads.omg as ep;
 
 public trait StorageReadsTests {
     machine run()
