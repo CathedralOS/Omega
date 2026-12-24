@@ -75,7 +75,8 @@ public machine branch_difference_bound(
                         want_strict,
                         want_upper_local,
                         want_upper_length,
-                        limit
+                        limit,
+                        DifferenceBound { .. }
                     )
             };
             match by_branch.proved {
@@ -833,6 +834,37 @@ machine eval_cmp_edge(
     )
 }
 
+machine better_difference_bound(
+    current: DifferenceBound,
+    candidate: DifferenceBound
+) -> DifferenceBound {
+    transition {
+        !candidate.proved -> current,
+        !current.proved -> candidate,
+        !current.upper_range.known && candidate.upper_range.known -> candidate,
+        current.upper_range.known && !candidate.upper_range.known -> current,
+        current.upper_range.known && candidate.upper_range.known -> {
+            let cur_eff: i128 = match current.strict && current.upper_range.maximum > 0i128 {
+                true -> current.upper_range.maximum -% 1i128,
+                false -> current.upper_range.maximum
+            };
+            let cand_eff: i128 = match candidate.strict && candidate.upper_range.maximum > 0i128 {
+                true -> candidate.upper_range.maximum -% 1i128,
+                false -> candidate.upper_range.maximum
+            };
+            match {
+                cand_eff < cur_eff -> candidate,
+                cand_eff == cur_eff && candidate.strict && !current.strict -> candidate,
+                cand_eff == cur_eff && candidate.upper_local != 0u32 && current.upper_local == 0u32 -> candidate,
+                _ -> current
+            }
+        },
+        candidate.strict && !current.strict -> candidate,
+        candidate.upper_local != 0u32 && current.upper_local == 0u32 -> candidate,
+        _ -> current
+    }
+}
+
 machine eval_branch_worklist(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -851,12 +883,13 @@ machine eval_branch_worklist(
     b_op: Addend,
     want_strict: bool8,
     want_upper_local: u32,
-    want_upper_length: bool8
+    want_upper_length: bool8,
+    best: DifferenceBound
 ) -> DifferenceBound
     requires count <= 16u64
     terminates by fuel {
     transition {
-        count == 0u64 || fuel == 0u64 -> DifferenceBound { .. },
+        count == 0u64 || fuel == 0u64 -> best,
         _ -> {
             let next_count: u64 = count - 1u64;
             let raw: u32 = |bounds|::unique_immutable_init(program, ids[next_count]);
@@ -881,7 +914,8 @@ machine eval_branch_worklist(
                         b_op,
                         want_strict,
                         want_upper_local,
-                        want_upper_length
+                        want_upper_length,
+                        best
                     ),
                 false -> {
                     let row: |ir|::LoweredInst = program.insts[rid - 1u64];
@@ -907,7 +941,8 @@ machine eval_branch_worklist(
                                 b_op,
                                 want_strict,
                                 want_upper_local,
-                                want_upper_length
+                                want_upper_length,
+                                best
                             )
                         },
                         _ -> {
@@ -931,30 +966,27 @@ machine eval_branch_worklist(
                                 want_upper_local,
                                 want_upper_length
                             );
-                            transition hit.proved {
-                                true -> hit,
-                                false ->
-                                    eval_branch_worklist(
-                                        program,
-                                        facts,
-                                        verdict,
-                                        history,
-                                        carrier_ty,
-                                        caller,
-                                        branches,
-                                        positive,
-                                        negative,
-                                        ids,
-                                        yes,
-                                        next_count,
-                                        fuel - 1u64,
-                                        a_op,
-                                        b_op,
-                                        want_strict,
-                                        want_upper_local,
-                                        want_upper_length
-                                    )
-                            }
+                            eval_branch_worklist(
+                                program,
+                                facts,
+                                verdict,
+                                history,
+                                carrier_ty,
+                                caller,
+                                branches,
+                                positive,
+                                negative,
+                                ids,
+                                yes,
+                                next_count,
+                                fuel - 1u64,
+                                a_op,
+                                b_op,
+                                want_strict,
+                                want_upper_local,
+                                want_upper_length,
+                                better_difference_bound(best, hit)
+                            )
                         }
                     }
                 }
@@ -1004,7 +1036,8 @@ machine eval_branch_edge(
                 b_op,
                 want_strict,
                 want_upper_local,
-                want_upper_length
+                want_upper_length,
+                DifferenceBound { .. }
             )
         },
         false ->
@@ -1176,11 +1209,12 @@ machine scan_diff(
     want_strict: bool8,
     want_upper_local: u32,
     want_upper_length: bool8,
-    remaining: u64
+    remaining: u64,
+    best: DifferenceBound
 ) -> DifferenceBound
     terminates by remaining {
     transition remaining == 0u64 {
-        true -> DifferenceBound { .. },
+        true -> best,
         false -> {
             let slot: u64 = remaining - 1u64;
             let yes: bool8 = |bounds|::has_block(positive, slot);
@@ -1202,7 +1236,8 @@ machine scan_diff(
                         want_strict,
                         want_upper_local,
                         want_upper_length,
-                        slot
+                        slot,
+                        best
                     ),
                 true -> {
                     let found: DifferenceBound = eval_branch_edge(
@@ -1223,27 +1258,24 @@ machine scan_diff(
                         want_upper_local,
                         want_upper_length
                     );
-                    transition found.proved {
-                        true -> found,
-                        false ->
-                            scan_diff(
-                                program,
-                                facts,
-                                verdict,
-                                history,
-                                carrier_ty,
-                                caller,
-                                branches,
-                                positive,
-                                negative,
-                                a_op,
-                                b_op,
-                                want_strict,
-                                want_upper_local,
-                                want_upper_length,
-                                slot
-                            )
-                    }
+                    scan_diff(
+                        program,
+                        facts,
+                        verdict,
+                        history,
+                        carrier_ty,
+                        caller,
+                        branches,
+                        positive,
+                        negative,
+                        a_op,
+                        b_op,
+                        want_strict,
+                        want_upper_local,
+                        want_upper_length,
+                        slot,
+                        better_difference_bound(best, found)
+                    )
                 }
             }
         }
