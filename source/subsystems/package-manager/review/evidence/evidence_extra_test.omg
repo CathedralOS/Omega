@@ -770,8 +770,9 @@ public machine test_wired_review_evidence_subpackages()
     assert_true(!|ee|::ev_enc_baseline_push_u8_ok(0u64, 7u8));
 
     // 6. encoding/encoder_and_declarations
-    assert_true(|ee|::ev_enc_decl_append_byte_ok(4u64, 9u8));
-    assert_true(!|ee|::ev_enc_decl_append_byte_ok(0u64, 9u8));
+    mutable decl_out: [u8; 4];
+    assert_true(|ee|::ev_enc_decl_slice_append_byte_ok(4u64, @mutable decl_out[..], 9u8));
+    assert_true(!|ee|::ev_enc_decl_slice_append_byte_ok(0u64, @mutable decl_out[..], 9u8));
 
     // 7. encoding/framing_and_permission_acceptance
     assert_true(|ee|::ev_enc_frame_reader_finish_ok(0u64, 16u64));
