@@ -22,27 +22,28 @@ public machine test_boolean_eval_literals_and_blocked_atoms()
     crashes? Trap {
     // Node 0: false, Node 1: true, Node 2: Not(0) => true, Node 3: Eq(1, 2) => true,
     // Node 4: Atom, Node 5: Eq(4, 1) => Blocked(4).
-    let kinds: [u64; 8] = [
+    let kinds: [u64; 7] = [
         |pb|::NODE_FALSE,
         |pb|::NODE_TRUE,
         |pb|::NODE_NOT,
         |pb|::NODE_EQ,
         |pb|::NODE_ATOM,
         |pb|::NODE_EQ,
-        |pb|::NODE_UNSUPPORTED,
         |pb|::NODE_UNSUPPORTED
     ];
-    let lefts: [u64; 8] = [0u64, 0u64, 0u64, 1u64, 0u64, 4u64, 0u64, 0u64];
-    let rights: [u64; 8] = [0u64, 0u64, 0u64, 2u64, 0u64, 1u64, 0u64, 0u64];
+    let lefts: [u64; 7] = [0u64, 0u64, 0u64, 1u64, 0u64, 4u64, 0u64];
+    let rights: [u64; 7] = [0u64, 0u64, 0u64, 2u64, 0u64, 1u64, 0u64];
+    mutable res_kinds: [u64; 7] = zero_value::<[u64; 7]>();
+    mutable res_blks: [u64; 7] = zero_value::<[u64; 7]>();
 
-    assert_true(|pb|::eval_boolean_expr(kinds, lefts, rights, 2u64).kind == |pb|::EVAL_LITERAL_TRUE);
-    assert_true(|pb|::eval_boolean_expr(kinds, lefts, rights, 3u64).kind == |pb|::EVAL_LITERAL_TRUE);
+    assert_true(|pb|::eval_boolean_expr_slice(@kinds[..], @lefts[..], @rights[..], 2u64, @mutable res_kinds[..], @mutable res_blks[..]).kind == |pb|::EVAL_LITERAL_TRUE);
+    assert_true(|pb|::eval_boolean_expr_slice(@kinds[..], @lefts[..], @rights[..], 3u64, @mutable res_kinds[..], @mutable res_blks[..]).kind == |pb|::EVAL_LITERAL_TRUE);
 
-    let blk: |pb|::BoolEvalResult = |pb|::eval_boolean_expr(kinds, lefts, rights, 5u64);
+    let blk: |pb|::BoolEvalResult = |pb|::eval_boolean_expr_slice(@kinds[..], @lefts[..], @rights[..], 5u64, @mutable res_kinds[..], @mutable res_blks[..]);
     assert_true(blk.kind == |pb|::EVAL_BLOCKED);
     assert_true(blk.blocked_node == 4u64);
 
-    assert_true(|pb|::eval_boolean_expr(kinds, lefts, rights, 6u64).kind == |pb|::EVAL_UNSUPPORTED);
+    assert_true(|pb|::eval_boolean_expr_slice(@kinds[..], @lefts[..], @rights[..], 6u64, @mutable res_kinds[..], @mutable res_blks[..]).kind == |pb|::EVAL_UNSUPPORTED);
 }
 
 public machine test_negation_complement_and_compare_branches()

@@ -223,14 +223,6 @@ public machine subjects_are_unique_into(
     }
 }
 
-// 1:1 with `theorems.rs::subject_context` duplicate-subject check (0/1/2 + strictly-ascending fast paths).
-public machine subjects_are_unique(
-    ids: [u64; 8],
-    count: u64
-) -> bool8 {
-    subjects_are_unique_slice(@ids[..], count)
-}
-
 // 1:1 with `theorems.rs::copy_term` inline closed-block constant shift.
 public machine shift_closed_hypothesis_constant(
     declaration: u64,
@@ -354,21 +346,6 @@ public machine validate_case_exhaustion_permutation_slice(
                     validate_exhaust_slice_loop(tested_positions, tested_count, declared_cases, seen_words, 0u64)
                 }
             }
-        }
-    }
-}
-
-// 1:1 with `data_subjects.rs::data_case_exhaustion` case coverage check.
-public machine validate_case_exhaustion_permutation(
-    tested_positions: [u64; 8],
-    tested_count: u64,
-    declared_cases: u64
-) -> u64 {
-    transition tested_count > 8u64 || declared_cases > 8u64 {
-        true -> EXHAUST_OMITTED_CASE,
-        false -> {
-            mutable seen_words: [u64; 1] = [0u64];
-            validate_case_exhaustion_permutation_slice(@tested_positions[..], tested_count, declared_cases, @mutable seen_words[..])
         }
     }
 }

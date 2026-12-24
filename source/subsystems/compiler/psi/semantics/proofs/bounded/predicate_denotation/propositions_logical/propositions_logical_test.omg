@@ -18,6 +18,51 @@ machine require_true(
     }
 }
 
+machine denote_small(
+    props: @[|pl|::PropNode],
+    prop_children: @[u32],
+    root_prop: u32,
+    atoms: @mutable [|pl|::AtomInternRow],
+    atom_len: @mutable [u32],
+    compounds: @mutable [|pl|::CompoundInternRow],
+    compound_len: @mutable [u32],
+    key_pool: @mutable [u32],
+    key_pool_len: @mutable [u32],
+    key_terms: @mutable [u32],
+    key_count: @mutable [u32],
+    terms: @mutable [|pl|::LogicalTerm],
+    term_count: @mutable [u32]
+) -> |pl|::DenoteOutcome
+    requires atom_len.length >= 1u64 && compound_len.length >= 1u64 && key_pool_len.length >= 1u64 && key_count.length >= 1u64 && term_count.length >= 1u64 {
+    mutable prepared: [|pl|::PreparedNode; 16] = zero_value::<[|pl|::PreparedNode; 16]>();
+    mutable child_pool: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable done_stack: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable work: [|pl|::WorkItem; 32] = zero_value::<[|pl|::WorkItem; 32]>();
+    mutable pending: [|pl|::PendingDenote; 16] = zero_value::<[|pl|::PendingDenote; 16]>();
+    mutable child_term_stack: [u32; 32] = zero_value::<[u32; 32]>();
+    |pl|::denote_proposition_into(
+        props,
+        prop_children,
+        root_prop,
+        atoms,
+        atom_len,
+        compounds,
+        compound_len,
+        key_pool,
+        key_pool_len,
+        key_terms,
+        key_count,
+        terms,
+        term_count,
+        @mutable prepared[..],
+        @mutable child_pool[..],
+        @mutable done_stack[..],
+        @mutable work[..],
+        @mutable pending[..],
+        @mutable child_term_stack[..]
+    )
+}
+
 public machine test_leaf_fast_path_and_single_probe_memo()
     satisfies PropositionsLogicalTests::run
     crashes? Trap {
@@ -52,7 +97,7 @@ public machine test_leaf_fast_path_and_single_probe_memo()
     mutable terms: [|pl|::LogicalTerm; 32];
     mutable term_count: [u32; 1] = [0u32];
 
-    let first: |pl|::DenoteOutcome = |pl|::denote_proposition(
+    let first: |pl|::DenoteOutcome = denote_small(
         @props[..],
         @prop_children[..],
         0u32,
@@ -73,7 +118,7 @@ public machine test_leaf_fast_path_and_single_probe_memo()
     require_true(first.cache_hits == 0u32);
 
     // Distinct PropNode with identical atom_tag hits cache with zero new allocations.
-    let second: |pl|::DenoteOutcome = |pl|::denote_proposition(
+    let second: |pl|::DenoteOutcome = denote_small(
         @props[..],
         @prop_children[..],
         1u32,
@@ -190,7 +235,7 @@ public machine test_structural_dedup_conj_disj_imp()
     mutable terms: [|pl|::LogicalTerm; 32];
     mutable term_count: [u32; 1] = [0u32];
 
-    let out1: |pl|::DenoteOutcome = |pl|::denote_proposition(
+    let out1: |pl|::DenoteOutcome = denote_small(
         @props[..],
         @prop_children[..],
         5u32,
@@ -217,7 +262,7 @@ public machine test_structural_dedup_conj_disj_imp()
     require_true(terms[3u64].kind == |pl|::TERM_SIGMA_PAIR && terms[3u64].a == 1u32 && terms[3u64].b == 2u32);
 
     // Denoting structurally identical root 8 hits top-level compound cache immediately!
-    let out2: |pl|::DenoteOutcome = |pl|::denote_proposition(
+    let out2: |pl|::DenoteOutcome = denote_small(
         @props[..],
         @prop_children[..],
         8u32,
@@ -281,7 +326,7 @@ public machine test_arity_validation_rejects_unary_connectives()
     mutable terms: [|pl|::LogicalTerm; 16];
     mutable term_count: [u32; 1] = [0u32];
 
-    let bad_conj: |pl|::DenoteOutcome = |pl|::denote_proposition(
+    let bad_conj: |pl|::DenoteOutcome = denote_small(
         @props[..],
         @prop_children[..],
         1u32,
@@ -298,7 +343,7 @@ public machine test_arity_validation_rejects_unary_connectives()
     );
     require_true(bad_conj.status == |pl|::LOGICAL_ERR_CONJUNCTION_ARITY);
 
-    let bad_disj: |pl|::DenoteOutcome = |pl|::denote_proposition(
+    let bad_disj: |pl|::DenoteOutcome = denote_small(
         @props[..],
         @prop_children[..],
         2u32,
@@ -357,7 +402,7 @@ public machine test_unknown_prop_kind_rejected()
     mutable terms: [|pl|::LogicalTerm; 16];
     mutable term_count: [u32; 1] = [0u32];
 
-    let bad_root: |pl|::DenoteOutcome = |pl|::denote_proposition(
+    let bad_root: |pl|::DenoteOutcome = denote_small(
         @props[..],
         @prop_children[..],
         0u32,
@@ -374,7 +419,7 @@ public machine test_unknown_prop_kind_rejected()
     );
     require_true(bad_root.status == |pl|::LOGICAL_ERR_INVALID_NODE);
 
-    let bad_child: |pl|::DenoteOutcome = |pl|::denote_proposition(
+    let bad_child: |pl|::DenoteOutcome = denote_small(
         @props[..],
         @prop_children[..],
         2u32,
@@ -450,8 +495,8 @@ public machine test_propositions_logical_unbounded_slices()
     mutable pending: [|pl|::PendingDenote; 128] = zero_value::<[|pl|::PendingDenote; 128]>();
     mutable child_term_stack: [u32; 256] = zero_value::<[u32; 256]>();
 
-    // Legacy denote_proposition overflows on the 99-node chain, whereas denote_proposition_into succeeds!
-    let legacy_oom: |pl|::DenoteOutcome = |pl|::denote_proposition(
+    // Undersized prepared scratch (32 < 99) fails closed, whereas full scratch succeeds!
+    let small_prep_oom: |pl|::DenoteOutcome = |pl|::denote_proposition_into(
         @props[..],
         @prop_children[..],
         98u32,
@@ -464,9 +509,15 @@ public machine test_propositions_logical_unbounded_slices()
         @mutable key_terms[..],
         @mutable key_count[..],
         @mutable terms[..],
-        @mutable term_count[..]
+        @mutable term_count[..],
+        @mutable prepared[..32u64],
+        @mutable child_pool[..],
+        @mutable done_stack[..],
+        @mutable work[..],
+        @mutable pending[..],
+        @mutable child_term_stack[..]
     );
-    require_true(legacy_oom.status == |pl|::LOGICAL_ERR_POOL_OVERFLOW);
+    require_true(small_prep_oom.status == |pl|::LOGICAL_ERR_POOL_OVERFLOW);
 
     // Reset tables and run unbounded denote_proposition_into on the 99-node implication chain.
     atom_len[0u64] = 0u32;
