@@ -4,6 +4,7 @@
 use codecs/sections/interface/identities.omg as ids;
 use codecs/sections/interface/rows.omg;
 use codecs/values/semantic_prefix.omg as prefix;
+use {omega_arena}/flat_slab.omg as slab;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/cursor.omg as cur;
 use {wire}/hashes/digest_encoder.omg as de;
@@ -18,6 +19,15 @@ public const INTERFACE_SUMMARY_FORMAT_MARKER: u16 = 1u16;
 public const ALIGNED_MACHINE_SUMMARY_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 76u8, 78u8, 0u8, 0u8];
 public const ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER: u16 = 1u16;
 public const ALIGNED_MACHINE_SUMMARY_HEADER_BYTES: u64 = 128u64;
+
+// @Volatile: digest domain tags are part of the Section 6 / PSIALN wire contract.
+// Mirrors `source-rust/subsystems/compiler/psi/artifact/wire/src/sections/interface_summary.rs`.
+public const ABI_HASH_DOMAIN: [u8; 38] = "psi-terminal-interface-summary-abi.v1\0";
+public const ALIGNED_TABLE_ABI_DOMAIN: [u8; 42] = "psi-terminal-aligned-machine-summaries.v1\0";
+public const MACHINE_ABI_DOMAIN: [u8; 36] = "psi-terminal-machine-summary-abi.v2\0";
+public const TYPE_ABI_DOMAIN: [u8; 33] = "psi-terminal-type-summary-abi.v2\0";
+public const CONTENT_DIGEST_DOMAIN: [u8; 42] = "psi-terminal-interface-summary-content.v1\0";
+public const MACHINE_CONTENT_DOMAIN: [u8; 40] = "psi-terminal-machine-summary-content.v2\0";
 
 public const MACHINE_RECORD_BYTES: u64 = 64;
 // `MachineSummary.flags` bits.
@@ -183,7 +193,7 @@ machine scan(
     work: @mutable |loading|::LoadAccount,
     slots: @mutable [|prefix|::IdentitySlot]
 ) -> Section {
-    |de|::dde_init(enc, "psi-terminal-interface-summary-abi.v1\0");
+    |de|::dde_init(enc, @ABI_HASH_DOMAIN[..]);
     let names: |ids|::Scan = |ids|::scan(encoded, HEADER_BYTES, slots, enc, work);
     transition {
         semantic.vocabulary_marker == 0 -> refuse(SUMMARY_ERR_UNSUPPORTED_VOCABULARY),
@@ -669,8 +679,61 @@ public machine compute_aligned_table_abi_hash(
     digest_enc: @mutable |de|::DomainDigestEncoder,
     table_bytes: @[u8]
 ) -> [u8; 32] {
-    let domain: [u8; 42] = "psi-terminal-aligned-machine-summaries.v1\0";
-    |de|::dde_content(digest_enc, @domain[..], table_bytes)
+    |de|::dde_content(digest_enc, @ALIGNED_TABLE_ABI_DOMAIN[..], table_bytes)
+}
+
+// First 8 little-endian bytes of a length-prefixed domain digest, matching Rust `short_digest`.
+machine short_digest_one(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    domain: @[u8],
+    bytes: @[u8]
+) -> u64 {
+    |de|::dde_init(digest_enc, domain);
+    |de|::dde_len(digest_enc, bytes.length);
+    |de|::dde_raw(digest_enc, bytes);
+    let full: [u8; 32] = |de|::dde_finish(digest_enc);
+    |cb|::u64_from_le_bytes(full[0u64], full[1u64], full[2u64], full[3u64], full[4u64], full[5u64], full[6u64], full[7u64])
+}
+
+// Commits a structural type summary row to the type's complete canonical wire bytes.
+public machine compute_type_row_abi_hash(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    structural_type_bytes: @[u8]
+) -> u64 {
+    short_digest_one(digest_enc, @TYPE_ABI_DOMAIN[..], structural_type_bytes)
+}
+
+// Commits a machine summary `abi_hash` to its canonical header bytes plus summary masks and flags.
+// A body edit that leaves header, masks, and flags unchanged keeps this digest unchanged.
+public machine compute_machine_row_abi_hash(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    machine_header_bytes: @[u8],
+    reaches_mask: u64,
+    write_frame: u64,
+    crashes_mask: u32,
+    flags: u32
+) -> u64 {
+    |de|::dde_init(digest_enc, @MACHINE_ABI_DOMAIN[..]);
+    |de|::dde_len(digest_enc, machine_header_bytes.length);
+    |de|::dde_raw(digest_enc, machine_header_bytes);
+    |de|::dde_len(digest_enc, 8u64);
+    |de|::dde_u64(digest_enc, reaches_mask);
+    |de|::dde_len(digest_enc, 8u64);
+    |de|::dde_u64(digest_enc, write_frame);
+    |de|::dde_len(digest_enc, 4u64);
+    |de|::dde_u32(digest_enc, crashes_mask);
+    |de|::dde_len(digest_enc, 4u64);
+    |de|::dde_u32(digest_enc, flags);
+    let full: [u8; 32] = |de|::dde_finish(digest_enc);
+    |cb|::u64_from_le_bytes(full[0u64], full[1u64], full[2u64], full[3u64], full[4u64], full[5u64], full[6u64], full[7u64])
+}
+
+// Commits a machine summary's content digest to the machine's complete canonical wire bytes.
+public machine compute_machine_row_content_sha256(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    machine_bytes: @[u8]
+) -> [u8; 32] {
+    |de|::dde_content(digest_enc, @MACHINE_CONTENT_DOMAIN[..], machine_bytes)
 }
 
 machine write_machine_record(
@@ -798,8 +861,29 @@ public machine encode_aligned_machine_summaries(
         total_len: u64
     ) -> AlignedMachineSummaryEncodeResult
         requires machines.length <= 4294967295u64 && total_len >= ALIGNED_MACHINE_SUMMARY_HEADER_BYTES && total_len <= out.length {
-        let written: |cb|::WriteResult = write_aligned_machines_loop(out, ALIGNED_MACHINE_SUMMARY_HEADER_BYTES, machines, 0u64);
-        transition !written.ok || written.next_pos != total_len {
+        let table_len: u64 = total_len - ALIGNED_MACHINE_SUMMARY_HEADER_BYTES;
+        let zero32: [u8; 32] = |loading|::bytes32_zero();
+        mutable writer: |slab|::FlatSlabWriter = |slab|::slab_writer_new(total_len);
+        let s_open: |slab|::SlabStatus = |slab|::slab_writer_open(total_len, out.length);
+        let s_hdr: |slab|::SlabStatus = |slab|::slab_write_header(
+            @mutable writer,
+            out,
+            |slab|::SlabHeader {
+                magic: ALIGNED_MACHINE_SUMMARY_MAGIC,
+                format_marker: ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER,
+                vocabulary_marker: semantic.vocabulary_marker,
+                row_count: machines.length as u32
+            }
+        );
+        let s_fp: |slab|::SlabStatus = |slab|::slab_write_bytes(@mutable writer, out, @semantic.program_fingerprint[..]);
+        let abi_offset: u64 = writer.written;
+        let s_abi_pad: |slab|::SlabStatus = |slab|::slab_write_bytes(@mutable writer, out, @zero32[..]);
+        let s_content: |slab|::SlabStatus = |slab|::slab_write_bytes(@mutable writer, out, @content_sha256[..]);
+        let s_tbl_len: |slab|::SlabStatus = |slab|::slab_write_u64(@mutable writer, out, table_len);
+        let s_reserved: |slab|::SlabStatus = |slab|::slab_write_u64(@mutable writer, out, 0u64);
+        let header_ok: bool8 = s_open.code == |slab|::SLAB_OK && s_hdr.code == |slab|::SLAB_OK && s_fp.code == |slab|::SLAB_OK && s_abi_pad.code == |slab|::SLAB_OK
+            && s_content.code == |slab|::SLAB_OK && s_tbl_len.code == |slab|::SLAB_OK && s_reserved.code == |slab|::SLAB_OK && writer.written == ALIGNED_MACHINE_SUMMARY_HEADER_BYTES;
+        transition !header_ok {
             true ->
                 AlignedMachineSummaryEncodeResult {
                     status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
@@ -807,60 +891,74 @@ public machine encode_aligned_machine_summaries(
                     header: aligned_machine_summary_header_empty()
                 },
             _ -> {
-                let table_len: u64 = total_len - ALIGNED_MACHINE_SUMMARY_HEADER_BYTES;
-                let abi_hash: [u8; 32] = compute_aligned_table_abi_hash(digest_enc, @out[ALIGNED_MACHINE_SUMMARY_HEADER_BYTES..total_len]);
-                let zero8: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-                let h0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @ALIGNED_MACHINE_SUMMARY_MAGIC[..]);
-                let h1: |cb|::WriteResult = |cb|::write_u16(out, 8u64, ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER);
-                let h2: |cb|::WriteResult = |cb|::write_u16(out, 10u64, semantic.vocabulary_marker);
-                let h3: |cb|::WriteResult = |cb|::write_u32(out, 12u64, machines.length as u32);
-                let h4: |cb|::WriteResult = |cb|::write_bytes(out, 16u64, @semantic.program_fingerprint[..]);
-                let h5: |cb|::WriteResult = |cb|::write_bytes(out, 48u64, @abi_hash[..]);
-                let h6: |cb|::WriteResult = |cb|::write_bytes(out, 80u64, @content_sha256[..]);
-                let h7: |cb|::WriteResult = |cb|::write_u64(out, 112u64, table_len);
-                let h8: |cb|::WriteResult = |cb|::write_bytes(out, 120u64, @zero8[..]);
-                match h0.ok && h1.ok && h2.ok && h3.ok && h4.ok && h5.ok && h6.ok && h7.ok && h8.ok {
+                let s_rows: |slab|::SlabStatus = write_aligned_machines_loop(@mutable writer, out, machines, 0u64);
+                transition s_rows.code != |slab|::SLAB_OK || writer.written != total_len {
                     true ->
-                        AlignedMachineSummaryEncodeResult {
-                            status: SUMMARY_OK,
-                            written_bytes: total_len,
-                            header: AlignedMachineSummaryHeader {
-                                format_marker: ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER,
-                                semantic: semantic,
-                                abi_hash: abi_hash,
-                                content_sha256: content_sha256,
-                                machine_count: machines.length as u32,
-                                table_byte_len: table_len
-                            }
-                        },
-                    _ ->
                         AlignedMachineSummaryEncodeResult {
                             status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
                             written_bytes: 0u64,
                             header: aligned_machine_summary_header_empty()
+                        },
+                    _ -> {
+                        let abi_hash: [u8; 32] = compute_aligned_table_abi_hash(digest_enc, @out[ALIGNED_MACHINE_SUMMARY_HEADER_BYTES..total_len]);
+                        let s_abi_fill: |slab|::SlabStatus = |slab|::slab_overwrite_bytes(@writer, out, abi_offset, @abi_hash[..]);
+                        let s_done: |slab|::SlabStatus = |slab|::slab_writer_finish(@writer);
+                        match s_abi_fill.code == |slab|::SLAB_OK && s_done.code == |slab|::SLAB_OK {
+                            true ->
+                                AlignedMachineSummaryEncodeResult {
+                                    status: SUMMARY_OK,
+                                    written_bytes: total_len,
+                                    header: AlignedMachineSummaryHeader {
+                                        format_marker: ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER,
+                                        semantic: semantic,
+                                        abi_hash: abi_hash,
+                                        content_sha256: content_sha256,
+                                        machine_count: machines.length as u32,
+                                        table_byte_len: table_len
+                                    }
+                                },
+                            _ ->
+                                AlignedMachineSummaryEncodeResult {
+                                    status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
+                                    written_bytes: 0u64,
+                                    header: aligned_machine_summary_header_empty()
+                                }
                         }
+                    }
                 }
             }
         }
     }
 
     machine write_aligned_machines_loop(
+        writer: @mutable |slab|::FlatSlabWriter,
         out: @mutable [u8],
-        pos: u64,
         machines: @[MachineSummary],
         entry_index: u64
-    ) -> |cb|::WriteResult
+    ) -> |slab|::SlabStatus
         requires entry_index <= machines.length
         terminates by machines.length - entry_index {
         transition entry_index < machines.length {
             true -> {
-                let res: |cb|::WriteResult = write_machine_record(out, pos, machines[entry_index]);
-                match !res.ok {
-                    true -> res,
-                    _ -> write_aligned_machines_loop(out, res.next_pos, machines, entry_index + 1u64)
+                let row_pos: u64 = writer.written;
+                mutable row_bytes: [u8; 64];
+                let res: |cb|::WriteResult = write_machine_record(@mutable row_bytes[..], 0u64, machines[entry_index]);
+                transition !res.ok {
+                    true -> |slab|::SlabStatus {
+                            code: |slab|::SLAB_ERR_OUT_OF_BOUNDS,
+                            offset: row_pos,
+                            detail: MACHINE_RECORD_BYTES
+                        },
+                    _ -> {
+                        let s_row: |slab|::SlabStatus = |slab|::slab_write_bytes(writer, out, @row_bytes[..]);
+                        transition s_row.code != |slab|::SLAB_OK {
+                            true -> s_row,
+                            _ -> write_aligned_machines_loop(writer, out, machines, entry_index + 1u64)
+                        }
+                    }
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            _ -> |slab|::SlabStatus { code: |slab|::SLAB_OK, offset: 0u64, detail: 0u64 }
         }
     }
 }
@@ -904,105 +1002,141 @@ public machine decode_aligned_machine_summaries(
         machines_out: @mutable [MachineSummary]
     ) -> AlignedMachineSummaryDecodeResult
         requires encoded.length >= ALIGNED_MACHINE_SUMMARY_HEADER_BYTES {
-        let format_marker: u16 = |cb|::u16_from_le_bytes(encoded[8u64], encoded[9u64]);
-        let vocabulary_marker: u16 = |cb|::u16_from_le_bytes(encoded[10u64], encoded[11u64]);
-        let machine_count_u32: u32 = |cb|::u32_from_le_bytes(encoded[12u64], encoded[13u64], encoded[14u64], encoded[15u64]);
-        let program_fingerprint: [u8; 32] = read_bytes32(encoded, 16u64);
-        let abi_hash: [u8; 32] = read_bytes32(encoded, 48u64);
-        let content_sha256: [u8; 32] = read_bytes32(encoded, 80u64);
-        let table_byte_len: u64 = |cb|::u64_from_le_bytes(
-            encoded[112u64],
-            encoded[113u64],
-            encoded[114u64],
-            encoded[115u64],
-            encoded[116u64],
-            encoded[117u64],
-            encoded[118u64],
-            encoded[119u64]
-        );
-        let reserved_ok: bool8 = encoded[120u64] == 0u8 && encoded[121u64] == 0u8 && encoded[122u64] == 0u8 && encoded[123u64] == 0u8 && encoded[124u64] == 0u8
-            && encoded[125u64] == 0u8 && encoded[126u64] == 0u8 && encoded[127u64] == 0u8;
-        let zero32: [u8; 32] = |loading|::bytes32_zero();
-        let expected_table_bytes: u64 = (machine_count_u32 as u64) * MACHINE_RECORD_BYTES;
-        let expected_total: u64 = ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + expected_table_bytes;
-        transition {
-            format_marker != ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER ->
+        mutable cursor: |slab|::AlignedSlabCursor = |slab|::slab_cursor_open(encoded.length);
+        let hdr_read: |slab|::SlabHeaderRead = |slab|::slab_cursor_header(@mutable cursor, encoded, @ALIGNED_MACHINE_SUMMARY_MAGIC);
+        transition hdr_read.status.code != |slab|::SLAB_OK {
+            true ->
                 AlignedMachineSummaryDecodeResult {
-                    status: SUMMARY_ERR_UNSUPPORTED_FORMAT,
-                    header: aligned_machine_summary_header_empty(),
-                    machines_written: 0u64
-                },
-            vocabulary_marker != |loading|::CURRENT_VOCABULARY_MARKER ->
-                AlignedMachineSummaryDecodeResult {
-                    status: SUMMARY_ERR_UNSUPPORTED_VOCABULARY,
-                    header: aligned_machine_summary_header_empty(),
-                    machines_written: 0u64
-                },
-            |loading|::bytes32_eq(program_fingerprint, zero32) || |loading|::bytes32_eq(abi_hash, zero32) || |loading|::bytes32_eq(content_sha256, zero32) ->
-                AlignedMachineSummaryDecodeResult {
-                    status: SUMMARY_ERR_ZERO_IDENTITY,
-                    header: aligned_machine_summary_header_empty(),
-                    machines_written: 0u64
-                },
-            !reserved_ok || table_byte_len != expected_table_bytes ->
-                AlignedMachineSummaryDecodeResult {
-                    status: SUMMARY_ERR_INVALID_ALIGNED_HEADER,
-                    header: aligned_machine_summary_header_empty(),
-                    machines_written: 0u64
-                },
-            encoded.length < expected_total ->
-                AlignedMachineSummaryDecodeResult {
-                    status: SUMMARY_ERR_TRUNCATED,
-                    header: aligned_machine_summary_header_empty(),
-                    machines_written: 0u64
-                },
-            encoded.length > expected_total ->
-                AlignedMachineSummaryDecodeResult {
-                    status: SUMMARY_ERR_TRAILING_BYTES,
-                    header: aligned_machine_summary_header_empty(),
-                    machines_written: 0u64
-                },
-            (machine_count_u32 as u64) > machines_out.length ->
-                AlignedMachineSummaryDecodeResult {
-                    status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
+                    status: match hdr_read.status.code == |slab|::SLAB_ERR_WRONG_MAGIC {
+                        true -> SUMMARY_ERR_INVALID_MAGIC,
+                        _ -> SUMMARY_ERR_TRUNCATED
+                    },
                     header: aligned_machine_summary_header_empty(),
                     machines_written: 0u64
                 },
             _ -> {
-                let recomputed_abi: [u8; 32] = compute_aligned_table_abi_hash(digest_enc, @encoded[ALIGNED_MACHINE_SUMMARY_HEADER_BYTES..expected_total]);
-                transition !|loading|::bytes32_eq(abi_hash, recomputed_abi) {
+                let format_marker: u16 = hdr_read.header.format_marker;
+                let vocabulary_marker: u16 = hdr_read.header.vocabulary_marker;
+                let machine_count_u32: u32 = hdr_read.header.row_count;
+                let fp_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
+                let abi_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
+                let content_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, 32u64);
+                let table_len_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, encoded);
+                let reserved_read: |slab|::SlabU64Read = |slab|::slab_cursor_u64(@mutable cursor, encoded);
+                transition fp_span.status.code != |slab|::SLAB_OK || abi_span.status.code != |slab|::SLAB_OK || content_span.status.code != |slab|::SLAB_OK
+                        || table_len_read.status.code != |slab|::SLAB_OK || reserved_read.status.code != |slab|::SLAB_OK || fp_span.start != 16u64
+                        || abi_span.start != 48u64 || content_span.start != 80u64 || cursor.offset != ALIGNED_MACHINE_SUMMARY_HEADER_BYTES {
                     true ->
                         AlignedMachineSummaryDecodeResult {
-                            status: SUMMARY_ERR_ABI_HASH_MISMATCH,
+                            status: SUMMARY_ERR_TRUNCATED,
                             header: aligned_machine_summary_header_empty(),
                             machines_written: 0u64
                         },
                     _ -> {
-                        let machine_count_u64: u64 = machine_count_u32 as u64;
-                        let decode_status: u8 = read_aligned_machines_loop(encoded, machines_out, machine_count_u64, 0u64, 0u64);
-                        transition decode_status != SUMMARY_OK {
-                            true ->
+                        let program_fingerprint: [u8; 32] = read_bytes32(encoded, 16u64);
+                        let abi_hash: [u8; 32] = read_bytes32(encoded, 48u64);
+                        let content_sha256: [u8; 32] = read_bytes32(encoded, 80u64);
+                        let table_byte_len: u64 = table_len_read.value;
+                        let reserved_ok: bool8 = reserved_read.value == 0u64;
+                        let zero32: [u8; 32] = |loading|::bytes32_zero();
+                        let expected_table_bytes: u64 = (machine_count_u32 as u64) * MACHINE_RECORD_BYTES;
+                        let expected_total: u64 = ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + expected_table_bytes;
+                        transition {
+                            format_marker != ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER ->
                                 AlignedMachineSummaryDecodeResult {
-                                    status: decode_status,
+                                    status: SUMMARY_ERR_UNSUPPORTED_FORMAT,
                                     header: aligned_machine_summary_header_empty(),
                                     machines_written: 0u64
                                 },
-                            _ ->
+                            vocabulary_marker != |loading|::CURRENT_VOCABULARY_MARKER ->
                                 AlignedMachineSummaryDecodeResult {
-                                    status: SUMMARY_OK,
-                                    header: AlignedMachineSummaryHeader {
-                                        format_marker: format_marker,
-                                        semantic: |loading|::TerminalPsiIdentity {
-                                            vocabulary_marker: vocabulary_marker,
-                                            program_fingerprint: program_fingerprint
+                                    status: SUMMARY_ERR_UNSUPPORTED_VOCABULARY,
+                                    header: aligned_machine_summary_header_empty(),
+                                    machines_written: 0u64
+                                },
+                            |loading|::bytes32_eq(program_fingerprint, zero32) || |loading|::bytes32_eq(abi_hash, zero32) || |loading|::bytes32_eq(content_sha256, zero32) ->
+                                AlignedMachineSummaryDecodeResult {
+                                    status: SUMMARY_ERR_ZERO_IDENTITY,
+                                    header: aligned_machine_summary_header_empty(),
+                                    machines_written: 0u64
+                                },
+                            !reserved_ok || table_byte_len != expected_table_bytes ->
+                                AlignedMachineSummaryDecodeResult {
+                                    status: SUMMARY_ERR_INVALID_ALIGNED_HEADER,
+                                    header: aligned_machine_summary_header_empty(),
+                                    machines_written: 0u64
+                                },
+                            encoded.length < expected_total ->
+                                AlignedMachineSummaryDecodeResult {
+                                    status: SUMMARY_ERR_TRUNCATED,
+                                    header: aligned_machine_summary_header_empty(),
+                                    machines_written: 0u64
+                                },
+                            encoded.length > expected_total ->
+                                AlignedMachineSummaryDecodeResult {
+                                    status: SUMMARY_ERR_TRAILING_BYTES,
+                                    header: aligned_machine_summary_header_empty(),
+                                    machines_written: 0u64
+                                },
+                            (machine_count_u32 as u64) > machines_out.length ->
+                                AlignedMachineSummaryDecodeResult {
+                                    status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
+                                    header: aligned_machine_summary_header_empty(),
+                                    machines_written: 0u64
+                                },
+                            _ -> {
+                                let table_span: |slab|::SlabSpanRead = |slab|::slab_cursor_take(@mutable cursor, expected_table_bytes);
+                                transition table_span.status.code != |slab|::SLAB_OK || |slab|::slab_cursor_remaining(@cursor) != 0u64 {
+                                    true ->
+                                        AlignedMachineSummaryDecodeResult {
+                                            status: SUMMARY_ERR_TRUNCATED,
+                                            header: aligned_machine_summary_header_empty(),
+                                            machines_written: 0u64
                                         },
-                                        abi_hash: abi_hash,
-                                        content_sha256: content_sha256,
-                                        machine_count: machine_count_u32,
-                                        table_byte_len: table_byte_len
-                                    },
-                                    machines_written: machine_count_u64
+                                    _ -> {
+                                        let recomputed_abi: [u8; 32] = compute_aligned_table_abi_hash(
+                                            digest_enc,
+                                            @encoded[ALIGNED_MACHINE_SUMMARY_HEADER_BYTES..expected_total]
+                                        );
+                                        transition !|loading|::bytes32_eq(abi_hash, recomputed_abi) {
+                                            true ->
+                                                AlignedMachineSummaryDecodeResult {
+                                                    status: SUMMARY_ERR_ABI_HASH_MISMATCH,
+                                                    header: aligned_machine_summary_header_empty(),
+                                                    machines_written: 0u64
+                                                },
+                                            _ -> {
+                                                let machine_count_u64: u64 = machine_count_u32 as u64;
+                                                let decode_status: u8 = read_aligned_machines_loop(encoded, machines_out, machine_count_u64, 0u64, 0u64);
+                                                transition decode_status != SUMMARY_OK {
+                                                    true ->
+                                                        AlignedMachineSummaryDecodeResult {
+                                                            status: decode_status,
+                                                            header: aligned_machine_summary_header_empty(),
+                                                            machines_written: 0u64
+                                                        },
+                                                    _ ->
+                                                        AlignedMachineSummaryDecodeResult {
+                                                            status: SUMMARY_OK,
+                                                            header: AlignedMachineSummaryHeader {
+                                                                format_marker: format_marker,
+                                                                semantic: |loading|::TerminalPsiIdentity {
+                                                                    vocabulary_marker: vocabulary_marker,
+                                                                    program_fingerprint: program_fingerprint
+                                                                },
+                                                                abi_hash: abi_hash,
+                                                                content_sha256: content_sha256,
+                                                                machine_count: machine_count_u32,
+                                                                table_byte_len: table_byte_len
+                                                            },
+                                                            machines_written: machine_count_u64
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
+                            }
                         }
                     }
                 }

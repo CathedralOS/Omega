@@ -205,42 +205,8 @@ public machine test_modular_framing_matches_required_summary_wire()
     crashes? Trap {
     // The Rust packer treats the module as opaque, even if it is not decodable.
     let expected: [u8; 36] = [
-        80u8,
-        83u8,
-        73u8,
-        77u8,
-        79u8,
-        68u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        1u8,
-        8u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        80u8,
-        83u8,
-        73u8,
-        83u8,
-        85u8,
-        77u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        99u8
+        80u8, 83u8, 73u8, 77u8, 79u8, 68u8, 0u8, 0u8, 1u8, 0u8, 1u8, 8u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 80u8, 83u8, 73u8, 83u8, 85u8, 77u8, 0u8, 0u8, 1u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 99u8
     ];
     mutable encoded: [u8; 36];
     let written: |cb|::WriteResult = |sec6|::encode_modular_psi_container(@expected[35u64..36u64], @expected[19u64..27u64], @mutable encoded[..]);
@@ -566,4 +532,30 @@ machine rust_aligned(
         160u64,
         "\x11\x00\x00\x00\x00\x00\x00\x00t\xc4\x83J\x85\xfe\xd3\x83\x00\x00\x00\x00\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     ).ok);
+}
+
+public machine test_v2_row_digest_helpers()
+    satisfies InterfaceSummaryTests::run
+    crashes? Trap {
+    mutable enc: |de|::DomainDigestEncoder;
+    let hdr_a: [u8; 4] = [1u8, 0u8, 2u8, 32u8];
+    let hdr_b: [u8; 4] = [1u8, 0u8, 2u8, 64u8];
+    let body_a: [u8; 4] = [10u8, 42u8, 0u8, 0u8];
+    let body_b: [u8; 4] = [10u8, 43u8, 0u8, 0u8];
+    let abi_a: u64 = |sec6|::compute_machine_row_abi_hash(@mutable enc, @hdr_a[..], 0u64, 0u64, 0u32, 1u32);
+    let abi_a_dup: u64 = |sec6|::compute_machine_row_abi_hash(@mutable enc, @hdr_a[..], 0u64, 0u64, 0u32, 1u32);
+    let abi_b: u64 = |sec6|::compute_machine_row_abi_hash(@mutable enc, @hdr_b[..], 0u64, 0u64, 0u32, 1u32);
+    let abi_mask: u64 = |sec6|::compute_machine_row_abi_hash(@mutable enc, @hdr_a[..], 1u64, 0u64, 0u32, 1u32);
+    require_true(abi_a == abi_a_dup);
+    require_true(abi_a != abi_b);
+    require_true(abi_a != abi_mask);
+
+    let type_a: u64 = |sec6|::compute_type_row_abi_hash(@mutable enc, @hdr_a[..]);
+    let type_b: u64 = |sec6|::compute_type_row_abi_hash(@mutable enc, @hdr_b[..]);
+    require_true(type_a != type_b);
+    require_true(type_a != abi_a);
+
+    let content_a: [u8; 32] = |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_a[..]);
+    let content_b: [u8; 32] = |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_b[..]);
+    require_true(!|loading|::bytes32_eq(content_a, content_b));
 }
