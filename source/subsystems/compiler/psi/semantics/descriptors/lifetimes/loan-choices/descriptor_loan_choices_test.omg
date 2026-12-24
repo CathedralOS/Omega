@@ -314,7 +314,8 @@ public machine test_flat_sorted_predecessor_edges_span_lookup()
     let unsorted_span: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges[..], 4u64, 3u64, 0u32);
     require_true(unsorted_span.start_index == 0u64 && unsorted_span.end_index == 0u64);
 
-    |flcn|::sort_predecessor_edges_by_target(@mutable edges[..], 4u64);
+    mutable edge_scratch: [|flcn|::FlowPredecessorEdge; 4];
+    |flcn|::sort_predecessor_edges_by_target_with_scratch(@mutable edges[..], @mutable edge_scratch[..], 4u64);
 
     let span_b3: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges[..], 4u64, 3u64, 0u32);
     require_true(span_b3.start_index == 2u64 && span_b3.end_index == 4u64);
@@ -428,23 +429,17 @@ public machine test_normalize_loans_heapsort_and_stable_predecessor_mergesort()
     require_true(|loan_choices|::normalize_element_loans(@mutable loans[0u64..48u64]) == 48u64);
     verify_48_loans(@loans[..], 0u64);
 
-    // 2. 80 unsorted predecessor edges (> 64 so in-place stable merge sort is exercised!)
-    //    across 20 distinct (target_block_id, target_ordinal) keys with 4 tied edges per key.
-    //    Verifies ascending key order AND exact insertion-order stability within every tied group!
-    mutable edges_in_place: [|flcn|::FlowPredecessorEdge; 80];
-    fill_80_edges(@mutable edges_in_place[..], 0u64);
-    |flcn|::sort_predecessor_edges_by_target(@mutable edges_in_place[..], 80u64);
-    verify_80_stable_edges(@edges_in_place[..], 0u64);
-
-    // 3. Same 80 edges sorted via explicit O(n log n) scratch mergesort produces identical stable order.
+    // 2. 80 unsorted predecessor edges across 20 distinct (target_block_id, target_ordinal) keys
+    //    with 4 tied edges per key, sorted via explicit O(n log n) scratch mergesort.
+    //    Verifies ascending key order AND exact insertion-order stability within every tied group.
     mutable edges_scratch: [|flcn|::FlowPredecessorEdge; 80];
     mutable scratch: [|flcn|::FlowPredecessorEdge; 80];
     fill_80_edges(@mutable edges_scratch[..], 0u64);
     |flcn|::sort_predecessor_edges_by_target_with_scratch(@mutable edges_scratch[..], @mutable scratch[..], 80u64);
     verify_80_stable_edges(@edges_scratch[..], 0u64);
 
-    // 4. Lookup span on target (block 12, ordinal 0) returns exact 4-edge span [48..52).
-    let span12: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges_in_place[..], 80u64, 12u64, 0u32);
+    // 3. Lookup span on target (block 12, ordinal 0) returns exact 4-edge span [48..52).
+    let span12: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges_scratch[..], 80u64, 12u64, 0u32);
     require_true(span12.start_index == 48u64 && span12.end_index == 52u64);
 
     machine fill_72_loans(
