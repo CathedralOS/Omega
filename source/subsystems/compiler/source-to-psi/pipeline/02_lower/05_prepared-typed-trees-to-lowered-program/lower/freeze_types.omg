@@ -534,6 +534,13 @@ machine request_member(
         name == names.member_register_path_dependency -> |frozen|::RequestMember::RegisterPathDependency,
         name == names.member_register_bundled_dependency -> |frozen|::RequestMember::RegisterBundledDependency,
         name == names.member_register_git_dependency -> |frozen|::RequestMember::RegisterGitDependency,
+        name == names.member_artifact_only -> |frozen|::RequestMember::ArtifactOnly,
+        name == names.member_inherit_network -> |frozen|::RequestMember::InheritNetwork,
+        name == names.member_validate_binding -> |frozen|::RequestMember::ValidateBinding,
+        name == names.member_validate_dependency -> |frozen|::RequestMember::ValidateDependency,
+        name == names.member_require -> |frozen|::RequestMember::FilesystemRequire,
+        name == names.member_complete -> |frozen|::RequestMember::FilesystemComplete,
+        name == names.member_fail -> |frozen|::RequestMember::FilesystemFail,
         _ -> |frozen|::RequestMember::Other
     }
 }
@@ -566,6 +573,10 @@ machine build_role(
         name == resolved.build_names.type_dependency_registration -> |frozen|::ROLE_DEPENDENCY_REGISTRATION,
         name == resolved.build_names.type_dependency_options -> |frozen|::ROLE_DEPENDENCY_OPTIONS,
         name == resolved.build_names.type_child_filesystem -> |frozen|::ROLE_CHILD_FILESYSTEM,
+        name == resolved.build_names.type_package_binding -> |frozen|::ROLE_PACKAGE_BINDING,
+        name == resolved.build_names.type_required_output -> |frozen|::ROLE_REQUIRED_OUTPUT,
+        name == resolved.build_names.type_build_path -> |frozen|::ROLE_BUILD_PATH,
+        name == resolved.build_names.type_output_receipt -> |frozen|::ROLE_OUTPUT_RECEIPT,
         _ -> 0
     }
 }
@@ -647,6 +658,7 @@ machine freeze_publication(
     output.publication.build_plan = resolved.build_plan;
     output.publication.selection_protocol = resolved.selection_protocol;
     output.publication.request_protocol = resolved.request_protocol;
+    output.publication.filesystem_protocol = resolved.filesystem_protocol;
     output.publication.selection_receiver = resolved.selection_receiver;
     output.publication.selection_target = resolved.selection_target;
     output.publication.product_package = resolved.product_package;

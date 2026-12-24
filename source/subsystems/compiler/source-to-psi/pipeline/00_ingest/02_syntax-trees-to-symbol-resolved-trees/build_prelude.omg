@@ -498,6 +498,7 @@ machine seed_prelude_protocols(
     _ = seed_child_symbol(resolved, request_ops, |rside|::KIND_MACHINE, catalog.member_configure_test_tag);
 
     let fs_ops: u32 = seed_boundary_trait(resolved, catalog.type_build_filesystem_operations);
+    resolved.filesystem_protocol = fs_ops;
     _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_resolve_source);
     _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_resolve_output);
     _ = seed_child_symbol(resolved, fs_ops, |rside|::KIND_MACHINE, catalog.member_map_directory);

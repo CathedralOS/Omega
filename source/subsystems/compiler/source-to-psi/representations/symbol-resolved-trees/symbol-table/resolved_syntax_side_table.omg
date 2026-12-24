@@ -452,6 +452,7 @@ public data ResolvedSyntaxSideTable {
     build_target: u32;
     build_payloads: BuildPayloadSymbols;
     request_protocol: u32;
+    filesystem_protocol: u32;
     selection_protocol: u32;
     selection_receiver: u32;
     selection_module: u32;
@@ -3913,6 +3914,7 @@ machine reset_common_state(
     resolved.build_payloads = BuildPayloadSymbols { .. };
     resolved.build_targets = zero_value::<[BuildTargetBinding; BUILD_TARGET_COUNT]>();
     resolved.request_protocol = SYMBOL_NONE;
+    resolved.filesystem_protocol = SYMBOL_NONE;
     resolved.selection_protocol = SYMBOL_NONE;
     resolved.selection_receiver = SYMBOL_NONE;
     resolved.selection_module = SYMBOL_NONE;
@@ -4162,6 +4164,7 @@ public machine init_side_table(
     resolved.build_payloads = BuildPayloadSymbols { .. };
     resolved.build_targets = zero_value::<[BuildTargetBinding; BUILD_TARGET_COUNT]>();
     resolved.request_protocol = SYMBOL_NONE;
+    resolved.filesystem_protocol = SYMBOL_NONE;
     resolved.selection_protocol = SYMBOL_NONE;
     resolved.selection_receiver = SYMBOL_NONE;
     resolved.selection_module = SYMBOL_NONE;

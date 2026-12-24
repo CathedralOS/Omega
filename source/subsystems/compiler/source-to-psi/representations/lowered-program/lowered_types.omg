@@ -909,6 +909,13 @@ public data RequestMember [copy] {
     case RegisterPathDependency;
     case RegisterBundledDependency;
     case RegisterGitDependency;
+    case ArtifactOnly;
+    case InheritNetwork;
+    case ValidateBinding;
+    case ValidateDependency;
+    case FilesystemRequire;
+    case FilesystemComplete;
+    case FilesystemFail;
 }
 
 // A named entry must be a root machine. Unbound inspection has a separate
@@ -935,6 +942,10 @@ public const ROLE_TESTS: u8 = 11u8;
 public const ROLE_INPUTS: u8 = 12u8;
 public const ROLE_DISABLED: u8 = 13u8;
 public const ROLE_PRIVATE_FILESYSTEM: u8 = 14u8;
+public const ROLE_PACKAGE_BINDING: u8 = 15u8;
+public const ROLE_REQUIRED_OUTPUT: u8 = 16u8;
+public const ROLE_BUILD_PATH: u8 = 17u8;
+public const ROLE_OUTPUT_RECEIPT: u8 = 18u8;
 public data CallRoute [copy] {
     kind: u8;
     operation: u8;
