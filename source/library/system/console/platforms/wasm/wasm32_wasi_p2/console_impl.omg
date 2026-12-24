@@ -569,7 +569,8 @@ public Wasm32WasiP2Console satisfies |console|::Console {
     machine read_byte(
     ) -> |console|::ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates? {
         blocks? p2_read_byte()
     }
 
@@ -584,7 +585,10 @@ public Wasm32WasiP2Console satisfies |console|::Console {
         out_line: @mutable [u8]
     ) -> |console|::LineReadResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates?
+        ensures !(result in |console|::LineReadResult::Invalid)
+            && (((result in |console|::LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in |console|::LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Full) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Error) && result.count <= out_line.length)) {
         blocks? loop_read(out_line, 0u64)
 
         machine loop_read(
@@ -592,6 +596,8 @@ public Wasm32WasiP2Console satisfies |console|::Console {
             pos: u64
         ) -> |console|::LineReadResult
             requires pos <= out_line.length
+            ensures !(result in |console|::LineReadResult::Invalid)
+                && (((result in |console|::LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in |console|::LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Full) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Error) && result.count <= out_line.length))
             terminates by out_line.length - pos
             reaches |process|::StandardInput
             blocks? {
@@ -602,12 +608,11 @@ public Wasm32WasiP2Console satisfies |console|::Console {
                         |console|::ByteRead::Eof -> |console|::LineReadResult::EndOfInput { count: pos },
                         |console|::ByteRead::Error -> |console|::LineReadResult::Error { count: pos },
                         |console|::ByteRead::Byte { value } -> {
+                            out_line[pos] = value as u8;
+                            let next: u64 = pos + 1u64;
                             transition value == 10 {
-                                true -> |console|::LineReadResult::LineComplete { count: pos },
-                                false -> {
-                                    out_line[pos] = value as u8;
-                                    blocks? loop_read(out_line, pos + 1u64)
-                                }
+                                true -> |console|::LineReadResult::LineComplete { count: next },
+                                false -> blocks? loop_read(out_line, next)
                             }
                         }
                     }

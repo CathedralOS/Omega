@@ -2341,9 +2341,10 @@ public Wasm32WasiP2Filesystem satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         blocks?
         reaches |authority|::FilesystemMetadataMutation {
-        transition file.handle == 0u64 || accessed < 0i64 || modified < 0i64 {
-            true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
-            false -> blocks? do_times(wasi_p2_decode_desc(file), accessed as u64, modified as u64)
+        transition {
+            file.handle == 0u64 -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            accessed < 0i64 || modified < 0i64 -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported },
+            _ -> blocks? do_times(wasi_p2_decode_desc(file), accessed as u64, modified as u64)
         }
 
         machine do_times(
