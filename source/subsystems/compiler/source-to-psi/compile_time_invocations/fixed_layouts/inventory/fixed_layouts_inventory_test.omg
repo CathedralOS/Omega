@@ -158,8 +158,24 @@ public machine test_holder_partition_precompile_deps_and_install()
     let roots: [u32; 1] = [0u32];
     let holders_hit: [u32; 2] = [2u32, 9u32];
     let holders_miss: [u32; 1] = [9u32];
-    assert_true(|fl|::policy_depends_on_non_layout(@roots[..], @dep_nodes[..], @dep_edges[..], @holders_hit[..]));
-    assert_true(!|fl|::policy_depends_on_non_layout(@roots[..], @dep_nodes[..], @dep_edges[..], @holders_miss[..]));
+    mutable stack: [u32; 64];
+    mutable visited: [u8; 64];
+    assert_true(|fl|::policy_depends_on_non_layout_with_scratch(
+        @roots[..],
+        @dep_nodes[..],
+        @dep_edges[..],
+        @holders_hit[..],
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
+    assert_true(!|fl|::policy_depends_on_non_layout_with_scratch(
+        @roots[..],
+        @dep_nodes[..],
+        @dep_edges[..],
+        @holders_miss[..],
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
 
     // Target-layout installation decisions.
     let existing: [|fl|::ExistingLayoutRow; 2] = [

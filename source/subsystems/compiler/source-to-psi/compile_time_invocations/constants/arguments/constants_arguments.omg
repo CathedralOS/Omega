@@ -254,20 +254,6 @@ public machine carrier_requires_predicate_check_with_scratch(
     }
 }
 
-// 1:1 port of `carrier_requires_predicate_check` via an explicit bounded stack
-// and visited-node accounting (zero fuel).
-public machine carrier_requires_predicate_check(
-    nodes: @[CarrierNode],
-    field_refs: @[u64],
-    root: u64
-) -> bool8
-    requires nodes.length <= 64u64
-    reaches none {
-    mutable stack: [u64; 64];
-    mutable visited: [u8; 64];
-    carrier_requires_predicate_check_with_scratch(nodes, field_refs, root, @mutable stack[..], @mutable visited[..])
-}
-
 machine find_sub_row(
     subs: @[CarrierSubRow],
     sym: u32,
@@ -395,21 +381,6 @@ public machine resolve_const_carrier_with_scratch(
             }
         }
     }
-}
-
-// 1:1 port of `resolved_const_carrier`.
-public machine resolve_const_carrier(
-    nodes: @[CarrierNode],
-    field_refs: @[u64],
-    subs: @[CarrierSubRow],
-    carrier: u64,
-    allow_aggregate: bool8
-) -> CarrierResolution
-    requires nodes.length <= 64u64
-    reaches none {
-    mutable stack: [u64; 64];
-    mutable visited: [u8; 64];
-    resolve_const_carrier_with_scratch(nodes, field_refs, subs, carrier, allow_aggregate, @mutable stack[..], @mutable visited[..])
 }
 
 machine contains_u64(
@@ -632,21 +603,6 @@ public machine infer_array_extent_carrier_with_scratch(
                 }
         }
     }
-}
-
-// 1:1 port of `array_extent_carrier` (explicit type fast path or subtree agreement).
-public machine infer_array_extent_carrier(
-    has_explicit_carrier: bool8,
-    explicit_symbol: u32,
-    explicit_domain: u32,
-    exprs: @[ExtentExprNode],
-    root: u64
-) -> ExtentCarrierResult
-    requires exprs.length <= 64u64
-    reaches none {
-    mutable stack: [u64; 64];
-    mutable visited: [u8; 64];
-    infer_array_extent_carrier_with_scratch(has_explicit_carrier, explicit_symbol, explicit_domain, exprs, root, @mutable stack[..], @mutable visited[..])
 }
 
 machine holders_strictly_sorted(
