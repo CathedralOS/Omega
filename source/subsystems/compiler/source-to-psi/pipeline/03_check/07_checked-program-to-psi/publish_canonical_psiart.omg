@@ -282,9 +282,9 @@ machine direct_execution(
                 let symbol: u64 = program.machines[remaining - 1].sym_id as u64;
                 let index: u64 = symbol -| 1;
                 transition {
-                    symbol == 0 || index >= typed.waiting.length -> false,
+                    symbol == 0 || index >= |typed_table|::MAX_SYMBOLS -> false,
                     _ -> {
-                        let contract: |typed_table|::WaitingContract = typed.waiting[index];
+                        let contract: |typed_table|::WaitingContract = |typed_table|::waiting_at(typed, index);
                         transition {
                             contract.block_modality == |semantics|::MODALITY_MUST || contract.suspend_modality == |semantics|::MODALITY_MUST -> false,
                             _ -> direct(typed, program, remaining - 1, suspends_anywhere || contract.suspend_modality != |semantics|::MODALITY_NEVER)
@@ -356,9 +356,9 @@ machine direct_execution(
                                 let impl_sym: u64 = program.machines[machine_id - 1].sym_id as u64;
                                 let impl_slot: u64 = impl_sym -| 1;
                                 transition {
-                                    impl_sym == 0 || impl_slot >= typed.waiting.length -> false,
+                                    impl_sym == 0 || impl_slot >= |typed_table|::MAX_SYMBOLS -> false,
                                     _ -> {
-                                        let wait: |typed_table|::WaitingContract = typed.waiting[impl_slot];
+                                        let wait: |typed_table|::WaitingContract = |typed_table|::waiting_at(typed, impl_slot);
                                         wait.suspend_modality == |semantics|::MODALITY_NEVER && wait.block_modality == |semantics|::MODALITY_NEVER
                                     }
                                 }
@@ -590,7 +590,7 @@ machine test_inputs(
     let slot: u64 = (row.sym_id as u64) -| 1;
     transition {
         row.sym_id <= |resolved_table|::ROOT_SYMBOL || slot >= |resolved_table|::MAX_SYMBOLS || slot >= typed.sym_types.length || row.spec_id == 0 -> false,
-        resolved.machine_attached_data[slot] != 0 || typed.boundary_owner[slot] != 0 -> false,
+        |resolved_table|::machine_attached_data_at(resolved, slot) != 0 || typed.boundary_owner[slot] != 0 -> false,
         _ -> {
             let signature: u32 = typed.sym_types[slot];
             let argument: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;

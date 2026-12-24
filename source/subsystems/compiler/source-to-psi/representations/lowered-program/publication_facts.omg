@@ -376,11 +376,11 @@ public data Publication {
     has_applied_boundary_parent: [bool8; MAX_SYMBOLS];
     symbol_decl_index: [u32; MAX_SYMBOLS];
     module_filename: [u32; MAX_SYMBOLS];
-    data_lifetime_count: [u32; MAX_SYMBOLS];
+    data_lifetime_count: SparseU32MediumTable;
     stored_view_owner: SparseU32SmallTable;
     multiplicity: [u8; MAX_SYMBOLS];
     build_prelude_data: [bool8; MAX_SYMBOLS];
-    machine_attached_data: [u32; MAX_SYMBOLS];
+    machine_attached_data: SparseU32MediumTable;
     core_vocabulary: SparseCoreVocabularyTable;
 }
 
@@ -893,6 +893,8 @@ public machine clear_publication_sparse_tables(
     clear_u32_medium(@mutable facts.parameter_start);
     clear_u32_medium(@mutable facts.lifetime_count);
     clear_u32_small(@mutable facts.stored_view_owner);
+    clear_u32_medium(@mutable facts.data_lifetime_count);
+    clear_u32_medium(@mutable facts.machine_attached_data);
 
     machine clear_u32_large(
         table: @mutable SparseU32LargeTable
@@ -950,7 +952,8 @@ public machine publication_sparse_overflowed(
     facts: @Publication
 ) -> bool8 {
     facts.machine_origin.overflowed || facts.prefix.overflowed || facts.core_vocabulary.overflowed || facts.first_member.overflowed || facts.next_member.overflowed
-        || facts.parameter_start.overflowed || facts.lifetime_count.overflowed || facts.stored_view_owner.overflowed
+        || facts.parameter_start.overflowed || facts.lifetime_count.overflowed || facts.stored_view_owner.overflowed || facts.data_lifetime_count.overflowed
+        || facts.machine_attached_data.overflowed
 }
 
 public machine pub_u32_table_at(
@@ -1355,6 +1358,94 @@ public machine set_core_vocabulary(
                     false
                 }
             }
+        }
+    }
+}
+
+public machine data_lifetime_count_at(
+    facts: @Publication,
+    slot: u64
+) -> u32 {
+    pub_u32_table_at(
+        @facts.data_lifetime_count.buckets[..],
+        @facts.data_lifetime_count.keys[..],
+        @facts.data_lifetime_count.values[..],
+        facts.data_lifetime_count.count,
+        slot
+    )
+}
+
+public machine set_data_lifetime_count(
+    facts: @mutable Publication,
+    slot: u64,
+    value: u32
+) -> bool8 {
+    let res: SparseIndexInsert = pub_u32_table_set(
+        @mutable facts.data_lifetime_count.buckets[..],
+        @mutable facts.data_lifetime_count.keys[..],
+        @mutable facts.data_lifetime_count.entry_buckets[..],
+        @mutable facts.data_lifetime_count.values[..],
+        facts.data_lifetime_count.count,
+        slot,
+        value
+    );
+    match res.ok {
+        true -> {
+            match res.inserted && facts.data_lifetime_count.count < MAX_SPARSE_PARAMETER_STARTS {
+                true -> {
+                    facts.data_lifetime_count.count = facts.data_lifetime_count.count + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            facts.data_lifetime_count.overflowed = true;
+            false
+        }
+    }
+}
+
+public machine machine_attached_data_at(
+    facts: @Publication,
+    slot: u64
+) -> u32 {
+    pub_u32_table_at(
+        @facts.machine_attached_data.buckets[..],
+        @facts.machine_attached_data.keys[..],
+        @facts.machine_attached_data.values[..],
+        facts.machine_attached_data.count,
+        slot
+    )
+}
+
+public machine set_machine_attached_data(
+    facts: @mutable Publication,
+    slot: u64,
+    value: u32
+) -> bool8 {
+    let res: SparseIndexInsert = pub_u32_table_set(
+        @mutable facts.machine_attached_data.buckets[..],
+        @mutable facts.machine_attached_data.keys[..],
+        @mutable facts.machine_attached_data.entry_buckets[..],
+        @mutable facts.machine_attached_data.values[..],
+        facts.machine_attached_data.count,
+        slot,
+        value
+    );
+    match res.ok {
+        true -> {
+            match res.inserted && facts.machine_attached_data.count < MAX_SPARSE_PARAMETER_STARTS {
+                true -> {
+                    facts.machine_attached_data.count = facts.machine_attached_data.count + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            facts.machine_attached_data.overflowed = true;
+            false
         }
     }
 }

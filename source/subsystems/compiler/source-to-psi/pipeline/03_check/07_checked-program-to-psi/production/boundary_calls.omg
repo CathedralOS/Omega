@@ -215,9 +215,9 @@ machine bound_nonwaiting_provider(
                             let impl_symbol: u64 = program.machines[machine_id - 1].sym_id as u64;
                             let impl_slot: u64 = impl_symbol -| 1;
                             transition {
-                                impl_symbol == 0 || impl_slot >= typed.waiting.length -> false,
+                                impl_symbol == 0 || impl_slot >= |types|::MAX_SYMBOLS -> false,
                                 _ -> {
-                                    let wait: |types|::WaitingContract = typed.waiting[impl_slot];
+                                    let wait: |types|::WaitingContract = |types|::waiting_at(typed, impl_slot);
                                     wait.suspend_modality == |semantics|::MODALITY_NEVER && wait.block_modality == |semantics|::MODALITY_NEVER
                                 }
                             }
@@ -365,10 +365,10 @@ machine owner_of(
         !primitive && !core_memory && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
         !core_memory && !applied && (row.member_arguments != 0 || resolved.parameter_count[id - 1] != 0) -> 0,
         !core_memory && (|symbols|::lifetime_count_at(resolved, id - 1) != 0 && !independent_result(typed, shape, input)) -> 0,
-        typed.waiting[id - 1].block_modality == |semantics|::MODALITY_MUST -> 0,
-        typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
-        typed.waiting[id - 1].suspend_modality == |semantics|::MODALITY_MUST -> 0,
-        typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
+        |types|::waiting_at(typed, id - 1).block_modality == |semantics|::MODALITY_MUST -> 0,
+        |types|::waiting_at(typed, id - 1).block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
+        |types|::waiting_at(typed, id - 1).suspend_modality == |semantics|::MODALITY_MUST -> 0,
+        |types|::waiting_at(typed, id - 1).suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
             0,
         core_memory ->
             match typed.boundary_owner[id - 1] == 0 && declaration_scope(resolved, resolved.symbol_parent[id - 1]) {
@@ -564,7 +564,10 @@ public machine declare_process_exit(
             let order: u64 = input.boundary_param_order_count;
             let scalars: u64 = input.boundary_scalar_param_count;
             let structural: u64 = input.boundary_struct_param_count;
-            let may_block: bool8 = row.symbol > 0 && (row.symbol as u64) <= typed.waiting.length && |semantics|::modality_is_possible(typed.waiting[(row.symbol - 1) as u64].block_modality);
+            let may_block: bool8 = row.symbol > 0 && (row.symbol as u64) <= |types|::MAX_SYMBOLS && |semantics|::modality_is_possible(|types|::waiting_at(
+                typed,
+                (row.symbol - 1) as u64
+            ).block_modality);
             let outcome: |calling|::BoundaryCallResultWire = |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. };
             transition {
                 owner == 0 || owner == resolved.selection_protocol || !|scalar|::same_type(carrier, |scalar|::signed_type(32u16)) -> 0,
@@ -701,7 +704,10 @@ public machine emit(
                 old == 0 && outcome.tag == |tags|::CALL_RESULT_SCALAR && |codec|::scalar_storage_type(input, result.scalar_type, false, 0) == 0 ->
                     |args|::Emitted { .. },
                 _ -> {
-                    let may_block: bool8 = row.symbol > 0 && (row.symbol as u64) <= typed.waiting.length && |semantics|::modality_is_possible(typed.waiting[(row.symbol - 1) as u64].block_modality);
+                    let may_block: bool8 = row.symbol > 0 && (row.symbol as u64) <= |types|::MAX_SYMBOLS && |semantics|::modality_is_possible(|types|::waiting_at(
+                        typed,
+                        (row.symbol - 1) as u64
+                    ).block_modality);
                     let id: u64 = match old == 0 {
                         false -> old,
                         true -> declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, rows.first_param, may_block, catalog, input)

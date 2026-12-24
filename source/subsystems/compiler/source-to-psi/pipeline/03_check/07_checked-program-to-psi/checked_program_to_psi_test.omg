@@ -155,7 +155,7 @@ public machine test_multi_arg_generic_and_address_storage_twins()
     types.publication.symbol_parent[0] = |declarations|::ROOT_SYMBOL;
     _ = |declarations|::set_parameter_start(@mutable types.publication, 0u64, 1u32);
     types.publication.parameter_count[0] = 2u32;
-    types.data_parameters[0] = |facts|::DataParameters { arguments: 2u32, lifetimes: 0u32 };
+    _ = |facts|::set_data_parameters(@mutable types, 0u64, |facts|::DataParameters { arguments: 2u32, lifetimes: 0u32 });
 
     // Sym 2: TagA, Sym 3: TagB.
     types.publication.symbol_kind[1] = |declarations|::KIND_DATA;
@@ -168,7 +168,7 @@ public machine test_multi_arg_generic_and_address_storage_twins()
     types.publication.symbol_parent[3] = |declarations|::ROOT_SYMBOL;
     _ = |declarations|::set_parameter_start(@mutable types.publication, 3u64, 3u32);
     types.publication.parameter_count[3] = 1u32;
-    types.data_parameters[3] = |facts|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+    _ = |facts|::set_data_parameters(@mutable types, 3u64, |facts|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
 
     // Sym 5: generic param A of Pair (decl_index = 0).
     types.publication.symbol_kind[4] = |declarations|::KIND_GENERIC_PARAM;

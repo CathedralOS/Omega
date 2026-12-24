@@ -81,20 +81,20 @@ public machine test_literal_qualification_checks_the_decoded_bytes()
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     program.types.sym_types[2] = slice;
-    program.types.domain_predicates[2].byte_mask = 1;
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 1);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict) && |cverdict|::literal_domain_at(@verdict, 1) == 3);
     program.literal_bytes[0] = 255;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 1) == 0);
-    program.types.domain_predicates[2].byte_mask = 2;
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 2);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict) && |cverdict|::literal_domain_at(@verdict, 1) == 3);
     program.insts[1].imm_u64 = 4294967299u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 1) == 0);
     program.insts[1].imm_u64 = 3;
-    program.types.domain_predicates[2].byte_mask = 0;
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 0);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 1) == 0);
 
@@ -109,7 +109,7 @@ public machine test_literal_qualification_checks_the_decoded_bytes()
     program.insts[0].type_id = array;
     program.insts[1].type_id = array;
     program.literal_bytes[0] = 65;
-    program.types.domain_predicates[2].byte_mask = 1;
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 1);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 1) == 0);
     program.types.sym_types[2] = array;
@@ -9764,7 +9764,7 @@ public machine test_literal_window_qualification_twins()
         0u32
     );
     program.types.sym_types[2] = slice;
-    program.types.domain_predicates[2].byte_mask = 1u8;
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 1u8);
 
     |lpir|::init_lowered_program(@mutable program);
     let block: u32 = |lpir|::append_block(@mutable program);
@@ -9963,7 +9963,7 @@ public machine test_const_byte_array_init_qualification_twins()
         |lowered_types|::FixedArrayLength::Literal { value: 3u64 }
     );
     program.types.sym_types[2] = arr;
-    program.types.domain_predicates[2].byte_mask = 1u8;
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 1u8);
 
     |lpir|::init_lowered_program(@mutable program);
     let block: u32 = |lpir|::append_block(@mutable program);
@@ -10052,8 +10052,8 @@ public machine test_byte_field_subslice_qualification_twins()
     program.types.sym_types[2] = arr_ty;
     program.types.sym_types[3] = slice_ty;
     _ = |lowered_types|::set_byte_field_domain(@mutable program.types, 1u64, src_dom);
-    program.types.domain_predicates[2].byte_mask = 4u8;
-    program.types.domain_predicates[3].byte_mask = 4u8;
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 4u8);
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 3u64, 4u8);
 
     |lpir|::init_lowered_program(@mutable program);
     program.records[0] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
@@ -10094,20 +10094,20 @@ public machine test_byte_field_subslice_qualification_twins()
     require_ok(|checker|::is_admitted(@verdict) && |cverdict|::literal_domain_at(@verdict, 6) == dst_dom);
 
     // Negative twin 1: ValidUtf8 (1) is not preserved by arbitrary sub-slicing.
-    program.types.domain_predicates[2].byte_mask = 1u8;
-    program.types.domain_predicates[3].byte_mask = 1u8;
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 1u8);
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 3u64, 1u8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 6) == 0u32);
 
     // Negative twin 2: NonEmpty (8) is not preserved by arbitrary sub-slicing.
-    program.types.domain_predicates[2].byte_mask = 8u8;
-    program.types.domain_predicates[3].byte_mask = 8u8;
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 8u8);
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 3u64, 8u8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 6) == 0u32);
 
     // Negative twin 3: @mutable record borrow fails closed.
-    program.types.domain_predicates[2].byte_mask = 4u8;
-    program.types.domain_predicates[3].byte_mask = 4u8;
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 4u8);
+    _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 3u64, 4u8);
     program.locals[0].type_id = mut_rec;
     program.insts[0].type_id = mut_rec;
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -10903,7 +10903,7 @@ machine run_generic_case_loan_test(
     program.types.variant_owner[2] = 1;
     program.types.variant_arity[1] = 1;
     program.types.variant_arity[2] = 0;
-    program.types.data_parameters[0] = |lowered_types|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+    _ = |lowered_types|::set_data_parameters(@mutable program.types, 0u64, |lowered_types|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
 
     |lpir|::init_lowered_program(@mutable program);
     program.records[0] = |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 };

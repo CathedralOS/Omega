@@ -286,8 +286,8 @@ public machine test_consecutive_literal_predicates_check_the_same_bytes()
     program.machine_count = 1;
     program.types.sym_types[2] = array;
     program.types.sym_types[3] = array;
-    program.types.domain_predicates[2].byte_mask = 2;
-    program.types.domain_predicates[3].byte_mask = 1;
+    _ = |types|::set_domain_predicate_mask(@mutable program.types, 2u64, 2u8);
+    _ = |types|::set_domain_predicate_mask(@mutable program.types, 3u64, 1u8);
     mutable verdict: |checks|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     expect(verdict.admitted && |checks|::literal_domain_at(@verdict, 1) == 3 && |checks|::literal_domain_at(@verdict, 2) == 4);
