@@ -27,6 +27,24 @@ machine assert_true(
     }
 }
 
+machine has_op_kind(
+    ops: @[|neb|::BridgeOpRow],
+    count: u64,
+    kind: u64,
+    idx: u64
+) -> bool8
+    requires idx <= ops.length
+    terminates by ops.length - idx {
+    transition idx >= count || idx >= ops.length {
+        true -> false,
+        false ->
+            match ops[idx].op_kind == kind {
+                true -> true,
+                false -> has_op_kind(ops, count, kind, idx + 1u64)
+            }
+    }
+}
+
 machine last_op_kind(
     ops: @[|neb|::BridgeOpRow],
     op_count: u64
@@ -143,9 +161,12 @@ public machine test_ordinary_call_return_bridge_x64_and_aarch64()
     assert_true(res.status == |pr|::NEB_OK);
     assert_true(res.scratch == |pr|::REG_X86_R10);
     assert_true(res.preserved_count == 1u64);
-    assert_true(res.frame_bytes == 40u32);
+    assert_true(res.fp_control_saved && res.restored_state == |pr|::ST_FLOATING_CONTROL);
     assert_true(ops[0u64].op_kind == |pr|::OP_FRAME_PROLOGUE);
     assert_true(last_op_kind(@ops[..], res.op_count) == |pr|::OP_RETURN);
+    assert_true(has_op_kind(@ops[..], res.op_count, |pr|::OP_SAVE_FP_CONTROL, 0u64));
+    assert_true(has_op_kind(@ops[..], res.op_count, |pr|::OP_INSTALL_CANONICAL_FP_CONTROL, 0u64));
+    assert_true(has_op_kind(@ops[..], res.op_count, |pr|::OP_RESTORE_FP_CONTROL, 0u64));
 
     let a64_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
         arch: |pr|::ARCH_AARCH64,
@@ -186,7 +207,11 @@ public machine test_ordinary_call_return_bridge_x64_and_aarch64()
     assert_true(a64_res.scratch == 16u64);
     assert_true(a64_res.address_scratch == 17u64);
     assert_true(ops[1u64].reg_id == |pr|::REG_A64_X30);
-    assert_true(a64_res.frame_bytes == 16u32);
+    assert_true(a64_res.fp_control_saved && a64_res.restored_state == |pr|::ST_FLOATING_CONTROL);
+    assert_true(a64_res.frame_bytes == 32u32);
+    assert_true(has_op_kind(@ops[..], a64_res.op_count, |pr|::OP_SAVE_FP_CONTROL, 0u64));
+    assert_true(has_op_kind(@ops[..], a64_res.op_count, |pr|::OP_INSTALL_CANONICAL_FP_CONTROL, 0u64));
+    assert_true(has_op_kind(@ops[..], a64_res.op_count, |pr|::OP_RESTORE_FP_CONTROL, 0u64));
 
     let dup_joins: [|neb|::ParameterJoinSpec; 2] = [
         |neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 },
@@ -559,7 +584,7 @@ public machine test_aligned_slot_offsets_indirect_copy_and_stack_touches()
     let a64_res: |neb|::BridgePlanResult = |neb|::plan_native_entry_bridge(a64_unaligned, @no_params[..], @no_params[..], @no_joins[..], 0u64, @mutable ops[..]);
     assert_true(a64_res.status == |pr|::NEB_OK);
     assert_true(ops[1u64].op_kind == |pr|::OP_MEMORY && ops[1u64].reg_id == |pr|::REG_A64_X30 && ops[1u64].offset == 8u32);
-    assert_true(ops[2u64].op_kind == |pr|::OP_MEMORY && ops[2u64].reg_id == 19u64 && ops[2u64].offset == 16u32);
+    assert_true(ops[2u64].op_kind == |pr|::OP_MEMORY && ops[2u64].reg_id == 19u64 && ops[2u64].offset == 24u32);
 
     // 2. Installed active bridge reserves indirect dst copy_offset + ACK_BYTES and computes stack probe touches.
     let active_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {

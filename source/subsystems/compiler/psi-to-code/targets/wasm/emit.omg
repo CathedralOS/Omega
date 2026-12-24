@@ -40,6 +40,9 @@ public const WASM_COMPILE_ERR_COMPONENT_VALIDATION_FAILED: u8 = 13u8;
 public const WASM_COMPILE_ERR_WIT_RENDER_FAILED: u8 = 14u8;
 public const WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL: u8 = 15u8;
 public const WASM_COMPILE_ERR_INVALID_EXPORT_NAME: u8 = 16u8;
+public const WASM_COMPILE_ERR_SHADOW_STACK_CYCLE: u8 = 17u8;
+public const WASM_COMPILE_ERR_SHADOW_STACK_OVERFLOW: u8 = 18u8;
+public const WASM_SHADOW_STACK_RESERVE_BYTES: u64 = 1048576u64; // 1 MiB (16 Wasm pages)
 
 const MAX_FUNCTIONS: u64 = 16u64;
 const MAX_VAL_TYPES: u64 = 128u64;
@@ -2264,6 +2267,241 @@ machine lower_realloc(
     }
 }
 
+// BA1-07 (entry_roots.md:104): closed call-graph WCSU verification for the
+// WebAssembly shadow stack using an iterative 3-color DFS (0=unvisited,
+// 1=visiting, 2=done) over an adjacency matrix of size `function_count^2`.
+public machine verify_shadow_stack_wcsu(
+    frame_sizes: @[u64],
+    adjacency: @[u8],
+    function_count: u64,
+    root_index: u64,
+    supply_bytes: u64
+) -> u8 {
+    transition {
+        function_count == 0u64 || function_count > MAX_FUNCTIONS || root_index >= function_count || frame_sizes.length < function_count || adjacency.length < function_count * function_count ->
+            WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+        _ -> {
+            mutable state: [u8; MAX_FUNCTIONS];
+            mutable memo: [u64; MAX_FUNCTIONS];
+            mutable best_child: [u64; MAX_FUNCTIONS];
+            mutable stack_node: [u64; MAX_FUNCTIONS];
+            mutable stack_next: [u64; MAX_FUNCTIONS];
+            state [root_index] = 1u8;
+            stack_node[0u64] = root_index;
+            stack_next[0u64] = 0u64;
+            let budget: u64 = function_count * function_count + function_count * 2u64 + 2u64;
+            let err: u8 = step(
+                frame_sizes,
+                adjacency,
+                function_count,
+                1u64,
+                budget,
+                @mutable state [..],
+                @mutable memo[..],
+                @mutable best_child[..],
+                @mutable stack_node[..],
+                @mutable stack_next[..]
+            );
+            transition {
+                err != WASM_COMPILE_OK -> err,
+                memo[root_index] <= supply_bytes -> WASM_COMPILE_OK,
+                _ -> WASM_COMPILE_ERR_SHADOW_STACK_OVERFLOW
+            }
+        }
+    }
+
+    machine step(
+        frame_sizes: @[u64],
+        adjacency: @[u8],
+        count: u64,
+        depth: u64,
+        remaining: u64,
+        state: @mutable [u8],
+        memo: @mutable [u64],
+        best_child: @mutable [u64],
+        stack_node: @mutable [u64],
+        stack_next: @mutable [u64]
+    ) -> u8
+        requires count <= MAX_FUNCTIONS
+            && depth <= count
+            && frame_sizes.length >= count
+            && adjacency.length >= count * count
+            && state.length >= count
+            && memo.length >= count
+            && best_child.length >= count
+            && stack_node.length >= count
+            && stack_next.length >= count
+        terminates by remaining {
+        transition {
+            depth == 0u64 -> WASM_COMPILE_OK,
+            remaining == 0u64 -> WASM_COMPILE_ERR_SHADOW_STACK_CYCLE,
+            _ -> {
+                let top: u64 = depth - 1u64;
+                let node: u64 = stack_node[top];
+                let callee: u64 = stack_next[top];
+                transition {
+                    node >= count -> WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                    callee >= count -> {
+                        let self_frame: u64 = frame_sizes[node];
+                        let child_max: u64 = best_child[node];
+                        transition {
+                            self_frame > 18446744073709551615u64 - child_max -> WASM_COMPILE_ERR_SHADOW_STACK_OVERFLOW,
+                            _ -> {
+                                let total: u64 = self_frame + child_max;
+                                memo[node] = total;
+                                state [node] = 2u8;
+                                match top > 0u64 {
+                                    true -> {
+                                        let parent: u64 = stack_node[top - 1u64];
+                                        match parent < count && total > best_child[parent] {
+                                            true -> {
+                                                best_child[parent] = total;
+                                            },
+                                            false -> {}
+                                        }
+                                    },
+                                    false -> {}
+                                };
+                                step(frame_sizes, adjacency, count, top, remaining - 1u64, state, memo, best_child, stack_node, stack_next)
+                            }
+                        }
+                    },
+                    _ -> {
+                        stack_next[top] = callee + 1u64;
+                        let edge_idx: u64 = node * count + callee;
+                        transition {
+                            edge_idx >= adjacency.length -> WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                            adjacency[edge_idx] == 0u8 ->
+                                step(frame_sizes, adjacency, count, depth, remaining - 1u64, state, memo, best_child, stack_node, stack_next),
+                            state [callee] == 1u8 -> WASM_COMPILE_ERR_SHADOW_STACK_CYCLE,
+                            state [callee] == 2u8 -> {
+                                match memo[callee] > best_child[node] {
+                                    true -> {
+                                        best_child[node] = memo[callee];
+                                    },
+                                    false -> {}
+                                };
+                                step(frame_sizes, adjacency, count, depth, remaining - 1u64, state, memo, best_child, stack_node, stack_next)
+                            },
+                            depth >= count -> WASM_COMPILE_ERR_SHADOW_STACK_CYCLE,
+                            _ -> {
+                                state [callee] = 1u8;
+                                best_child[callee] = 0u64;
+                                stack_node[depth] = callee;
+                                stack_next[depth] = 0u64;
+                                step(frame_sizes, adjacency, count, depth + 1u64, remaining - 1u64, state, memo, best_child, stack_node, stack_next)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_program_shadow_stack_wcsu(
+    summary: @|ir|::AbstractOperationProgram,
+    workspace: @WasmWorkspace,
+    root_index: u64,
+    supply_bytes: u64
+) -> u8
+    requires summary.function_count <= MAX_FUNCTIONS && root_index < summary.function_count {
+    let count: u64 = summary.function_count;
+    mutable frame_sizes: [u64; MAX_FUNCTIONS];
+    mutable adjacency: [u8; MAX_FUNCTIONS * MAX_FUNCTIONS];
+    collect_functions(summary, workspace, count, 0u64, @mutable adjacency[..]);
+    verify_shadow_stack_wcsu(@frame_sizes[..], @adjacency[..], count, root_index, supply_bytes)
+
+    machine collect_functions(
+        summary: @|ir|::AbstractOperationProgram,
+        workspace: @WasmWorkspace,
+        count: u64,
+        fn_idx: u64,
+        adj: @mutable [u8]
+    )
+        requires count <= MAX_FUNCTIONS && fn_idx <= count && adj.length >= MAX_FUNCTIONS * MAX_FUNCTIONS
+        terminates by count - fn_idx {
+        transition fn_idx >= count {
+            true -> {},
+            false -> {
+                let f: |ir|::AbstractFunctionEntry = summary.functions[fn_idx];
+                let bstart: u64 = f.row.blocks_start as u64;
+                let blen: u64 = f.row.blocks_len as u64;
+                match bstart <= summary.blocks.length && blen <= summary.blocks.length - bstart {
+                    true -> collect_blocks(summary, workspace, count, fn_idx, bstart, bstart + blen, adj),
+                    false -> {}
+                };
+                collect_functions(summary, workspace, count, fn_idx + 1u64, adj)
+            }
+        }
+    }
+
+    machine collect_blocks(
+        summary: @|ir|::AbstractOperationProgram,
+        workspace: @WasmWorkspace,
+        count: u64,
+        fn_idx: u64,
+        blk_idx: u64,
+        blk_end: u64,
+        adj: @mutable [u8]
+    )
+        requires count <= MAX_FUNCTIONS && fn_idx < count && blk_idx <= blk_end && blk_end <= summary.
+        blocks.length && adj.length >= MAX_FUNCTIONS * MAX_FUNCTIONS
+        terminates by blk_end - blk_idx {
+        transition blk_idx >= blk_end {
+            true -> {},
+            false -> {
+                let block: |ir|::AbstractBlockEntry = summary.blocks[blk_idx];
+                let ostart: u64 = block.operations_start as u64;
+                let olen: u64 = block.operations_len as u64;
+                match ostart <= summary.operations.length && olen <= summary.operations.length - ostart {
+                    true -> collect_ops(summary, workspace, count, fn_idx, ostart, ostart + olen, adj),
+                    false -> {}
+                };
+                collect_blocks(summary, workspace, count, fn_idx, blk_idx + 1u64, blk_end, adj)
+            }
+        }
+    }
+
+    machine collect_ops(
+        summary: @|ir|::AbstractOperationProgram,
+        workspace: @WasmWorkspace,
+        count: u64,
+        fn_idx: u64,
+        op_idx: u64,
+        op_end: u64,
+        adj: @mutable [u8]
+    )
+        requires count <= MAX_FUNCTIONS
+            && fn_idx < count
+            && op_idx <= op_end
+            && op_end <= summary.operations.length
+            && adj.length >= MAX_FUNCTIONS * MAX_FUNCTIONS
+        terminates by op_end - op_idx {
+        transition op_idx >= op_end {
+            true -> {},
+            false -> {
+                let operation: |ir|::AbstractOperationEntry = summary.operations[op_idx];
+                match operation.operation_kind == |ir|::ADMIT_OP_CALL_MACHINE {
+                    true -> {
+                        mutable found: bool8 = false;
+                        mutable target_idx: u64 = 0u64;
+                        |wasm_ids|::flat_id_map_get(@workspace.machine_func_map, operation.call_target_id, @mutable found, @mutable target_idx);
+                        match found && target_idx < count {
+                            true -> {
+                                adj[fn_idx * count + target_idx] = 1u8;
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                };
+                collect_ops(summary, workspace, count, fn_idx, op_idx + 1u64, op_end, adj)
+            }
+        }
+    }
+}
+
 public machine emit_program(
     mode: CoreEntry,
     export_name_bytes: @[u8],
@@ -2296,89 +2534,95 @@ public machine emit_program(
                 !found || index >= summary.function_count || index >= MAX_FUNCTIONS ->
                     failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK),
                 _ -> {
-                    mutable flow_scratch: LocalFlowScratch;
-                    let lower_all: LowerFunctionResult = lower_all_machines_loop(
-                        summary,
-                        summary.function_count,
-                        0u64,
-                        0u64,
-                        0u64,
-                        workspace,
-                        @mutable flow_scratch
-                    );
-                    let command: bool8 = match mode {
-                        CoreEntry::Component { surface } -> (surface in ComponentExport::Command) == true,
-                        _ -> false
-                    };
-                    let process_entry: bool8 = command || mode in CoreEntry::Process;
-                    let wrapped: LowerFunctionResult = match process_entry && lower_all.status == WASM_COMPILE_OK && index < summary.function_count {
-                        true -> lower_entry(command, index, summary.function_count, lower_all, workspace),
-                        false -> lower_all
-                    };
-                    let helper: u64 = match process_entry {
-                        true -> summary.function_count + 1,
-                        false -> summary.function_count
-                    };
-                    let component: bool8 = (mode in CoreEntry::Component) == true;
-                    let lowered: LowerFunctionResult = match component && wrapped.status == WASM_COMPILE_OK && helper <= MAX_FUNCTIONS + 1 {
-                        true -> lower_realloc(summary.function_count, helper, wrapped, workspace),
-                        false -> wrapped
-                    };
-                    let emitted_count: u64 = match component {
-                        true -> helper + 1,
-                        false -> helper
-                    };
-                    transition lowered.status != WASM_COMPILE_OK {
-                        true -> failed_module(lowered.status, lowered.validator_status),
+                    let wcsu_err: u8 = verify_program_shadow_stack_wcsu(summary, workspace, index, WASM_SHADOW_STACK_RESERVE_BYTES);
+                    transition wcsu_err != WASM_COMPILE_OK {
+                        true -> failed_module(wcsu_err, |validator|::VALIDATE_OK),
                         false -> {
-                            let entry_func_index: u32 = index as u32;
-                            let entry_export: u32 = match process_entry {
-                                true -> summary.function_count as u32,
-                                false -> entry_func_index
+                            mutable flow_scratch: LocalFlowScratch;
+                            let lower_all: LowerFunctionResult = lower_all_machines_loop(
+                                summary,
+                                summary.function_count,
+                                0u64,
+                                0u64,
+                                0u64,
+                                workspace,
+                                @mutable flow_scratch
+                            );
+                            let command: bool8 = match mode {
+                                CoreEntry::Component { surface } -> (surface in ComponentExport::Command) == true,
+                                _ -> false
                             };
-                            let exports: u64 = |core_module|::plan_exports(mode, entry_export, helper as u32, export_name_bytes, workspace);
-                            transition exports == 0 {
-                                true -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
+                            let process_entry: bool8 = command || mode in CoreEntry::Process;
+                            let wrapped: LowerFunctionResult = match process_entry && lower_all.status == WASM_COMPILE_OK && index < summary.function_count {
+                                true -> lower_entry(command, index, summary.function_count, lower_all, workspace),
+                                false -> lower_all
+                            };
+                            let helper: u64 = match process_entry {
+                                true -> summary.function_count + 1,
+                                false -> summary.function_count
+                            };
+                            let component: bool8 = (mode in CoreEntry::Component) == true;
+                            let lowered: LowerFunctionResult = match component && wrapped.status == WASM_COMPILE_OK && helper <= MAX_FUNCTIONS + 1 {
+                                true -> lower_realloc(summary.function_count, helper, wrapped, workspace),
+                                false -> wrapped
+                            };
+                            let emitted_count: u64 = match component {
+                                true -> helper + 1,
+                                false -> helper
+                            };
+                            transition lowered.status != WASM_COMPILE_OK {
+                                true -> failed_module(lowered.status, lowered.validator_status),
                                 false -> {
-                                    let encode_res: |leb|::EncodeResult = |core_module|::encode(emitted_count, exports, workspace, wasm_output);
-                                    transition encode_res.status != |leb|::CODEC_OK {
-                                        true ->
-                                            match encode_res.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL {
-                                                true -> failed_module(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |validator|::VALIDATE_OK),
-                                                false -> failed_module(WASM_COMPILE_ERR_BINARY_ENCODE_FAILED, |validator|::VALIDATE_OK)
-                                            },
+                                    let entry_func_index: u32 = index as u32;
+                                    let entry_export: u32 = match process_entry {
+                                        true -> summary.function_count as u32,
+                                        false -> entry_func_index
+                                    };
+                                    let exports: u64 = |core_module|::plan_exports(mode, entry_export, helper as u32, export_name_bytes, workspace);
+                                    transition exports == 0 {
+                                        true -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
                                         false -> {
-                                            let scan_res: |validator|::SectionScanResult = |validator|::scan_wasm_sections(
-                                                @wasm_output[..],
-                                                encode_res.next_cursor
-                                            );
-                                            transition scan_res.status != |validator|::VALIDATE_OK {
-                                                true -> failed_module(WASM_COMPILE_ERR_CORE_VALIDATION_FAILED, scan_res.status),
+                                            let encode_res: |leb|::EncodeResult = |core_module|::encode(emitted_count, exports, workspace, wasm_output);
+                                            transition encode_res.status != |leb|::CODEC_OK {
+                                                true ->
+                                                    match encode_res.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL {
+                                                        true -> failed_module(WASM_COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, |validator|::VALIDATE_OK),
+                                                        false -> failed_module(WASM_COMPILE_ERR_BINARY_ENCODE_FAILED, |validator|::VALIDATE_OK)
+                                                    },
                                                 false -> {
-                                                    let entry_machine: |ir|::AbstractFunctionEntry = summary.functions[index];
-                                                    let entry_ret_map: ScalarValTypeMapping = classify_scalar_type_for_wasm32(entry_machine.signature.result_scalar_type);
-                                                    CompiledWasmModule {
-                                                        status: WASM_COMPILE_OK,
-                                                        entry_machine_id: id,
-                                                        entry_func_index: entry_func_index,
-                                                        function_count: emitted_count,
-                                                        lowered_op_count: lowered.next_ops_cursor,
-                                                        source_op_count: summary.operation_count,
-                                                        section_count: scan_res.section_count,
-                                                        wasm_byte_length: encode_res.next_cursor,
-                                                        validator_status: scan_res.status,
-                                                        entry_has_result: !entry_ret_map.is_unit,
-                                                        entry_result_val_type: entry_ret_map.val_type,
-                                                        entry_result_scalar_type: entry_machine.signature.result_scalar_type,
-                                                        entry_param_count: entry_machine.signature.scalar_params.count as u64,
-                                                        entry_parameters: copy_entry_params(
-                                                            @summary.scalar_types,
-                                                            entry_machine.signature.scalar_params.start,
-                                                            entry_machine.signature.scalar_params.count
-                                                        ),
-                                                        program_fingerprint: match summary.entry {
-                                                            |publication|::AdmittedEntry::Published { entry } -> entry.terminal.program_fingerprint,
-                                                            _ -> zero_fingerprint()
+                                                    let scan_res: |validator|::SectionScanResult = |validator|::scan_wasm_sections(
+                                                        @wasm_output[..],
+                                                        encode_res.next_cursor
+                                                    );
+                                                    transition scan_res.status != |validator|::VALIDATE_OK {
+                                                        true -> failed_module(WASM_COMPILE_ERR_CORE_VALIDATION_FAILED, scan_res.status),
+                                                        false -> {
+                                                            let entry_machine: |ir|::AbstractFunctionEntry = summary.functions[index];
+                                                            let entry_ret_map: ScalarValTypeMapping = classify_scalar_type_for_wasm32(entry_machine.signature.result_scalar_type);
+                                                            CompiledWasmModule {
+                                                                status: WASM_COMPILE_OK,
+                                                                entry_machine_id: id,
+                                                                entry_func_index: entry_func_index,
+                                                                function_count: emitted_count,
+                                                                lowered_op_count: lowered.next_ops_cursor,
+                                                                source_op_count: summary.operation_count,
+                                                                section_count: scan_res.section_count,
+                                                                wasm_byte_length: encode_res.next_cursor,
+                                                                validator_status: scan_res.status,
+                                                                entry_has_result: !entry_ret_map.is_unit,
+                                                                entry_result_val_type: entry_ret_map.val_type,
+                                                                entry_result_scalar_type: entry_machine.signature.result_scalar_type,
+                                                                entry_param_count: entry_machine.signature.scalar_params.count as u64,
+                                                                entry_parameters: copy_entry_params(
+                                                                    @summary.scalar_types,
+                                                                    entry_machine.signature.scalar_params.start,
+                                                                    entry_machine.signature.scalar_params.count
+                                                                ),
+                                                                program_fingerprint: match summary.entry {
+                                                                    |publication|::AdmittedEntry::Published { entry } -> entry.terminal.program_fingerprint,
+                                                                    _ -> zero_fingerprint()
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -2393,57 +2637,57 @@ public machine emit_program(
             }
         }
     }
+}
 
-    machine lower_all_machines_loop(
-        summary: @|ir|::AbstractOperationProgram,
-        machine_count: u64,
-        machine_index: u64,
-        locals_cursor: u64,
-        ops_cursor: u64,
-        state: @mutable WasmWorkspace,
-        flow_scratch: @mutable LocalFlowScratch
-    ) -> LowerFunctionResult
-        requires machine_count <= MAX_FUNCTIONS
-            && summary.function_count <= MAX_FUNCTIONS
-            && machine_index <= machine_count
-            && locals_cursor <= MAX_LOCALS_POOL
-            && ops_cursor <= MAX_OPS_POOL
-        terminates by machine_count - machine_index {
-        transition machine_index >= machine_count {
-            true ->
-                LowerFunctionResult {
-                    status: WASM_COMPILE_OK,
-                    next_locals_cursor: locals_cursor,
-                    next_ops_cursor: ops_cursor,
-                    ops_count: ops_cursor,
-                    locals_count: locals_cursor,
-                    validator_status: |validator|::VALIDATE_OK
-                },
-            false -> {
-                let one_res: LowerFunctionResult = lower_one_machine_to_wasm(summary, machine_index, locals_cursor, ops_cursor, state, flow_scratch);
-                transition one_res.status != WASM_COMPILE_OK {
-                    true -> one_res,
-                    false -> {
-                        state.functions[machine_index] = |module_codec|::WasmFunctionMeta {
-                            locals_start: locals_cursor,
-                            locals_count: one_res.locals_count,
-                            ops_start: ops_cursor,
-                            ops_count: one_res.ops_count,
-                            name_start: 0u64,
-                            name_len: 0u64,
-                            type_index: machine_index as u32,
-                            has_name: false
-                        };
-                        lower_all_machines_loop(
-                            summary,
-                            machine_count,
-                            machine_index + 1u64,
-                            one_res.next_locals_cursor,
-                            one_res.next_ops_cursor,
-                            state,
-                            flow_scratch
-                        )
-                    }
+machine lower_all_machines_loop(
+    summary: @|ir|::AbstractOperationProgram,
+    machine_count: u64,
+    machine_index: u64,
+    locals_cursor: u64,
+    ops_cursor: u64,
+    state: @mutable WasmWorkspace,
+    flow_scratch: @mutable LocalFlowScratch
+) -> LowerFunctionResult
+    requires machine_count <= MAX_FUNCTIONS
+        && summary.function_count <= MAX_FUNCTIONS
+        && machine_index <= machine_count
+        && locals_cursor <= MAX_LOCALS_POOL
+        && ops_cursor <= MAX_OPS_POOL
+    terminates by machine_count - machine_index {
+    transition machine_index >= machine_count {
+        true ->
+            LowerFunctionResult {
+                status: WASM_COMPILE_OK,
+                next_locals_cursor: locals_cursor,
+                next_ops_cursor: ops_cursor,
+                ops_count: ops_cursor,
+                locals_count: locals_cursor,
+                validator_status: |validator|::VALIDATE_OK
+            },
+        false -> {
+            let one_res: LowerFunctionResult = lower_one_machine_to_wasm(summary, machine_index, locals_cursor, ops_cursor, state, flow_scratch);
+            transition one_res.status != WASM_COMPILE_OK {
+                true -> one_res,
+                false -> {
+                    state.functions[machine_index] = |module_codec|::WasmFunctionMeta {
+                        locals_start: locals_cursor,
+                        locals_count: one_res.locals_count,
+                        ops_start: ops_cursor,
+                        ops_count: one_res.ops_count,
+                        name_start: 0u64,
+                        name_len: 0u64,
+                        type_index: machine_index as u32,
+                        has_name: false
+                    };
+                    lower_all_machines_loop(
+                        summary,
+                        machine_count,
+                        machine_index + 1u64,
+                        one_res.next_locals_cursor,
+                        one_res.next_ops_cursor,
+                        state,
+                        flow_scratch
+                    )
                 }
             }
         }

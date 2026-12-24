@@ -68,6 +68,9 @@ public data BridgePlanResult [copy] {
     address_scratch: u64;
     preserved_count: u64;
     op_count: u64;
+    fp_control_saved: bool8;
+    fp_control_offset: u32;
+    restored_state: u16;
 }
 
 data ParamScanResult [copy] {
@@ -106,7 +109,10 @@ machine fail_plan(
         scratch: 0u64,
         address_scratch: 0u64,
         preserved_count: 0u64,
-        op_count: 0u64
+        op_count: 0u64,
+        fp_control_saved: false,
+        fp_control_offset: 0u32,
+        restored_state: 0u16
     }
 }
 
@@ -767,7 +773,29 @@ machine plan_ordinary_tail(
                         false -> HomeAlloc { ok: true, offset: c_sret.value, next_cursor: c_sret.value }
                     };
                     let lr_offset: u32 = lr_alloc.offset;
-                    match lr_alloc.ok {
+                    let save_fp_ctrl: bool8 = req.inbound_control == |pr|::CTRL_CALL_RETURN && (req.arch == |pr|::ARCH_X86_64 || req.arch == |pr|::ARCH_AARCH64);
+                    let fp_size: u32 = match req.arch == |pr|::ARCH_AARCH64 {
+                        true -> 8u32,
+                        false -> 4u32
+                    };
+                    let fp_align: u16 = match req.arch == |pr|::ARCH_AARCH64 {
+                        true -> 8u16,
+                        false -> 4u16
+                    };
+                    let fp_canon: u64 = match req.arch == |pr|::ARCH_AARCH64 {
+                        true -> |pr|::CANONICAL_FPCR,
+                        false -> |pr|::CANONICAL_MXCSR
+                    };
+                    let fp_alloc: HomeAlloc = match lr_alloc.ok && save_fp_ctrl {
+                        true -> alloc_home(lr_alloc.next_cursor, fp_size, fp_align),
+                        false -> HomeAlloc {
+                                ok: lr_alloc.ok,
+                                offset: lr_alloc.next_cursor,
+                                next_cursor: lr_alloc.next_cursor
+                            }
+                    };
+                    let fp_offset: u32 = fp_alloc.offset;
+                    match fp_alloc.ok {
                         false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
                         true -> {
                             let res_src_mask: u64 = match req.internal_has_result {
@@ -801,7 +829,7 @@ machine plan_ordinary_tail(
                                         proto.preserved_registers_mask,
                                         req.inbound_ordinary_clobbers,
                                         result_out_mask,
-                                        lr_alloc.next_cursor,
+                                        fp_alloc.next_cursor,
                                         @mutable preserved[..],
                                         0u64
                                     );
@@ -865,18 +893,66 @@ machine plan_ordinary_tail(
                                                                         }
                                                                     )
                                                             };
-                                                            let e4: EmitOpResult = match e3.status == |pr|::NEB_OK {
+                                                            let e3_save_fp: EmitOpResult = match e3.status == |pr|::NEB_OK && save_fp_ctrl {
                                                                 false -> e3,
                                                                 true ->
                                                                     push_op(
                                                                         ops_out,
                                                                         e3.op_count,
                                                                         BridgeOpRow {
+                                                                            op_kind: |pr|::OP_SAVE_FP_CONTROL,
+                                                                            reg_id: 0u64,
+                                                                            offset: fp_offset,
+                                                                            size_or_val: fp_size,
+                                                                            flag: false,
+                                                                            const_val: 0u64
+                                                                        }
+                                                                    )
+                                                            };
+                                                            let e3_inst_fp: EmitOpResult = match e3_save_fp.status == |pr|::NEB_OK && save_fp_ctrl {
+                                                                false -> e3_save_fp,
+                                                                true ->
+                                                                    push_op(
+                                                                        ops_out,
+                                                                        e3_save_fp.op_count,
+                                                                        BridgeOpRow {
+                                                                            op_kind: |pr|::OP_INSTALL_CANONICAL_FP_CONTROL,
+                                                                            reg_id: 0u64,
+                                                                            offset: 0u32,
+                                                                            size_or_val: fp_size,
+                                                                            flag: false,
+                                                                            const_val: fp_canon
+                                                                        }
+                                                                    )
+                                                            };
+                                                            let e4_call: EmitOpResult = match e3_inst_fp.status == |pr|::NEB_OK {
+                                                                false -> e3_inst_fp,
+                                                                true ->
+                                                                    push_op(
+                                                                        ops_out,
+                                                                        e3_inst_fp.op_count,
+                                                                        BridgeOpRow {
                                                                             op_kind: |pr|::OP_CALL,
                                                                             reg_id: 0u64,
                                                                             offset: 0u32,
                                                                             size_or_val: 0u32,
                                                                             flag: false,
+                                                                            const_val: 0u64
+                                                                        }
+                                                                    )
+                                                            };
+                                                            let e4: EmitOpResult = match e4_call.status == |pr|::NEB_OK && save_fp_ctrl {
+                                                                false -> e4_call,
+                                                                true ->
+                                                                    push_op(
+                                                                        ops_out,
+                                                                        e4_call.op_count,
+                                                                        BridgeOpRow {
+                                                                            op_kind: |pr|::OP_RESTORE_FP_CONTROL,
+                                                                            reg_id: 0u64,
+                                                                            offset: fp_offset,
+                                                                            size_or_val: fp_size,
+                                                                            flag: true,
                                                                             const_val: 0u64
                                                                         }
                                                                     )
@@ -943,7 +1019,16 @@ machine plan_ordinary_tail(
                                                                         scratch: scr.scratch,
                                                                         address_scratch: scr.address_scratch,
                                                                         preserved_count: pr_res.count,
-                                                                        op_count: e8.op_count
+                                                                        op_count: e8.op_count,
+                                                                        fp_control_saved: save_fp_ctrl,
+                                                                        fp_control_offset: match save_fp_ctrl {
+                                                                            true -> fp_offset,
+                                                                            false -> 0u32
+                                                                        },
+                                                                        restored_state: match save_fp_ctrl {
+                                                                            true -> |pr|::ST_FLOATING_CONTROL,
+                                                                            false -> 0u16
+                                                                        }
                                                                     }
                                                             }
                                                         }
@@ -1445,7 +1530,10 @@ machine plan_installed_active_body(
                                                                         scratch: scr.scratch,
                                                                         address_scratch: scr.address_scratch,
                                                                         preserved_count: 15u64,
-                                                                        op_count: e11.op_count
+                                                                        op_count: e11.op_count,
+                                                                        fp_control_saved: false,
+                                                                        fp_control_offset: 0u32,
+                                                                        restored_state: 0u16
                                                                     }
                                                             }
                                                         }
@@ -1660,7 +1748,10 @@ public machine plan_installed_fatal_entry_bridge(
                                                                 scratch: |pr|::REG_X86_RAX,
                                                                 address_scratch: |pr|::REG_X86_RDX,
                                                                 preserved_count: 15u64,
-                                                                op_count: e7.op_count
+                                                                op_count: e7.op_count,
+                                                                fp_control_saved: false,
+                                                                fp_control_offset: 0u32,
+                                                                restored_state: 0u16
                                                             }
                                                     }
                                                 }
