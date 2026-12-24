@@ -534,33 +534,46 @@ public machine after_packages(
     target: u8
 ) -> PlanResult {
     let count: u64 = graph.pending_providers;
+    let product_count: u64 = policy.requests.count;
     transition {
         !(graph.status in |packages|::Status::Closed) || graph.requires_admission -> PlanResult::NeedsPackages,
-        count != host.roots.provider_count || count != policy.requests.count -> PlanResult::Refused,
+        count != host.roots.provider_count || product_count > count -> PlanResult::Refused,
         count == 0 -> PlanResult::Planned,
-        count > policy.requests.rows.length || count > host.roots.providers.length -> PlanResult::Refused,
+        count > host.roots.providers.length || product_count > policy.requests.rows.length -> PlanResult::Refused,
         policy.target >= |catalog|::TARGET_COUNT || policy.target != |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)) ->
             PlanResult::Refused,
         policy.original.root == 0 || policy.original.root != host.roots.original.root || policy.original.record_type != host.roots.original.record_type ->
             PlanResult::Refused,
         !|tickets|::returned_to(@host.roots, policy.requests.owner) -> PlanResult::Refused,
-        !matches(@host.roots.providers[..count], @policy.requests.rows[..count], 0) -> PlanResult::Refused,
+        !matches(@host.roots.providers[..count], @policy.requests.rows[..product_count], 0, 0) -> PlanResult::Refused,
+        product_count == 0 -> PlanResult::Planned,
         _ -> PlanResult::NeedsProviders
     }
 
     machine matches(
         events: @[|tickets|::Provider],
         rows: @[|providers|::Selection],
-        index: u64
+        event_index: u64,
+        row_index: u64
     ) -> bool8
-        requires index <= events.length
-        terminates by events.length - index {
-        transition {
-            index == events.length -> true,
-            index >= rows.length || rows[index].execution != index || rows[index].site != events[index].index -> false,
-            !(events[index].scope in |tickets|::ProviderScope::Product) || !(rows[index].scope in |tickets|::ProviderScope::Product) -> false,
-            rows[index].target != events[index].target || rows[index].mode != events[index].mode -> false,
-            _ -> matches(events, rows, index + 1)
+        requires event_index <= events.length && row_index <= rows.length
+        terminates by events.length - event_index {
+        transition event_index == events.length {
+            true -> row_index == rows.length,
+            false -> {
+                let event: |tickets|::Provider = events[event_index];
+                match event.scope {
+                    |tickets|::ProviderScope::Group { .. } -> matches(events, rows, event_index + 1, row_index),
+                    |tickets|::ProviderScope::Product -> {
+                        transition {
+                            row_index >= rows.length || rows[row_index].execution != event_index || rows[row_index].site != event.index -> false,
+                            !(rows[row_index].scope in |tickets|::ProviderScope::Product) -> false,
+                            rows[row_index].target != event.target || rows[row_index].mode != event.mode -> false,
+                            _ -> matches(events, rows, event_index + 1, row_index + 1)
+                        }
+                    }
+                }
+            }
         }
     }
 }
