@@ -1,0 +1,970 @@
+// Unit tests for reference-end candidates and dead-tail cutoffs.
+
+use super::*;
+use semantic_vocabulary::{
+    ContractId, IntegerSign, IntegerType, ScalarType, StructuralPlaceKind, StructuralTypeId,
+    ValueId,
+};
+use terminal_psi::{
+    Block, BoundaryParameterKind, MachineContract, Operation, OperationKind, OperationResult,
+    RegisterTargetApplicability, StructuralMultiplicity, StructuralOperationResult,
+    StructuralParameterDeclaration, StructuralPathSegment, StructuralPlaceDeclaration,
+    StructuralTypeDeclaration, StructuralTypeShape, SuccessorEdge, TerminalIdentityIndex,
+    TerminalMachine, TerminalMachineResult, ValueDeclaration,
+};
+
+fn release_location(place: u64) -> DescriptorLocation {
+    DescriptorLocation {
+        root: PlaceId::new(place).unwrap(),
+        path: Vec::new(),
+    }
+}
+
+fn release_candidates(count: u64) -> Vec<(DescriptorLocation, Option<Candidate>)> {
+    (1..=count)
+        .map(|place| {
+            let location = release_location(place);
+            let candidate = Candidate {
+                argument: StructuralArgument {
+                    place: location.root,
+                    path: Vec::new(),
+                    access: StructuralAccess::Owned,
+                },
+            };
+            (location, Some(candidate))
+        })
+        .collect()
+}
+
+#[test]
+fn live_parents_match_all_three_candidate_graphs_and_seed_sets() {
+    let locations = |mask: u8| {
+        (0..3)
+            .filter(|slot| mask & (1 << slot) != 0)
+            .map(|slot| release_location(slot + 1))
+            .collect::<Vec<_>>()
+    };
+    let mut parents = LiveParents::default();
+    for graph in 0u8..64 {
+        let mut dependencies = Vec::new();
+        let mut direct = [0u8; 3];
+        let mut bit = 1;
+        for (child, targets) in direct.iter_mut().enumerate() {
+            for parent in 0..3 {
+                if child == parent {
+                    continue;
+                }
+                if graph & bit != 0 {
+                    *targets |= 1 << parent;
+                    dependencies.push((
+                        release_location(child as u64 + 1),
+                        release_location(parent as u64 + 1),
+                    ));
+                }
+                bit <<= 1;
+            }
+        }
+        for seeds in 0u8..8 {
+            let mut expected = seeds;
+            // Every reachable vertex has a simple path of at most two edges.
+            for _ in 0..2 {
+                let previous = expected;
+                for (child, targets) in direct.iter().enumerate() {
+                    if previous & (1 << child) != 0 {
+                        expected |= targets;
+                    }
+                }
+            }
+            let mut live = locations(seeds);
+            parents.propagate(&dependencies, &mut live);
+            assert_eq!(live, locations(expected), "graph {graph}, seeds {seeds}");
+        }
+    }
+}
+
+#[test]
+fn live_parents_follow_paths_once_across_shared_ancestors_and_cycles() {
+    use crate::descriptor_lifetimes::DescriptorPathSegment::FixedIndex;
+    let path = |index| DescriptorLocation {
+        root: PlaceId::new(1).unwrap(),
+        path: vec![FixedIndex(index)],
+    };
+    let dependencies = [(0, 1), (1, 0), (2, 1), (3, 1), (4, 2), (4, 3), (5, 5)]
+        .map(|(child, parent)| (path(child), path(parent)));
+    let mut parents = LiveParents::default();
+    let mut live = vec![path(4), path(6)];
+    parents.propagate(&dependencies, &mut live);
+    assert_eq!(live, [0, 1, 2, 3, 4, 6].map(path));
+
+    let mut other = vec![path(2)];
+    parents.propagate(&dependencies[..3], &mut other);
+    assert_eq!(other, [0, 1, 2].map(path));
+    parents.propagate(&dependencies, &mut other);
+    assert_eq!(other, [0, 1, 2].map(path));
+}
+
+#[test]
+fn release_order_reuses_scratch_for_branches_pruned_ancestors_and_cycles() {
+    let mut order = ReleaseOrder::default();
+    let dependency = |(child, parent)| (release_location(child), release_location(parent));
+    let mut ordered = Vec::new();
+    let places = |ordered: &[Candidate]| {
+        ordered
+            .iter()
+            .map(|candidate| candidate.argument.place.get())
+            .collect::<Vec<_>>()
+    };
+    let branches = [(2, 1), (3, 1), (4, 2), (5, 3), (6, 3)].map(dependency);
+    assert!(order.emit(&mut release_candidates(6), &branches, &mut ordered));
+    assert_eq!(places(&ordered), [4, 2, 5, 6, 3, 1]);
+
+    // Place 7 survives. Its two parents and the cycle above them must
+    // survive too, while the independent pair still ends child first.
+    let retained = [(1, 2), (2, 1), (3, 1), (4, 2), (6, 5), (7, 3), (7, 4)].map(dependency);
+    assert!(order.emit(&mut release_candidates(6), &retained, &mut ordered));
+    assert_eq!(places(&ordered[6..]), [6, 5]);
+
+    let mut selected = release_candidates(3);
+    let cycle = [(1, 2), (2, 1)].map(dependency);
+    assert!(!order.emit(&mut selected, &cycle, &mut ordered));
+    assert_eq!(places(&ordered), [4, 2, 5, 6, 3, 1, 6, 5]);
+    assert!(selected[0].1.is_some() && selected[1].1.is_some() && selected[2].1.is_none());
+
+    let shared_child = [(3, 1), (3, 2)].map(dependency);
+    assert!(order.emit(&mut release_candidates(3), &shared_child, &mut ordered));
+    assert_eq!(places(&ordered[8..]), [3, 1, 2]);
+}
+
+fn block_edge(target: BlockId, ordinal: u32) -> crate::descriptor_lifetimes::DescriptorFlowEdge {
+    crate::descriptor_lifetimes::DescriptorFlowEdge {
+        borrowed_header_ends: Box::default(),
+        definitions: Vec::new(),
+        edge: None,
+        effects: Vec::new(),
+        target: (target, ordinal),
+        parameters: Vec::new(),
+        bindings: Vec::new(),
+    }
+}
+
+#[test]
+fn block_cycle_membership_matches_reachability_for_all_four_block_graphs() {
+    use crate::descriptor_lifetimes::DescriptorFlowStep;
+    let mut module = cyclic_ancestry_module(false, false);
+    let machine = &mut module.machines[0];
+    machine.blocks.truncate(4);
+    let ids = [1, 2, 3, 4].map(|id| BlockId::new(id).unwrap());
+    for (block, id) in machine.blocks.iter_mut().zip(ids) {
+        block.id = id;
+    }
+    // The twelve directed cross-block edges can each be present or absent.
+    for mask in 0..(1 << 12) {
+        let mut reachable = [0u8; 4];
+        let mut flow = FlatIdMap::new();
+        let mut bit = 1;
+        for (source, source_id) in ids.into_iter().enumerate() {
+            let mut step = DescriptorFlowStep::default();
+            for (target, target_id) in ids.into_iter().enumerate() {
+                if source == target {
+                    continue;
+                }
+                if mask & bit != 0 {
+                    reachable[source] |= 1 << target;
+                    step.successors.push(block_edge(target_id, 0));
+                }
+                bit <<= 1;
+            }
+            flow.insert((source_id, 0), step);
+        }
+        for (via, _) in ids.iter().enumerate() {
+            let targets = reachable[via];
+            for row in &mut reachable {
+                if *row & (1 << via) != 0 {
+                    *row |= targets;
+                }
+            }
+        }
+        let graph = analyze_block_graph(machine, &flow);
+        for (slot, targets) in reachable.into_iter().enumerate() {
+            assert_eq!(
+                graph.in_cycle[slot],
+                targets & (1 << slot) != 0,
+                "graph {mask}, slot {slot}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sparse_block_ranges_keep_backedges_and_unknown_entries_conservative() {
+    use crate::descriptor_lifetimes::DescriptorFlowStep;
+    let mut module = cyclic_ancestry_module(false, false);
+    let machine = &mut module.machines[0];
+    let [first, second, third, last, unknown] =
+        [10, 20, 30, 40, 50].map(|id| BlockId::new(id).unwrap());
+    machine.blocks.truncate(4);
+    for (block, id) in machine.blocks.iter_mut().zip([last, third, first, second]) {
+        block.id = id;
+    }
+    let mut flow = FlatIdMap::new();
+    for (source, ordinal, target, entry) in [
+        (second, 0, first, 0),
+        (first, 0, first, 1),
+        (first, 1, second, 0),
+        (first, 2, third, 1),
+        (last, 2, last, 1),
+    ] {
+        let mut step = DescriptorFlowStep::default();
+        step.successors.push(block_edge(target, entry));
+        flow.insert((source, ordinal), step);
+    }
+    let graph = analyze_block_graph(machine, &flow);
+    assert!(!graph.dense && !graph.is_acyclic);
+    assert_eq!(graph.in_cycle, [true, true, false, true]);
+    assert_eq!(graph.unsafe_block, [false, false, true, true]);
+    let mut step = DescriptorFlowStep::default();
+    step.successors.push(block_edge(unknown, 0));
+    let graph = analyze_block_graph(machine, &FlatIdMap::from([((first, 0), step)]));
+    assert!(!graph.is_acyclic);
+    assert_eq!(graph.in_cycle, [false; 4]);
+}
+
+fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalModule {
+    let m_id = MachineId::new(1).unwrap();
+    let scalar_ty = StructuralTypeId::new(1).unwrap();
+    let ref_ty = StructuralTypeId::new(2).unwrap();
+    let scalar_decl = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: scalar_ty,
+        identity: TerminalIdentityIndex(1),
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+        )),
+        scalar_restriction: None,
+    };
+    let ref_decl = StructuralTypeDeclaration {
+        id: ref_ty,
+        identity: TerminalIdentityIndex(2),
+        shape: StructuralTypeShape::Reference {
+            referent: scalar_ty,
+            access: StructuralAccess::SharedBorrow,
+        },
+        ..scalar_decl.clone()
+    };
+
+    let p_in = PlaceId::new(1).unwrap();
+    let p_init_sub = PlaceId::new(2).unwrap();
+    let p_a = PlaceId::new(3).unwrap();
+    let p_b = PlaceId::new(4).unwrap();
+    let p_sub_a = PlaceId::new(5).unwrap();
+    let p_sub_b = PlaceId::new(6).unwrap();
+
+    let v_c1 = ValueId::new(1).unwrap();
+    let v_c2 = ValueId::new(2).unwrap();
+    let v_out = ValueId::new(3).unwrap();
+
+    let b_entry = BlockId::new(1).unwrap();
+    let b_loop = BlockId::new(2).unwrap();
+    let b_back_a = BlockId::new(3).unwrap();
+    let b_check_b = BlockId::new(4).unwrap();
+    let b_back_b = BlockId::new(5).unwrap();
+    let b_exit = BlockId::new(6).unwrap();
+
+    let op_init = OperationId::new(1).unwrap();
+    let op_reborrow_a = OperationId::new(2).unwrap();
+    let op_reborrow_b = OperationId::new(3).unwrap();
+    let op_exit_const = OperationId::new(4).unwrap();
+
+    let owned = |place: PlaceId| StructuralArgument {
+        place,
+        path: Vec::new(),
+        access: StructuralAccess::Owned,
+    };
+    let reborrow = |id: OperationId, src: PlaceId, dst: PlaceId| {
+        Operation::unsuspended(
+            id,
+            OperationResult::Structural(Box::new(StructuralOperationResult {
+                place: dst,
+                structural_type: ref_ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            })),
+            OperationKind::EstablishReference {
+                source: StructuralArgument {
+                    place: src,
+                    path: vec![StructuralPathSegment::Referent],
+                    access: StructuralAccess::SharedBorrow,
+                },
+                storage: None,
+            },
+        )
+    };
+    let edge_to = |edge: u64, target: BlockId, args: Vec<StructuralArgument>| SuccessorEdge {
+        edge: EdgeId::new(edge).unwrap(),
+        target,
+        arguments: Vec::new(),
+        erased_arguments: Vec::new(),
+        erased_proof_arguments: Vec::new(),
+        structural_arguments: args,
+        cleanup_actions: Vec::new(),
+    };
+
+    let mut entry_block = Block::plain(
+        b_entry,
+        Vec::new(),
+        Terminator::Jump {
+            edge: EdgeId::new(1).unwrap(),
+            target: b_loop,
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: vec![owned(p_in), owned(p_init_sub)],
+            cleanup_actions: Vec::new(),
+        },
+    );
+    entry_block.operations = vec![reborrow(op_init, p_in, p_init_sub)];
+
+    let mut loop_block = Block::plain(
+        b_loop,
+        Vec::new(),
+        Terminator::Conditional {
+            condition: v_c1,
+            when_true: edge_to(2, b_back_a, Vec::new()),
+            when_false: edge_to(3, b_check_b, Vec::new()),
+        },
+    );
+    loop_block.structural_parameters = vec![
+        StructuralParameterDeclaration {
+            place: p_a,
+            position: 0,
+            structural_type: ref_ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        },
+        StructuralParameterDeclaration {
+            place: p_b,
+            position: 1,
+            structural_type: ref_ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        },
+    ];
+    let mut back_a_block = Block::plain(
+        b_back_a,
+        Vec::new(),
+        Terminator::Jump {
+            edge: EdgeId::new(4).unwrap(),
+            target: b_loop,
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: vec![owned(p_a), owned(p_sub_a)],
+            cleanup_actions: Vec::new(),
+        },
+    );
+    back_a_block.operations = vec![reborrow(op_reborrow_a, p_a, p_sub_a)];
+
+    let check_b_block = Block::plain(
+        b_check_b,
+        Vec::new(),
+        Terminator::Conditional {
+            condition: v_c2,
+            when_true: edge_to(5, b_back_b, Vec::new()),
+            when_false: edge_to(6, b_exit, Vec::new()),
+        },
+    );
+
+    let (back_b_op, back_b_args) = if cyclic {
+        (
+            reborrow(op_reborrow_b, p_b, p_sub_b),
+            vec![owned(p_sub_b), owned(p_b)],
+        )
+    } else {
+        (
+            reborrow(op_reborrow_b, p_a, p_sub_b),
+            vec![owned(p_a), owned(p_sub_b)],
+        )
+    };
+    let mut back_b_block = Block::plain(
+        b_back_b,
+        Vec::new(),
+        Terminator::Jump {
+            edge: EdgeId::new(7).unwrap(),
+            target: b_loop,
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: back_b_args,
+            cleanup_actions: Vec::new(),
+        },
+    );
+    back_b_block.operations = vec![back_b_op];
+
+    let mut exit_block = Block::plain(
+        b_exit,
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(8).unwrap(),
+            cleanup_actions: Vec::new(),
+        },
+    );
+    if with_exit_operation {
+        exit_block.operations = vec![Operation::unsuspended(
+            op_exit_const,
+            OperationResult::Scalar(ValueDeclaration {
+                id: v_out,
+                scalar_type: ScalarType::Boolean,
+                qualifications: Default::default(),
+            }),
+            OperationKind::BooleanConstant { value: true },
+        )];
+    }
+
+    let mut machine = TerminalMachine {
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        id: m_id,
+        attachment: None,
+        ranked_scc: None,
+        structural_places: vec![
+            StructuralPlaceDeclaration {
+                id: p_in,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            },
+            StructuralPlaceDeclaration {
+                id: p_init_sub,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: op_init,
+                    structural_type: ref_ty,
+                },
+            },
+            StructuralPlaceDeclaration {
+                id: p_a,
+                kind: StructuralPlaceKind::BlockParameter {
+                    block: b_loop,
+                    position: 0,
+                },
+            },
+            StructuralPlaceDeclaration {
+                id: p_b,
+                kind: StructuralPlaceKind::BlockParameter {
+                    block: b_loop,
+                    position: 1,
+                },
+            },
+            StructuralPlaceDeclaration {
+                id: p_sub_a,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: op_reborrow_a,
+                    structural_type: ref_ty,
+                },
+            },
+            StructuralPlaceDeclaration {
+                id: p_sub_b,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: op_reborrow_b,
+                    structural_type: ref_ty,
+                },
+            },
+        ],
+        block_entry_claims: Vec::new(),
+        call_formations: Vec::new(),
+        loan_completions: Vec::new(),
+        content_identity_reshuffles: Vec::new(),
+        content_partition_compositions: Vec::new(),
+        entry: b_entry,
+        blocks: vec![
+            entry_block,
+            loop_block,
+            back_a_block,
+            check_b_block,
+            back_b_block,
+            exit_block,
+        ],
+        contract: MachineContract {
+            result: TerminalMachineResult::Unit,
+            parameters: vec![
+                ValueDeclaration {
+                    id: v_c1,
+                    scalar_type: ScalarType::Boolean,
+                    qualifications: Default::default(),
+                },
+                ValueDeclaration {
+                    id: v_c2,
+                    scalar_type: ScalarType::Boolean,
+                    qualifications: Default::default(),
+                },
+            ],
+            structural_parameters: vec![StructuralParameterDeclaration {
+                place: p_in,
+                position: 0,
+                structural_type: ref_ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::Owned,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            }],
+            parameter_order: vec![
+                BoundaryParameterKind::Scalar,
+                BoundaryParameterKind::Scalar,
+                BoundaryParameterKind::Structural,
+            ],
+            ..MachineContract::empty(ContractId::new(1).unwrap())
+        },
+    };
+    let _ = &mut machine;
+    let mut module = TerminalModule::for_entry(m_id);
+    module.types.structural_types = vec![scalar_decl, ref_decl];
+    module.machines = vec![machine];
+    module
+}
+
+#[test]
+fn reference_end_classification_preserves_the_cause_and_location() {
+    use crate::descriptor_results::FlowLocationError;
+    let module = cyclic_ancestry_module(false, false);
+    let machine = &module.machines[0];
+    let block = machine
+        .blocks
+        .iter()
+        .find(|block| !block.operations.is_empty())
+        .unwrap();
+    let position = (block.id, 0);
+    let backing = Error::from_graph(
+        &module,
+        FlowLocationError::InexactReferenceBacking.at(machine.id, position),
+    );
+    assert_eq!(backing.kind, ErrorKind::InexactReferenceBacking);
+    assert_eq!(backing.operation, Some(block.operations[0].id));
+    let stale = Error::from_graph(
+        &module,
+        FlowLocationError::InvalidStorage("stale storage").at(machine.id, position),
+    );
+    assert_eq!(stale.kind, ErrorKind::InvalidIdentity);
+    for operation in [None, backing.operation] {
+        let inventory = Error::non_finite_inventory(machine.id, operation);
+        assert_eq!(inventory.kind, ErrorKind::NonFiniteInventory);
+        assert_eq!(inventory.operation, operation);
+    }
+}
+
+#[test]
+fn cyclic_descriptor_ancestry_reports_real_edge_and_operation_coordinates() {
+    let acyclic = cyclic_ancestry_module(false, false);
+    assert!(
+        candidates(&acyclic).is_ok(),
+        "acyclic descriptor ancestry twin must succeed"
+    );
+
+    let cyclic_at_terminator = cyclic_ancestry_module(true, false);
+    let error = candidates(&cyclic_at_terminator)
+        .expect_err("cyclic descriptor ancestry at terminator must fail");
+    assert_eq!(error.kind, ErrorKind::CyclicAncestry);
+    assert_eq!(error.block, Some(BlockId::new(6).unwrap()));
+    assert_eq!(error.edge, Some(EdgeId::new(8).unwrap()));
+    assert!(
+        error.operation.is_some(),
+        "cyclic terminator error should keep a fallback borrow-formation operation"
+    );
+
+    let cyclic_at_operation = cyclic_ancestry_module(true, true);
+    let op_error = candidates(&cyclic_at_operation)
+        .expect_err("cyclic descriptor ancestry before exit operation must fail");
+    assert_eq!(op_error.kind, ErrorKind::CyclicAncestry);
+    assert_eq!(op_error.block, Some(BlockId::new(6).unwrap()));
+    assert_eq!(op_error.operation, Some(OperationId::new(4).unwrap()));
+    assert_eq!(op_error.edge, None);
+}
+
+#[test]
+fn candidates_for_machines_in_scopes_work_and_falls_back_when_cold() {
+    let mut two_machine = cyclic_ancestry_module(false, false);
+    let m1 = MachineId::new(1).unwrap();
+    let m2 = MachineId::new(2).unwrap();
+    let mut second = two_machine.machines[0].clone();
+    second.id = m2;
+    two_machine.machines.push(second);
+
+    // Cold analyses fail closed to full scan when summary-changed edits
+    // exist and another borrowed-storage machine has no warm row yet.
+    let cold = crate::ModuleAnalyses::new(&two_machine).unwrap();
+    assert_eq!(cold.reference_end_affected_machines(&[], &[m1]), None);
+    assert_eq!(
+        cold.reference_end_affected_machines(&[m1], &[]),
+        Some(vec![m1])
+    );
+
+    // After warming via a full pass, summary-changed edits with no callers
+    // scope strictly to the edited machine.
+    let full = candidates_in(&cold)
+        .ok()
+        .expect("full pass must succeed on acyclic module");
+    assert_eq!(
+        cold.reference_end_affected_machines(&[], &[m1]),
+        Some(vec![m1])
+    );
+    let scoped = candidates_for_machines_in(&cold, Some(&[m1]))
+        .ok()
+        .expect("scoped pass must succeed on acyclic module");
+    assert_eq!(scoped.get(m1), full.get(m1));
+    assert!(scoped.get(m2).unwrap().is_empty());
+
+    // Negative control: excluding a cyclic machine skips its walk while
+    // selecting it reports the exact cyclic-ancestry error.
+    let cyclic = cyclic_ancestry_module(true, false);
+    let cyclic_analyses = crate::ModuleAnalyses::new(&cyclic).unwrap();
+    let skipped = candidates_for_machines_in(&cyclic_analyses, Some(&[]))
+        .ok()
+        .expect("skipping cyclic machine must succeed");
+    assert!(skipped.get(m1).unwrap().is_empty());
+    let Err(selected_err) = candidates_for_machines_in(&cyclic_analyses, Some(&[m1])) else {
+        panic!("selecting cyclic machine must still report its error");
+    };
+    assert_eq!(selected_err.kind, ErrorKind::CyclicAncestry);
+}
+
+#[test]
+fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates() {
+    let m_id = MachineId::new(1).unwrap();
+    let scalar_ty = StructuralTypeId::new(1).unwrap();
+    let ref_ty = StructuralTypeId::new(2).unwrap();
+    let array_ty = StructuralTypeId::new(3).unwrap();
+    let scalar_decl = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: scalar_ty,
+        identity: TerminalIdentityIndex(1),
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+        )),
+        scalar_restriction: None,
+    };
+    let ref_decl = StructuralTypeDeclaration {
+        id: ref_ty,
+        identity: TerminalIdentityIndex(2),
+        shape: StructuralTypeShape::Reference {
+            referent: scalar_ty,
+            access: StructuralAccess::SharedBorrow,
+        },
+        ..scalar_decl.clone()
+    };
+    let array_decl = StructuralTypeDeclaration {
+        id: array_ty,
+        identity: TerminalIdentityIndex(3),
+        shape: StructuralTypeShape::FixedArray {
+            element: ref_ty,
+            length: terminal_psi::ArrayExtent::Literal(32),
+        },
+        ..scalar_decl.clone()
+    };
+
+    let p_arr = PlaceId::new(1).unwrap();
+    let p_copy = PlaceId::new(2).unwrap();
+    let b_entry = BlockId::new(1).unwrap();
+    let op_read_3 = OperationId::new(1).unwrap();
+
+    let mut entry_block = Block::plain(
+        b_entry,
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new(),
+        },
+    );
+    // Explicitly observe element [3] at ordinal 0; elements [0..3, 4..32]
+    // are symmetric and dead immediately at ordinal 0, while [3] becomes
+    // dead only at ordinal 1 (the terminator).
+    entry_block.operations = vec![Operation::unsuspended(
+        op_read_3,
+        OperationResult::Structural(Box::new(StructuralOperationResult {
+            place: p_copy,
+            structural_type: ref_ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        })),
+        OperationKind::EstablishReference {
+            source: StructuralArgument {
+                place: p_arr,
+                path: vec![
+                    StructuralPathSegment::FixedIndex(3),
+                    StructuralPathSegment::Referent,
+                ],
+                access: StructuralAccess::SharedBorrow,
+            },
+            storage: None,
+        },
+    )];
+
+    let machine = TerminalMachine {
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        id: m_id,
+        attachment: None,
+        ranked_scc: None,
+        structural_places: vec![
+            StructuralPlaceDeclaration {
+                id: p_arr,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            },
+            StructuralPlaceDeclaration {
+                id: p_copy,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: op_read_3,
+                    structural_type: ref_ty,
+                },
+            },
+        ],
+        block_entry_claims: Vec::new(),
+        call_formations: Vec::new(),
+        loan_completions: Vec::new(),
+        content_identity_reshuffles: Vec::new(),
+        content_partition_compositions: Vec::new(),
+        entry: b_entry,
+        blocks: vec![entry_block],
+        contract: MachineContract {
+            result: TerminalMachineResult::Unit,
+            parameters: Vec::new(),
+            structural_parameters: vec![StructuralParameterDeclaration {
+                place: p_arr,
+                position: 0,
+                structural_type: array_ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::Owned,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            }],
+            parameter_order: vec![BoundaryParameterKind::Structural],
+            ..MachineContract::empty(ContractId::new(1).unwrap())
+        },
+    };
+    let mut module = TerminalModule::for_entry(m_id);
+    module.types.structural_types = vec![scalar_decl, ref_decl, array_decl];
+    module.machines = vec![machine];
+
+    let table = candidates(&module)
+        .ok()
+        .expect("32-element fixed array machine must succeed");
+    let per_pos = table.get(m_id).expect("machine entry");
+    let at_entry = per_pos
+        .get(&(b_entry, 0))
+        .expect("31 unused elements die at entry");
+    assert_eq!(at_entry.len(), 31);
+    let mut dead_at_entry: Vec<u64> = at_entry
+        .iter()
+        .map(|c| {
+            assert_eq!(c.argument.place, p_arr);
+            match c.argument.path.as_slice() {
+                [StructuralPathSegment::FixedIndex(k)] => *k,
+                other => panic!("unexpected path: {other:?}"),
+            }
+        })
+        .collect();
+    dead_at_entry.sort_unstable();
+    let expected_at_entry: Vec<u64> = (0..32).filter(|&k| k != 3).collect();
+    assert_eq!(dead_at_entry, expected_at_entry);
+
+    let at_term = per_pos
+        .get(&(b_entry, 1))
+        .expect("element [3] and its copy die at terminator");
+    assert!(at_term.iter().any(|c| {
+        c.argument.place == p_arr
+            && c.argument.path.as_slice() == [StructuralPathSegment::FixedIndex(3)]
+    }));
+}
+
+#[test]
+fn flat_candidates_preserves_sorted_keys_overwrite_and_group_appends() {
+    let first_block = BlockId::new(1).unwrap();
+    let second_block = BlockId::new(2).unwrap();
+    let make = |place: u64| Candidate {
+        argument: StructuralArgument {
+            place: PlaceId::new(place).unwrap(),
+            path: Vec::new(),
+            access: StructuralAccess::Owned,
+        },
+    };
+    let mut table = Candidates::from([
+        ((second_block, 1), vec![make(2)]),
+        ((first_block, 3), vec![make(1)]),
+        ((second_block, 1), vec![make(3)]),
+    ]);
+    assert_eq!(table.len(), 2);
+    assert_eq!(
+        table.keys().copied().collect::<Vec<_>>(),
+        vec![(first_block, 3), (second_block, 1)]
+    );
+    assert_eq!(table.get(&(second_block, 1)).unwrap().len(), 1);
+    assert_eq!(
+        table.get(&(second_block, 1)).unwrap()[0].argument.place,
+        PlaceId::new(3).unwrap()
+    );
+    table.releases.push(make(4));
+    table.finish_append((second_block, 1));
+    table.releases.push(make(5));
+    table.finish_append((first_block, 0));
+    assert_eq!(
+        table.keys().copied().collect::<Vec<_>>(),
+        vec![(first_block, 0), (first_block, 3), (second_block, 1)]
+    );
+    assert_eq!(table.get(&(second_block, 1)).unwrap().len(), 2);
+    assert_eq!(table.find_position((first_block, 0)), Ok(0));
+    assert_eq!(table.find_position((second_block, 0)), Err(2));
+    assert_eq!(table.find_position((second_block, 2)), Err(3));
+
+    // Appending in the middle moves subsequent groups intact. Replacing
+    // with an empty group keeps the key, while an empty append is a no-op.
+    table.releases.extend([make(6), make(7)]);
+    table.finish_append((first_block, 3));
+    assert_eq!(
+        table.get(&(first_block, 3)).unwrap(),
+        [make(1), make(6), make(7)]
+    );
+    // Same-sized, shrinking and growing replacements must return the
+    // original order and leave the following group's releases untouched.
+    let middle = (first_block, 3);
+    let old = table.insert(middle, vec![make(8), make(9), make(10)]);
+    assert_eq!(old.unwrap(), [make(1), make(6), make(7)]);
+    assert_eq!(table.get(&middle).unwrap(), [make(8), make(9), make(10)]);
+    assert_eq!(table.get(&(second_block, 1)).unwrap(), [make(3), make(4)]);
+    let old = table.insert(middle, vec![make(11)]);
+    assert_eq!(old.unwrap(), [make(8), make(9), make(10)]);
+    let old = table.insert(middle, vec![make(1), make(6), make(7)]);
+    assert_eq!(old.unwrap(), [make(11)]);
+    assert_eq!(table.iter().next_back().unwrap().1, [make(3), make(4)]);
+    let old = table.insert(middle, Vec::new());
+    assert_eq!(old.unwrap(), [make(1), make(6), make(7)]);
+    assert_eq!(table.insert(middle, Vec::new()), Some(Vec::new()));
+    table.finish_append((second_block, 2));
+    assert_eq!(table.len(), 3);
+    assert_eq!(table.get(&(first_block, 3)).unwrap(), []);
+    assert_eq!(table.get(&(second_block, 1)).unwrap(), [make(3), make(4)]);
+    assert_eq!(table.iter().next_back().unwrap().1, [make(3), make(4)]);
+    assert_eq!(
+        table.values().map(<[_]>::len).collect::<Vec<_>>(),
+        [1, 0, 2]
+    );
+
+    let mut groups = table.into_iter();
+    assert_eq!(groups.next().unwrap(), ((first_block, 0), vec![make(5)]));
+    assert_eq!(
+        groups.next_back().unwrap(),
+        ((second_block, 1), vec![make(3), make(4)])
+    );
+    assert_eq!(groups.next().unwrap(), ((first_block, 3), vec![]));
+    assert_eq!(groups.len(), 0);
+}
+
+#[test]
+fn structural_type_table_and_invocation_owner_dedup_handle_dense_and_sparse() {
+    let mut type_table: StructuralTypeTable<u64> = StructuralTypeTable::new();
+    for raw_id in [1u64, 5, 4095, 4096, 10_000, 99_999] {
+        let type_id = semantic_vocabulary::StructuralTypeId::new(raw_id).unwrap();
+        assert_eq!(
+            *type_table.get_or_insert_with(type_id, || raw_id * 10),
+            raw_id * 10
+        );
+        assert_eq!(
+            *type_table
+                .get_or_try_insert_with::<()>(type_id, || Ok(999))
+                .unwrap(),
+            raw_id * 10
+        );
+    }
+    // Trigger overflow growth above 16 sparse structural types.
+    for offset in 0..32u64 {
+        let raw_id = 50_000 + offset * 3;
+        let type_id = semantic_vocabulary::StructuralTypeId::new(raw_id).unwrap();
+        assert_eq!(
+            *type_table.get_or_insert_with(type_id, || raw_id + 1),
+            raw_id + 1
+        );
+    }
+    for offset in 0..32u64 {
+        let raw_id = 50_000 + offset * 3;
+        let type_id = semantic_vocabulary::StructuralTypeId::new(raw_id).unwrap();
+        assert_eq!(*type_table.get_or_insert_with(type_id, || 0), raw_id + 1);
+    }
+
+    let mut small_owners = SeenInvocationOwners::for_call_count(4);
+    let op1 = crate::descriptor_results::DescriptorInvocationOwner::Operation(
+        OperationId::new(1).unwrap(),
+    );
+    let op2 = crate::descriptor_results::DescriptorInvocationOwner::Operation(
+        OperationId::new(2).unwrap(),
+    );
+    assert!(small_owners.insert(op1));
+    assert!(!small_owners.insert(op1));
+    assert!(small_owners.insert(op2));
+
+    let mut open_owners = SeenInvocationOwners::for_call_count(20);
+    for ordinal in 0..20u32 {
+        let owner = crate::descriptor_results::DescriptorInvocationOwner::Cleanup {
+            edge: EdgeId::new(7).unwrap(),
+            action_ordinal: ordinal,
+        };
+        assert!(open_owners.insert(owner));
+        assert!(!open_owners.insert(owner));
+    }
+
+    let mut segments_table = ResolvedSegmentTable::default();
+    for field_ordinal in (0..24usize).rev() {
+        let key = [
+            crate::descriptor_lifetimes::DescriptorPathSegment::FixedIndex(field_ordinal as u64),
+        ];
+        let expected = [terminal_psi::StructuralPathSegment::FixedIndex(
+            field_ordinal as u64,
+        )];
+        let mut built = 0usize;
+        let inserted = segments_table
+            .get_or_try_insert_with::<()>(&key, || {
+                built += 1;
+                Ok(Some(expected.to_vec()))
+            })
+            .unwrap();
+        assert_eq!(built, 1);
+        assert_eq!(inserted, Some(expected.as_slice()));
+        let reused = segments_table
+            .get_or_try_insert_with::<()>(&key, || {
+                built += 1;
+                Ok(None)
+            })
+            .unwrap();
+        assert_eq!(built, 1);
+        assert_eq!(reused, Some(expected.as_slice()));
+    }
+    assert!(segments_table.slots.is_some());
+    let missing_key = [crate::descriptor_lifetimes::DescriptorPathSegment::FixedIndex(999)];
+    let missing = segments_table
+        .get_or_try_insert_with::<()>(&missing_key, || Ok(None))
+        .unwrap();
+    assert_eq!(missing, None);
+}

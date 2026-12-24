@@ -14,7 +14,6 @@
 2 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/owned_activation/owned_activation.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/owned_activation/progress.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/references/layout_properties.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/references/reference_ends.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/references/reference_storage_geometry.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/references/representation_geometry.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/byte_sequence_predicates.rs
@@ -30,4 +29,3 @@
 2 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/caller_matching.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/default_bindings.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/default_operations.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/operation_permissions.rs

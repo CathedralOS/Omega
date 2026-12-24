@@ -53,7 +53,6 @@
 1 source-rust/subsystems/compiler/psi/semantics/src/references/declared_results/definition.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/references/reference_completion/loan_sources.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/references/reference_completion/reference_completion.rs
-5 source-rust/subsystems/compiler/psi/semantics/src/references/reference_ends.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/references/reference_storage_geometry.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/references/reference_views.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/references/resident_references.rs
@@ -78,7 +77,6 @@
 2 source-rust/subsystems/compiler/psi/semantics/src/structural/content_transformations/quotients/representations.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/access_policies.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/default_operations.rs
-4 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/operation_permissions.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/nominal_cleanup/nominal_cleanup.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/owned_structure/complete_claims.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/owned_structure/owned_structure.rs
