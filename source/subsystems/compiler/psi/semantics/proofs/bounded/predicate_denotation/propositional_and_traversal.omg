@@ -181,6 +181,109 @@ public machine roster_record(
     }
 }
 
+machine prop_eq_push_children(
+    prop_children: @[u32],
+    pairs: @mutable [PropositionPair],
+    sp: u64,
+    astart: u64,
+    bstart: u64,
+    len: u64,
+    idx: u64
+) -> PropStackPush
+    requires sp <= pairs.length
+    requires astart <= prop_children.length && bstart <= prop_children.length
+    requires len <= prop_children.length - astart && len <= prop_children.length - bstart
+    requires idx <= len
+    ensures result.sp <= pairs.length
+    terminates by len - idx {
+    transition idx < len {
+        true ->
+            match sp < pairs.length {
+                true -> {
+                    pairs[sp] = PropositionPair {
+                        left: prop_children[astart + idx],
+                        right: prop_children[bstart + idx]
+                    };
+                    prop_eq_push_children(prop_children, pairs, sp + 1u64, astart, bstart, len, idx + 1u64)
+                },
+                false -> PropStackPush { ok: false, sp: sp }
+            },
+        false -> PropStackPush { ok: true, sp: sp }
+    }
+}
+
+machine prop_eq_expand_pair(
+    a: PropRecord,
+    b: PropRecord,
+    prop_children: @[u32],
+    pairs: @mutable [PropositionPair],
+    top: u64
+) -> PropStackPush
+    requires top <= pairs.length
+    ensures result.sp <= pairs.length {
+    match {
+        a.kind != b.kind -> PropStackPush { ok: false, sp: top },
+        a.kind == PROP_KIND_TRUTH -> PropStackPush { ok: true, sp: top },
+        a.kind == PROP_KIND_ATOM -> PropStackPush { ok: a.atom_id == b.atom_id, sp: top },
+        a.kind == PROP_KIND_IMPLICATION ->
+            match pairs.length >= 2u64 && top <= pairs.length - 2u64 {
+                false -> PropStackPush { ok: false, sp: top },
+                true -> {
+                    pairs[top] = PropositionPair { left: a.left_or_start, right: b.left_or_start };
+                    pairs[top + 1u64] = PropositionPair { left: a.right_or_len, right: b.right_or_len };
+                    PropStackPush { ok: true, sp: top + 2u64 }
+                }
+            },
+        _ -> {
+            let alen: u64 = a.right_or_len as u64;
+            let blen: u64 = b.right_or_len as u64;
+            let astart: u64 = a.left_or_start as u64;
+            let bstart: u64 = b.left_or_start as u64;
+            let slices_ok: bool8 = alen == blen && astart <= prop_children.length && bstart <= prop_children.length && alen <= prop_children.length - astart
+                && alen <= prop_children.length - bstart;
+            match slices_ok {
+                false -> PropStackPush { ok: false, sp: top },
+                true -> prop_eq_push_children(prop_children, pairs, top, astart, bstart, alen, 0u64)
+            }
+        }
+    }
+}
+
+machine prop_eq_step(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    pairs: @mutable [PropositionPair],
+    sp: u64,
+    remaining_steps: u64
+) -> bool8
+    requires sp <= pairs.length
+    terminates by remaining_steps {
+    transition sp > 0u64 && remaining_steps > 0u64 {
+        true -> {
+            let top: u64 = sp - 1u64;
+            let a_id: u32 = pairs[top].left;
+            let b_id: u32 = pairs[top].right;
+            let au: u64 = a_id as u64;
+            let bu: u64 = b_id as u64;
+            match au >= props.length || bu >= props.length {
+                true -> false,
+                false ->
+                    match a_id == b_id {
+                        true -> prop_eq_step(props, prop_children, pairs, top, remaining_steps - 1u64),
+                        false -> {
+                            let expanded: PropStackPush = prop_eq_expand_pair(props[au], props[bu], prop_children, pairs, top);
+                            match expanded.ok {
+                                true -> prop_eq_step(props, prop_children, pairs, expanded.sp, remaining_steps - 1u64),
+                                false -> false
+                            }
+                        }
+                    }
+            }
+        },
+        false -> (sp == 0u64)
+    }
+}
+
 // Compare two canonical propositions using a caller-owned pair stack.
 public machine prop_eq(
     props: @[PropRecord],
@@ -194,122 +297,7 @@ public machine prop_eq(
         true -> false,
         false -> {
             pairs[0u64] = PropositionPair { left: left_id, right: right_id };
-            step(props, prop_children, pairs, 1u64, max_steps)
-        }
-    }
-
-    machine push_children(
-        prop_children: @[u32],
-        pairs: @mutable [PropositionPair],
-        sp: u64,
-        astart: u64,
-        bstart: u64,
-        len: u64,
-        idx: u64
-    ) -> PropStackPush
-        requires sp <= pairs.length
-        requires astart <= prop_children.length && bstart <= prop_children.length
-        requires len <= prop_children.length - astart && len <= prop_children.length - bstart
-        requires idx <= len
-        ensures result.sp <= pairs.length
-        terminates by len - idx {
-        transition idx < len {
-            true ->
-                match sp < pairs.length {
-                    true -> {
-                        pairs[sp] = PropositionPair {
-                            left: prop_children[astart + idx],
-                            right: prop_children[bstart + idx]
-                        };
-                        push_children(prop_children, pairs, sp + 1u64, astart, bstart, len, idx + 1u64)
-                    },
-                    false -> PropStackPush { ok: false, sp: sp }
-                },
-            false -> PropStackPush { ok: true, sp: sp }
-        }
-    }
-
-    machine step(
-        props: @[PropRecord],
-        prop_children: @[u32],
-        pairs: @mutable [PropositionPair],
-        sp: u64,
-        remaining_steps: u64
-    ) -> bool8
-        requires sp <= pairs.length
-        terminates by remaining_steps {
-        transition sp > 0u64 && remaining_steps > 0u64 {
-            true -> {
-                let top: u64 = sp - 1u64;
-                let a_id: u32 = pairs[top].left;
-                let b_id: u32 = pairs[top].right;
-                let au: u64 = a_id as u64;
-                let bu: u64 = b_id as u64;
-                match au >= props.length || bu >= props.length {
-                    true -> false,
-                    false ->
-                        match a_id == b_id {
-                            true -> step(props, prop_children, pairs, top, remaining_steps - 1u64),
-                            false -> {
-                                let a: PropRecord = props[au];
-                                let b: PropRecord = props[bu];
-                                match a.kind != b.kind {
-                                    true -> false,
-                                    false ->
-                                        match a.kind == PROP_KIND_TRUTH {
-                                            true -> step(props, prop_children, pairs, top, remaining_steps - 1u64),
-                                            false ->
-                                                match a.kind == PROP_KIND_ATOM {
-                                                    true ->
-                                                        match a.atom_id == b.atom_id {
-                                                            true -> step(props, prop_children, pairs, top, remaining_steps - 1u64),
-                                                            false -> false
-                                                        },
-                                                    false ->
-                                                        match a.kind == PROP_KIND_IMPLICATION {
-                                                            true ->
-                                                                match pairs.length >= 2u64 && top <= pairs.length - 2u64 {
-                                                                    true -> {
-                                                                        pairs[top] = PropositionPair { left: a.left_or_start, right: b.left_or_start };
-                                                                        pairs[top + 1u64] = PropositionPair { left: a.right_or_len, right: b.right_or_len };
-                                                                        step(props, prop_children, pairs, top + 2u64, remaining_steps - 1u64)
-                                                                    },
-                                                                    false -> false
-                                                                },
-                                                            false -> {
-                                                                let alen: u64 = a.right_or_len as u64;
-                                                                let blen: u64 = b.right_or_len as u64;
-                                                                let astart: u64 = a.left_or_start as u64;
-                                                                let bstart: u64 = b.left_or_start as u64;
-                                                                match alen != blen || astart > prop_children.length || bstart > prop_children.length
-                                                                        || alen > prop_children.length - astart || alen > prop_children.length - bstart {
-                                                                    true -> false,
-                                                                    false -> {
-                                                                        let pushed: PropStackPush = push_children(
-                                                                            prop_children,
-                                                                            pairs,
-                                                                            top,
-                                                                            astart,
-                                                                            bstart,
-                                                                            alen,
-                                                                            0u64
-                                                                        );
-                                                                        match pushed.ok {
-                                                                            true -> step(props, prop_children, pairs, pushed.sp, remaining_steps - 1u64),
-                                                                            false -> false
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                        }
-                                }
-                            }
-                        }
-                }
-            },
-            false -> (sp == 0u64)
+            prop_eq_step(props, prop_children, pairs, 1u64, max_steps)
         }
     }
 }
@@ -384,6 +372,311 @@ machine check_branches_loop(
     }
 }
 
+machine local_outcome(
+    status: u8,
+    rules_mask: u64,
+    amb_count: u64,
+    ax_count: u64
+) -> LocalCheckOutcome
+    ensures result.ambient_count == amb_count && result.axiom_count == ax_count {
+    LocalCheckOutcome {
+        status: status,
+        rules_mask: rules_mask,
+        ambient_count: amb_count,
+        axiom_count: ax_count
+    }
+}
+
+machine check_rule_assumption(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    ambient: @[u32],
+    local: @[u32],
+    local_count: u64,
+    step: ProofStep,
+    rules_mask: u64,
+    ambient_roster: @mutable [Premise],
+    amb_count: u64,
+    ax_count: u64,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64
+) -> LocalCheckOutcome
+    requires amb_count <= ambient_roster.length
+    requires local_count <= local.length
+    ensures result.ambient_count <= ambient_roster.length && result.axiom_count == ax_count {
+    let next_mask: u64 = rules_mask | RULE_BIT_ASSUMPTION;
+    let idx: u64 = step.primary as u64;
+    match idx < ambient.length {
+        true -> {
+            let expected: u32 = ambient[idx];
+            match prop_eq(props, prop_children, expected, step.conclusion, pairs, prop_max_steps) {
+                false -> local_outcome(TRAV_ERR_ASSUMPTION_MISMATCH, next_mask, amb_count, ax_count),
+                true -> {
+                    let rec: RosterRecordResult = roster_record(ambient_roster, amb_count, step.primary, expected);
+                    let st: u8 = match rec.ok {
+                        true -> TRAV_OK,
+                        false -> TRAV_ERR_STACK_OVERFLOW
+                    };
+                    local_outcome(st, next_mask, rec.count, ax_count)
+                }
+            }
+        },
+        false -> {
+            let loc_idx: u64 = idx - ambient.length;
+            match loc_idx < local_count && loc_idx < local.length {
+                false -> local_outcome(TRAV_ERR_UNKNOWN_ASSUMPTION, next_mask, amb_count, ax_count),
+                true -> {
+                    let st: u8 = match prop_eq(props, prop_children, local[loc_idx], step.conclusion, pairs, prop_max_steps) {
+                        true -> TRAV_OK,
+                        false -> TRAV_ERR_ASSUMPTION_MISMATCH
+                    };
+                    local_outcome(st, next_mask, amb_count, ax_count)
+                }
+            }
+        }
+    }
+}
+
+machine check_rule_semantic_axiom(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    semantic_axioms: @[u32],
+    step: ProofStep,
+    rules_mask: u64,
+    amb_count: u64,
+    axiom_roster: @mutable [Premise],
+    ax_count: u64,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64
+) -> LocalCheckOutcome
+    requires ax_count <= axiom_roster.length
+    ensures result.ambient_count == amb_count && result.axiom_count <= axiom_roster.length {
+    let next_mask: u64 = rules_mask | RULE_BIT_SEMANTIC_AXIOM;
+    let idx: u64 = step.primary as u64;
+    match idx < semantic_axioms.length {
+        false -> local_outcome(TRAV_ERR_UNKNOWN_SEMANTIC_AXIOM, next_mask, amb_count, ax_count),
+        true -> {
+            let expected: u32 = semantic_axioms[idx];
+            match prop_eq(props, prop_children, expected, step.conclusion, pairs, prop_max_steps) {
+                false -> local_outcome(TRAV_ERR_SEMANTIC_AXIOM_MISMATCH, next_mask, amb_count, ax_count),
+                true -> {
+                    let rec: RosterRecordResult = roster_record(axiom_roster, ax_count, step.primary, expected);
+                    let st: u8 = match rec.ok {
+                        true -> TRAV_OK,
+                        false -> TRAV_ERR_STACK_OVERFLOW
+                    };
+                    local_outcome(st, next_mask, amb_count, rec.count)
+                }
+            }
+        }
+    }
+}
+
+machine check_rule_conjunction_intro(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    steps: @[ProofStep],
+    proof_children: @[u32],
+    step: ProofStep,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64
+) -> u8 {
+    let cid: u64 = step.conclusion as u64;
+    match cid >= props.length || props[cid].kind != PROP_KIND_CONJUNCTION {
+        true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
+        false -> {
+            let concl: PropRecord = props[cid];
+            let elen: u64 = concl.right_or_len as u64;
+            let clen: u64 = step.children_len as u64;
+            let estart: u64 = concl.left_or_start as u64;
+            let cstart: u64 = step.children_start as u64;
+            match elen != clen {
+                true -> TRAV_ERR_CONJUNCTION_ARITY,
+                false ->
+                    match estart > prop_children.length || cstart > proof_children.length || elen > prop_children.length - estart || elen > proof_children.length - cstart {
+                        true -> TRAV_ERR_INVALID_NODE,
+                        false -> check_conjuncts_loop(props, prop_children, steps, proof_children, estart, cstart, elen, 0u64, pairs, prop_max_steps)
+                    }
+            }
+        }
+    }
+}
+
+machine check_rule_indexed_child_prop(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    container: PropRecord,
+    idx: u64,
+    other_prop: u32,
+    unknown_err: u8,
+    mismatch_err: u8,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64
+) -> u8 {
+    let len: u64 = container.right_or_len as u64;
+    let start: u64 = container.left_or_start as u64;
+    match idx >= len || start > prop_children.length {
+        true -> unknown_err,
+        false -> {
+            let tail: @[u32] = prop_children[start..prop_children.length];
+            match idx >= tail.length {
+                true -> unknown_err,
+                false ->
+                    match prop_eq(props, prop_children, tail[idx], other_prop, pairs, prop_max_steps) {
+                        true -> TRAV_OK,
+                        false -> mismatch_err
+                    }
+            }
+        }
+    }
+}
+
+machine check_rule_conjunction_elim(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    steps: @[ProofStep],
+    step: ProofStep,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64
+) -> u8 {
+    let conj_node: u64 = step.primary as u64;
+    match conj_node >= steps.length {
+        true -> TRAV_ERR_INVALID_NODE,
+        false -> {
+            let p_id: u64 = steps[conj_node].conclusion as u64;
+            match p_id >= props.length || props[p_id].kind != PROP_KIND_CONJUNCTION {
+                true -> TRAV_ERR_RULE_PREMISE_MISMATCH,
+                false ->
+                    check_rule_indexed_child_prop(
+                        props,
+                        prop_children,
+                        props[p_id],
+                        step.secondary as u64,
+                        step.conclusion,
+                        TRAV_ERR_UNKNOWN_CONJUNCT,
+                        TRAV_ERR_CONJUNCT_MISMATCH,
+                        pairs,
+                        prop_max_steps
+                    )
+            }
+        }
+    }
+}
+
+machine check_rule_disjunction_intro(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    steps: @[ProofStep],
+    step: ProofStep,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64
+) -> u8 {
+    let c_id: u64 = step.conclusion as u64;
+    let d_node: u64 = step.primary as u64;
+    match c_id >= props.length || d_node >= steps.length || props[c_id].kind != PROP_KIND_DISJUNCTION {
+        true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
+        false ->
+            check_rule_indexed_child_prop(
+                props,
+                prop_children,
+                props[c_id],
+                step.secondary as u64,
+                steps[d_node].conclusion,
+                TRAV_ERR_UNKNOWN_DISJUNCT,
+                TRAV_ERR_DISJUNCT_MISMATCH,
+                pairs,
+                prop_max_steps
+            )
+    }
+}
+
+machine check_rule_disjunction_elim(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    steps: @[ProofStep],
+    proof_children: @[u32],
+    step: ProofStep,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64
+) -> u8 {
+    let d_node: u64 = step.primary as u64;
+    match d_node >= steps.length {
+        true -> TRAV_ERR_INVALID_NODE,
+        false -> {
+            let p_id: u64 = steps[d_node].conclusion as u64;
+            match p_id >= props.length || props[p_id].kind != PROP_KIND_DISJUNCTION {
+                true -> TRAV_ERR_RULE_PREMISE_MISMATCH,
+                false -> {
+                    let dlen: u64 = props[p_id].right_or_len as u64;
+                    let blen: u64 = step.children_len as u64;
+                    let bstart: u64 = step.children_start as u64;
+                    match blen != dlen {
+                        true -> TRAV_ERR_DISJUNCTION_ARITY,
+                        false ->
+                            match bstart > proof_children.length || blen > proof_children.length - bstart {
+                                true -> TRAV_ERR_INVALID_NODE,
+                                false ->
+                                    check_branches_loop(props, prop_children, steps, proof_children, bstart, blen, step.conclusion, 0u64, pairs, prop_max_steps)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_rule_implication_intro(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    steps: @[ProofStep],
+    step: ProofStep,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64
+) -> u8 {
+    let c_id: u64 = step.conclusion as u64;
+    let body_node: u64 = step.primary as u64;
+    match c_id >= props.length || body_node >= steps.length || props[c_id].kind != PROP_KIND_IMPLICATION {
+        true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
+        false ->
+            match prop_eq(props, prop_children, steps[body_node].conclusion, props[c_id].right_or_len, pairs, prop_max_steps) {
+                true -> TRAV_OK,
+                false -> TRAV_ERR_IMPLICATION_CONCLUSION_MISMATCH
+            }
+    }
+}
+
+machine check_rule_implication_elim(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    steps: @[ProofStep],
+    step: ProofStep,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64
+) -> u8 {
+    let imp_node: u64 = step.primary as u64;
+    let prem_node: u64 = step.secondary as u64;
+    match imp_node >= steps.length || prem_node >= steps.length {
+        true -> TRAV_ERR_INVALID_NODE,
+        false -> {
+            let imp_id: u64 = steps[imp_node].conclusion as u64;
+            match imp_id >= props.length || props[imp_id].kind != PROP_KIND_IMPLICATION {
+                true -> TRAV_ERR_RULE_PREMISE_MISMATCH,
+                false -> {
+                    let imp_prop: PropRecord = props[imp_id];
+                    match prop_eq(props, prop_children, steps[prem_node].conclusion, imp_prop.left_or_start, pairs, prop_max_steps) {
+                        false -> TRAV_ERR_IMPLICATION_PREMISE_MISMATCH,
+                        true ->
+                            match prop_eq(props, prop_children, step.conclusion, imp_prop.right_or_len, pairs, prop_max_steps) {
+                                true -> TRAV_OK,
+                                false -> TRAV_ERR_IMPLICATION_CONCLUSION_MISMATCH
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine check_step_locally(
     props: @[PropRecord],
     prop_children: @[u32],
@@ -408,417 +701,70 @@ machine check_step_locally(
     ensures result.ambient_count <= ambient_roster.length && result.axiom_count <= axiom_roster.length {
     let nid: u64 = node_id as u64;
     match nid >= steps.length {
-        true -> LocalCheckOutcome {
-                status: TRAV_ERR_INVALID_NODE,
-                rules_mask: rules_mask,
-                ambient_count: amb_count,
-                axiom_count: ax_count
-            },
+        true -> local_outcome(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count),
         false -> {
             let step: ProofStep = steps[nid];
-            match step.rule_kind == PROOF_RULE_ASSUMPTION {
-                true -> {
-                    let next_mask: u64 = rules_mask | RULE_BIT_ASSUMPTION;
-                    let idx: u64 = step.primary as u64;
-                    match idx < ambient.length {
-                        true -> {
-                            let expected: u32 = ambient[idx];
-                            match prop_eq(props, prop_children, expected, step.conclusion, pairs, prop_max_steps) {
-                                true -> {
-                                    let rec: RosterRecordResult = roster_record(ambient_roster, amb_count, step.primary, expected);
-                                    let st: u8 = match rec.ok {
-                                        true -> TRAV_OK,
-                                        false -> TRAV_ERR_STACK_OVERFLOW
-                                    };
-                                    LocalCheckOutcome {
-                                        status: st,
-                                        rules_mask: next_mask,
-                                        ambient_count: rec.count,
-                                        axiom_count: ax_count
-                                    }
-                                },
-                                false ->
-                                    LocalCheckOutcome {
-                                        status: TRAV_ERR_ASSUMPTION_MISMATCH,
-                                        rules_mask: next_mask,
-                                        ambient_count: amb_count,
-                                        axiom_count: ax_count
-                                    }
-                            }
-                        },
-                        false -> {
-                            let loc_idx: u64 = idx - ambient.length;
-                            match loc_idx < local_count && loc_idx < local.length {
-                                true -> {
-                                    let expected: u32 = local[loc_idx];
-                                    let st: u8 = match prop_eq(props, prop_children, expected, step.conclusion, pairs, prop_max_steps) {
-                                        true -> TRAV_OK,
-                                        false -> TRAV_ERR_ASSUMPTION_MISMATCH
-                                    };
-                                    LocalCheckOutcome {
-                                        status: st,
-                                        rules_mask: next_mask,
-                                        ambient_count: amb_count,
-                                        axiom_count: ax_count
-                                    }
-                                },
-                                false ->
-                                    LocalCheckOutcome {
-                                        status: TRAV_ERR_UNKNOWN_ASSUMPTION,
-                                        rules_mask: next_mask,
-                                        ambient_count: amb_count,
-                                        axiom_count: ax_count
-                                    }
-                            }
-                        }
-                    }
-                },
-                false ->
-                    match step.rule_kind == PROOF_RULE_SEMANTIC_AXIOM {
-                        true -> {
-                            let next_mask: u64 = rules_mask | RULE_BIT_SEMANTIC_AXIOM;
-                            let idx: u64 = step.primary as u64;
-                            match idx < semantic_axioms.length {
-                                true -> {
-                                    let expected: u32 = semantic_axioms[idx];
-                                    match prop_eq(props, prop_children, expected, step.conclusion, pairs, prop_max_steps) {
-                                        true -> {
-                                            let rec: RosterRecordResult = roster_record(axiom_roster, ax_count, step.primary, expected);
-                                            let st: u8 = match rec.ok {
-                                                true -> TRAV_OK,
-                                                false -> TRAV_ERR_STACK_OVERFLOW
-                                            };
-                                            LocalCheckOutcome {
-                                                status: st,
-                                                rules_mask: next_mask,
-                                                ambient_count: amb_count,
-                                                axiom_count: rec.count
-                                            }
-                                        },
-                                        false ->
-                                            LocalCheckOutcome {
-                                                status: TRAV_ERR_SEMANTIC_AXIOM_MISMATCH,
-                                                rules_mask: next_mask,
-                                                ambient_count: amb_count,
-                                                axiom_count: ax_count
-                                            }
-                                    }
-                                },
-                                false ->
-                                    LocalCheckOutcome {
-                                        status: TRAV_ERR_UNKNOWN_SEMANTIC_AXIOM,
-                                        rules_mask: next_mask,
-                                        ambient_count: amb_count,
-                                        axiom_count: ax_count
-                                    }
-                            }
-                        },
-                        false ->
-                            match step.rule_kind == PROOF_RULE_CONJUNCTION_INTRO {
-                                true -> {
-                                    let next_mask: u64 = rules_mask | RULE_BIT_CONJUNCTION_INTRO;
-                                    let cid: u64 = step.conclusion as u64;
-                                    let st: u8 = match cid >= props.length {
-                                        true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                        false -> {
-                                            let concl: PropRecord = props[cid];
-                                            match concl.kind != PROP_KIND_CONJUNCTION {
-                                                true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                false -> {
-                                                    let elen: u64 = concl.right_or_len as u64;
-                                                    let clen: u64 = step.children_len as u64;
-                                                    let estart: u64 = concl.left_or_start as u64;
-                                                    let cstart: u64 = step.children_start as u64;
-                                                    match elen != clen {
-                                                        true -> TRAV_ERR_CONJUNCTION_ARITY,
-                                                        false ->
-                                                            match estart > prop_children.length || cstart > proof_children.length || elen > prop_children.length - estart
-                                                                    || elen > proof_children.length - cstart {
-                                                                true -> TRAV_ERR_INVALID_NODE,
-                                                                false ->
-                                                                    check_conjuncts_loop(
-                                                                        props,
-                                                                        prop_children,
-                                                                        steps,
-                                                                        proof_children,
-                                                                        estart,
-                                                                        cstart,
-                                                                        elen,
-                                                                        0u64,
-                                                                        pairs,
-                                                                        prop_max_steps
-                                                                    )
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    };
-                                    LocalCheckOutcome {
-                                        status: st,
-                                        rules_mask: next_mask,
-                                        ambient_count: amb_count,
-                                        axiom_count: ax_count
-                                    }
-                                },
-                                false ->
-                                    match step.rule_kind == PROOF_RULE_CONJUNCTION_ELIM {
-                                        true -> {
-                                            let next_mask: u64 = rules_mask | RULE_BIT_CONJUNCTION_ELIM;
-                                            let conj_node: u64 = step.primary as u64;
-                                            let st: u8 = match conj_node >= steps.length {
-                                                true -> TRAV_ERR_INVALID_NODE,
-                                                false -> {
-                                                    let p_id: u64 = steps[conj_node].conclusion as u64;
-                                                    match p_id >= props.length {
-                                                        true -> TRAV_ERR_RULE_PREMISE_MISMATCH,
-                                                        false -> {
-                                                            let prem: PropRecord = props[p_id];
-                                                            match prem.kind != PROP_KIND_CONJUNCTION {
-                                                                true -> TRAV_ERR_RULE_PREMISE_MISMATCH,
-                                                                false -> {
-                                                                    let idx: u64 = step.secondary as u64;
-                                                                    let len: u64 = prem.right_or_len as u64;
-                                                                    let start: u64 = prem.left_or_start as u64;
-                                                                    match idx >= len || start > prop_children.length {
-                                                                        true -> TRAV_ERR_UNKNOWN_CONJUNCT,
-                                                                        false -> {
-                                                                            let tail: @[u32] = prop_children[start..prop_children.length];
-                                                                            match idx >= tail.length {
-                                                                                true -> TRAV_ERR_UNKNOWN_CONJUNCT,
-                                                                                false -> {
-                                                                                    let selected: u32 = tail[idx];
-                                                                                    match prop_eq(
-                                                                                            props,
-                                                                                            prop_children,
-                                                                                            selected,
-                                                                                            step.conclusion,
-                                                                                            pairs,
-                                                                                            prop_max_steps
-                                                                                        ) {
-                                                                                        true -> TRAV_OK,
-                                                                                        false -> TRAV_ERR_CONJUNCT_MISMATCH
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            };
-                                            LocalCheckOutcome {
-                                                status: st,
-                                                rules_mask: next_mask,
-                                                ambient_count: amb_count,
-                                                axiom_count: ax_count
-                                            }
-                                        },
-                                        false ->
-                                            match step.rule_kind == PROOF_RULE_DISJUNCTION_INTRO {
-                                                true -> {
-                                                    let next_mask: u64 = rules_mask | RULE_BIT_DISJUNCTION_INTRO;
-                                                    let c_id: u64 = step.conclusion as u64;
-                                                    let d_node: u64 = step.primary as u64;
-                                                    let st: u8 = match c_id >= props.length || d_node >= steps.length {
-                                                        true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                        false -> {
-                                                            let concl: PropRecord = props[c_id];
-                                                            match concl.kind != PROP_KIND_DISJUNCTION {
-                                                                true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                                false -> {
-                                                                    let idx: u64 = step.secondary as u64;
-                                                                    let len: u64 = concl.right_or_len as u64;
-                                                                    let start: u64 = concl.left_or_start as u64;
-                                                                    match idx >= len || start > prop_children.length {
-                                                                        true -> TRAV_ERR_UNKNOWN_DISJUNCT,
-                                                                        false -> {
-                                                                            let tail: @[u32] = prop_children[start..prop_children.length];
-                                                                            match idx >= tail.length {
-                                                                                true -> TRAV_ERR_UNKNOWN_DISJUNCT,
-                                                                                false -> {
-                                                                                    let selected: u32 = tail[idx];
-                                                                                    let d_concl: u32 = steps[d_node].conclusion;
-                                                                                    match prop_eq(
-                                                                                            props,
-                                                                                            prop_children,
-                                                                                            selected,
-                                                                                            d_concl,
-                                                                                            pairs,
-                                                                                            prop_max_steps
-                                                                                        ) {
-                                                                                        true -> TRAV_OK,
-                                                                                        false -> TRAV_ERR_DISJUNCT_MISMATCH
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    };
-                                                    LocalCheckOutcome {
-                                                        status: st,
-                                                        rules_mask: next_mask,
-                                                        ambient_count: amb_count,
-                                                        axiom_count: ax_count
-                                                    }
-                                                },
-                                                false ->
-                                                    match step.rule_kind == PROOF_RULE_DISJUNCTION_ELIM {
-                                                        true -> {
-                                                            let next_mask: u64 = rules_mask | RULE_BIT_DISJUNCTION_ELIM;
-                                                            let d_node: u64 = step.primary as u64;
-                                                            let st: u8 = match d_node >= steps.length {
-                                                                true -> TRAV_ERR_INVALID_NODE,
-                                                                false -> {
-                                                                    let p_id: u64 = steps[d_node].conclusion as u64;
-                                                                    match p_id >= props.length {
-                                                                        true -> TRAV_ERR_RULE_PREMISE_MISMATCH,
-                                                                        false -> {
-                                                                            let prem: PropRecord = props[p_id];
-                                                                            match prem.kind != PROP_KIND_DISJUNCTION {
-                                                                                true -> TRAV_ERR_RULE_PREMISE_MISMATCH,
-                                                                                false -> {
-                                                                                    let dlen: u64 = prem.right_or_len as u64;
-                                                                                    let blen: u64 = step.children_len as u64;
-                                                                                    let bstart: u64 = step.children_start as u64;
-                                                                                    match blen != dlen {
-                                                                                        true -> TRAV_ERR_DISJUNCTION_ARITY,
-                                                                                        false ->
-                                                                                            match bstart > proof_children.length || blen > proof_children.length - bstart {
-                                                                                                true -> TRAV_ERR_INVALID_NODE,
-                                                                                                false ->
-                                                                                                    check_branches_loop(
-                                                                                                        props,
-                                                                                                        prop_children,
-                                                                                                        steps,
-                                                                                                        proof_children,
-                                                                                                        bstart,
-                                                                                                        blen,
-                                                                                                        step.conclusion,
-                                                                                                        0u64,
-                                                                                                        pairs,
-                                                                                                        prop_max_steps
-                                                                                                    )
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            };
-                                                            LocalCheckOutcome {
-                                                                status: st,
-                                                                rules_mask: next_mask,
-                                                                ambient_count: amb_count,
-                                                                axiom_count: ax_count
-                                                            }
-                                                        },
-                                                        false ->
-                                                            match step.rule_kind == PROOF_RULE_IMPLICATION_INTRO {
-                                                                true -> {
-                                                                    let next_mask: u64 = rules_mask | RULE_BIT_IMPLICATION_INTRO;
-                                                                    let c_id: u64 = step.conclusion as u64;
-                                                                    let body_node: u64 = step.primary as u64;
-                                                                    let st: u8 = match c_id >= props.length || body_node >= steps.length {
-                                                                        true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                                        false -> {
-                                                                            let concl: PropRecord = props[c_id];
-                                                                            match concl.kind != PROP_KIND_IMPLICATION {
-                                                                                true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                                                false ->
-                                                                                    match prop_eq(
-                                                                                            props,
-                                                                                            prop_children,
-                                                                                            steps[body_node].conclusion,
-                                                                                            concl.right_or_len,
-                                                                                            pairs,
-                                                                                            prop_max_steps
-                                                                                        ) {
-                                                                                        true -> TRAV_OK,
-                                                                                        false -> TRAV_ERR_IMPLICATION_CONCLUSION_MISMATCH
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    };
-                                                                    LocalCheckOutcome {
-                                                                        status: st,
-                                                                        rules_mask: next_mask,
-                                                                        ambient_count: amb_count,
-                                                                        axiom_count: ax_count
-                                                                    }
-                                                                },
-                                                                false ->
-                                                                    match step.rule_kind == PROOF_RULE_IMPLICATION_ELIM {
-                                                                        true -> {
-                                                                            let next_mask: u64 = rules_mask | RULE_BIT_IMPLICATION_ELIM;
-                                                                            let imp_node: u64 = step.primary as u64;
-                                                                            let prem_node: u64 = step.secondary as u64;
-                                                                            let st: u8 = match imp_node >= steps.length || prem_node >= steps.length {
-                                                                                true -> TRAV_ERR_INVALID_NODE,
-                                                                                false -> {
-                                                                                    let imp_id: u64 = steps[imp_node].conclusion as u64;
-                                                                                    match imp_id >= props.length {
-                                                                                        true -> TRAV_ERR_RULE_PREMISE_MISMATCH,
-                                                                                        false -> {
-                                                                                            let imp_prop: PropRecord = props[imp_id];
-                                                                                            match imp_prop.kind != PROP_KIND_IMPLICATION {
-                                                                                                true -> TRAV_ERR_RULE_PREMISE_MISMATCH,
-                                                                                                false ->
-                                                                                                    match prop_eq(
-                                                                                                            props,
-                                                                                                            prop_children,
-                                                                                                            steps[prem_node].conclusion,
-                                                                                                            imp_prop.left_or_start,
-                                                                                                            pairs,
-                                                                                                            prop_max_steps
-                                                                                                        ) {
-                                                                                                        true ->
-                                                                                                            match prop_eq(
-                                                                                                                    props,
-                                                                                                                    prop_children,
-                                                                                                                    step.conclusion,
-                                                                                                                    imp_prop.right_or_len,
-                                                                                                                    pairs,
-                                                                                                                    prop_max_steps
-                                                                                                                ) {
-                                                                                                                true -> TRAV_OK,
-                                                                                                                false ->
-                                                                                                                    TRAV_ERR_IMPLICATION_CONCLUSION_MISMATCH
-                                                                                                            },
-                                                                                                        false -> TRAV_ERR_IMPLICATION_PREMISE_MISMATCH
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            };
-                                                                            LocalCheckOutcome {
-                                                                                status: st,
-                                                                                rules_mask: next_mask,
-                                                                                ambient_count: amb_count,
-                                                                                axiom_count: ax_count
-                                                                            }
-                                                                        },
-                                                                        false ->
-                                                                            LocalCheckOutcome {
-                                                                                status: TRAV_ERR_INVALID_NODE,
-                                                                                rules_mask: rules_mask,
-                                                                                ambient_count: amb_count,
-                                                                                axiom_count: ax_count
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+            match {
+                step.rule_kind == PROOF_RULE_ASSUMPTION ->
+                    check_rule_assumption(
+                        props,
+                        prop_children,
+                        ambient,
+                        local,
+                        local_count,
+                        step,
+                        rules_mask,
+                        ambient_roster,
+                        amb_count,
+                        ax_count,
+                        pairs,
+                        prop_max_steps
+                    ),
+                step.rule_kind == PROOF_RULE_SEMANTIC_AXIOM ->
+                    check_rule_semantic_axiom(props, prop_children, semantic_axioms, step, rules_mask, amb_count, axiom_roster, ax_count, pairs, prop_max_steps),
+                step.rule_kind == PROOF_RULE_CONJUNCTION_INTRO ->
+                    local_outcome(
+                        check_rule_conjunction_intro(props, prop_children, steps, proof_children, step, pairs, prop_max_steps),
+                        rules_mask | RULE_BIT_CONJUNCTION_INTRO,
+                        amb_count,
+                        ax_count
+                    ),
+                step.rule_kind == PROOF_RULE_CONJUNCTION_ELIM ->
+                    local_outcome(
+                        check_rule_conjunction_elim(props, prop_children, steps, step, pairs, prop_max_steps),
+                        rules_mask | RULE_BIT_CONJUNCTION_ELIM,
+                        amb_count,
+                        ax_count
+                    ),
+                step.rule_kind == PROOF_RULE_DISJUNCTION_INTRO ->
+                    local_outcome(
+                        check_rule_disjunction_intro(props, prop_children, steps, step, pairs, prop_max_steps),
+                        rules_mask | RULE_BIT_DISJUNCTION_INTRO,
+                        amb_count,
+                        ax_count
+                    ),
+                step.rule_kind == PROOF_RULE_DISJUNCTION_ELIM ->
+                    local_outcome(
+                        check_rule_disjunction_elim(props, prop_children, steps, proof_children, step, pairs, prop_max_steps),
+                        rules_mask | RULE_BIT_DISJUNCTION_ELIM,
+                        amb_count,
+                        ax_count
+                    ),
+                step.rule_kind == PROOF_RULE_IMPLICATION_INTRO ->
+                    local_outcome(
+                        check_rule_implication_intro(props, prop_children, steps, step, pairs, prop_max_steps),
+                        rules_mask | RULE_BIT_IMPLICATION_INTRO,
+                        amb_count,
+                        ax_count
+                    ),
+                step.rule_kind == PROOF_RULE_IMPLICATION_ELIM ->
+                    local_outcome(
+                        check_rule_implication_elim(props, prop_children, steps, step, pairs, prop_max_steps),
+                        rules_mask | RULE_BIT_IMPLICATION_ELIM,
+                        amb_count,
+                        ax_count
+                    ),
+                _ -> local_outcome(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count)
             }
         }
     }
@@ -838,6 +784,533 @@ machine zero_memo(
             zero_memo(memo, count, i + 1u64)
         },
         false -> {}
+    }
+}
+
+data ProofDagState [copy] {
+    status: u8;
+    amb_count: u64;
+    ax_count: u64;
+    local_count: u64;
+    scope_depth: u64;
+    next_scope: u32;
+    uses_local_depth: u64;
+    sp: u64;
+    rules_mask: u64;
+    visited_nodes: u64;
+    memo_hits: u64;
+}
+
+machine traversal_from_state(
+    state: ProofDagState
+) -> TraversalAcceptance {
+    TraversalAcceptance {
+        status: state.status,
+        rules_mask: state.rules_mask,
+        ambient_count: state.amb_count,
+        axiom_count: state.ax_count,
+        visited_nodes: state.visited_nodes,
+        memo_hits: state.memo_hits
+    }
+}
+
+machine dag_state_fail(
+    state: ProofDagState,
+    status: u8
+) -> ProofDagState {
+    mutable next: ProofDagState = state;
+    next.status = status;
+    next
+}
+
+machine step_dag_enter_rule(
+    props: @[PropRecord],
+    step: ProofStep,
+    top: u64,
+    pending: @mutable [PendingAction],
+    state: ProofDagState
+) -> ProofDagState
+    requires pending.length >= 4u64 && top <= pending.length - 4u64
+    requires state.uses_local_depth < 18446744073709551615u64 {
+    mutable next: ProofDagState = state;
+    next.uses_local_depth = state.uses_local_depth + 1u64;
+    match {
+        step.rule_kind == PROOF_RULE_ASSUMPTION || step.rule_kind == PROOF_RULE_SEMANTIC_AXIOM -> {
+            next.sp = top + 1u64;
+            next
+        },
+        step.rule_kind == PROOF_RULE_CONJUNCTION_INTRO -> {
+            let cid: u64 = step.conclusion as u64;
+            match cid >= props.length || props[cid].kind != PROP_KIND_CONJUNCTION {
+                true -> dag_state_fail(state, TRAV_ERR_RULE_CONCLUSION_MISMATCH),
+                false ->
+                    match step.children_len != props[cid].right_or_len {
+                        true -> dag_state_fail(state, TRAV_ERR_CONJUNCTION_ARITY),
+                        false -> {
+                            pending[top + 1u64] = PendingAction {
+                                kind: ACTION_CHILDREN,
+                                a: step.children_start,
+                                b: step.children_len,
+                                c: 0u32
+                            };
+                            next.sp = top + 2u64;
+                            next
+                        }
+                    }
+            }
+        },
+        step.rule_kind == PROOF_RULE_CONJUNCTION_ELIM -> {
+            pending[top + 1u64] = PendingAction { kind: ACTION_ENTER, a: step.primary, b: 0u32, c: 0u32 };
+            next.sp = top + 2u64;
+            next
+        },
+        step.rule_kind == PROOF_RULE_DISJUNCTION_INTRO -> {
+            let cid: u64 = step.conclusion as u64;
+            match cid >= props.length || props[cid].kind != PROP_KIND_DISJUNCTION {
+                true -> dag_state_fail(state, TRAV_ERR_RULE_CONCLUSION_MISMATCH),
+                false ->
+                    match step.secondary >= props[cid].right_or_len {
+                        true -> dag_state_fail(state, TRAV_ERR_UNKNOWN_DISJUNCT),
+                        false -> {
+                            pending[top + 1u64] = PendingAction { kind: ACTION_ENTER, a: step.primary, b: 0u32, c: 0u32 };
+                            next.sp = top + 2u64;
+                            next
+                        }
+                    }
+            }
+        },
+        step.rule_kind == PROOF_RULE_DISJUNCTION_ELIM -> {
+            pending[top + 1u64] = PendingAction {
+                kind: ACTION_CASES,
+                a: step.primary,
+                b: step.children_start,
+                c: step.children_len
+            };
+            pending[top + 2u64] = PendingAction { kind: ACTION_ENTER, a: step.primary, b: 0u32, c: 0u32 };
+            next.sp = top + 3u64;
+            next
+        },
+        step.rule_kind == PROOF_RULE_IMPLICATION_INTRO -> {
+            let cid: u64 = step.conclusion as u64;
+            match cid >= props.length || props[cid].kind != PROP_KIND_IMPLICATION {
+                true -> dag_state_fail(state, TRAV_ERR_RULE_CONCLUSION_MISMATCH),
+                false -> {
+                    pending[top + 1u64] = PendingAction { kind: ACTION_POP_ASSUMPTION, a: 0u32, b: 0u32, c: 0u32 };
+                    pending[top + 2u64] = PendingAction { kind: ACTION_ENTER, a: step.primary, b: 0u32, c: 0u32 };
+                    pending[top + 3u64] = PendingAction {
+                        kind: ACTION_PUSH_ASSUMPTION,
+                        a: props[cid].left_or_start,
+                        b: 0u32,
+                        c: 0u32
+                    };
+                    next.sp = top + 4u64;
+                    next
+                }
+            }
+        },
+        step.rule_kind == PROOF_RULE_IMPLICATION_ELIM -> {
+            pending[top + 1u64] = PendingAction { kind: ACTION_ENTER, a: step.secondary, b: 0u32, c: 0u32 };
+            pending[top + 2u64] = PendingAction { kind: ACTION_ENTER, a: step.primary, b: 0u32, c: 0u32 };
+            next.sp = top + 3u64;
+            next
+        },
+        _ -> dag_state_fail(state, TRAV_ERR_INVALID_NODE)
+    }
+}
+
+machine step_dag_enter(
+    props: @[PropRecord],
+    steps: @[ProofStep],
+    scope_stack: @[u32],
+    memo: @[ProofMemo],
+    uses_local_stack: @mutable [bool8],
+    pending: @mutable [PendingAction],
+    top: u64,
+    act: PendingAction,
+    state: ProofDagState
+) -> ProofDagState
+    requires steps.length <= memo.length
+    requires state.scope_depth >= 1u64 && state.scope_depth <= scope_stack.length
+    requires state.uses_local_depth >= 1u64 && state.uses_local_depth <= uses_local_stack.length
+    requires top < pending.length {
+    let nid: u64 = act.a as u64;
+    match nid >= steps.length {
+        true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE),
+        false -> {
+            let cur_scope: u32 = scope_stack[state.scope_depth - 1u64];
+            match can_reuse(memo[nid], cur_scope) {
+                true -> {
+                    uses_local_stack[state.uses_local_depth - 1u64] = uses_local_stack[state.uses_local_depth - 1u64] || (memo[nid] in ProofMemo::Local);
+                    mutable next: ProofDagState = state;
+                    next.sp = top;
+                    next.memo_hits = inc_u64(state.memo_hits);
+                    next
+                },
+                false ->
+                    match state.uses_local_depth >= uses_local_stack.length || pending.length < 4u64 || top > pending.length - 4u64 {
+                        true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW),
+                        false -> {
+                            uses_local_stack[state.uses_local_depth] = false;
+                            pending[top] = PendingAction { kind: ACTION_POST, a: act.a, b: 0u32, c: 0u32 };
+                            step_dag_enter_rule(props, steps[nid], top, pending, state)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine step_dag_post(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    steps: @[ProofStep],
+    proof_children: @[u32],
+    ambient: @[u32],
+    semantic_axioms: @[u32],
+    ambient_roster: @mutable [Premise],
+    axiom_roster: @mutable [Premise],
+    local_assumptions: @[u32],
+    scope_stack: @[u32],
+    memo: @mutable [ProofMemo],
+    uses_local_stack: @mutable [bool8],
+    top: u64,
+    act: PendingAction,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64,
+    state: ProofDagState
+) -> ProofDagState
+    requires steps.length <= memo.length
+    requires state.amb_count <= ambient_roster.length
+    requires state.ax_count <= axiom_roster.length
+    requires state.local_count <= local_assumptions.length
+    requires state.scope_depth >= 1u64 && state.scope_depth <= scope_stack.length
+    requires state.uses_local_depth >= 1u64 && state.uses_local_depth <= uses_local_stack.length {
+    let nid: u64 = act.a as u64;
+    match nid >= steps.length || state.uses_local_depth <= 1u64 {
+        true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE),
+        false -> {
+            let out: LocalCheckOutcome = check_step_locally(
+                props,
+                prop_children,
+                steps,
+                proof_children,
+                ambient,
+                local_assumptions,
+                state.local_count,
+                semantic_axioms,
+                act.a,
+                state.rules_mask,
+                ambient_roster,
+                state.amb_count,
+                axiom_roster,
+                state.ax_count,
+                pairs,
+                prop_max_steps
+            );
+            mutable next: ProofDagState = state;
+            next.status = out.status;
+            next.rules_mask = out.rules_mask;
+            next.amb_count = out.ambient_count;
+            next.ax_count = out.axiom_count;
+            match out.status != TRAV_OK {
+                true -> next,
+                false -> {
+                    let next_depth: u64 = state.uses_local_depth - 1u64;
+                    let step: ProofStep = steps[nid];
+                    let uses_local: bool8 = uses_local_stack[next_depth] || (step.rule_kind == PROOF_RULE_ASSUMPTION && (step.primary as u64) >= ambient.length)
+                        || step.rule_kind == PROOF_RULE_IMPLICATION_INTRO || step.rule_kind == PROOF_RULE_DISJUNCTION_ELIM;
+                    uses_local_stack[next_depth - 1u64] = uses_local_stack[next_depth - 1u64] || uses_local;
+                    memo[nid] = match uses_local {
+                        true -> ProofMemo::Local { scope: scope_stack[state.scope_depth - 1u64] },
+                        false -> ProofMemo::Global
+                    };
+                    next.uses_local_depth = next_depth;
+                    next.sp = top;
+                    next.visited_nodes = inc_u64(state.visited_nodes);
+                    next
+                }
+            }
+        }
+    }
+}
+
+machine step_dag_children(
+    proof_children: @[u32],
+    pending: @mutable [PendingAction],
+    top: u64,
+    act: PendingAction,
+    state: ProofDagState
+) -> ProofDagState {
+    mutable next: ProofDagState = state;
+    match act.b > 0u32 {
+        false -> {
+            next.sp = top;
+            next
+        },
+        true -> {
+            let start: u64 = act.a as u64;
+            match start >= proof_children.length || act.a == 4294967295u32 {
+                true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE),
+                false ->
+                    match pending.length < 2u64 || top > pending.length - 2u64 {
+                        true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW),
+                        false -> {
+                            pending[top] = PendingAction {
+                                kind: ACTION_CHILDREN,
+                                a: act.a + 1u32,
+                                b: act.b - 1u32,
+                                c: 0u32
+                            };
+                            pending[top + 1u64] = PendingAction {
+                                kind: ACTION_ENTER,
+                                a: proof_children[start],
+                                b: 0u32,
+                                c: 0u32
+                            };
+                            next.sp = top + 2u64;
+                            next
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine step_dag_cases(
+    props: @[PropRecord],
+    steps: @[ProofStep],
+    pending: @mutable [PendingAction],
+    top: u64,
+    act: PendingAction,
+    state: ProofDagState
+) -> ProofDagState
+    requires top < pending.length {
+    let d_node: u64 = act.a as u64;
+    match d_node >= steps.length {
+        true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE),
+        false -> {
+            let p_id: u64 = steps[d_node].conclusion as u64;
+            match p_id >= props.length || props[p_id].kind != PROP_KIND_DISJUNCTION {
+                true -> dag_state_fail(state, TRAV_ERR_RULE_PREMISE_MISMATCH),
+                false -> {
+                    let prem: PropRecord = props[p_id];
+                    match act.c != prem.right_or_len {
+                        true -> dag_state_fail(state, TRAV_ERR_DISJUNCTION_ARITY),
+                        false -> {
+                            pending[top] = PendingAction {
+                                kind: ACTION_BRANCHES,
+                                a: prem.left_or_start,
+                                b: act.b,
+                                c: act.c
+                            };
+                            mutable next: ProofDagState = state;
+                            next.sp = top + 1u64;
+                            next
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_dag_branches(
+    prop_children: @[u32],
+    proof_children: @[u32],
+    pending: @mutable [PendingAction],
+    top: u64,
+    act: PendingAction,
+    state: ProofDagState
+) -> ProofDagState {
+    mutable next: ProofDagState = state;
+    match act.c > 0u32 {
+        false -> {
+            next.sp = top;
+            next
+        },
+        true -> {
+            let d_idx: u64 = act.a as u64;
+            let b_idx: u64 = act.b as u64;
+            let oob: bool8 = d_idx >= prop_children.length || b_idx >= proof_children.length || act.a == 4294967295u32 || act.b == 4294967295u32;
+            match oob {
+                true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE),
+                false ->
+                    match pending.length < 4u64 || top > pending.length - 4u64 {
+                        true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW),
+                        false -> {
+                            pending[top] = PendingAction {
+                                kind: ACTION_BRANCHES,
+                                a: act.a + 1u32,
+                                b: act.b + 1u32,
+                                c: act.c - 1u32
+                            };
+                            pending[top + 1u64] = PendingAction { kind: ACTION_POP_ASSUMPTION, a: 0u32, b: 0u32, c: 0u32 };
+                            pending[top + 2u64] = PendingAction {
+                                kind: ACTION_ENTER,
+                                a: proof_children[b_idx],
+                                b: 0u32,
+                                c: 0u32
+                            };
+                            pending[top + 3u64] = PendingAction {
+                                kind: ACTION_PUSH_ASSUMPTION,
+                                a: prop_children[d_idx],
+                                b: 0u32,
+                                c: 0u32
+                            };
+                            next.sp = top + 4u64;
+                            next
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine step_dag_push_assumption(
+    local_assumptions: @mutable [u32],
+    scope_stack: @mutable [u32],
+    top: u64,
+    act: PendingAction,
+    state: ProofDagState
+) -> ProofDagState {
+    match state.local_count >= local_assumptions.length || state.scope_depth >= scope_stack.length || state.next_scope == 4294967295u32 {
+        true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW),
+        false -> {
+            local_assumptions[state.local_count] = act.a;
+            scope_stack[state.scope_depth] = state.next_scope;
+            mutable next: ProofDagState = state;
+            next.local_count = state.local_count + 1u64;
+            next.scope_depth = state.scope_depth + 1u64;
+            next.next_scope = state.next_scope + 1u32;
+            next.sp = top;
+            next
+        }
+    }
+}
+
+machine step_dag_pop_assumption(
+    top: u64,
+    state: ProofDagState
+) -> ProofDagState {
+    match state.local_count == 0u64 || state.scope_depth <= 1u64 {
+        true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW),
+        false -> {
+            mutable next: ProofDagState = state;
+            next.local_count = state.local_count - 1u64;
+            next.scope_depth = state.scope_depth - 1u64;
+            next.sp = top;
+            next
+        }
+    }
+}
+
+machine verify_proof_dag_run(
+    props: @[PropRecord],
+    prop_children: @[u32],
+    steps: @[ProofStep],
+    proof_children: @[u32],
+    goal: u32,
+    ambient: @[u32],
+    semantic_axioms: @[u32],
+    root_node: u32,
+    ambient_roster: @mutable [Premise],
+    axiom_roster: @mutable [Premise],
+    local_assumptions: @mutable [u32],
+    scope_stack: @mutable [u32],
+    memo: @mutable [ProofMemo],
+    uses_local_stack: @mutable [bool8],
+    pending: @mutable [PendingAction],
+    state: ProofDagState,
+    remaining_steps: u64,
+    pairs: @mutable [PropositionPair],
+    prop_max_steps: u64
+) -> TraversalAcceptance
+    requires steps.length <= memo.length
+    requires state.amb_count <= ambient_roster.length
+    requires state.ax_count <= axiom_roster.length
+    requires state.local_count <= local_assumptions.length
+    requires state.scope_depth >= 1u64 && state.scope_depth <= scope_stack.length
+    requires state.uses_local_depth >= 1u64 && state.uses_local_depth <= uses_local_stack.length
+    requires state.sp <= pending.length
+    terminates by remaining_steps {
+    transition state.sp > 0u64 && remaining_steps > 0u64 {
+        true -> {
+            let top: u64 = state.sp - 1u64;
+            let act: PendingAction = pending[top];
+            let next: ProofDagState = match {
+                act.kind == ACTION_ENTER -> step_dag_enter(props, steps, @scope_stack[..], @memo[..], uses_local_stack, pending, top, act, state),
+                act.kind == ACTION_POST ->
+                    step_dag_post(
+                        props,
+                        prop_children,
+                        steps,
+                        proof_children,
+                        ambient,
+                        semantic_axioms,
+                        ambient_roster,
+                        axiom_roster,
+                        @local_assumptions[..],
+                        @scope_stack[..],
+                        memo,
+                        uses_local_stack,
+                        top,
+                        act,
+                        pairs,
+                        prop_max_steps,
+                        state
+                    ),
+                act.kind == ACTION_CHILDREN -> step_dag_children(proof_children, pending, top, act, state),
+                act.kind == ACTION_CASES -> step_dag_cases(props, steps, pending, top, act, state),
+                act.kind == ACTION_BRANCHES -> step_dag_branches(prop_children, proof_children, pending, top, act, state),
+                act.kind == ACTION_PUSH_ASSUMPTION -> step_dag_push_assumption(local_assumptions, scope_stack, top, act, state),
+                act.kind == ACTION_POP_ASSUMPTION -> step_dag_pop_assumption(top, state),
+                _ -> dag_state_fail(state, TRAV_ERR_INVALID_NODE)
+            };
+            let bounds_ok: bool8 = next.status == TRAV_OK && next.amb_count <= ambient_roster.length && next.ax_count <= axiom_roster.length && next.local_count <= local_assumptions.length
+                && next.scope_depth >= 1u64 && next.scope_depth <= scope_stack.length && next.uses_local_depth >= 1u64 && next.uses_local_depth <= uses_local_stack.length
+                && next.sp <= pending.length;
+            match bounds_ok {
+                false -> traversal_from_state(next),
+                true ->
+                    verify_proof_dag_run(
+                        props,
+                        prop_children,
+                        steps,
+                        proof_children,
+                        goal,
+                        ambient,
+                        semantic_axioms,
+                        root_node,
+                        ambient_roster,
+                        axiom_roster,
+                        local_assumptions,
+                        scope_stack,
+                        memo,
+                        uses_local_stack,
+                        pending,
+                        next,
+                        remaining_steps - 1u64,
+                        pairs,
+                        prop_max_steps
+                    )
+            }
+        },
+        false ->
+            match state.sp > 0u64 {
+                true -> traversal_from_state(dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW)),
+                false -> {
+                    let root_idx: u64 = root_node as u64;
+                    let final_status: u8 = match root_idx >= steps.length {
+                        true -> TRAV_ERR_INVALID_NODE,
+                        false ->
+                            match prop_eq(props, prop_children, steps[root_idx].conclusion, goal, pairs, prop_max_steps) {
+                                true -> TRAV_OK,
+                                false -> TRAV_ERR_GOAL_MISMATCH
+                            }
+                    };
+                    traversal_from_state(dag_state_fail(state, final_status))
+                }
+            }
     }
 }
 
@@ -866,15 +1339,27 @@ public machine verify_proof_dag(
     max_steps: u64,
     prop_max_steps: u64
 ) -> TraversalAcceptance {
+    let initial: ProofDagState = ProofDagState {
+        status: TRAV_OK,
+        amb_count: 0u64,
+        ax_count: 0u64,
+        local_count: 0u64,
+        scope_depth: 1u64,
+        next_scope: 1u32,
+        uses_local_depth: 1u64,
+        sp: 1u64,
+        rules_mask: 0u64,
+        visited_nodes: 0u64,
+        memo_hits: 0u64
+    };
     match memo.length < steps.length || scope_stack.length == 0u64 || uses_local_stack.length == 0u64 || pending.length == 0u64 {
-        true -> fail(TRAV_ERR_STACK_OVERFLOW, 0u64, 0u64, 0u64, 0u64, 0u64),
+        true -> traversal_from_state(dag_state_fail(initial, TRAV_ERR_STACK_OVERFLOW)),
         false -> {
             scope_stack[0u64] = 0u32;
             zero_memo(memo, steps.length, 0u64);
             uses_local_stack[0u64] = false;
             pending[0u64] = PendingAction { kind: ACTION_ENTER, a: root_node, b: 0u32, c: 0u32 };
-
-            run(
+            verify_proof_dag_run(
                 props,
                 prop_children,
                 steps,
@@ -884,1037 +1369,17 @@ public machine verify_proof_dag(
                 semantic_axioms,
                 root_node,
                 ambient_roster,
-                0u64,
                 axiom_roster,
-                0u64,
                 local_assumptions,
-                0u64,
                 scope_stack,
-                1u64,
-                1u32,
                 memo,
                 uses_local_stack,
-                1u64,
                 pending,
-                1u64,
-                0u64,
-                0u64,
-                0u64,
+                initial,
                 max_steps,
                 pairs,
                 prop_max_steps
             )
-        }
-    }
-
-    machine fail(
-        status: u8,
-        rules_mask: u64,
-        amb_count: u64,
-        ax_count: u64,
-        visited_nodes: u64,
-        memo_hits: u64
-    ) -> TraversalAcceptance {
-        TraversalAcceptance {
-            status: status,
-            rules_mask: rules_mask,
-            ambient_count: amb_count,
-            axiom_count: ax_count,
-            visited_nodes: visited_nodes,
-            memo_hits: memo_hits
-        }
-    }
-
-    machine run(
-        props: @[PropRecord],
-        prop_children: @[u32],
-        steps: @[ProofStep],
-        proof_children: @[u32],
-        goal: u32,
-        ambient: @[u32],
-        semantic_axioms: @[u32],
-        root_node: u32,
-        ambient_roster: @mutable [Premise],
-        amb_count: u64,
-        axiom_roster: @mutable [Premise],
-        ax_count: u64,
-        local_assumptions: @mutable [u32],
-        local_count: u64,
-        scope_stack: @mutable [u32],
-        scope_depth: u64,
-        next_scope: u32,
-        memo: @mutable [ProofMemo],
-        uses_local_stack: @mutable [bool8],
-        uses_local_depth: u64,
-        pending: @mutable [PendingAction],
-        sp: u64,
-        rules_mask: u64,
-        visited_nodes: u64,
-        memo_hits: u64,
-        remaining_steps: u64,
-        pairs: @mutable [PropositionPair],
-        prop_max_steps: u64
-    ) -> TraversalAcceptance
-        requires steps.length <= memo.length
-        requires amb_count <= ambient_roster.length
-        requires ax_count <= axiom_roster.length
-        requires local_count <= local_assumptions.length
-        requires scope_depth >= 1u64 && scope_depth <= scope_stack.length
-        requires uses_local_depth >= 1u64 && uses_local_depth <= uses_local_stack.length
-        requires sp <= pending.length
-        terminates by remaining_steps {
-        transition sp > 0u64 && remaining_steps > 0u64 {
-            true -> {
-                let top: u64 = sp - 1u64;
-                let act: PendingAction = pending[top];
-                match act.kind == ACTION_ENTER {
-                    true -> {
-                        let nid: u64 = act.a as u64;
-                        match nid >= steps.length {
-                            true -> fail(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
-                            false -> {
-                                let cur_scope: u32 = scope_stack[scope_depth - 1u64];
-
-                                match can_reuse(memo[nid], cur_scope) {
-                                    true -> {
-                                        uses_local_stack[uses_local_depth - 1u64] = uses_local_stack[uses_local_depth - 1u64] || (memo[nid] in ProofMemo::Local);
-                                        run(
-                                            props,
-                                            prop_children,
-                                            steps,
-                                            proof_children,
-                                            goal,
-                                            ambient,
-                                            semantic_axioms,
-                                            root_node,
-                                            ambient_roster,
-                                            amb_count,
-                                            axiom_roster,
-                                            ax_count,
-                                            local_assumptions,
-                                            local_count,
-                                            scope_stack,
-                                            scope_depth,
-                                            next_scope,
-                                            memo,
-                                            uses_local_stack,
-                                            uses_local_depth,
-                                            pending,
-                                            top,
-                                            rules_mask,
-                                            visited_nodes,
-                                            inc_u64(memo_hits),
-                                            remaining_steps - 1u64,
-                                            pairs,
-                                            prop_max_steps
-                                        )
-                                    },
-                                    false ->
-                                        match uses_local_depth >= uses_local_stack.length || pending.length < 4u64 || top > pending.length - 4u64 {
-                                            true -> fail(TRAV_ERR_STACK_OVERFLOW, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
-                                            false -> {
-                                                uses_local_stack[uses_local_depth] = false;
-                                                pending[top] = PendingAction { kind: ACTION_POST, a: act.a, b: 0u32, c: 0u32 };
-                                                let step: ProofStep = steps[nid];
-                                                match step.rule_kind == PROOF_RULE_ASSUMPTION || step.rule_kind == PROOF_RULE_SEMANTIC_AXIOM {
-                                                    true ->
-                                                        run(
-                                                            props,
-                                                            prop_children,
-                                                            steps,
-                                                            proof_children,
-                                                            goal,
-                                                            ambient,
-                                                            semantic_axioms,
-                                                            root_node,
-                                                            ambient_roster,
-                                                            amb_count,
-                                                            axiom_roster,
-                                                            ax_count,
-                                                            local_assumptions,
-                                                            local_count,
-                                                            scope_stack,
-                                                            scope_depth,
-                                                            next_scope,
-                                                            memo,
-                                                            uses_local_stack,
-                                                            uses_local_depth + 1u64,
-                                                            pending,
-                                                            top + 1u64,
-                                                            rules_mask,
-                                                            visited_nodes,
-                                                            memo_hits,
-                                                            remaining_steps - 1u64,
-                                                            pairs,
-                                                            prop_max_steps
-                                                        ),
-                                                    false ->
-                                                        match step.rule_kind == PROOF_RULE_CONJUNCTION_INTRO {
-                                                            true -> {
-                                                                let cid: u64 = step.conclusion as u64;
-                                                                match cid >= props.length {
-                                                                    true ->
-                                                                        fail(
-                                                                            TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                                            rules_mask,
-                                                                            amb_count,
-                                                                            ax_count,
-                                                                            visited_nodes,
-                                                                            memo_hits
-                                                                        ),
-                                                                    false -> {
-                                                                        let concl: PropRecord = props[cid];
-                                                                        match concl.kind != PROP_KIND_CONJUNCTION {
-                                                                            true ->
-                                                                                fail(
-                                                                                    TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                                                    rules_mask,
-                                                                                    amb_count,
-                                                                                    ax_count,
-                                                                                    visited_nodes,
-                                                                                    memo_hits
-                                                                                ),
-                                                                            false ->
-                                                                                match step.children_len != concl.right_or_len {
-                                                                                    true ->
-                                                                                        fail(
-                                                                                            TRAV_ERR_CONJUNCTION_ARITY,
-                                                                                            rules_mask,
-                                                                                            amb_count,
-                                                                                            ax_count,
-                                                                                            visited_nodes,
-                                                                                            memo_hits
-                                                                                        ),
-                                                                                    false -> {
-                                                                                        pending[top + 1u64] = PendingAction {
-                                                                                            kind: ACTION_CHILDREN,
-                                                                                            a: step.children_start,
-                                                                                            b: step.children_len,
-                                                                                            c: 0u32
-                                                                                        };
-                                                                                        run(
-                                                                                            props,
-                                                                                            prop_children,
-                                                                                            steps,
-                                                                                            proof_children,
-                                                                                            goal,
-                                                                                            ambient,
-                                                                                            semantic_axioms,
-                                                                                            root_node,
-                                                                                            ambient_roster,
-                                                                                            amb_count,
-                                                                                            axiom_roster,
-                                                                                            ax_count,
-                                                                                            local_assumptions,
-                                                                                            local_count,
-                                                                                            scope_stack,
-                                                                                            scope_depth,
-                                                                                            next_scope,
-                                                                                            memo,
-                                                                                            uses_local_stack,
-                                                                                            uses_local_depth + 1u64,
-                                                                                            pending,
-                                                                                            top + 2u64,
-                                                                                            rules_mask,
-                                                                                            visited_nodes,
-                                                                                            memo_hits,
-                                                                                            remaining_steps - 1u64,
-                                                                                            pairs,
-                                                                                            prop_max_steps
-                                                                                        )
-                                                                                    }
-                                                                                }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                            false ->
-                                                                match step.rule_kind == PROOF_RULE_CONJUNCTION_ELIM {
-                                                                    true -> {
-                                                                        pending[top + 1u64] = PendingAction {
-                                                                            kind: ACTION_ENTER,
-                                                                            a: step.primary,
-                                                                            b: 0u32,
-                                                                            c: 0u32
-                                                                        };
-                                                                        run(
-                                                                            props,
-                                                                            prop_children,
-                                                                            steps,
-                                                                            proof_children,
-                                                                            goal,
-                                                                            ambient,
-                                                                            semantic_axioms,
-                                                                            root_node,
-                                                                            ambient_roster,
-                                                                            amb_count,
-                                                                            axiom_roster,
-                                                                            ax_count,
-                                                                            local_assumptions,
-                                                                            local_count,
-                                                                            scope_stack,
-                                                                            scope_depth,
-                                                                            next_scope,
-                                                                            memo,
-                                                                            uses_local_stack,
-                                                                            uses_local_depth + 1u64,
-                                                                            pending,
-                                                                            top + 2u64,
-                                                                            rules_mask,
-                                                                            visited_nodes,
-                                                                            memo_hits,
-                                                                            remaining_steps - 1u64,
-                                                                            pairs,
-                                                                            prop_max_steps
-                                                                        )
-                                                                    },
-                                                                    false ->
-                                                                        match step.rule_kind == PROOF_RULE_DISJUNCTION_INTRO {
-                                                                            true -> {
-                                                                                let cid: u64 = step.conclusion as u64;
-                                                                                match cid >= props.length {
-                                                                                    true ->
-                                                                                        fail(
-                                                                                            TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                                                            rules_mask,
-                                                                                            amb_count,
-                                                                                            ax_count,
-                                                                                            visited_nodes,
-                                                                                            memo_hits
-                                                                                        ),
-                                                                                    false -> {
-                                                                                        let concl: PropRecord = props[cid];
-                                                                                        match concl.kind != PROP_KIND_DISJUNCTION {
-                                                                                            true ->
-                                                                                                fail(
-                                                                                                    TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                                                                    rules_mask,
-                                                                                                    amb_count,
-                                                                                                    ax_count,
-                                                                                                    visited_nodes,
-                                                                                                    memo_hits
-                                                                                                ),
-                                                                                            false ->
-                                                                                                match step.secondary >= concl.right_or_len {
-                                                                                                    true ->
-                                                                                                        fail(
-                                                                                                            TRAV_ERR_UNKNOWN_DISJUNCT,
-                                                                                                            rules_mask,
-                                                                                                            amb_count,
-                                                                                                            ax_count,
-                                                                                                            visited_nodes,
-                                                                                                            memo_hits
-                                                                                                        ),
-                                                                                                    false -> {
-                                                                                                        pending[top + 1u64] = PendingAction {
-                                                                                                            kind: ACTION_ENTER,
-                                                                                                            a: step.primary,
-                                                                                                            b: 0u32,
-                                                                                                            c: 0u32
-                                                                                                        };
-                                                                                                        run(
-                                                                                                            props,
-                                                                                                            prop_children,
-                                                                                                            steps,
-                                                                                                            proof_children,
-                                                                                                            goal,
-                                                                                                            ambient,
-                                                                                                            semantic_axioms,
-                                                                                                            root_node,
-                                                                                                            ambient_roster,
-                                                                                                            amb_count,
-                                                                                                            axiom_roster,
-                                                                                                            ax_count,
-                                                                                                            local_assumptions,
-                                                                                                            local_count,
-                                                                                                            scope_stack,
-                                                                                                            scope_depth,
-                                                                                                            next_scope,
-                                                                                                            memo,
-                                                                                                            uses_local_stack,
-                                                                                                            uses_local_depth + 1u64,
-                                                                                                            pending,
-                                                                                                            top + 2u64,
-                                                                                                            rules_mask,
-                                                                                                            visited_nodes,
-                                                                                                            memo_hits,
-                                                                                                            remaining_steps - 1u64,
-                                                                                                            pairs,
-                                                                                                            prop_max_steps
-                                                                                                        )
-                                                                                                    }
-                                                                                                }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            },
-                                                                            false ->
-                                                                                match step.rule_kind == PROOF_RULE_DISJUNCTION_ELIM {
-                                                                                    true -> {
-                                                                                        pending[top + 1u64] = PendingAction {
-                                                                                            kind: ACTION_CASES,
-                                                                                            a: step.primary,
-                                                                                            b: step.children_start,
-                                                                                            c: step.children_len
-                                                                                        };
-                                                                                        pending[top + 2u64] = PendingAction {
-                                                                                            kind: ACTION_ENTER,
-                                                                                            a: step.primary,
-                                                                                            b: 0u32,
-                                                                                            c: 0u32
-                                                                                        };
-                                                                                        run(
-                                                                                            props,
-                                                                                            prop_children,
-                                                                                            steps,
-                                                                                            proof_children,
-                                                                                            goal,
-                                                                                            ambient,
-                                                                                            semantic_axioms,
-                                                                                            root_node,
-                                                                                            ambient_roster,
-                                                                                            amb_count,
-                                                                                            axiom_roster,
-                                                                                            ax_count,
-                                                                                            local_assumptions,
-                                                                                            local_count,
-                                                                                            scope_stack,
-                                                                                            scope_depth,
-                                                                                            next_scope,
-                                                                                            memo,
-                                                                                            uses_local_stack,
-                                                                                            uses_local_depth + 1u64,
-                                                                                            pending,
-                                                                                            top + 3u64,
-                                                                                            rules_mask,
-                                                                                            visited_nodes,
-                                                                                            memo_hits,
-                                                                                            remaining_steps - 1u64,
-                                                                                            pairs,
-                                                                                            prop_max_steps
-                                                                                        )
-                                                                                    },
-                                                                                    false ->
-                                                                                        match step.rule_kind == PROOF_RULE_IMPLICATION_INTRO {
-                                                                                            true -> {
-                                                                                                let cid: u64 = step.conclusion as u64;
-                                                                                                match cid >= props.length {
-                                                                                                    true ->
-                                                                                                        fail(
-                                                                                                            TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                                                                            rules_mask,
-                                                                                                            amb_count,
-                                                                                                            ax_count,
-                                                                                                            visited_nodes,
-                                                                                                            memo_hits
-                                                                                                        ),
-                                                                                                    false -> {
-                                                                                                        let concl: PropRecord = props[cid];
-                                                                                                        match concl.kind != PROP_KIND_IMPLICATION {
-                                                                                                            true ->
-                                                                                                                fail(
-                                                                                                                    TRAV_ERR_RULE_CONCLUSION_MISMATCH,
-                                                                                                                    rules_mask,
-                                                                                                                    amb_count,
-                                                                                                                    ax_count,
-                                                                                                                    visited_nodes,
-                                                                                                                    memo_hits
-                                                                                                                ),
-                                                                                                            false -> {
-                                                                                                                pending[top + 1u64] = PendingAction {
-                                                                                                                    kind: ACTION_POP_ASSUMPTION,
-                                                                                                                    a: 0u32,
-                                                                                                                    b: 0u32,
-                                                                                                                    c: 0u32
-                                                                                                                };
-                                                                                                                pending[top + 2u64] = PendingAction {
-                                                                                                                    kind: ACTION_ENTER,
-                                                                                                                    a: step.primary,
-                                                                                                                    b: 0u32,
-                                                                                                                    c: 0u32
-                                                                                                                };
-                                                                                                                pending[top + 3u64] = PendingAction {
-                                                                                                                    kind: ACTION_PUSH_ASSUMPTION,
-                                                                                                                    a: concl.left_or_start,
-                                                                                                                    b: 0u32,
-                                                                                                                    c: 0u32
-                                                                                                                };
-                                                                                                                run(
-                                                                                                                    props,
-                                                                                                                    prop_children,
-                                                                                                                    steps,
-                                                                                                                    proof_children,
-                                                                                                                    goal,
-                                                                                                                    ambient,
-                                                                                                                    semantic_axioms,
-                                                                                                                    root_node,
-                                                                                                                    ambient_roster,
-                                                                                                                    amb_count,
-                                                                                                                    axiom_roster,
-                                                                                                                    ax_count,
-                                                                                                                    local_assumptions,
-                                                                                                                    local_count,
-                                                                                                                    scope_stack,
-                                                                                                                    scope_depth,
-                                                                                                                    next_scope,
-                                                                                                                    memo,
-                                                                                                                    uses_local_stack,
-                                                                                                                    uses_local_depth + 1u64,
-                                                                                                                    pending,
-                                                                                                                    top + 4u64,
-                                                                                                                    rules_mask,
-                                                                                                                    visited_nodes,
-                                                                                                                    memo_hits,
-                                                                                                                    remaining_steps - 1u64,
-                                                                                                                    pairs,
-                                                                                                                    prop_max_steps
-                                                                                                                )
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            },
-                                                                                            false ->
-                                                                                                match step.rule_kind == PROOF_RULE_IMPLICATION_ELIM {
-                                                                                                    true -> {
-                                                                                                        pending[top + 1u64] = PendingAction {
-                                                                                                            kind: ACTION_ENTER,
-                                                                                                            a: step.secondary,
-                                                                                                            b: 0u32,
-                                                                                                            c: 0u32
-                                                                                                        };
-                                                                                                        pending[top + 2u64] = PendingAction {
-                                                                                                            kind: ACTION_ENTER,
-                                                                                                            a: step.primary,
-                                                                                                            b: 0u32,
-                                                                                                            c: 0u32
-                                                                                                        };
-                                                                                                        run(
-                                                                                                            props,
-                                                                                                            prop_children,
-                                                                                                            steps,
-                                                                                                            proof_children,
-                                                                                                            goal,
-                                                                                                            ambient,
-                                                                                                            semantic_axioms,
-                                                                                                            root_node,
-                                                                                                            ambient_roster,
-                                                                                                            amb_count,
-                                                                                                            axiom_roster,
-                                                                                                            ax_count,
-                                                                                                            local_assumptions,
-                                                                                                            local_count,
-                                                                                                            scope_stack,
-                                                                                                            scope_depth,
-                                                                                                            next_scope,
-                                                                                                            memo,
-                                                                                                            uses_local_stack,
-                                                                                                            uses_local_depth + 1u64,
-                                                                                                            pending,
-                                                                                                            top + 3u64,
-                                                                                                            rules_mask,
-                                                                                                            visited_nodes,
-                                                                                                            memo_hits,
-                                                                                                            remaining_steps - 1u64,
-                                                                                                            pairs,
-                                                                                                            prop_max_steps
-                                                                                                        )
-                                                                                                    },
-                                                                                                    false ->
-                                                                                                        fail(
-                                                                                                            TRAV_ERR_INVALID_NODE,
-                                                                                                            rules_mask,
-                                                                                                            amb_count,
-                                                                                                            ax_count,
-                                                                                                            visited_nodes,
-                                                                                                            memo_hits
-                                                                                                        )
-                                                                                                }
-                                                                                        }
-                                                                                }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                    },
-                    false ->
-                        match act.kind == ACTION_POST {
-                            true -> {
-                                let nid: u64 = act.a as u64;
-                                match nid >= steps.length || uses_local_depth <= 1u64 {
-                                    true -> fail(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
-                                    false -> {
-                                        let out: LocalCheckOutcome = check_step_locally(
-                                            props,
-                                            prop_children,
-                                            steps,
-                                            proof_children,
-                                            ambient,
-                                            local_assumptions,
-                                            local_count,
-                                            semantic_axioms,
-                                            act.a,
-                                            rules_mask,
-                                            ambient_roster,
-                                            amb_count,
-                                            axiom_roster,
-                                            ax_count,
-                                            pairs,
-                                            prop_max_steps
-                                        );
-                                        match out.status != TRAV_OK {
-                                            true -> fail(out.status, out.rules_mask, out.ambient_count, out.axiom_count, visited_nodes, memo_hits),
-                                            false -> {
-                                                let next_depth: u64 = uses_local_depth - 1u64;
-                                                let step: ProofStep = steps[nid];
-                                                let uses_local: bool8 = uses_local_stack[next_depth] || (step.rule_kind == PROOF_RULE_ASSUMPTION
-                                                    && (step.primary as u64) >= ambient.length) || step.rule_kind == PROOF_RULE_IMPLICATION_INTRO
-                                                    || step.rule_kind == PROOF_RULE_DISJUNCTION_ELIM;
-                                                uses_local_stack[next_depth - 1u64] = uses_local_stack[next_depth - 1u64] || uses_local;
-                                                memo[nid] = match uses_local {
-                                                    true -> ProofMemo::Local { scope: scope_stack[scope_depth - 1u64] },
-                                                    false -> ProofMemo::Global
-                                                };
-                                                run(
-                                                    props,
-                                                    prop_children,
-                                                    steps,
-                                                    proof_children,
-                                                    goal,
-                                                    ambient,
-                                                    semantic_axioms,
-                                                    root_node,
-                                                    ambient_roster,
-                                                    out.ambient_count,
-                                                    axiom_roster,
-                                                    out.axiom_count,
-                                                    local_assumptions,
-                                                    local_count,
-                                                    scope_stack,
-                                                    scope_depth,
-                                                    next_scope,
-                                                    memo,
-                                                    uses_local_stack,
-                                                    next_depth,
-                                                    pending,
-                                                    top,
-                                                    out.rules_mask,
-                                                    inc_u64(visited_nodes),
-                                                    memo_hits,
-                                                    remaining_steps - 1u64,
-                                                    pairs,
-                                                    prop_max_steps
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            false ->
-                                match act.kind == ACTION_CHILDREN {
-                                    true ->
-                                        match act.b > 0u32 {
-                                            true -> {
-                                                let start: u64 = act.a as u64;
-                                                match start >= proof_children.length || act.a == 4294967295u32 {
-                                                    true -> fail(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
-                                                    false ->
-                                                        match pending.length < 2u64 || top > pending.length - 2u64 {
-                                                            true -> fail(TRAV_ERR_STACK_OVERFLOW, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
-                                                            false -> {
-                                                                let first_child: u32 = proof_children[start];
-                                                                pending[top] = PendingAction {
-                                                                    kind: ACTION_CHILDREN,
-                                                                    a: act.a + 1u32,
-                                                                    b: act.b - 1u32,
-                                                                    c: 0u32
-                                                                };
-                                                                pending[top + 1u64] = PendingAction { kind: ACTION_ENTER, a: first_child, b: 0u32, c: 0u32 };
-                                                                run(
-                                                                    props,
-                                                                    prop_children,
-                                                                    steps,
-                                                                    proof_children,
-                                                                    goal,
-                                                                    ambient,
-                                                                    semantic_axioms,
-                                                                    root_node,
-                                                                    ambient_roster,
-                                                                    amb_count,
-                                                                    axiom_roster,
-                                                                    ax_count,
-                                                                    local_assumptions,
-                                                                    local_count,
-                                                                    scope_stack,
-                                                                    scope_depth,
-                                                                    next_scope,
-                                                                    memo,
-                                                                    uses_local_stack,
-                                                                    uses_local_depth,
-                                                                    pending,
-                                                                    top + 2u64,
-                                                                    rules_mask,
-                                                                    visited_nodes,
-                                                                    memo_hits,
-                                                                    remaining_steps - 1u64,
-                                                                    pairs,
-                                                                    prop_max_steps
-                                                                )
-                                                            }
-                                                        }
-                                                }
-                                            },
-                                            false ->
-                                                run(
-                                                    props,
-                                                    prop_children,
-                                                    steps,
-                                                    proof_children,
-                                                    goal,
-                                                    ambient,
-                                                    semantic_axioms,
-                                                    root_node,
-                                                    ambient_roster,
-                                                    amb_count,
-                                                    axiom_roster,
-                                                    ax_count,
-                                                    local_assumptions,
-                                                    local_count,
-                                                    scope_stack,
-                                                    scope_depth,
-                                                    next_scope,
-                                                    memo,
-                                                    uses_local_stack,
-                                                    uses_local_depth,
-                                                    pending,
-                                                    top,
-                                                    rules_mask,
-                                                    visited_nodes,
-                                                    memo_hits,
-                                                    remaining_steps - 1u64,
-                                                    pairs,
-                                                    prop_max_steps
-                                                )
-                                        },
-                                    false ->
-                                        match act.kind == ACTION_CASES {
-                                            true -> {
-                                                let d_node: u64 = act.a as u64;
-                                                match d_node >= steps.length {
-                                                    true -> fail(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
-                                                    false -> {
-                                                        let p_id: u64 = steps[d_node].conclusion as u64;
-                                                        match p_id >= props.length {
-                                                            true ->
-                                                                fail(TRAV_ERR_RULE_PREMISE_MISMATCH, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
-                                                            false -> {
-                                                                let prem: PropRecord = props[p_id];
-                                                                match prem.kind != PROP_KIND_DISJUNCTION {
-                                                                    true ->
-                                                                        fail(
-                                                                            TRAV_ERR_RULE_PREMISE_MISMATCH,
-                                                                            rules_mask,
-                                                                            amb_count,
-                                                                            ax_count,
-                                                                            visited_nodes,
-                                                                            memo_hits
-                                                                        ),
-                                                                    false ->
-                                                                        match act.c != prem.right_or_len {
-                                                                            true ->
-                                                                                fail(
-                                                                                    TRAV_ERR_DISJUNCTION_ARITY,
-                                                                                    rules_mask,
-                                                                                    amb_count,
-                                                                                    ax_count,
-                                                                                    visited_nodes,
-                                                                                    memo_hits
-                                                                                ),
-                                                                            false -> {
-                                                                                pending[top] = PendingAction {
-                                                                                    kind: ACTION_BRANCHES,
-                                                                                    a: prem.left_or_start,
-                                                                                    b: act.b,
-                                                                                    c: act.c
-                                                                                };
-                                                                                run(
-                                                                                    props,
-                                                                                    prop_children,
-                                                                                    steps,
-                                                                                    proof_children,
-                                                                                    goal,
-                                                                                    ambient,
-                                                                                    semantic_axioms,
-                                                                                    root_node,
-                                                                                    ambient_roster,
-                                                                                    amb_count,
-                                                                                    axiom_roster,
-                                                                                    ax_count,
-                                                                                    local_assumptions,
-                                                                                    local_count,
-                                                                                    scope_stack,
-                                                                                    scope_depth,
-                                                                                    next_scope,
-                                                                                    memo,
-                                                                                    uses_local_stack,
-                                                                                    uses_local_depth,
-                                                                                    pending,
-                                                                                    top + 1u64,
-                                                                                    rules_mask,
-                                                                                    visited_nodes,
-                                                                                    memo_hits,
-                                                                                    remaining_steps - 1u64,
-                                                                                    pairs,
-                                                                                    prop_max_steps
-                                                                                )
-                                                                            }
-                                                                        }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            false ->
-                                                match act.kind == ACTION_BRANCHES {
-                                                    true ->
-                                                        match act.c > 0u32 {
-                                                            true -> {
-                                                                let d_idx: u64 = act.a as u64;
-                                                                let b_idx: u64 = act.b as u64;
-                                                                match d_idx >= prop_children.length || b_idx >= proof_children.length || act.a == 4294967295u32
-                                                                        || act.b == 4294967295u32 {
-                                                                    true ->
-                                                                        fail(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
-                                                                    false ->
-                                                                        match pending.length < 4u64 || top > pending.length - 4u64 {
-                                                                            true ->
-                                                                                fail(
-                                                                                    TRAV_ERR_STACK_OVERFLOW,
-                                                                                    rules_mask,
-                                                                                    amb_count,
-                                                                                    ax_count,
-                                                                                    visited_nodes,
-                                                                                    memo_hits
-                                                                                ),
-                                                                            false -> {
-                                                                                let disjunct_prop: u32 = prop_children[d_idx];
-                                                                                let branch_node: u32 = proof_children[b_idx];
-                                                                                pending[top] = PendingAction {
-                                                                                    kind: ACTION_BRANCHES,
-                                                                                    a: act.a + 1u32,
-                                                                                    b: act.b + 1u32,
-                                                                                    c: act.c - 1u32
-                                                                                };
-                                                                                pending[top + 1u64] = PendingAction {
-                                                                                    kind: ACTION_POP_ASSUMPTION,
-                                                                                    a: 0u32,
-                                                                                    b: 0u32,
-                                                                                    c: 0u32
-                                                                                };
-                                                                                pending[top + 2u64] = PendingAction {
-                                                                                    kind: ACTION_ENTER,
-                                                                                    a: branch_node,
-                                                                                    b: 0u32,
-                                                                                    c: 0u32
-                                                                                };
-                                                                                pending[top + 3u64] = PendingAction {
-                                                                                    kind: ACTION_PUSH_ASSUMPTION,
-                                                                                    a: disjunct_prop,
-                                                                                    b: 0u32,
-                                                                                    c: 0u32
-                                                                                };
-                                                                                run(
-                                                                                    props,
-                                                                                    prop_children,
-                                                                                    steps,
-                                                                                    proof_children,
-                                                                                    goal,
-                                                                                    ambient,
-                                                                                    semantic_axioms,
-                                                                                    root_node,
-                                                                                    ambient_roster,
-                                                                                    amb_count,
-                                                                                    axiom_roster,
-                                                                                    ax_count,
-                                                                                    local_assumptions,
-                                                                                    local_count,
-                                                                                    scope_stack,
-                                                                                    scope_depth,
-                                                                                    next_scope,
-                                                                                    memo,
-                                                                                    uses_local_stack,
-                                                                                    uses_local_depth,
-                                                                                    pending,
-                                                                                    top + 4u64,
-                                                                                    rules_mask,
-                                                                                    visited_nodes,
-                                                                                    memo_hits,
-                                                                                    remaining_steps - 1u64,
-                                                                                    pairs,
-                                                                                    prop_max_steps
-                                                                                )
-                                                                            }
-                                                                        }
-                                                                }
-                                                            },
-                                                            false ->
-                                                                run(
-                                                                    props,
-                                                                    prop_children,
-                                                                    steps,
-                                                                    proof_children,
-                                                                    goal,
-                                                                    ambient,
-                                                                    semantic_axioms,
-                                                                    root_node,
-                                                                    ambient_roster,
-                                                                    amb_count,
-                                                                    axiom_roster,
-                                                                    ax_count,
-                                                                    local_assumptions,
-                                                                    local_count,
-                                                                    scope_stack,
-                                                                    scope_depth,
-                                                                    next_scope,
-                                                                    memo,
-                                                                    uses_local_stack,
-                                                                    uses_local_depth,
-                                                                    pending,
-                                                                    top,
-                                                                    rules_mask,
-                                                                    visited_nodes,
-                                                                    memo_hits,
-                                                                    remaining_steps - 1u64,
-                                                                    pairs,
-                                                                    prop_max_steps
-                                                                )
-                                                        },
-                                                    false ->
-                                                        match act.kind == ACTION_PUSH_ASSUMPTION {
-                                                            true ->
-                                                                match local_count >= local_assumptions.length || scope_depth >= scope_stack.length
-                                                                        || next_scope == 4294967295u32 {
-                                                                    true ->
-                                                                        fail(TRAV_ERR_STACK_OVERFLOW, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
-                                                                    false -> {
-                                                                        local_assumptions[local_count] = act.a;
-                                                                        scope_stack[scope_depth] = next_scope;
-                                                                        run(
-                                                                            props,
-                                                                            prop_children,
-                                                                            steps,
-                                                                            proof_children,
-                                                                            goal,
-                                                                            ambient,
-                                                                            semantic_axioms,
-                                                                            root_node,
-                                                                            ambient_roster,
-                                                                            amb_count,
-                                                                            axiom_roster,
-                                                                            ax_count,
-                                                                            local_assumptions,
-                                                                            local_count + 1u64,
-                                                                            scope_stack,
-                                                                            scope_depth + 1u64,
-                                                                            next_scope + 1u32,
-                                                                            memo,
-                                                                            uses_local_stack,
-                                                                            uses_local_depth,
-                                                                            pending,
-                                                                            top,
-                                                                            rules_mask,
-                                                                            visited_nodes,
-                                                                            memo_hits,
-                                                                            remaining_steps - 1u64,
-                                                                            pairs,
-                                                                            prop_max_steps
-                                                                        )
-                                                                    }
-                                                                },
-                                                            false ->
-                                                                match act.kind == ACTION_POP_ASSUMPTION {
-                                                                    true ->
-                                                                        match local_count == 0u64 || scope_depth <= 1u64 {
-                                                                            true ->
-                                                                                fail(
-                                                                                    TRAV_ERR_STACK_OVERFLOW,
-                                                                                    rules_mask,
-                                                                                    amb_count,
-                                                                                    ax_count,
-                                                                                    visited_nodes,
-                                                                                    memo_hits
-                                                                                ),
-                                                                            false ->
-                                                                                run(
-                                                                                    props,
-                                                                                    prop_children,
-                                                                                    steps,
-                                                                                    proof_children,
-                                                                                    goal,
-                                                                                    ambient,
-                                                                                    semantic_axioms,
-                                                                                    root_node,
-                                                                                    ambient_roster,
-                                                                                    amb_count,
-                                                                                    axiom_roster,
-                                                                                    ax_count,
-                                                                                    local_assumptions,
-                                                                                    local_count - 1u64,
-                                                                                    scope_stack,
-                                                                                    scope_depth - 1u64,
-                                                                                    next_scope,
-                                                                                    memo,
-                                                                                    uses_local_stack,
-                                                                                    uses_local_depth,
-                                                                                    pending,
-                                                                                    top,
-                                                                                    rules_mask,
-                                                                                    visited_nodes,
-                                                                                    memo_hits,
-                                                                                    remaining_steps - 1u64,
-                                                                                    pairs,
-                                                                                    prop_max_steps
-                                                                                )
-                                                                        },
-                                                                    false ->
-                                                                        fail(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count, visited_nodes, memo_hits)
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-            },
-            false ->
-                match sp > 0u64 {
-                    true -> fail(TRAV_ERR_STACK_OVERFLOW, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
-                    false -> {
-                        let root_idx: u64 = root_node as u64;
-                        let final_status: u8 = match root_idx >= steps.length {
-                            true -> TRAV_ERR_INVALID_NODE,
-                            false ->
-                                match prop_eq(props, prop_children, steps[root_idx].conclusion, goal, pairs, prop_max_steps) {
-                                    true -> TRAV_OK,
-                                    false -> TRAV_ERR_GOAL_MISMATCH
-                                }
-                        };
-                        TraversalAcceptance {
-                            status: final_status,
-                            rules_mask: rules_mask,
-                            ambient_count: amb_count,
-                            axiom_count: ax_count,
-                            visited_nodes: visited_nodes,
-                            memo_hits: memo_hits
-                        }
-                    }
-                }
         }
     }
 }
