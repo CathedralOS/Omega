@@ -24,6 +24,7 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
@@ -42,7 +43,7 @@ public machine execute<'a>(
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |test_entries|::GroupRunResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -91,7 +92,7 @@ machine allocate_and_run<'a>(
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |test_entries|::GroupRunResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -139,7 +140,7 @@ machine run_roster<'a>(
     slots: @mutable [StreamBuffers],
     cursor: |roster|::Cursor
 ) -> |test_entries|::GroupRunResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -230,7 +231,7 @@ machine run_single_entry<'a>(
     native_stderr: @mutable [u8]
 ) -> |
     outcomes|::Verdict
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -275,7 +276,7 @@ machine run_single_entry<'a>(
             };
             let native: |results|::Native = match {
                 plan.native_disabled -> |results|::Native::Disabled,
-                !plan.native || target != host -> |results|::Native::Unavailable,
+                !plan.native || (target != host && !|targets|::profile_is_wasm(target)) -> |results|::Native::Unavailable,
                 // A native-only invocation still needs service and exit
                 // checks when comparison was requested but Psi is disabled.
                 compare && plan.psi -> blocks? |native_test|::run(directory, target, published, emission, native_stdout, native_stderr),
@@ -302,6 +303,7 @@ machine run_single_entry<'a>(
                 plan,
                 compare,
                 host,
+                target,
                 psi,
                 native,
                 psi_stdout,

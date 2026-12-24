@@ -1,19 +1,36 @@
 // Emit one published test, run the staged executable, then remove it.
 use project_build/inputs/build_directory.omg as output;
+use project_build/inputs/host_target.omg as hosted;
 use project_build/native/native_capture.omg;
 use read_file.omg as input;
 use {application_source_to_native}/application_image.omg as executable;
 use {application_test_groups}/engine_results.omg as results;
+use {backend_target}/target_profile.omg as targets;
+use {build_registered_tests_observations}/plan_and_wasm.omg as planner;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
+use {build_registered_tests_observations}/wasm_memory.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {product_publication}/components_wasm.omg as names;
+use {product_publication}/output_directory.omg as output_dir;
+use {system}/arguments/arguments.omg as argv;
 use {system}/console_process/console_process.omg as cp;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const INITIAL_TEST_IMAGE_BYTES: u64 = 65536u64;
+const WASMTIME_PATH_ENV_BYTES: u64 = 32768u64;
+
+data Discovery [copy] {
+    case Missing;
+    case Invalid;
+    case Found(length: u64);
+}
 
 machine u32_to_i32(
     value: u32
@@ -73,7 +90,7 @@ public machine run(
     stdout: @mutable [u8],
     stderr: @mutable [u8]
 ) -> |results|::Native
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -102,7 +119,7 @@ machine emit_and_execute_native(
     native_stdout: @mutable [u8],
     native_stderr: @mutable [u8]
 ) -> |results|::Native
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -161,9 +178,11 @@ machine stage_and_run_native(
     native_stdout: @mutable [u8],
     native_stderr: @mutable [u8]
 ) -> |results|::Native
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
-    terminates? {
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     mutable staged_storage: [u8; 16896];
     let staged: |names|::WriteNameResult = blocks? |output|::stage_test_executable(directory, target, image, @mutable staged_storage[..]);
     transition staged.ok && staged.len > 0 && staged.len <= staged_storage.length {
@@ -178,10 +197,646 @@ machine stage_and_run_native(
                     },
                 _ -> 0u64
             };
-            let captured: |native_capture|::Result = blocks? |native_capture|::run(executable_path, @directory.storage[..dir_len], native_stdout, native_stderr);
-            let outcome: |results|::Native = native_observation(captured);
+            let outcome: |results|::Native = match |targets|::profile_is_wasm(target) {
+                false -> {
+                    let captured: |native_capture|::Result = blocks? |native_capture|::run(
+                        executable_path,
+                        @directory.storage[..dir_len],
+                        native_stdout,
+                        native_stderr
+                    );
+                    native_observation(captured)
+                },
+                true -> blocks? run_wasmtime(target, image, executable_path, @directory.storage[..dir_len], native_stdout, native_stderr)
+            };
             blocks? |output|::remove_test_executable(executable_path);
             outcome
         }
+    }
+}
+
+machine is_windows_profile(
+    profile: u8
+) -> bool8 {
+    profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64
+}
+
+machine is_regular_file(
+    path: @[u8]
+) -> bool8
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    transition path.length > 0 && |bytes|::no_nul(path) {
+        false -> false,
+        true -> blocks? query_regular_file(path)
+    }
+
+    machine query_regular_file(
+        path: @[u8]
+    ) -> bool8
+        requires |bytes|::no_nul(path)
+        reaches |auth|::FilesystemMetadataQuery
+        blocks?
+        terminates? {
+        transition blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
+            |fs|::MetadataResult::Ok { meta } -> |fs|::metadata_is_file(@meta),
+            _ -> false
+        }
+    }
+}
+
+machine write_joined_path(
+    directory: @[u8],
+    leaf: @[u8],
+    windows: bool8,
+    destination: @mutable [u8]
+) -> u64 {
+    let trimmed_end: u64 = trim_trailing_separators(directory, directory.length, windows);
+    transition trimmed_end == 0 {
+        true -> 0u64,
+        false -> {
+            let written: |names|::WriteNameResult = |output_dir|::build_directory_path("", @directory[..trimmed_end], leaf, windows, destination);
+            match written.ok && written.len > 0 && written.len <= destination.length {
+                true -> written.len,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine trim_trailing_separators(
+    path: @[u8],
+    end: u64,
+    windows: bool8
+) -> u64
+    requires end <= path.length
+    ensures result <= path.length
+    terminates by end {
+    transition end <= 1u64 {
+        true -> end,
+        false -> {
+            let last: u8 = path[end - 1u64];
+            let sep: bool8 = last == 47u8 || (windows && last == 92u8);
+            match sep {
+                true -> trim_trailing_separators(path, end - 1u64, windows),
+                false -> end
+            }
+        }
+    }
+}
+
+machine check_candidate_path(
+    directory: @[u8],
+    leaf: @[u8],
+    windows: bool8,
+    destination: @mutable [u8]
+) -> Discovery
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    let len: u64 = write_joined_path(directory, leaf, windows, destination);
+    transition len > 0 && len <= destination.length {
+        false -> Discovery::Missing,
+        true ->
+            match blocks? is_regular_file(@destination[..len]) {
+                true -> Discovery::Found { length: len },
+                false -> Discovery::Missing
+            }
+    }
+}
+
+machine search_path_entries(
+    path_env: @[u8],
+    start: u64,
+    separator: u8,
+    windows: bool8,
+    destination: @mutable [u8]
+) -> Discovery
+    requires start <= path_env.length
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    transition start >= path_env.length {
+        true -> Discovery::Missing,
+        false -> {
+            let end: u64 = find_separator(path_env, start, separator);
+            let next: u64 = match end < path_env.length {
+                true -> end + 1u64,
+                false -> end
+            };
+            transition end > start && end <= path_env.length {
+                false -> blocks? search_path_entries(path_env, next, separator, windows, destination),
+                true -> {
+                    let dir: @[u8] = @path_env[start..end];
+                    let found: Discovery = match windows {
+                        true -> {
+                            let with_exe: Discovery = blocks? check_candidate_path(dir, "wasmtime.exe", true, destination);
+                            match with_exe {
+                                Discovery::Found { .. } -> with_exe,
+                                _ -> blocks? check_candidate_path(dir, "wasmtime", true, destination)
+                            }
+                        },
+                        false -> blocks? check_candidate_path(dir, "wasmtime", false, destination)
+                    };
+                    match found {
+                        Discovery::Found { .. } -> found,
+                        _ -> blocks? search_path_entries(path_env, next, separator, windows, destination)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_separator(
+    text: @[u8],
+    offset: u64,
+    separator: u8
+) -> u64
+    requires offset <= text.length
+    ensures result >= offset && result <= text.length
+    terminates by text.length - offset {
+    transition offset == text.length {
+        true -> offset,
+        false ->
+            match text[offset] == separator {
+                true -> offset,
+                false -> find_separator(text, offset + 1u64, separator)
+            }
+    }
+}
+
+machine check_literal_candidate(
+    literal: @[u8],
+    destination: @mutable [u8]
+) -> Discovery
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    transition literal.length > 0 && literal.length <= destination.length {
+        false -> Discovery::Missing,
+        true -> {
+            copy_bytes(destination, literal, 0u64);
+            match blocks? is_regular_file(@destination[..literal.length]) {
+                true -> Discovery::Found { length: literal.length },
+                false -> Discovery::Missing
+            }
+        }
+    }
+}
+
+machine copy_bytes(
+    destination: @mutable [u8],
+    source: @[u8],
+    offset: u64
+)
+    requires offset <= source.length && source.length <= destination.length
+    terminates by source.length - offset {
+    transition offset == source.length {
+        true -> {},
+        false -> {
+            destination[offset] = source[offset];
+            copy_bytes(destination, source, offset + 1u64)
+        }
+    }
+}
+
+machine check_home_wasmtime(
+    windows: bool8,
+    home_storage: @mutable [u8],
+    destination: @mutable [u8]
+) -> Discovery
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    let var_name: @[u8] = match windows {
+        true -> "USERPROFILE",
+        false -> "HOME"
+    };
+    transition |argv|::ProcessEnvironmentReader::read_variable(var_name, home_storage) {
+        |argv|::EnvironmentRead::Ok { length } -> {
+            transition length > 0 && length <= home_storage.length {
+                false -> Discovery::Missing,
+                true -> {
+                    let suffix: @[u8] = match windows {
+                        true -> ".wasmtime\\bin\\wasmtime.exe",
+                        false -> ".wasmtime/bin/wasmtime"
+                    };
+                    blocks? check_candidate_path(@home_storage[..length], suffix, windows, destination)
+                }
+            }
+        },
+        _ -> Discovery::Missing
+    }
+}
+
+machine discover_wasmtime(
+    destination: @mutable [u8]
+) -> Discovery
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool8 = is_windows_profile(host);
+    // Explicit override takes precedence and fails closed if it does not exist.
+    transition |argv|::ProcessEnvironmentReader::read_variable("OMEGA_WASMTIME_BIN", destination) {
+        |argv|::EnvironmentRead::Ok { length } -> {
+            transition length > 0 && length <= destination.length {
+                true ->
+                    match blocks? is_regular_file(@destination[..length]) {
+                        true -> Discovery::Found { length: length },
+                        false -> Discovery::Invalid
+                    },
+                false -> blocks? discover_wasmtime_fallback(windows, destination)
+            }
+        },
+        |argv|::EnvironmentRead::InsufficientStorage { .. } -> Discovery::Invalid,
+        |argv|::EnvironmentRead::InvalidEncoding -> Discovery::Invalid,
+        |argv|::EnvironmentRead::Missing -> blocks? discover_wasmtime_fallback(windows, destination),
+        |argv|::EnvironmentRead::Unsupported -> blocks? discover_wasmtime_fallback(windows, destination)
+    }
+}
+
+machine search_path_env(
+    windows: bool8,
+    destination: @mutable [u8]
+) -> Discovery
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |input|::allocate(WASMTIME_PATH_ENV_BYTES) {
+        |input|::Allocation::Failed -> Discovery::Missing,
+        |input|::Allocation::Ready { buffer as owned } -> {
+            mutable path_buffer: |input|::Buffer = move owned;
+            let path_slice: @mutable [u8] = |input|::as_mut_slice(@mutable path_buffer);
+            let result: Discovery = match |argv|::ProcessEnvironmentReader::read_variable("PATH", path_slice) {
+                |argv|::EnvironmentRead::Ok { length } ->
+                    match length > 0 && length <= path_slice.length {
+                        true -> {
+                            let sep: u8 = match windows {
+                                true -> 59u8,
+                                false -> 58u8
+                            };
+                            blocks? search_path_entries(@path_slice[..length], 0u64, sep, windows, destination)
+                        },
+                        false -> Discovery::Missing
+                    },
+                _ -> Discovery::Missing
+            };
+            |input|::release(move path_buffer);
+            result
+        }
+    }
+}
+
+machine search_home_env(
+    windows: bool8,
+    destination: @mutable [u8]
+) -> Discovery
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |input|::allocate(WASMTIME_PATH_ENV_BYTES) {
+        |input|::Allocation::Failed -> Discovery::Missing,
+        |input|::Allocation::Ready { buffer as owned } -> {
+            mutable home_buffer: |input|::Buffer = move owned;
+            let result: Discovery = blocks? check_home_wasmtime(windows, |input|::as_mut_slice(@mutable home_buffer), destination);
+            |input|::release(move home_buffer);
+            result
+        }
+    }
+}
+
+machine discover_wasmtime_fallback(
+    windows: bool8,
+    destination: @mutable [u8]
+) -> Discovery
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let path_found: Discovery = blocks? search_path_env(windows, destination);
+    transition path_found {
+        Discovery::Found { .. } -> path_found,
+        _ -> {
+            let home_found: Discovery = blocks? search_home_env(windows, destination);
+            transition home_found {
+                Discovery::Found { .. } -> home_found,
+                _ ->
+                    match windows {
+                        true -> blocks? check_literal_candidate("C:\\Program Files\\Wasmtime\\bin\\wasmtime.exe", destination),
+                        false -> {
+                            let brew: Discovery = blocks? check_literal_candidate("/opt/homebrew/bin/wasmtime", destination);
+                            match brew {
+                                Discovery::Found { .. } -> brew,
+                                _ -> blocks? check_literal_candidate("/usr/local/bin/wasmtime", destination)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine run_wasmtime(
+    target: u8,
+    image: @[u8],
+    executable_path: @[u8],
+    working_directory: @[u8],
+    native_stdout: @mutable [u8],
+    native_stderr: @mutable [u8]
+) -> |results|::Native
+    reaches |process|::ProcessArguments + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    mutable wasmtime_storage: [u8; 16896];
+    let discovered: Discovery = blocks? discover_wasmtime(@mutable wasmtime_storage[..]);
+    transition discovered {
+        Discovery::Found { length } -> {
+            transition length > 0 && length <= wasmtime_storage.length {
+                false -> |results|::Native::Unavailable,
+                true -> {
+                    let is_shared: bool8 = |wasm_memory|::uses_shared_memory(image);
+                    let wasmtime_path: @[u8] = @wasmtime_storage[..length];
+                    let captured: |native_capture|::Result = blocks? invoke_wasmtime(
+                        target,
+                        is_shared,
+                        wasmtime_path,
+                        executable_path,
+                        working_directory,
+                        native_stdout,
+                        native_stderr
+                    );
+                    classify_wasmtime_result(captured, native_stderr)
+                }
+            }
+        },
+        _ -> |results|::Native::Unavailable
+    }
+}
+
+machine invoke_wasmtime(
+    target: u8,
+    is_shared: bool8,
+    wasmtime_path: @[u8],
+    executable_path: @[u8],
+    working_directory: @[u8],
+    native_stdout: @mutable [u8],
+    native_stderr: @mutable [u8]
+) -> |native_capture|::Result
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates? {
+    let env: [@[u8]; 1] = ["MALLOC_ARENA_MAX=2"];
+    match target {
+        |targets|::PROFILE_WASM32_FREESTANDING ->
+            match is_shared {
+                false -> {
+                    let args: [@[u8]; 10] = [
+                        "run",
+                        "-C",
+                        "cache=n",
+                        "-O",
+                        "memory-reservation=0",
+                        "-O",
+                        "memory-reservation-for-growth=0",
+                        "-W",
+                        "simd=y",
+                        executable_path
+                    ];
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                },
+                true -> {
+                    let args: [@[u8]; 14] = [
+                        "run",
+                        "-C",
+                        "cache=n",
+                        "-O",
+                        "memory-reservation=0",
+                        "-O",
+                        "memory-reservation-for-growth=0",
+                        "-W",
+                        "simd=y",
+                        "-W",
+                        "threads=y",
+                        "-W",
+                        "shared-memory=y",
+                        executable_path
+                    ];
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                }
+            },
+        |targets|::PROFILE_WASM64_FREESTANDING ->
+            match is_shared {
+                false -> {
+                    let args: [@[u8]; 12] = [
+                        "run",
+                        "-C",
+                        "cache=n",
+                        "-O",
+                        "memory-reservation=0",
+                        "-O",
+                        "memory-reservation-for-growth=0",
+                        "-W",
+                        "simd=y",
+                        "-W",
+                        "memory64=y",
+                        executable_path
+                    ];
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                },
+                true -> {
+                    let args: [@[u8]; 16] = [
+                        "run",
+                        "-C",
+                        "cache=n",
+                        "-O",
+                        "memory-reservation=0",
+                        "-O",
+                        "memory-reservation-for-growth=0",
+                        "-W",
+                        "simd=y",
+                        "-W",
+                        "memory64=y",
+                        "-W",
+                        "threads=y",
+                        "-W",
+                        "shared-memory=y",
+                        executable_path
+                    ];
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                }
+            },
+        |targets|::PROFILE_WASM32_WASI ->
+            match is_shared {
+                false -> {
+                    let args: [@[u8]; 11] = [
+                        "run",
+                        "-C",
+                        "cache=n",
+                        "-O",
+                        "memory-reservation=0",
+                        "-O",
+                        "memory-reservation-for-growth=0",
+                        "-W",
+                        "simd=y",
+                        "--argv0=omega-program",
+                        executable_path
+                    ];
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                },
+                true -> {
+                    let args: [@[u8]; 15] = [
+                        "run",
+                        "-C",
+                        "cache=n",
+                        "-O",
+                        "memory-reservation=0",
+                        "-O",
+                        "memory-reservation-for-growth=0",
+                        "-W",
+                        "simd=y",
+                        "-W",
+                        "threads=y",
+                        "-W",
+                        "shared-memory=y",
+                        "--argv0=omega-program",
+                        executable_path
+                    ];
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                }
+            },
+        |targets|::PROFILE_WASM64_WASI ->
+            match is_shared {
+                false -> {
+                    let args: [@[u8]; 13] = [
+                        "run",
+                        "-C",
+                        "cache=n",
+                        "-O",
+                        "memory-reservation=0",
+                        "-O",
+                        "memory-reservation-for-growth=0",
+                        "-W",
+                        "simd=y",
+                        "-W",
+                        "memory64=y",
+                        "--argv0=omega-program",
+                        executable_path
+                    ];
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                },
+                true -> {
+                    let args: [@[u8]; 17] = [
+                        "run",
+                        "-C",
+                        "cache=n",
+                        "-O",
+                        "memory-reservation=0",
+                        "-O",
+                        "memory-reservation-for-growth=0",
+                        "-W",
+                        "simd=y",
+                        "-W",
+                        "memory64=y",
+                        "-W",
+                        "threads=y",
+                        "-W",
+                        "shared-memory=y",
+                        "--argv0=omega-program",
+                        executable_path
+                    ];
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                }
+            },
+        |targets|::PROFILE_WASM32_WASI_P2 ->
+            match is_shared {
+                false -> {
+                    let args: [@[u8]; 15] = [
+                        "run",
+                        "-C",
+                        "cache=n",
+                        "-O",
+                        "memory-reservation=0",
+                        "-O",
+                        "memory-reservation-for-growth=0",
+                        "-W",
+                        "simd=y",
+                        "-W",
+                        "component-model=y",
+                        "-S",
+                        "cli=y",
+                        "--argv0=omega-program",
+                        executable_path
+                    ];
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                },
+                true -> {
+                    let args: [@[u8]; 19] = [
+                        "run",
+                        "-C",
+                        "cache=n",
+                        "-O",
+                        "memory-reservation=0",
+                        "-O",
+                        "memory-reservation-for-growth=0",
+                        "-W",
+                        "simd=y",
+                        "-W",
+                        "threads=y",
+                        "-W",
+                        "shared-memory=y",
+                        "-W",
+                        "component-model=y",
+                        "-S",
+                        "cli=y",
+                        "--argv0=omega-program",
+                        executable_path
+                    ];
+                    blocks? |native_capture|::run_command(wasmtime_path, @args[..], working_directory, @env[..], native_stdout, native_stderr)
+                }
+            },
+        _ -> |native_capture|::Result::SpawnFailed
+    }
+}
+
+machine classify_wasmtime_result(
+    captured: |native_capture|::Result,
+    native_stderr: @[u8]
+) -> |results|::Native {
+    match captured {
+        |native_capture|::Result::Observed { status, stdout_length, stderr_length } -> {
+            let exited_ok: bool8 = match status {
+                |cp|::ExitStatus::Exited { code } -> code == 0u32,
+                _ -> false
+            };
+            transition stderr_length <= native_stderr.length {
+                false -> |results|::Native::Incomplete,
+                true -> {
+                    let classified: |planner|::WasmtimeTrapClassification = |planner|::classify_wasmtime_trap_stderr(native_stderr, stderr_length, exited_ok);
+                    match classified.status {
+                        |planner|::WASMTIME_STDERR_TRAP ->
+                            |results|::Native::Observed {
+                                status: |assess|::ProcessExitObservation { kind: |assess|::EXIT_OBS_WASM_TRAP, code_or_signal: 0i32 },
+                                stdout_length: stdout_length,
+                                stderr_length: classified.truncate_offset
+                            },
+                        |planner|::WASMTIME_STDERR_RUNNER_FAILED -> |results|::Native::Incomplete,
+                        _ -> native_observation(captured)
+                    }
+                }
+            }
+        },
+        _ -> native_observation(captured)
     }
 }

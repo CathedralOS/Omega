@@ -30,6 +30,7 @@ public machine judge(
     plan: |engine_plan|::Plan,
     compare: bool8,
     host: u8,
+    target: u8,
     psi: Psi,
     native: Native,
     psi_stdout: @[u8],
@@ -66,7 +67,7 @@ public machine judge(
                         Psi::Disabled -> false,
                         Psi::Ran { capture } -> capture.can_exit
                     };
-                    let term: |assess|::NativeTermination = |assess|::NativeTermination { target_profile: host, status: status, can_exit: exits };
+                    let term: |assess|::NativeTermination = |assess|::NativeTermination { target_profile: target, status: status, can_exit: exits };
                     transition {
                         !plan.native -> |diagnostic|::Failure::NativeUnavailable { required: plan.native_required },
                         _ ->
