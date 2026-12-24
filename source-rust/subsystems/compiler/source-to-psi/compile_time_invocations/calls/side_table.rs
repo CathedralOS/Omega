@@ -128,6 +128,7 @@ impl CompiledSideTableInvocation {
             compilation,
             PsiOptimizationSelections::default(),
             ProofWorkPolicy::default(),
+            None,
         )?;
         let mut timings = CompileTimings::default();
         let produced = publish_checked_program(

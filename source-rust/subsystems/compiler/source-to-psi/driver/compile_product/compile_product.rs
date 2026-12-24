@@ -78,6 +78,7 @@ mod package_review;
 mod package_selections;
 pub(crate) mod policy;
 mod preparation;
+pub mod prior_proof_store;
 mod product_members;
 mod provider_binding;
 mod providers;

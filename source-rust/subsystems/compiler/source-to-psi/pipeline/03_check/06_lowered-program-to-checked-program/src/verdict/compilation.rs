@@ -98,12 +98,17 @@ pub fn judge_compilation(
     input: terminal_check_tables::compilation::TerminalCompilation,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
     let policy = crate::ProofWorkPolicy::default();
+    let mut pending_prior = None;
     judge_compilation_with_activity_and_policy(
         input,
         &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
         policy,
         CompilationJudgmentOptions::RETAIN_ALL,
         false,
+        None,
+        None,
+        false,
+        &mut pending_prior,
         None,
     )
     .0
@@ -117,12 +122,17 @@ pub fn judge_compilation_with_policy(
     input: terminal_check_tables::compilation::TerminalCompilation,
     policy: crate::ProofWorkPolicy,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
+    let mut pending_prior = None;
     judge_compilation_with_activity_and_policy(
         input,
         &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
         policy,
         CompilationJudgmentOptions::RETAIN_ALL,
         false,
+        None,
+        None,
+        false,
+        &mut pending_prior,
         None,
     )
     .0
@@ -134,12 +144,17 @@ pub fn judge_compilation_with_policy(
 /// from root, form, arrival, or law failures. When `retain_reuse` is true, also
 /// returns the Pass 1 metadata needed to re-check an optimized root closure
 /// without cloning or re-checking forms, witnesses, arrivals, or laws.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn judge_compilation_judgment_with_options_and_reuse(
     input: terminal_check_tables::compilation::TerminalCompilation,
     policy: crate::ProofWorkPolicy,
     options: CompilationJudgmentOptions,
     retain_reuse: bool,
     verified_prelude: Option<crate::publication::prelude_reuse::VerifiedPreludeContext<'_>>,
+    prior_proof: Option<&crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
+    capture_prior_proof: bool,
+    pending_prior_proof: &mut Option<crate::publication::prior_proof_reuse::PendingPriorProof>,
+    prior_stats: Option<&mut crate::publication::prior_proof_reuse::PriorProofReuseStats>,
 ) -> (CompilationJudgment, Option<PassOneReuse>) {
     judge_compilation_with_activity_and_policy(
         input,
@@ -148,16 +163,25 @@ pub(crate) fn judge_compilation_judgment_with_options_and_reuse(
         options,
         retain_reuse,
         verified_prelude,
+        prior_proof,
+        capture_prior_proof,
+        pending_prior_proof,
+        prior_stats,
     )
 }
 
 /// Re-judges only the optimized root closure in Pass 2 against the already-checked
 /// generic forms, conformance witnesses, and laws retained from Pass 1.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn rejudge_optimized_closure(
     optimized: Elaboration,
     additional: &mut [Box<super::AcceptedClosure>],
     reuse: &PassOneReuse,
     machine_reuse: Option<&crate::PassOneMachineReuse>,
+    pass2_prior: Option<&crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
+    capture_pass2_prior: bool,
+    pass2_pending_prior: &mut Option<crate::publication::prior_proof_reuse::PendingPriorProof>,
+    pass2_prior_stats: Option<&mut crate::publication::prior_proof_reuse::PriorProofReuseStats>,
     policy: crate::ProofWorkPolicy,
     fact_accounting: crate::FactAccountingMode,
 ) -> CompilationJudgment {
@@ -252,6 +276,16 @@ pub(crate) fn rejudge_optimized_closure(
             eager_branch_warnings: false,
             fact_accounting,
         };
+        let pass2_prior_ctx = (pass2_prior.is_some() || capture_pass2_prior).then_some(
+            super::examination::PriorProofExamination {
+                prior: pass2_prior,
+                capture: capture_pass2_prior,
+                root_purpose: reuse.root_purpose,
+                synchronization_providers: &reuse.synchronization_providers,
+                pending: pass2_pending_prior,
+                stats: pass2_prior_stats,
+            },
+        );
         examine_with_retention_and_reuse(
             Ok(optimized),
             &carried_list,
@@ -263,6 +297,7 @@ pub(crate) fn rejudge_optimized_closure(
                 None => crate::PassOneDischargeReuse::None,
             },
             None,
+            pass2_prior_ctx,
             policy,
             &mut None,
             &mut activity,
@@ -321,6 +356,7 @@ pub(crate) fn rejudge_optimized_closure(
     CompilationJudgment::non_witness(verdicts)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn judge_compilation_with_activity_and_policy(
     input: terminal_check_tables::compilation::TerminalCompilation,
     activity: &mut crate::ProofSearchActivity,
@@ -328,6 +364,10 @@ fn judge_compilation_with_activity_and_policy(
     options: CompilationJudgmentOptions,
     retain_reuse: bool,
     verified_prelude: Option<crate::publication::prelude_reuse::VerifiedPreludeContext<'_>>,
+    prior_proof: Option<&crate::publication::prior_proof_reuse::PriorVerifiedProofSet>,
+    capture_prior_proof: bool,
+    pending_prior_proof: &mut Option<crate::publication::prior_proof_reuse::PendingPriorProof>,
+    prior_stats: Option<&mut crate::publication::prior_proof_reuse::PriorProofReuseStats>,
 ) -> (CompilationJudgment, Option<PassOneReuse>) {
     use terminal_check_tables::compilation::TerminalCompilation;
     activity.set_mode(policy.automatic_discharge);
@@ -400,6 +440,16 @@ fn judge_compilation_with_activity_and_policy(
                 crate::PassOneDischargeReuse::None
             };
             let mut pending_prelude = None;
+            let prior_ctx = (prior_proof.is_some() || capture_prior_proof).then_some(
+                super::examination::PriorProofExamination {
+                    prior: prior_proof,
+                    capture: capture_prior_proof,
+                    root_purpose: prepared.root_purpose,
+                    synchronization_providers: &prepared.synchronization_providers,
+                    pending: pending_prior_proof,
+                    stats: prior_stats,
+                },
+            );
             match examine_with_retention_and_reuse(
                 Ok(closure),
                 &carried,
@@ -408,6 +458,7 @@ fn judge_compilation_with_activity_and_policy(
                 retention,
                 reuse_mode,
                 verified_prelude,
+                prior_ctx,
                 policy,
                 &mut pending_prelude,
                 activity,

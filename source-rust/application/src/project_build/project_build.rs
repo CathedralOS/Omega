@@ -590,6 +590,18 @@ fn execute_targets<Observer: BuildObserver>(
     let batch = matches!(targets, RequestedTargets::Batch(_));
     let check_only = matches!(request.mode, ProjectBuildMode::Check { .. });
     let emit_psi = matches!(request.mode, ProjectBuildMode::EmitPsi { .. });
+    {
+        let prior_path = compiler::prior_proof_store::default_prior_proof_path(
+            &request.root_path,
+            request.build_dir.as_deref(),
+            &profiles
+                .iter()
+                .map(|profile| profile.target_name())
+                .collect::<Vec<_>>()
+                .join("-"),
+        );
+        compiler::prior_proof_store::set_active_prior_proof_path(Some(prior_path));
+    }
 
     // Isolate checks and Psi exports from the project's persistent build directory
     // unless the caller explicitly pinned `--build-dir`.

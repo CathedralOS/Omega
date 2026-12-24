@@ -958,7 +958,7 @@ pub fn check_syntax_via_side_tables_with_policies(
     let mut stats = FrontendStageStats::default();
 
     let compilation = lower_syntax(request, policies, &mut stats)?;
-    let (checked, advisories) = judge_publication(compilation, optimization, proof_policy)?;
+    let (checked, advisories) = judge_publication(compilation, optimization, proof_policy, None)?;
 
     stats.record_baseline(started.elapsed());
     Ok(SideTableCheckedProgram {
