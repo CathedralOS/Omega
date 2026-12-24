@@ -419,160 +419,221 @@ public machine list_dir_sorted(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let count: u64 = |page_arena|::text_list_count(source);
-        transition count == 0u64 {
-            true -> |page_arena|::TextListOutcome::Ready { list: move destination },
-            false -> {
-                let byte_size: u64 = match count <= 1152921504606846975u64 {
-                    true -> count * 8u64,
-                    false -> 0u64
-                };
-                match byte_size == 0u64 {
-                    true -> |page_arena|::TextListOutcome::Failed { list: move destination },
-                    false ->
-                        match |page_arena|::open_arena(byte_size) {
-                            |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Failed { list: move destination },
-                            |page_arena|::ArenaOpenOutcome::Ready { arena as order_arena } -> {
-                                mutable work_order: |page_arena|::PageArena = move order_arena;
-                                let init_ok: bool8 = init_indices(@mutable work_order, 0u64, count);
-                                match !init_ok {
-                                    true -> {
-                                        |page_arena|::arena_close(move work_order);
-                                        |page_arena|::TextListOutcome::Failed { list: move destination }
-                                    },
-                                    false -> {
-                                        sort_if_needed(source, @mutable work_order, count);
-                                        let pushed: |page_arena|::TextListOutcome = emit_sorted(source, @work_order, 0u64, count, move destination);
-                                        |page_arena|::arena_close(move work_order);
-                                        pushed
-                                    }
+        sort_text_list_into(source, move destination)
+    }
+}
+
+public machine read_sort_index_at(
+    order_arena: @|page_arena|::PageArena,
+    slot: u64
+) -> u64
+    reaches none {
+    let slice: @[u8] = |pages|::as_slice::<u8>(@order_arena.run);
+    let safe_slot_index: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
+    let byte_offset: u64 = safe_slot_index * 8u64;
+    transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
+        true -> |page_arena|::read_u64_le_at(slice, byte_offset),
+        false -> 0u64
+    }
+}
+
+machine write_sort_index_at(
+    order_arena: @mutable |page_arena|::PageArena,
+    slot: u64,
+    item_index: u64
+)
+    reaches none {
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
+    let safe_slot_index: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
+    let byte_offset: u64 = safe_slot_index * 8u64;
+    match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
+        true -> |page_arena|::write_u64_le_at(slice, byte_offset, item_index),
+        false -> {}
+    }
+}
+
+public machine init_sort_indices(
+    order_arena: @mutable |page_arena|::PageArena,
+    position: u64,
+    count: u64
+) -> bool8
+    requires position <= count
+    terminates by count - position
+    reaches none {
+    transition position >= count {
+        true -> true,
+        false -> {
+            let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
+            let safe_position: u64 = |page_arena|::minimum_u64(position, 1152921504606846975u64);
+            let byte_offset: u64 = safe_position * 8u64;
+            match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
+                false -> false,
+                true -> {
+                    |page_arena|::write_u64_le_at(slice, byte_offset, position);
+                    init_sort_indices(order_arena, position + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+machine sort_item_less(
+    source: @|page_arena|::TextList,
+    left_item: u64,
+    right_item: u64
+) -> bool8
+    reaches none {
+    let backing: @[u8] = |pages|::as_slice::<u8>(@source.payload.run);
+    let span_left: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, left_item, backing.length);
+    let left_end: u64 = |page_arena|::minimum_u64(span_left.end, backing.length);
+    let left_start: u64 = |page_arena|::minimum_u64(span_left.start, left_end);
+    let span_right: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, right_item, backing.length);
+    let right_end: u64 = |page_arena|::minimum_u64(span_right.end, backing.length);
+    let right_start: u64 = |page_arena|::minimum_u64(span_right.start, right_end);
+    let cmp: i8 = |byte_text|::compare_lex(@backing[left_start..left_end], @backing[right_start..right_end]);
+    cmp < 0i8 || (cmp == 0i8 && left_item < right_item)
+}
+
+machine sift_down_heap_indices(
+    source: @|page_arena|::TextList,
+    order_arena: @mutable |page_arena|::PageArena,
+    heap_len: u64,
+    root: u64,
+    steps_left: u64
+)
+    terminates by steps_left
+    reaches none {
+    match steps_left == 0u64 {
+        true -> {},
+        false -> {
+            let left: u64 = (root +| root) +| 1u64;
+            match left >= heap_len {
+                true -> {},
+                false -> {
+                    let right: u64 = left +| 1u64;
+                    let left_item: u64 = read_sort_index_at(order_arena, left);
+                    let best_info_right: bool8 = right < heap_len && sort_item_less(source, left_item, read_sort_index_at(order_arena, right));
+                    let best: u64 = match best_info_right {
+                        true -> right,
+                        false -> left
+                    };
+                    let best_item: u64 = match best_info_right {
+                        true -> read_sort_index_at(order_arena, right),
+                        false -> left_item
+                    };
+                    let root_item: u64 = read_sort_index_at(order_arena, root);
+                    match sort_item_less(source, root_item, best_item) {
+                        false -> {},
+                        true -> {
+                            write_sort_index_at(order_arena, root, best_item);
+                            write_sort_index_at(order_arena, best, root_item);
+                            sift_down_heap_indices(source, order_arena, heap_len, best, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_sort_indices(
+    source: @|page_arena|::TextList,
+    order_arena: @mutable |page_arena|::PageArena,
+    heap_len: u64,
+    rem: u64
+)
+    terminates by rem
+    reaches none {
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            sift_down_heap_indices(source, order_arena, heap_len, idx, heap_len);
+            heapify_sort_indices(source, order_arena, heap_len, idx)
+        }
+    }
+}
+
+machine heapsort_extract_indices(
+    source: @|page_arena|::TextList,
+    order_arena: @mutable |page_arena|::PageArena,
+    end: u64
+)
+    terminates by end
+    reaches none {
+    match end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top_item: u64 = read_sort_index_at(order_arena, 0u64);
+            let last_item: u64 = read_sort_index_at(order_arena, last);
+            write_sort_index_at(order_arena, 0u64, last_item);
+            write_sort_index_at(order_arena, last, top_item);
+            sift_down_heap_indices(source, order_arena, last, 0u64, last);
+            heapsort_extract_indices(source, order_arena, last)
+        }
+    }
+}
+
+// Stable O(N log N) lexicographical heapsort over pre-initialized `u64` indices.
+public machine sort_text_list_indices(
+    source: @|page_arena|::TextList,
+    order_arena: @mutable |page_arena|::PageArena,
+    count: u64
+)
+    reaches none {
+    transition count > 1u64 {
+        false -> {},
+        true -> {
+            heapify_sort_indices(source, order_arena, count, count / 2u64);
+            heapsort_extract_indices(source, order_arena, count);
+        }
+    }
+}
+
+// Stable O(N log N) lexicographical copy of `source` into `destination`.
+public machine sort_text_list_into(
+    source: @|page_arena|::TextList,
+    destination: |page_arena|::TextList
+) -> |page_arena|::TextListOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let count: u64 = |page_arena|::text_list_count(source);
+    transition count == 0u64 {
+        true -> |page_arena|::TextListOutcome::Ready { list: move destination },
+        false -> {
+            let byte_size: u64 = match count <= 1152921504606846975u64 {
+                true -> count * 8u64,
+                false -> 0u64
+            };
+            match byte_size == 0u64 {
+                true -> |page_arena|::TextListOutcome::Failed { list: move destination },
+                false ->
+                    match |page_arena|::open_arena(byte_size) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Failed { list: move destination },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as order_arena } -> {
+                            mutable work_order: |page_arena|::PageArena = move order_arena;
+                            let init_ok: bool8 = init_sort_indices(@mutable work_order, 0u64, count);
+                            match !init_ok {
+                                true -> {
+                                    |page_arena|::arena_close(move work_order);
+                                    |page_arena|::TextListOutcome::Failed { list: move destination }
+                                },
+                                false -> {
+                                    sort_text_list_indices(source, @mutable work_order, count);
+                                    let pushed: |page_arena|::TextListOutcome = emit_sorted_indices(source, @work_order, 0u64, count, move destination);
+                                    |page_arena|::arena_close(move work_order);
+                                    pushed
                                 }
                             }
                         }
-                }
-            }
-        }
-    }
-
-    machine init_indices(
-        order_arena: @mutable |page_arena|::PageArena,
-        position: u64,
-        count: u64
-    ) -> bool8
-        requires position <= count
-        terminates by count - position
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition position >= count {
-            true -> true,
-            false -> {
-                let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
-                let safe_position: u64 = |page_arena|::minimum_u64(position, 1152921504606846975u64);
-                let byte_offset: u64 = safe_position * 8u64;
-                match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
-                    false -> false,
-                    true -> {
-                        |page_arena|::write_u64_le_at(slice, byte_offset, position);
-                        init_indices(order_arena, position + 1u64, count)
                     }
-                }
             }
         }
     }
 
-    machine read_index_at(
-        order_arena: @|page_arena|::PageArena,
-        slot: u64
-    ) -> u64
-        reaches none {
-        let slice: @[u8] = |pages|::as_slice::<u8>(@order_arena.run);
-        let safe_slot_index: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
-        let byte_offset: u64 = safe_slot_index * 8u64;
-        transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
-            true -> |page_arena|::read_u64_le_at(slice, byte_offset),
-            false -> 0u64
-        }
-    }
-
-    machine write_index_at(
-        order_arena: @mutable |page_arena|::PageArena,
-        slot: u64,
-        item_index: u64
-    )
-        reaches none {
-        let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
-        let safe_slot_index: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
-        let byte_offset: u64 = safe_slot_index * 8u64;
-        match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
-            true -> |page_arena|::write_u64_le_at(slice, byte_offset, item_index),
-            false -> {}
-        }
-    }
-
-    machine sort_if_needed(
-        source: @|page_arena|::TextList,
-        order_arena: @mutable |page_arena|::PageArena,
-        count: u64
-    )
-        reaches none {
-        transition count > 1u64 {
-            true -> insertion_sort_indices(source, order_arena, 1u64, count),
-            false -> {}
-        }
-    }
-
-    machine insertion_sort_indices(
-        source: @|page_arena|::TextList,
-        order_arena: @mutable |page_arena|::PageArena,
-        outer: u64,
-        count: u64
-    )
-        requires outer <= count
-        terminates by count - outer
-        reaches none {
-        transition outer >= count {
-            true -> {},
-            false -> {
-                let key_item: u64 = read_index_at(order_arena, outer);
-                sift_down(source, order_arena, outer, key_item);
-                insertion_sort_indices(source, order_arena, outer + 1u64, count)
-            }
-        }
-    }
-
-    machine sift_down(
-        source: @|page_arena|::TextList,
-        order_arena: @mutable |page_arena|::PageArena,
-        hole: u64,
-        key_item: u64
-    )
-        terminates by hole
-        reaches none {
-        transition hole == 0u64 {
-            true -> write_index_at(order_arena, 0u64, key_item),
-            false -> {
-                let prev_item: u64 = read_index_at(order_arena, hole - 1u64);
-                let backing: @[u8] = |pages|::as_slice::<u8>(@source.payload.run);
-                let span_prev: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, prev_item, backing.length);
-                let prev_end: u64 = |page_arena|::minimum_u64(span_prev.end, backing.length);
-                let prev_start: u64 = |page_arena|::minimum_u64(span_prev.start, prev_end);
-                let span_key: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, key_item, backing.length);
-                let key_end: u64 = |page_arena|::minimum_u64(span_key.end, backing.length);
-                let key_start: u64 = |page_arena|::minimum_u64(span_key.start, key_end);
-                let prev_less_or_eq: bool8 = |byte_text|::compare_lex(@backing[prev_start..prev_end], @backing[key_start..key_end]) <= 0i8;
-                match prev_less_or_eq {
-                    true -> write_index_at(order_arena, hole, key_item),
-                    false -> {
-                        write_index_at(order_arena, hole, prev_item);
-                        sift_down(source, order_arena, hole - 1u64, key_item)
-                    }
-                }
-            }
-        }
-    }
-
-    machine emit_sorted(
+    machine emit_sorted_indices(
         source: @|page_arena|::TextList,
         order_arena: @|page_arena|::PageArena,
         position: u64,
@@ -587,14 +648,15 @@ public machine list_dir_sorted(
         transition position >= count {
             true -> |page_arena|::TextListOutcome::Ready { list: move destination },
             false -> {
-                let item_slot: u64 = read_index_at(order_arena, position);
+                let item_slot: u64 = read_sort_index_at(order_arena, position);
                 let backing: @[u8] = |pages|::as_slice::<u8>(@source.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, item_slot, backing.length);
                 let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                 let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
                 match |page_arena|::text_list_push(move destination, @backing[item_start..item_end]) {
                     |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
-                    |page_arena|::TextListOutcome::Ready { list as next_dest } -> emit_sorted(source, order_arena, position + 1u64, count, move next_dest)
+                    |page_arena|::TextListOutcome::Ready { list as next_dest } ->
+                        emit_sorted_indices(source, order_arena, position + 1u64, count, move next_dest)
                 }
             }
         }
