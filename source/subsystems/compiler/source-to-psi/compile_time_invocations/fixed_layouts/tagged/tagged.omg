@@ -6,11 +6,6 @@ use {omega}/language/core/memory/layout.omg;
 use {psi_layouts_geometry}/geometry.omg as geom;
 use {psi_layouts_geometry}/tagged.omg as tagged_geom;
 
-public const MAX_PLAN_ENTRIES: u64 = 64u64;
-public const MAX_SCHEMA_FIELDS: u64 = 64u64;
-public const MAX_SCHEMA_CASES: u64 = 32u64;
-public const MAX_CASE_PAYLOAD_FIELDS: u64 = 128u64;
-
 public const FIXED_TAGGED_ERR_NONE: u8 = 0u8;
 // Codes 1..=9 mirror `|tagged_geom|::TAGGED_ERR_*` returned by `tagged_sum_layout_validate`.
 public const FIXED_TAGGED_ERR_INVALID_REPRESENTATION: u8 = 10u8;
@@ -1079,51 +1074,5 @@ public machine resolve_tagged_sum_layout_slice(
                     }
             }
         }
-    }
-}
-
-public machine resolve_tagged_sum_layout(
-    plan: @|layout|::LayoutPlan,
-    common_fields: @[SchemaFieldSpec],
-    cases: @[SchemaCaseSpec],
-    case_payload_fields: @[SchemaFieldSpec],
-    out_common: @mutable [|tagged_geom|::FieldRegion],
-    out_cases: @mutable [|tagged_geom|::CaseLayoutSlice],
-    out_payloads: @mutable [|tagged_geom|::FieldRegion]
-) -> TaggedSumOutcome {
-    mutable tags: [KeyValuePair; MAX_PLAN_ENTRIES];
-    mutable offsets: [KeyValuePair; MAX_PLAN_ENTRIES];
-    mutable used_tags: [bool8; 64];
-    mutable used_offsets: [bool8; 64];
-    mutable field_order: [u64; MAX_SCHEMA_FIELDS];
-    mutable case_order: [u64; MAX_SCHEMA_CASES];
-    mutable live_scratch: [|tagged_geom|::ByteRange; MAX_CASE_PAYLOAD_FIELDS];
-    mutable tag_scratch: [u64; MAX_SCHEMA_CASES];
-    transition {
-        plan.entry_count > plan.entries.length -> fail_outcome(FIXED_TAGGED_ERR_CAPACITY, 0),
-        plan.size_is_dynamic || !|geom|::is_aligned_pow2(plan.size_fixed, plan.align) -> fail_outcome(|tagged_geom|::TAGGED_ERR_INVALID_EXTENT, 0),
-        _ ->
-            resolve_tagged_sum_layout_slice(
-                ReturnedPlanHeader {
-                    size: plan.size_fixed,
-                    align: plan.align,
-                    entry_count: plan.entry_count
-                },
-                @plan.entries[..],
-                common_fields,
-                cases,
-                case_payload_fields,
-                @mutable tags[..],
-                @mutable offsets[..],
-                @mutable used_tags[..],
-                @mutable used_offsets[..],
-                @mutable field_order[..],
-                @mutable case_order[..],
-                @mutable live_scratch[..],
-                @mutable tag_scratch[..],
-                out_common,
-                out_cases,
-                out_payloads
-            )
     }
 }

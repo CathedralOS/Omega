@@ -10,6 +10,7 @@
 //   - compiler_compile_time_fixed_layouts_tagged
 //   - compiler_compile_time_fixed_layouts_validation
 
+use {psi_layouts_geometry}/geometry.omg as geom;
 use {psi_layouts_geometry}/overlay.omg as overlay_geom;
 use {psi_layouts_geometry}/tagged.omg as tagged_geom;
 use {compiler_compile_time_fixed_layouts_inventory}/fixed_layouts_inventory.omg as layout_inv_pkg;
@@ -558,16 +559,34 @@ public machine orchestrate_fixed_layout_reflection_and_plans(
     tagged_tag_scratch: @mutable [u64],
     tagged_out_common: @mutable [|tagged_geom|::FieldRegion],
     tagged_out_cases: @mutable [|tagged_geom|::CaseLayoutSlice],
-    tagged_out_payloads: @mutable [|tagged_geom|::FieldRegion]
+    tagged_out_payloads: @mutable [|tagged_geom|::FieldRegion],
+    refl_state_scratch: @mutable [u8],
+    refl_geoms_scratch: @mutable [|geom|::StorageGeometry],
+    refl_stack_scratch: @mutable [|layout_reflect_pkg|::GeomFrame],
+    refl_common_buf_scratch: @mutable [|geom|::StorageGeometry],
+    refl_common_off_scratch: @mutable [u64],
+    refl_case_ranges_scratch: @mutable [|geom|::U64SliceRange],
+    refl_case_fields_scratch: @mutable [|geom|::StorageGeometry],
+    refl_case_off_ranges_scratch: @mutable [|geom|::U64SliceRange],
+    refl_case_off_scratch: @mutable [u64]
 ) -> FixedLayoutPlanValidationOutcome
     reaches none {
     // 1. Reflection: resolve field geometry, normalize retired identities, and check canonical order.
-    let geometry_res: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::resolve_field_geometry(
+    let geometry_res: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::resolve_field_geometry_slice(
         reflected_types,
         nested_fields,
         nested_cases,
         root_type_index,
-        target_facts
+        target_facts,
+        refl_state_scratch,
+        refl_geoms_scratch,
+        refl_stack_scratch,
+        refl_common_buf_scratch,
+        refl_common_off_scratch,
+        refl_case_ranges_scratch,
+        refl_case_fields_scratch,
+        refl_case_off_ranges_scratch,
+        refl_case_off_scratch
     );
     transition geometry_res.error == |layout_reflect_pkg|::REFL_OK {
         false -> empty_plan_validation_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_REFLECTION_FAILED, geometry_res.error, root_type_index)),

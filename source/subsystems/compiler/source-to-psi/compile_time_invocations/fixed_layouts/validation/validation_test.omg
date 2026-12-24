@@ -26,14 +26,48 @@ machine require_true(
     }
 }
 
+machine validate_record_plan_for_test(
+    header: |fv|::ReturnedRecordHeader,
+    entries: @[|fv|::ReturnedRecordEntry],
+    schema: @[|fv|::RecordSchemaField],
+    little_endian: bool8,
+    out_offsets: @mutable [u64],
+    out_overlay_keys: @mutable [u64],
+    out_overlay_groups: @mutable [u64]
+) -> |fv|::RecordPlanOutcome
+    requires header.entry_count <= entries.length
+        && schema.length <= out_offsets.length
+        && schema.length <= out_overlay_keys.length
+        && schema.length <= out_overlay_groups.length {
+    mutable key_index: [|fv|::KeyIndex; 16];
+    mutable has_group: [bool8; 16];
+    mutable groups: [u64; 16];
+    mutable field_entries: [|fv|::FieldEntryRow; 16];
+    mutable spans: [|ov|::FieldBits; 32];
+    |fv|::validate_record_plan_slice(
+        header,
+        entries,
+        schema,
+        little_endian,
+        @mutable key_index[..],
+        @mutable has_group[..],
+        @mutable groups[..],
+        @mutable field_entries[..],
+        @mutable spans[..],
+        out_offsets,
+        out_overlay_keys,
+        out_overlay_groups
+    )
+}
+
 public machine test_header_and_direct_record_validation()
     satisfies CompileTimeFixedLayoutsValidationTests::run
     crashes? Trap {
-    require_true(|fv|::validate_returned_plan_header(2u64, 64u64, false, 16u64, 8u64) == |fv|::VAL_ERR_NONE);
-    require_true(|fv|::validate_returned_plan_header(2u64, 32u64, false, 16u64, 8u64) == |fv|::VAL_ERR_ENTRY_ARRAY_LEN);
-    require_true(|fv|::validate_returned_plan_header(65u64, 64u64, false, 16u64, 8u64) == |fv|::VAL_ERR_ENTRY_COUNT_RANGE);
-    require_true(|fv|::validate_returned_plan_header(2u64, 64u64, true, 16u64, 8u64) == |fv|::VAL_ERR_DYNAMIC_SIZE);
-    require_true(|fv|::validate_returned_plan_header(2u64, 64u64, false, 12u64, 8u64) == |fv|::VAL_ERR_UNALIGNED_STORAGE);
+    require_true(|fv|::validate_returned_plan_header_slice(2u64, 64u64, 64u64, false, 16u64, 8u64) == |fv|::VAL_ERR_NONE);
+    require_true(|fv|::validate_returned_plan_header_slice(2u64, 32u64, 64u64, false, 16u64, 8u64) == |fv|::VAL_ERR_ENTRY_ARRAY_LEN);
+    require_true(|fv|::validate_returned_plan_header_slice(65u64, 64u64, 64u64, false, 16u64, 8u64) == |fv|::VAL_ERR_ENTRY_COUNT_RANGE);
+    require_true(|fv|::validate_returned_plan_header_slice(2u64, 64u64, 64u64, true, 16u64, 8u64) == |fv|::VAL_ERR_DYNAMIC_SIZE);
+    require_true(|fv|::validate_returned_plan_header_slice(2u64, 64u64, 64u64, false, 12u64, 8u64) == |fv|::VAL_ERR_UNALIGNED_STORAGE);
 
     // Direct record: 2 fields, out-of-order entries -> offsets restored in schema order.
     let schema: [|fv|::RecordSchemaField; 2] = [
@@ -47,7 +81,7 @@ public machine test_header_and_direct_record_validation()
     mutable out_offsets: [u64; 4];
     mutable out_ov_keys: [u64; 4];
     mutable out_ov_groups: [u64; 4];
-    let res: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+    let res: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 8u64, align: 4u64, entry_count: 2u64 },
         @entries[..],
         @schema[..],
@@ -67,7 +101,7 @@ public machine test_header_and_direct_record_validation()
         |fv|::returned_record_at(10u64, 2u64),
         |fv|::returned_record_at(20u64, 6u64)
     ];
-    let r_align: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+    let r_align: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 8u64, align: 4u64, entry_count: 2u64 },
         @bad_align[..],
         @schema[..],
@@ -83,7 +117,7 @@ public machine test_header_and_direct_record_validation()
         |fv|::returned_record_at(10u64, 8u64),
         |fv|::returned_record_at(20u64, 0u64)
     ];
-    let r_ext: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+    let r_ext: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 8u64, align: 4u64, entry_count: 2u64 },
         @bad_ext[..],
         @schema[..],
@@ -111,7 +145,7 @@ public machine test_overlays_and_conflict_detection()
         |fv|::returned_record_at(1u64, 0u64),
         |fv|::returned_record_at(2u64, 0u64)
     ];
-    let r_conf: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+    let r_conf: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 4u64, align: 4u64, entry_count: 2u64 },
         @conflict_entries[..],
         @schema[..],
@@ -129,7 +163,7 @@ public machine test_overlays_and_conflict_detection()
         |fv|::returned_record_overlay(1u64, 7u64),
         |fv|::returned_record_overlay(2u64, 7u64)
     ];
-    let r_ov: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+    let r_ov: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 4u64, align: 4u64, entry_count: 4u64 },
         @shared_entries[..],
         @schema[..],
@@ -151,7 +185,7 @@ public machine test_overlays_and_conflict_detection()
         |fv|::returned_record_overlay(1u64, 7u64),
         |fv|::returned_record_overlay(2u64, 7u64)
     ];
-    let r_rep: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+    let r_rep: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 4u64, align: 4u64, entry_count: 5u64 },
         @rep_ov[..],
         @schema[..],
@@ -182,7 +216,7 @@ public machine test_numeric_bit_fragments_le_and_be()
     mutable out_ov_keys: [u64; 4];
     mutable out_ov_groups: [u64; 4];
 
-    let r_le: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+    let r_le: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 2u64, align: 2u64, entry_count: 3u64 },
         @entries[..],
         @schema[..],
@@ -193,7 +227,7 @@ public machine test_numeric_bit_fragments_le_and_be()
     );
     require_true(r_le.error == |fv|::VAL_ERR_NONE && !r_le.has_all_direct_offsets && r_le.bit_span_count == 3u64);
 
-    let r_be: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+    let r_be: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 2u64, align: 2u64, entry_count: 3u64 },
         @entries[..],
         @schema[..],
@@ -209,7 +243,7 @@ public machine test_numeric_bit_fragments_le_and_be()
         |fv|::returned_record_bits(1u64, 0u64, 16u64, 0u64, 0u64, 4u64),
         |fv|::returned_record_bits(2u64, 0u64, 16u64, 8u64, 0u64, 8u64)
     ];
-    let r_inc: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+    let r_inc: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 2u64, align: 2u64, entry_count: 2u64 },
         @incomplete[..],
         @schema[..],
@@ -223,7 +257,7 @@ public machine test_numeric_bit_fragments_le_and_be()
     // Non-numeric field placed as bit fragments -> VAL_ERR_NON_NUMERIC_FRAGMENTS.
     let non_num_schema: [|fv|::RecordSchemaField; 1] = [|fv|::record_schema_field(1u64, 1u64, 1u64, false, 0u64)];
     let one_frag: [|fv|::ReturnedRecordEntry; 1] = [|fv|::returned_record_bits(1u64, 0u64, 8u64, 0u64, 0u64, 8u64)];
-    let r_nn: |fv|::RecordPlanOutcome = |fv|::validate_record_plan(
+    let r_nn: |fv|::RecordPlanOutcome = validate_record_plan_for_test(
         |fv|::ReturnedRecordHeader { size: 1u64, align: 1u64, entry_count: 1u64 },
         @one_frag[..],
         @non_num_schema[..],

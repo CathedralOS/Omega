@@ -37,7 +37,7 @@ public machine validate_and_retain(
     retired: @[u64],
     spans: @mutable [|overlay|::FieldBits]
 ) -> Outcome {
-    let error: u8 = |validation|::validate_returned_plan_header(header.entry_count, entries.length, size_is_dynamic, header.size, header.align);
+    let error: u8 = |validation|::validate_returned_plan_header_slice(header.entry_count, entries.length, 64u64, size_is_dynamic, header.size, header.align);
     let facts: |reflection|::LayoutTargetFacts = target_facts(target);
     mutable fields: [|validation|::RecordSchemaField; 64];
     transition {

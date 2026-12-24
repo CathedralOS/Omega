@@ -5,10 +5,6 @@
 use {psi_layouts_geometry}/geometry.omg as geom;
 use {psi_layouts_geometry}/overlay.omg as ov;
 
-public const MAX_PLAN_ENTRIES: u64 = 64u64;
-public const MAX_SCHEMA_FIELDS: u64 = 64u64;
-public const MAX_BIT_SPANS: u64 = 512u64;
-
 public const ENTRY_AT: u8 = 0u8;
 public const ENTRY_BITS: u8 = 1u8;
 public const ENTRY_OVERLAY: u8 = 2u8;
@@ -215,16 +211,6 @@ public machine validate_returned_plan_header_slice(
                     }
             }
     }
-}
-
-public machine validate_returned_plan_header(
-    entry_count: u64,
-    entries_array_len: u64,
-    size_is_dynamic: bool8,
-    size_fixed: u64,
-    align: u64
-) -> u8 {
-    validate_returned_plan_header_slice(entry_count, entries_array_len, MAX_PLAN_ENTRIES, size_is_dynamic, size_fixed, align)
 }
 
 machine fail_record(
@@ -1203,88 +1189,6 @@ public machine validate_record_plan_slice(
                             }
                         }
                     }
-            }
-    }
-}
-
-machine validate_record_plan_wide(
-    header: ReturnedRecordHeader,
-    entries: @[ReturnedRecordEntry],
-    schema: @[RecordSchemaField],
-    little_endian: bool8,
-    out_offsets: @mutable [u64],
-    out_overlay_keys: @mutable [u64],
-    out_overlay_groups: @mutable [u64]
-) -> RecordPlanOutcome
-    requires header.entry_count <= entries.length
-        && header.entry_count <= MAX_PLAN_ENTRIES
-        && schema.length <= MAX_SCHEMA_FIELDS
-        && schema.length <= out_offsets.length
-        && schema.length <= out_overlay_keys.length
-        && schema.length <= out_overlay_groups.length {
-    mutable key_index: [KeyIndex; 64];
-    mutable has_group: [bool8; 64];
-    mutable groups: [u64; 64];
-    mutable field_entries: [FieldEntryRow; 64];
-    mutable spans: [|ov|::FieldBits; 512];
-    validate_record_plan_slice(
-        header,
-        entries,
-        schema,
-        little_endian,
-        @mutable key_index[..],
-        @mutable has_group[..],
-        @mutable groups[..],
-        @mutable field_entries[..],
-        @mutable spans[..],
-        out_offsets,
-        out_overlay_keys,
-        out_overlay_groups
-    )
-}
-
-public machine validate_record_plan(
-    header: ReturnedRecordHeader,
-    entries: @[ReturnedRecordEntry],
-    schema: @[RecordSchemaField],
-    little_endian: bool8,
-    out_offsets: @mutable [u64],
-    out_overlay_keys: @mutable [u64],
-    out_overlay_groups: @mutable [u64]
-) -> RecordPlanOutcome
-    requires header.entry_count <= entries.length
-        && header.entry_count <= MAX_PLAN_ENTRIES
-        && schema.length <= MAX_SCHEMA_FIELDS
-        && schema.length <= out_offsets.length
-        && schema.length <= out_overlay_keys.length
-        && schema.length <= out_overlay_groups.length {
-    let hdr_err: u8 = validate_returned_plan_header(header.entry_count, MAX_PLAN_ENTRIES, false, header.size, header.align);
-    match hdr_err != VAL_ERR_NONE {
-        true -> fail_record(hdr_err, 0u64, 0u64),
-        false ->
-            match schema.length <= 16u64 && header.entry_count <= 16u64 {
-                true -> {
-                    mutable key_index: [KeyIndex; 16];
-                    mutable has_group: [bool8; 16];
-                    mutable groups: [u64; 16];
-                    mutable field_entries: [FieldEntryRow; 16];
-                    mutable spans: [|ov|::FieldBits; 32];
-                    validate_record_plan_slice(
-                        header,
-                        entries,
-                        schema,
-                        little_endian,
-                        @mutable key_index[..],
-                        @mutable has_group[..],
-                        @mutable groups[..],
-                        @mutable field_entries[..],
-                        @mutable spans[..],
-                        out_offsets,
-                        out_overlay_keys,
-                        out_overlay_groups
-                    )
-                },
-                false -> validate_record_plan_wide(header, entries, schema, little_endian, out_offsets, out_overlay_keys, out_overlay_groups)
             }
     }
 }
