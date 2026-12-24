@@ -960,7 +960,6 @@
 52 source/subsystems/compiler/psi/semantics/work/attribution.omg
 84 source/subsystems/compiler/psi/semantics/work/meter.omg
 64 source/subsystems/compiler/psi/types/portable-propositions/portable_propositions.omg
-128 source/subsystems/compiler/psi/types/qualifications/requirements.omg
 80 source/subsystems/compiler/psi/types/reflection/nodes.omg
 56 source/subsystems/compiler/psi/types/reflection/runtime_image.omg
 60 source/subsystems/compiler/psi/types/representation-views/scalars.omg
