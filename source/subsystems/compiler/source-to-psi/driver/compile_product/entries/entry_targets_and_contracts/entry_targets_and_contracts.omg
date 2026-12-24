@@ -1,5 +1,8 @@
-// Canonical facade entrypoints for the compiler_driver_entry_targets_and_contracts package.
-// Wires all 3 sibling modules (entry_contracts, entry_shapes, source_targets).
+// Entry point for `source-to-psi/driver/compile_product/entries/entry_targets_and_contracts`.
+// Directory map:
+// - `entry_contracts.omg`: entry slot binding and contract validation
+// - `entry_shapes.omg`: entry signature and shape helpers
+// - `source_targets.omg`: source target profile matching
 
 use entry_contracts.omg as contracts;
 use entry_shapes.omg as shapes;

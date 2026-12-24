@@ -1,5 +1,7 @@
-// Unified package entrypoints for `source-to-psi/driver/declaration_usage_and_native_exports`.
-// Wires `declaration_usage.omg` and `native_exports.omg` behind a single package facade.
+// Entry point for `source-to-psi/driver/declaration_usage_and_native_exports`.
+// Directory map:
+// - `declaration_usage.omg`: declaration usage classification
+// - `native_exports.omg`: native export symbol and ABI validation
 
 use declaration_usage.omg as usage;
 use native_exports.omg as exports;

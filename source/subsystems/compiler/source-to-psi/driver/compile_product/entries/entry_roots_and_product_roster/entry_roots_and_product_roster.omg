@@ -1,3 +1,8 @@
+// Entry point for `source-to-psi/driver/compile_product/entries/entry_roots_and_product_roster`.
+// Directory map:
+// - `entry_roots.omg`: entry symbol keys and root selection
+// - `product_roster.omg`: product roster construction and validation
+
 use entry_roots.omg as roots_mod;
 use product_roster.omg as roster_mod;
 

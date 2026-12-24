@@ -1,6 +1,6 @@
 use declaration_usage.omg as usage;
 use native_exports.omg as exports;
-use declaration_usage_and_native_exports_entrypoints.omg as ep;
+use declaration_usage_and_native_exports.omg as ep;
 
 public trait CompilerDriverDeclarationUsageAndNativeExportsTests {
     machine run()
