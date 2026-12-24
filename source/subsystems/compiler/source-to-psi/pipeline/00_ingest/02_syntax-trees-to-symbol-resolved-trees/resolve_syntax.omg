@@ -1883,16 +1883,9 @@ machine machine_leaf_identifier(
 ) -> |ids|::Identifier {
     transition path.count > 0u32 && path.start.arena_index > 0u32 {
         true -> {
-            let start_slot: u64 = (path.start.arena_index - 1u32) as u64;
-            let count: u64 = path.count as u64;
-            transition count > 0u64 && start_slot < members.length && count - 1u64 < members.length - start_slot {
-                true -> {
-                    let leaf_index: u64 = start_slot + (count - 1u64);
-                    transition leaf_index < members.length {
-                        true -> members[leaf_index],
-                        false -> |ids|::ident_missing()
-                    }
-                },
+            let leaf_index: u64 = ((path.start.arena_index - 1u32) as u64) + ((path.count - 1u32) as u64);
+            transition leaf_index < members.length {
+                true -> members[leaf_index],
                 false -> |ids|::ident_missing()
             }
         },

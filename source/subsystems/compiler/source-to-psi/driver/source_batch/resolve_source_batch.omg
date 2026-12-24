@@ -3009,15 +3009,10 @@ machine restore_occurrences(
         index == binding.occurrence_count -> {},
         _ -> {
             let slot: u64 = start + index;
-            transition slot < |rside|::RETAINED_EXPRESSIONS && index < |rside|::MAX_EXPR_SYMS {
-                false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                true -> {
-                    resolved.expr_syms[index] = resolved.occurrence_symbols[slot];
-                    resolved.result_owner[index] = resolved.occurrence_owners[slot];
-                    resolved.call_routes[index] = resolved.occurrence_routes[slot];
-                    restore_occurrences(binding, resolved, index + 1)
-                }
-            }
+            resolved.expr_syms[index] = resolved.occurrence_symbols[slot];
+            resolved.result_owner[index] = resolved.occurrence_owners[slot];
+            resolved.call_routes[index] = resolved.occurrence_routes[slot];
+            restore_occurrences(binding, resolved, index + 1)
         }
     }
 }
@@ -3036,15 +3031,10 @@ machine retain_occurrences(
         index == binding.occurrence_count -> {},
         _ -> {
             let slot: u64 = start + index;
-            transition slot < |rside|::RETAINED_EXPRESSIONS && index < |rside|::MAX_EXPR_SYMS {
-                false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                true -> {
-                    resolved.occurrence_symbols[slot] = resolved.expr_syms[index];
-                    resolved.occurrence_owners[slot] = resolved.result_owner[index];
-                    resolved.occurrence_routes[slot] = resolved.call_routes[index];
-                    retain_occurrences(binding, resolved, index + 1)
-                }
-            }
+            resolved.occurrence_symbols[slot] = resolved.expr_syms[index];
+            resolved.occurrence_owners[slot] = resolved.result_owner[index];
+            resolved.occurrence_routes[slot] = resolved.call_routes[index];
+            retain_occurrences(binding, resolved, index + 1)
         }
     }
 }

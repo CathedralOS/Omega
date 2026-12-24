@@ -282,24 +282,16 @@ machine split(
         range.len == 0 -> Split { valid: true, .. },
         _ -> {
             let slot: u64 = range.start % width;
-            transition slot < width {
-                false -> Split { .. },
-                true -> {
-                    let first: u64 = match range.len <= width - slot {
-                        true -> range.len,
-                        false -> width - slot
-                    };
-                    transition first <= range.len {
-                        false -> Split { .. },
-                        true -> Split {
-                                block: range.start / width,
-                                slot: slot,
-                                first: first,
-                                second: range.len - first,
-                                valid: true
-                            }
-                    }
-                }
+            let first: u64 = match range.len <= width - slot {
+                true -> range.len,
+                false -> width - slot
+            };
+            Split {
+                block: range.start / width,
+                slot: slot,
+                first: first,
+                second: range.len - first,
+                valid: true
             }
         }
     }

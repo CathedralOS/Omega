@@ -2135,16 +2135,11 @@ machine supported_expressions(
                 // checks that operation, including subtraction from zero for
                 // signed negation. Only the result carrier matters here.
                 |values|::ExpressionNode::Binary { expression } -> {
-                    match index < typed.expr_types.length {
-                        false -> false,
-                        true -> {
-                            let result: u32 = typed.expr_types[index];
-                            match {
-                                result == |tside|::TYPE_NONE -> callable_alias_clause_fact(roots, index, expression),
-                                |application|::boolean(typed, result) -> |application|::supported_boolean_operation(typed, expression),
-                                _ -> |application|::local_integer(typed, result) || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_GENERIC_PARAM
-                            }
-                        }
+                    let result: u32 = typed.expr_types[index];
+                    match {
+                        result == |tside|::TYPE_NONE -> callable_alias_clause_fact(roots, index, expression),
+                        |application|::boolean(typed, result) -> |application|::supported_boolean_operation(typed, expression),
+                        _ -> |application|::local_integer(typed, result) || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_GENERIC_PARAM
                     }
                 },
                 |values|::ExpressionNode::Unary { expression } ->
