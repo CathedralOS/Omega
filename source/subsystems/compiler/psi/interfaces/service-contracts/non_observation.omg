@@ -684,31 +684,3 @@ public machine requires_checked_non_observation_slice(
         }
     }
 }
-
-// Mirrors `BoundaryMachineDeclaration::requires_checked_non_observation`.
-public machine requires_checked_non_observation(
-    params: @[BoundaryParam],
-    params_len: u64,
-    types: @[TypeSummary],
-    types_len: u64,
-    cases: @[CaseSummary],
-    fields: @[FieldSummary]
-) -> bool8
-    requires params_len <= params.length
-    requires types_len <= types.length
-    reaches none {
-    mutable pending: [u64; 64];
-    mutable visited_dense: [bool8; 64];
-    mutable visited_sparse: [u64; 64];
-    requires_checked_non_observation_slice(
-        params,
-        params_len,
-        types,
-        types_len,
-        cases,
-        fields,
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    )
-}

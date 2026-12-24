@@ -9,12 +9,6 @@ public data ServiceSchemaRow [copy] {
     is_existing: bool8;
 }
 
-public data JoinSchemasResult [copy] {
-    ok: bool8;
-    len: u64;
-    rows: [ServiceSchemaRow; 32];
-}
-
 public data JoinSchemasSliceResult [copy] {
     ok: bool8;
     len: u64;
@@ -305,23 +299,4 @@ public machine join_service_schemas_slice(
             }
         }
     }
-}
-
-// Mirrors `TerminalServiceSchema::join`: coalesces equal surfaces per `(declaration, application)`,
-// rejecting absent identities, duplicate existing rows, or surface conflicts.
-public machine join_service_schemas(
-    existing: @[ServiceSchemaRow],
-    existing_len: u64,
-    incoming: @[ServiceSchemaRow],
-    incoming_len: u64
-) -> JoinSchemasResult
-    requires existing_len <= existing.length
-    requires incoming_len <= incoming.length
-    requires existing_len <= 16u64
-    requires incoming_len <= 16u64
-    reaches none {
-    mutable sorted: [ServiceSchemaRow; 32];
-    mutable output: [ServiceSchemaRow; 32];
-    let res: JoinSchemasSliceResult = join_service_schemas_slice(existing, existing_len, incoming, incoming_len, @mutable sorted[..], @mutable output[..]);
-    JoinSchemasResult { ok: res.ok, len: res.len, rows: output }
 }

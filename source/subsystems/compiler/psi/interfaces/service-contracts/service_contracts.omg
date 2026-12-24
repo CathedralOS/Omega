@@ -47,19 +47,6 @@ public machine sc_requires_checked_non_observation_slice(
 }
 
 // 3. service_schemas.omg
-public machine sc_join_service_schemas(
-    existing: @[|sch|::ServiceSchemaRow],
-    existing_len: u64,
-    incoming: @[|sch|::ServiceSchemaRow],
-    incoming_len: u64
-) -> |sch|::JoinSchemasResult
-    requires existing_len <= existing.length
-    requires incoming_len <= incoming.length
-    requires existing_len <= 16u64
-    requires incoming_len <= 16u64 {
-    |sch|::join_service_schemas(existing, existing_len, incoming, incoming_len)
-}
-
 public machine sc_join_service_schemas_slice(
     existing: @[|sch|::ServiceSchemaRow],
     existing_len: u64,
