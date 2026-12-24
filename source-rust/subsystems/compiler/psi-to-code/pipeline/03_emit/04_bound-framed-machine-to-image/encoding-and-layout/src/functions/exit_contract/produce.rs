@@ -220,6 +220,15 @@ pub(crate) fn check_exits(
     } else {
         (None, None)
     };
+    let global_restricted_low = if callee_saved.high.is_empty()
+        && link_units.high.is_empty()
+        && stack_units.high.is_empty()
+    {
+        Some(callee_saved.low | link_units.low | stack_units.low)
+    } else {
+        None
+    };
+    let mut clean_footprint_addrs = [0usize; 512];
     let check_function = |function_index: usize| {
         let function = &selected_plan.functions[function_index];
         let function_frame = match frame_inputs {
@@ -246,6 +255,12 @@ pub(crate) fn check_exits(
             physical,
             &callee_saved,
         )?;
+        let fast_restricted_low = global_restricted_low.filter(|&mask| {
+            callee_saved.high.is_empty()
+                && link_units.high.is_empty()
+                && stack_units.high.is_empty()
+                && ((callee_saved.low | link_units.low | stack_units.low) & !mask) == 0
+        });
         let mut modified_callee_saved = UnitSet::default();
         let machine_function = match &machine_functions {
             None => &machine_fns_slice[function_index],
@@ -303,17 +318,17 @@ pub(crate) fn check_exits(
         // callee-saved and link-register preservation checks.
         let exact_control_privileged_exit = function_frame
             .is_some_and(|frame| frame.frame_size_bytes == 0 && frame.callee_save_slots.is_empty())
+            && machine_function.blocks.iter().any(|block| {
+                block.instructions.iter().any(|row| {
+                    row.alternative.encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
+                })
+            })
             && !function.blocks.iter().any(|block| {
                 block.instructions.iter().any(|origin| {
                     matches!(
                         origin.control(),
                         Ok(Control::Return { .. } | Control::TailCall { .. })
                     )
-                })
-            })
-            && machine_function.blocks.iter().any(|block| {
-                block.instructions.iter().any(|row| {
-                    row.alternative.encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
                 })
             });
 
@@ -393,20 +408,28 @@ pub(crate) fn check_exits(
                 {
                     return Err(InstructionRosterMismatch(instruction.id));
                 }
-                if !exact_control_privileged_exit {
-                    validate_preservation_writes(
+                let is_privileged_stop = machine_instruction.alternative.encoded.control
+                    == MachineEncodedControlEffect::PrivilegedStopV1;
+                let touches_stack = if !exact_control_privileged_exit {
+                    validate_writes_and_check_stack(
                         machine_instruction,
                         &program.exit_requirements.unit_pool,
                         encoding_row,
                         &callee_saved,
                         &link_units,
+                        &stack_units,
                         &allowed_callee_saved,
                         allow_link_write,
                         instruction.id,
                         &mut modified_callee_saved,
                         encoded,
-                    )?;
-                }
+                        fast_restricted_low,
+                        &mut clean_footprint_addrs,
+                        !is_privileged_stop,
+                    )?
+                } else {
+                    false
+                };
                 if matches!(
                     control,
                     Control::EliminateEmpty { .. }
@@ -524,21 +547,7 @@ pub(crate) fn check_exits(
                         )?;
                         continue;
                     }
-                    let is_privileged_stop = machine_instruction.alternative.encoded.control
-                        == MachineEncodedControlEffect::PrivilegedStopV1;
-                    if !is_privileged_stop
-                        && (program
-                            .exit_requirements
-                            .units(machine_instruction.unit_defs)
-                            .iter()
-                            .chain(
-                                program
-                                    .exit_requirements
-                                    .units(machine_instruction.unit_clobbers),
-                            )
-                            .any(|unit| stack_units.contains(unit))
-                            || transformed_implicit_writes_any(encoding_row, &stack_units, encoded))
-                    {
+                    if !is_privileged_stop && touches_stack {
                         return Err(NonReturnStackEffect(instruction.id));
                     }
                     validate_current_non_return(

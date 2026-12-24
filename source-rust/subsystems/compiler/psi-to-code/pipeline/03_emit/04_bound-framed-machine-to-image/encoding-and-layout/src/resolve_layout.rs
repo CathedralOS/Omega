@@ -428,6 +428,7 @@ fn compute(
         remaining = rest;
         rows
     };
+    let mut order_scratch = ordinary::OrdinaryOrderScratch::default();
     let resolve = |(index, rows): (usize, &[machine_code::SelectedFormEncodingRow])| {
         let function = &input.functions[index];
         let function_pre_rows = ordinary::function_pre_rows(function, &mut rows.iter())?;
@@ -439,7 +440,7 @@ fn compute(
         );
         let machine_rows = InstructionRows::new(alternative_rows)
             .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
-        ordinary::layout(
+        ordinary::layout_with_scratch(
             input.target.architecture,
             function,
             &function_pre_rows,
@@ -447,6 +448,7 @@ fn compute(
             physical,
             policy,
             pre_layout.encoded(),
+            &mut order_scratch,
         )
     };
     let functions = {

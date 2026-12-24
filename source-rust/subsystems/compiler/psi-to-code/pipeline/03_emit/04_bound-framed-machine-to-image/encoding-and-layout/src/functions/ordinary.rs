@@ -101,10 +101,31 @@ impl<'a> BlockPositionLookup<'a> {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct OrdinaryOrderScratch {
+    following: Vec<u32>,
+    preceding: Vec<u32>,
+    visited: Vec<bool>,
+    in_degree: Vec<u32>,
+    jump_target: Vec<u32>,
+    chain_head: Vec<u32>,
+    chain_tail: Vec<u32>,
+}
+
+#[cfg(test)]
 pub(crate) fn derive_order(
     function: &EncodedLayoutFunction,
     policy: SelectedFunctionLayoutPolicy,
 ) -> Result<Vec<&EncodedLayoutBlock>, Error> {
+    let mut scratch = OrdinaryOrderScratch::default();
+    derive_order_with_scratch(function, policy, &mut scratch)
+}
+
+pub(crate) fn derive_order_with_scratch<'a>(
+    function: &'a EncodedLayoutFunction,
+    policy: SelectedFunctionLayoutPolicy,
+    scratch: &mut OrdinaryOrderScratch,
+) -> Result<Vec<&'a EncodedLayoutBlock>, Error> {
     let invalid = || Error::UnsupportedFunctionShape(function.machine);
     let count = function.blocks.len();
     if count == 0 || count >= NO_BLOCK as usize {
@@ -128,8 +149,12 @@ pub(crate) fn derive_order(
     if policy == SelectedFunctionLayoutPolicy::SingleEntryBlockV1 {
         return Err(invalid());
     }
-    let mut following = vec![NO_BLOCK; count];
-    let mut preceding = vec![NO_BLOCK; count];
+    scratch.following.clear();
+    scratch.following.resize(count, NO_BLOCK);
+    scratch.preceding.clear();
+    scratch.preceding.resize(count, NO_BLOCK);
+    let following = &mut scratch.following;
+    let preceding = &mut scratch.preceding;
     let mut has_jumps = false;
     for (source, block) in function.blocks.iter().enumerate() {
         let source_u32 = source as u32;
@@ -151,10 +176,16 @@ pub(crate) fn derive_order(
     if preceding[entry as usize] != NO_BLOCK {
         return Err(invalid());
     }
-    let mut visited = vec![false; count];
+    scratch.visited.clear();
+    scratch.visited.resize(count, false);
+    let visited = &mut scratch.visited;
     if has_jumps {
-        let mut in_degree = vec![0u32; count];
-        let mut jump_target = vec![NO_BLOCK; count];
+        scratch.in_degree.clear();
+        scratch.in_degree.resize(count, 0u32);
+        scratch.jump_target.clear();
+        scratch.jump_target.resize(count, NO_BLOCK);
+        let in_degree = &mut scratch.in_degree;
+        let jump_target = &mut scratch.jump_target;
         for (source, block) in function.blocks.iter().enumerate() {
             let mut count_edge = |successor: &EncodedLayoutSuccessor| -> u32 {
                 if let Some(destination) = position_of(successor.block) {
@@ -224,8 +255,12 @@ pub(crate) fn derive_order(
                 }
             }
         }
-        let mut chain_head: Vec<u32> = (0..count_u32).collect();
-        let mut chain_tail: Vec<u32> = (0..count_u32).collect();
+        scratch.chain_head.clear();
+        scratch.chain_head.extend(0..count_u32);
+        scratch.chain_tail.clear();
+        scratch.chain_tail.extend(0..count_u32);
+        let chain_head = &mut scratch.chain_head;
+        let chain_tail = &mut scratch.chain_tail;
         for root in 0..count_u32 {
             if preceding[root as usize] == NO_BLOCK {
                 let mut cur = root;
@@ -269,10 +304,10 @@ pub(crate) fn derive_order(
                 link_jump(
                     source as u32,
                     destination,
-                    &mut following,
-                    &mut preceding,
-                    &mut chain_head,
-                    &mut chain_tail,
+                    following,
+                    preceding,
+                    chain_head,
+                    chain_tail,
                 );
             }
         }
@@ -281,10 +316,10 @@ pub(crate) fn derive_order(
                 link_jump(
                     source as u32,
                     destination,
-                    &mut following,
-                    &mut preceding,
-                    &mut chain_head,
-                    &mut chain_tail,
+                    following,
+                    preceding,
+                    chain_head,
+                    chain_tail,
                 );
             }
         }
@@ -293,10 +328,10 @@ pub(crate) fn derive_order(
                 link_jump(
                     source as u32,
                     destination,
-                    &mut following,
-                    &mut preceding,
-                    &mut chain_head,
-                    &mut chain_tail,
+                    following,
+                    preceding,
+                    chain_head,
+                    chain_tail,
                 );
             }
         }
@@ -323,6 +358,7 @@ pub(crate) fn derive_order(
     Ok(order)
 }
 
+#[cfg(test)]
 pub(crate) fn layout(
     architecture: Architecture,
     function: &EncodedLayoutFunction,
@@ -332,7 +368,31 @@ pub(crate) fn layout(
     policy: SelectedFunctionLayoutPolicy,
     encoded: &SelectedFormEncodedRowStore,
 ) -> Result<ResolvedSelectedFunctionLayout, Error> {
-    let ordered = derive_order(function, policy)?;
+    let mut order_scratch = OrdinaryOrderScratch::default();
+    layout_with_scratch(
+        architecture,
+        function,
+        pre_rows,
+        machine_rows,
+        physical,
+        policy,
+        encoded,
+        &mut order_scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn layout_with_scratch(
+    architecture: Architecture,
+    function: &EncodedLayoutFunction,
+    pre_rows: &InstructionRows<SelectedFormEncodingRow>,
+    machine_rows: &InstructionRows<EncodedAlternativeRequirement>,
+    physical: &ValidatedPhysicalRegisterModel,
+    policy: SelectedFunctionLayoutPolicy,
+    encoded: &SelectedFormEncodedRowStore,
+    order_scratch: &mut OrdinaryOrderScratch,
+) -> Result<ResolvedSelectedFunctionLayout, Error> {
+    let ordered = derive_order_with_scratch(function, policy, order_scratch)?;
     let layout = derive_plan(architecture, &ordered, pre_rows)?;
     let mut blocks = Vec::with_capacity(ordered.len());
     for block in ordered {
