@@ -1,5 +1,5 @@
 // Linux filesystem syscall resolution across x86-64 and ARM64.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/linux_filesystem.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/image/linux_filesystem.rs` 1:1.
 
 public const LINUX_FS_NONE: u8 = 0u8;
 public const LINUX_FS_OPENAT: u8 = 1u8;

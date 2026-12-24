@@ -294,95 +294,95 @@ public const PACKED_MIN_I16X16: u16 = 284u16;
 public const PACKED_MAX_I16X16: u16 = 285u16;
 public const PACKED_BIT_OR_I16X16: u16 = 286u16;
 public const PACKED_SHIFT_LEFT_I16X16: u16 = 287u16;
-public const PACKED_BITCAST_I16X16_TO_U8X32: u16 = 288u16;
-public const PACKED_MIN_F32X8: u16 = 289u16;
-public const PACKED_MAX_F32X8: u16 = 290u16;
-public const PACKED_CONVERT_F32X8_TO_I32X8_SATURATING: u16 = 291u16;
-public const PACKED_CONVERT_I32X8_TO_F32X8: u16 = 292u16;
-public const PACKED_CMP_GT_I16X16: u16 = 293u16;
-public const PACKED_BIT_AND_I16X16: u16 = 294u16;
-public const PACKED_BIT_AND_NOT_I16X16: u16 = 295u16;
-public const PACKED_ABS_DIFF_I16X16: u16 = 296u16;
-public const PACKED_CONCAT_PAIR_I16X8_TO_I16X16: u16 = 297u16;
-public const PACKED_CONCAT_PAIR_I32X4_TO_I32X8: u16 = 298u16;
-public const PACKED_MUL_HIGH_I16X16: u16 = 299u16;
-public const PACKED_MUL_ADD_BYTES_U8X16_I8X16_SATURATING_TO_I16X8: u16 = 300u16;
-public const PACKED_MUL_ADD_BYTES_U8X32_I8X32_SATURATING_TO_I16X16: u16 = 301u16;
-public const PACKED_ALIGN_RIGHT_BYTES_U8X32: u16 = 302u16;
-public const PACKED_PERMUTE2X128_I16X16: u16 = 303u16;
-public const PACKED_LOAD_LE_I32X8: u16 = 304u16;
-public const PACKED_CAST_U64X2_TO_U8X16: u16 = 305u16;
-public const PACKED_CAST_U8X16_TO_U64X2: u16 = 306u16;
-public const PACKED_UNPACK_LOW_BYTES_U8X16: u16 = 307u16;
-public const PACKED_UNPACK_HIGH_BYTES_U8X16: u16 = 308u16;
-public const PACKED_UNPACK_LOW_WORDS_U8X16: u16 = 309u16;
-public const PACKED_UNPACK_HIGH_WORDS_U8X16: u16 = 310u16;
-public const PACKED_UNPACK_LOW_DOUBLEWORDS_U8X16: u16 = 311u16;
-public const PACKED_UNPACK_HIGH_DOUBLEWORDS_U8X16: u16 = 312u16;
-public const PACKED_UNPACK_LOW_QUADWORDS_U8X16: u16 = 313u16;
-public const PACKED_UNPACK_HIGH_QUADWORDS_U8X16: u16 = 314u16;
-public const PACKED_LOW_HALF_F32X8: u16 = 315u16;
-public const PACKED_HIGH_HALF_F32X8: u16 = 316u16;
-public const PACKED_CONCAT_PAIR_F32X4_TO_F32X8: u16 = 317u16;
-public const PACKED_NEG_F32X8: u16 = 318u16;
-public const PACKED_CMP_EQ_F32X8: u16 = 319u16;
-public const PACKED_CMP_LT_F32X8: u16 = 320u16;
-public const PACKED_CMP_LE_F32X8: u16 = 321u16;
-public const PACKED_BIT_SELECT_F32X8: u16 = 322u16;
-public const PACKED_SATURATING_ADD_I8X32: u16 = 323u16;
-public const PACKED_SATURATING_SUB_I8X32: u16 = 324u16;
-public const PACKED_MIN_I8X32: u16 = 325u16;
-public const PACKED_MAX_I8X32: u16 = 326u16;
-public const PACKED_CMP_GT_I8X32: u16 = 327u16;
-public const PACKED_BIT_AND_NOT_U8X32: u16 = 328u16;
-public const PACKED_ABS_I8X32: u16 = 329u16;
-public const PACKED_BITCAST_I8X32_TO_U8X32: u16 = 330u16;
-public const PACKED_BITCAST_U8X32_TO_I8X32: u16 = 331u16;
-public const PACKED_WRAPPING_ADD_U16X16: u16 = 332u16;
-public const PACKED_WRAPPING_SUB_U16X16: u16 = 333u16;
-public const PACKED_WRAPPING_MUL_U16X16: u16 = 334u16;
-public const PACKED_SATURATING_ADD_U16X16: u16 = 335u16;
-public const PACKED_SATURATING_SUB_U16X16: u16 = 336u16;
-public const PACKED_MIN_U16X16: u16 = 337u16;
-public const PACKED_MAX_U16X16: u16 = 338u16;
-public const PACKED_CMP_EQ_U16X16: u16 = 339u16;
-public const PACKED_BIT_AND_U16X16: u16 = 340u16;
-public const PACKED_BIT_OR_U16X16: u16 = 341u16;
-public const PACKED_BIT_XOR_U16X16: u16 = 342u16;
-public const PACKED_WRAPPING_ADD_I64X4: u16 = 343u16;
-public const PACKED_WRAPPING_SUB_I64X4: u16 = 344u16;
-public const PACKED_CMP_EQ_I64X4: u16 = 345u16;
-public const PACKED_CMP_GT_I64X4: u16 = 346u16;
-public const PACKED_BIT_AND_I64X4: u16 = 347u16;
-public const PACKED_BIT_OR_I64X4: u16 = 348u16;
-public const PACKED_BIT_XOR_I64X4: u16 = 349u16;
-public const PACKED_WRAPPING_ADD_U16X32: u16 = 350u16;
-public const PACKED_WRAPPING_SUB_U16X32: u16 = 351u16;
-public const PACKED_WRAPPING_MUL_U16X32: u16 = 352u16;
-public const PACKED_SATURATING_ADD_U16X32: u16 = 353u16;
-public const PACKED_SATURATING_SUB_U16X32: u16 = 354u16;
-public const PACKED_MIN_U16X32: u16 = 355u16;
-public const PACKED_MAX_U16X32: u16 = 356u16;
-public const PACKED_BIT_AND_U16X32: u16 = 357u16;
-public const PACKED_BIT_OR_U16X32: u16 = 358u16;
-public const PACKED_BIT_XOR_U16X32: u16 = 359u16;
-public const PACKED_WRAPPING_ADD_I64X8: u16 = 360u16;
-public const PACKED_WRAPPING_SUB_I64X8: u16 = 361u16;
-public const PACKED_BIT_AND_I64X8: u16 = 362u16;
-public const PACKED_BIT_OR_I64X8: u16 = 363u16;
-public const PACKED_BIT_XOR_I64X8: u16 = 364u16;
-public const PACKED_WRAPPING_ADD_I8X64: u16 = 365u16;
-public const PACKED_WRAPPING_SUB_I8X64: u16 = 366u16;
-public const PACKED_SATURATING_ADD_I8X64: u16 = 367u16;
-public const PACKED_SATURATING_SUB_I8X64: u16 = 368u16;
-public const PACKED_MIN_I8X64: u16 = 369u16;
-public const PACKED_MAX_I8X64: u16 = 370u16;
-public const PACKED_BIT_AND_I8X64: u16 = 371u16;
-public const PACKED_BIT_OR_I8X64: u16 = 372u16;
-public const PACKED_BIT_XOR_I8X64: u16 = 373u16;
-public const PACKED_SHIFT_RIGHT_LOGICAL_I16X16: u16 = 374u16;
-public const PACKED_BITCAST_U8X32_TO_I16X16: u16 = 375u16;
-public const PACKED_MOVEMASK_U8X32: u16 = 376u16;
+public const PACKED_SHIFT_RIGHT_LOGICAL_I16X16: u16 = 288u16;
+public const PACKED_BITCAST_I16X16_TO_U8X32: u16 = 289u16;
+public const PACKED_BITCAST_U8X32_TO_I16X16: u16 = 290u16;
+public const PACKED_MOVEMASK_U8X32: u16 = 291u16;
+public const PACKED_MIN_F32X8: u16 = 292u16;
+public const PACKED_MAX_F32X8: u16 = 293u16;
+public const PACKED_CONVERT_F32X8_TO_I32X8_SATURATING: u16 = 294u16;
+public const PACKED_CONVERT_I32X8_TO_F32X8: u16 = 295u16;
+public const PACKED_CMP_GT_I16X16: u16 = 296u16;
+public const PACKED_BIT_AND_I16X16: u16 = 297u16;
+public const PACKED_BIT_AND_NOT_I16X16: u16 = 298u16;
+public const PACKED_ABS_DIFF_I16X16: u16 = 299u16;
+public const PACKED_CONCAT_PAIR_I16X8_TO_I16X16: u16 = 300u16;
+public const PACKED_CONCAT_PAIR_I32X4_TO_I32X8: u16 = 301u16;
+public const PACKED_MUL_HIGH_I16X16: u16 = 302u16;
+public const PACKED_MUL_ADD_BYTES_U8X16_I8X16_SATURATING_TO_I16X8: u16 = 303u16;
+public const PACKED_MUL_ADD_BYTES_U8X32_I8X32_SATURATING_TO_I16X16: u16 = 304u16;
+public const PACKED_ALIGN_RIGHT_BYTES_U8X32: u16 = 305u16;
+public const PACKED_PERMUTE2X128_I16X16: u16 = 306u16;
+public const PACKED_LOAD_LE_I32X8: u16 = 307u16;
+public const PACKED_CAST_U64X2_TO_U8X16: u16 = 308u16;
+public const PACKED_CAST_U8X16_TO_U64X2: u16 = 309u16;
+public const PACKED_UNPACK_LOW_BYTES_U8X16: u16 = 310u16;
+public const PACKED_UNPACK_HIGH_BYTES_U8X16: u16 = 311u16;
+public const PACKED_UNPACK_LOW_WORDS_U8X16: u16 = 312u16;
+public const PACKED_UNPACK_HIGH_WORDS_U8X16: u16 = 313u16;
+public const PACKED_UNPACK_LOW_DOUBLEWORDS_U8X16: u16 = 314u16;
+public const PACKED_UNPACK_HIGH_DOUBLEWORDS_U8X16: u16 = 315u16;
+public const PACKED_UNPACK_LOW_QUADWORDS_U8X16: u16 = 316u16;
+public const PACKED_UNPACK_HIGH_QUADWORDS_U8X16: u16 = 317u16;
+public const PACKED_LOW_HALF_F32X8: u16 = 318u16;
+public const PACKED_HIGH_HALF_F32X8: u16 = 319u16;
+public const PACKED_CONCAT_PAIR_F32X4_TO_F32X8: u16 = 320u16;
+public const PACKED_NEG_F32X8: u16 = 321u16;
+public const PACKED_CMP_EQ_F32X8: u16 = 322u16;
+public const PACKED_CMP_LT_F32X8: u16 = 323u16;
+public const PACKED_CMP_LE_F32X8: u16 = 324u16;
+public const PACKED_BIT_SELECT_F32X8: u16 = 325u16;
+public const PACKED_SATURATING_ADD_I8X32: u16 = 326u16;
+public const PACKED_SATURATING_SUB_I8X32: u16 = 327u16;
+public const PACKED_MIN_I8X32: u16 = 328u16;
+public const PACKED_MAX_I8X32: u16 = 329u16;
+public const PACKED_CMP_GT_I8X32: u16 = 330u16;
+public const PACKED_BIT_AND_NOT_U8X32: u16 = 331u16;
+public const PACKED_ABS_I8X32: u16 = 332u16;
+public const PACKED_BITCAST_I8X32_TO_U8X32: u16 = 333u16;
+public const PACKED_BITCAST_U8X32_TO_I8X32: u16 = 334u16;
+public const PACKED_WRAPPING_ADD_U16X16: u16 = 335u16;
+public const PACKED_WRAPPING_SUB_U16X16: u16 = 336u16;
+public const PACKED_WRAPPING_MUL_U16X16: u16 = 337u16;
+public const PACKED_SATURATING_ADD_U16X16: u16 = 338u16;
+public const PACKED_SATURATING_SUB_U16X16: u16 = 339u16;
+public const PACKED_MIN_U16X16: u16 = 340u16;
+public const PACKED_MAX_U16X16: u16 = 341u16;
+public const PACKED_CMP_EQ_U16X16: u16 = 342u16;
+public const PACKED_BIT_AND_U16X16: u16 = 343u16;
+public const PACKED_BIT_OR_U16X16: u16 = 344u16;
+public const PACKED_BIT_XOR_U16X16: u16 = 345u16;
+public const PACKED_WRAPPING_ADD_I64X4: u16 = 346u16;
+public const PACKED_WRAPPING_SUB_I64X4: u16 = 347u16;
+public const PACKED_CMP_EQ_I64X4: u16 = 348u16;
+public const PACKED_CMP_GT_I64X4: u16 = 349u16;
+public const PACKED_BIT_AND_I64X4: u16 = 350u16;
+public const PACKED_BIT_OR_I64X4: u16 = 351u16;
+public const PACKED_BIT_XOR_I64X4: u16 = 352u16;
+public const PACKED_WRAPPING_ADD_U16X32: u16 = 353u16;
+public const PACKED_WRAPPING_SUB_U16X32: u16 = 354u16;
+public const PACKED_WRAPPING_MUL_U16X32: u16 = 355u16;
+public const PACKED_SATURATING_ADD_U16X32: u16 = 356u16;
+public const PACKED_SATURATING_SUB_U16X32: u16 = 357u16;
+public const PACKED_MIN_U16X32: u16 = 358u16;
+public const PACKED_MAX_U16X32: u16 = 359u16;
+public const PACKED_BIT_AND_U16X32: u16 = 360u16;
+public const PACKED_BIT_OR_U16X32: u16 = 361u16;
+public const PACKED_BIT_XOR_U16X32: u16 = 362u16;
+public const PACKED_WRAPPING_ADD_I64X8: u16 = 363u16;
+public const PACKED_WRAPPING_SUB_I64X8: u16 = 364u16;
+public const PACKED_BIT_AND_I64X8: u16 = 365u16;
+public const PACKED_BIT_OR_I64X8: u16 = 366u16;
+public const PACKED_BIT_XOR_I64X8: u16 = 367u16;
+public const PACKED_WRAPPING_ADD_I8X64: u16 = 368u16;
+public const PACKED_WRAPPING_SUB_I8X64: u16 = 369u16;
+public const PACKED_SATURATING_ADD_I8X64: u16 = 370u16;
+public const PACKED_SATURATING_SUB_I8X64: u16 = 371u16;
+public const PACKED_MIN_I8X64: u16 = 372u16;
+public const PACKED_MAX_I8X64: u16 = 373u16;
+public const PACKED_BIT_AND_I8X64: u16 = 374u16;
+public const PACKED_BIT_OR_I8X64: u16 = 375u16;
+public const PACKED_BIT_XOR_I8X64: u16 = 376u16;
 
 public data PackedIntegerResult [copy] {
     found: bool8;
@@ -1101,7 +1101,10 @@ const OPERAND_COUNTS: [[u8; 2]; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     [2u8, 0u8], // vpmaxsw_i16x16
     [2u8, 0u8], // vpor_i16x16
     [1u8, 1u8], // vpsllw_i16x16
+    [1u8, 1u8], // vpsrlw_i16x16
     [1u8, 0u8], // bitcast_i16x16_to_u8x32
+    [1u8, 0u8], // bitcast_u8x32_to_i16x16
+    [1u8, 0u8], // vpmovmskb_u8x32
     [2u8, 0u8], // min_f32x8
     [2u8, 0u8], // max_f32x8
     [1u8, 0u8], // vcvttps2dq_f32x8
@@ -1186,10 +1189,7 @@ const OPERAND_COUNTS: [[u8; 2]; PACKED_INTEGER_PRIMITIVE_COUNT] = [
     [2u8, 0u8], // vpmaxsb_i8x64
     [2u8, 0u8], // vpand_i8x64
     [2u8, 0u8], // vpor_i8x64
-    [2u8, 0u8], // vpxor_i8x64
-    [1u8, 1u8], // vpsrlw_i16x16
-    [1u8, 0u8], // bitcast_u8x32_to_i16x16
-    [1u8, 0u8] // vpmovmskb_u8x32
+    [2u8, 0u8] // vpxor_i8x64
 ];
 
 public machine packed_integer_mnemonic(
@@ -1485,95 +1485,95 @@ public machine packed_integer_mnemonic(
         285u64 -> "vpmaxsw_i16x16",
         286u64 -> "vpor_i16x16",
         287u64 -> "vpsllw_i16x16",
-        288u64 -> "bitcast_i16x16_to_u8x32",
-        289u64 -> "min_f32x8",
-        290u64 -> "max_f32x8",
-        291u64 -> "vcvttps2dq_f32x8",
-        292u64 -> "vcvtdq2ps_i32x8",
-        293u64 -> "vpcmpgtw_i16x16",
-        294u64 -> "vpand_i16x16",
-        295u64 -> "vpandn_i16x16",
-        296u64 -> "abs_diff_i16x16",
-        297u64 -> "vinserti128_i16x16",
-        298u64 -> "vinserti128_i32x8",
-        299u64 -> "vpmulhw_i16x16",
-        300u64 -> "vpmaddubsw",
-        301u64 -> "vpmaddubsw_i16x16",
-        302u64 -> "vpalignr_u8x32",
-        303u64 -> "vperm2i128_i16x16",
-        304u64 -> "vload_le_i32x8",
-        305u64 -> "vcast_u64x2_to_u8x16",
-        306u64 -> "vcast_u8x16_to_u64x2",
-        307u64 -> "vpunpcklbw_u8x16",
-        308u64 -> "vpunpckhbw_u8x16",
-        309u64 -> "vpunpcklwd_u8x16",
-        310u64 -> "vpunpckhwd_u8x16",
-        311u64 -> "vpunpckldq_u8x16",
-        312u64 -> "vpunpckhdq_u8x16",
-        313u64 -> "vpunpcklqdq_u8x16",
-        314u64 -> "vpunpckhqdq_u8x16",
-        315u64 -> "vextractf128_low_f32x8",
-        316u64 -> "vextractf128_high_f32x8",
-        317u64 -> "vinsertf128_f32x8",
-        318u64 -> "vnegps_f32x8",
-        319u64 -> "vcmpeqps_f32x8",
-        320u64 -> "vcmpltps_f32x8",
-        321u64 -> "vcmpleps_f32x8",
-        322u64 -> "vbsl_f32x8",
-        323u64 -> "vpaddsb_i8x32",
-        324u64 -> "vpsubsb_i8x32",
-        325u64 -> "vpminsb_i8x32",
-        326u64 -> "vpmaxsb_i8x32",
-        327u64 -> "vpcmpgtb_i8x32",
-        328u64 -> "vpandn_u8x32",
-        329u64 -> "vpabsb_i8x32",
-        330u64 -> "bitcast_i8x32_to_u8x32",
-        331u64 -> "bitcast_u8x32_to_i8x32",
-        332u64 -> "vpaddw_u16x16",
-        333u64 -> "vpsubw_u16x16",
-        334u64 -> "vpmullw_u16x16",
-        335u64 -> "vpaddusw_u16x16",
-        336u64 -> "vpsubusw_u16x16",
-        337u64 -> "vpminuw_u16x16",
-        338u64 -> "vpmaxuw_u16x16",
-        339u64 -> "vpcmpeqw_u16x16",
-        340u64 -> "vpand_u16x16",
-        341u64 -> "vpor_u16x16",
-        342u64 -> "vpxor_u16x16",
-        343u64 -> "vpaddq_i64x4",
-        344u64 -> "vpsubq_i64x4",
-        345u64 -> "vpcmpeqq_i64x4",
-        346u64 -> "vpcmpgtq_i64x4",
-        347u64 -> "vpand_i64x4",
-        348u64 -> "vpor_i64x4",
-        349u64 -> "vpxor_i64x4",
-        350u64 -> "vpaddw_u16x32",
-        351u64 -> "vpsubw_u16x32",
-        352u64 -> "vpmullw_u16x32",
-        353u64 -> "vpaddusw_u16x32",
-        354u64 -> "vpsubusw_u16x32",
-        355u64 -> "vpminuw_u16x32",
-        356u64 -> "vpmaxuw_u16x32",
-        357u64 -> "vpand_u16x32",
-        358u64 -> "vpor_u16x32",
-        359u64 -> "vpxor_u16x32",
-        360u64 -> "vpaddq_i64x8",
-        361u64 -> "vpsubq_i64x8",
-        362u64 -> "vpand_i64x8",
-        363u64 -> "vpor_i64x8",
-        364u64 -> "vpxor_i64x8",
-        365u64 -> "vpaddb_i8x64",
-        366u64 -> "vpsubb_i8x64",
-        367u64 -> "vpaddsb_i8x64",
-        368u64 -> "vpsubsb_i8x64",
-        369u64 -> "vpminsb_i8x64",
-        370u64 -> "vpmaxsb_i8x64",
-        371u64 -> "vpand_i8x64",
-        372u64 -> "vpor_i8x64",
-        373u64 -> "vpxor_i8x64",
-        374u64 -> "vpsrlw_i16x16",
-        375u64 -> "bitcast_u8x32_to_i16x16",
-        376u64 -> "vpmovmskb_u8x32",
+        288u64 -> "vpsrlw_i16x16",
+        289u64 -> "bitcast_i16x16_to_u8x32",
+        290u64 -> "bitcast_u8x32_to_i16x16",
+        291u64 -> "vpmovmskb_u8x32",
+        292u64 -> "min_f32x8",
+        293u64 -> "max_f32x8",
+        294u64 -> "vcvttps2dq_f32x8",
+        295u64 -> "vcvtdq2ps_i32x8",
+        296u64 -> "vpcmpgtw_i16x16",
+        297u64 -> "vpand_i16x16",
+        298u64 -> "vpandn_i16x16",
+        299u64 -> "abs_diff_i16x16",
+        300u64 -> "vinserti128_i16x16",
+        301u64 -> "vinserti128_i32x8",
+        302u64 -> "vpmulhw_i16x16",
+        303u64 -> "vpmaddubsw",
+        304u64 -> "vpmaddubsw_i16x16",
+        305u64 -> "vpalignr_u8x32",
+        306u64 -> "vperm2i128_i16x16",
+        307u64 -> "vload_le_i32x8",
+        308u64 -> "vcast_u64x2_to_u8x16",
+        309u64 -> "vcast_u8x16_to_u64x2",
+        310u64 -> "vpunpcklbw_u8x16",
+        311u64 -> "vpunpckhbw_u8x16",
+        312u64 -> "vpunpcklwd_u8x16",
+        313u64 -> "vpunpckhwd_u8x16",
+        314u64 -> "vpunpckldq_u8x16",
+        315u64 -> "vpunpckhdq_u8x16",
+        316u64 -> "vpunpcklqdq_u8x16",
+        317u64 -> "vpunpckhqdq_u8x16",
+        318u64 -> "vextractf128_low_f32x8",
+        319u64 -> "vextractf128_high_f32x8",
+        320u64 -> "vinsertf128_f32x8",
+        321u64 -> "vnegps_f32x8",
+        322u64 -> "vcmpeqps_f32x8",
+        323u64 -> "vcmpltps_f32x8",
+        324u64 -> "vcmpleps_f32x8",
+        325u64 -> "vbsl_f32x8",
+        326u64 -> "vpaddsb_i8x32",
+        327u64 -> "vpsubsb_i8x32",
+        328u64 -> "vpminsb_i8x32",
+        329u64 -> "vpmaxsb_i8x32",
+        330u64 -> "vpcmpgtb_i8x32",
+        331u64 -> "vpandn_u8x32",
+        332u64 -> "vpabsb_i8x32",
+        333u64 -> "bitcast_i8x32_to_u8x32",
+        334u64 -> "bitcast_u8x32_to_i8x32",
+        335u64 -> "vpaddw_u16x16",
+        336u64 -> "vpsubw_u16x16",
+        337u64 -> "vpmullw_u16x16",
+        338u64 -> "vpaddusw_u16x16",
+        339u64 -> "vpsubusw_u16x16",
+        340u64 -> "vpminuw_u16x16",
+        341u64 -> "vpmaxuw_u16x16",
+        342u64 -> "vpcmpeqw_u16x16",
+        343u64 -> "vpand_u16x16",
+        344u64 -> "vpor_u16x16",
+        345u64 -> "vpxor_u16x16",
+        346u64 -> "vpaddq_i64x4",
+        347u64 -> "vpsubq_i64x4",
+        348u64 -> "vpcmpeqq_i64x4",
+        349u64 -> "vpcmpgtq_i64x4",
+        350u64 -> "vpand_i64x4",
+        351u64 -> "vpor_i64x4",
+        352u64 -> "vpxor_i64x4",
+        353u64 -> "vpaddw_u16x32",
+        354u64 -> "vpsubw_u16x32",
+        355u64 -> "vpmullw_u16x32",
+        356u64 -> "vpaddusw_u16x32",
+        357u64 -> "vpsubusw_u16x32",
+        358u64 -> "vpminuw_u16x32",
+        359u64 -> "vpmaxuw_u16x32",
+        360u64 -> "vpand_u16x32",
+        361u64 -> "vpor_u16x32",
+        362u64 -> "vpxor_u16x32",
+        363u64 -> "vpaddq_i64x8",
+        364u64 -> "vpsubq_i64x8",
+        365u64 -> "vpand_i64x8",
+        366u64 -> "vpor_i64x8",
+        367u64 -> "vpxor_i64x8",
+        368u64 -> "vpaddb_i8x64",
+        369u64 -> "vpsubb_i8x64",
+        370u64 -> "vpaddsb_i8x64",
+        371u64 -> "vpsubsb_i8x64",
+        372u64 -> "vpminsb_i8x64",
+        373u64 -> "vpmaxsb_i8x64",
+        374u64 -> "vpand_i8x64",
+        375u64 -> "vpor_i8x64",
+        376u64 -> "vpxor_i8x64",
         _ -> ""
     }
 }

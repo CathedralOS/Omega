@@ -1,5 +1,5 @@
 // Executable image emission request kinds and application metadata settlement.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/image_request.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/image/image_request.rs` 1:1.
 
 use target_profile.omg as tp;
 

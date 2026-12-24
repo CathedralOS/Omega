@@ -1,6 +1,6 @@
 // Validate and seal target-owned ELF interpreter plans (`PT_INTERP` pathnames)
 // for Linux deployment profiles without probing the build host.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/elf_loader.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/image/elf_loader.rs` 1:1.
 
 use target_profile.omg as tp;
 

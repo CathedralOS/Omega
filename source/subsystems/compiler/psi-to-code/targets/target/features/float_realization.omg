@@ -1,7 +1,7 @@
 // Target-owned canonical floating-point operation realization table.
 // Uses `{compiler_foundation}/language-core/float_operations.omg` for O(1)
 // index classification without string scanning per operation.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/float_realization.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/features/float_realization.rs` 1:1.
 
 use {compiler_foundation}/language-core/intrinsics/float_operations.omg as fops;
 use {compiler_foundation}/language-core/bundled_files.omg as bf;

@@ -1,7 +1,7 @@
 // Canonical type identities and physical entry contract package commitments.
 // Uses `{compiler_foundation}/source-provenance/source_provenance.omg::entry_contract_digest`
 // for exact BLAKE3 source digest parity.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/entry_contract.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/image/entry_contract.rs` 1:1.
 
 use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/source-provenance/source_provenance.omg as prov;
