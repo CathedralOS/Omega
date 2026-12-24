@@ -5,6 +5,7 @@ use types/values/value_destinations.omg as destinations;
 use expressions/walk/work_stack.omg as work;
 use declarations/saved_subjects.omg;
 use expressions/calls/builtin_operators.omg as ops;
+use types/domains/domain_bindings_and_casts.omg as domains;
 use types/type_declarations.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -41,9 +42,14 @@ machine check_pattern(
                     let slot: u64 = |saved_subjects|::slot(value, 0);
                     match (value.generation != original.generation || slot >= tables.expressions.count || slot >= typed.expr_types.length) {
                         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0),
-                        false ->
-                            match (terminal && !|tside|::types_compatible(@typed.pool, subject, actual)) {
-                                true -> {
+                        false -> {
+                            // An unsuffixed integer literal pattern matching a policy-qualified
+                            // integer scrutinee lands at the policy carrier if it fits in range.
+                            let policy_int_literal: bool8 = actual == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, subject) == |tside|::TY_KIND_POLICY_INTEGER
+                                && |domains|::policy_operand(tables, value, actual, subject, typed) != actual;
+                            match {
+                                policy_int_literal -> {},
+                                terminal && !|tside|::types_compatible(@typed.pool, subject, actual) -> {
                                     // A transition compares a saved value. Unlike a match
                                     // destination this can compare distinct fixed widths.
                                     let equality: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
@@ -67,26 +73,21 @@ machine check_pattern(
                                         typed
                                     );
                                 },
-                                false ->
-                                    match (!|tside|::types_compatible(@typed.pool, subject, actual)) {
-                                        true ->
-                                            |tside|::record_refusal(
-                                                typed,
-                                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                                |queries|::expr_span_start(tables, value),
-                                                |queries|::expr_span_end(tables, value),
-                                                subject,
-                                                actual
-                                            ),
-                                        false ->
-                                            match (slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT)) {
-                                                true -> {
-                                                    typed.expr_types[slot] = subject;
-                                                },
-                                                false -> {}
-                                            }
-                                    }
-                            }
+                                !terminal && !|tside|::types_compatible(@typed.pool, subject, actual) ->
+                                    |tside|::record_refusal(
+                                        typed,
+                                        |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                        |queries|::expr_span_start(tables, value),
+                                        |queries|::expr_span_end(tables, value),
+                                        subject,
+                                        actual
+                                    ),
+                                !terminal && slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT) -> {
+                                    typed.expr_types[slot] = subject;
+                                },
+                                _ -> {}
+                            };
+                        }
                     };
                 },
                 |exprs|::MatchPattern::Destructure { pattern } -> {

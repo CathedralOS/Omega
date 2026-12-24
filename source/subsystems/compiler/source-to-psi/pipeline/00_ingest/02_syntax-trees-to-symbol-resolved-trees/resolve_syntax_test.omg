@@ -3316,3 +3316,134 @@ public machine test_nested_generic_state_call_resolves_static_args_twins()
     );
     require_ok(plain_sym != |rside|::SYMBOL_NONE && resolved.static_syms[0] == |rside|::SYMBOL_NONE);
 }
+
+public machine test_boundary_requirement_const_generic_call_arguments()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    // Twin 1 (positive): `boundary trait` requirement (`KIND_STATE`) with a `const`
+    // generic parameter enqueues `WORK_STATIC_ARGUMENT` and resolves `Cap` into
+    // `resolved.static_syms[0]`.
+    // Twin 2 (negative): identical `KIND_STATE` owned by a non-boundary `trait`
+    // leaves `resolved.static_syms[1]` unresolved (`SYMBOL_NONE`).
+    let source: @[u8] = "Env::get_variable Cap PlainEnv::get_variable";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+
+    let env_name: u32 = |rside|::intern_name(@mutable resolved.names, "Env");
+    let env_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, env_name, true, 0u32, 0u64, 3u64);
+    let get_name: u32 = |rside|::intern_name(@mutable resolved.names, "get_variable");
+    let get_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, env_sym, get_name, true, 0u32, 5u64, 17u64);
+    let cap_name: u32 = |rside|::intern_name(@mutable resolved.names, "Cap");
+    let cap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, |rside|::ROOT_SYMBOL, cap_name, false, 0u32, 18u64, 21u64);
+
+    let plain_name: u32 = |rside|::intern_name(@mutable resolved.names, "PlainEnv");
+    let plain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, plain_name, true, 1u32, 22u64, 30u64);
+    let plain_get_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, plain_sym, get_name, true, 0u32, 32u64, 44u64);
+    require_ok(env_sym > 0u32 && get_sym > 0u32 && cap_sym > 0u32 && plain_sym > 0u32 && plain_get_sym > 0u32);
+
+    match env_sym > 0u32 && get_sym > 0u32 && plain_get_sym > 0u32 && (env_sym as u64) <= |rside|::MAX_SYMBOLS && (get_sym as u64) <= |rside|::MAX_SYMBOLS
+            && (plain_get_sym as u64) <= |rside|::MAX_SYMBOLS {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            |rside|::mark_cold(@mutable resolved, |rside|::COLD_IS_BOUNDARY_TRAIT, (env_sym - 1u32) as u64);
+            resolved.symbol_is_boundary_trait[(env_sym - 1u32) as u64] = true;
+            resolved.type_parameters[(get_sym - 1u32) as u64] = make_span(0u64, 1u64);
+            resolved.generic_binders[(get_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: false, bounded: false, .. };
+            resolved.type_parameters[(plain_get_sym - 1u32) as u64] = make_span(0u64, 1u64);
+            resolved.generic_binders[(plain_get_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: false, bounded: false, .. };
+
+            mutable tables: |trees|::SyntaxTreeTables;
+            |trees|::clear(@mutable tables);
+            tables.text.sources[0].generation = 1u32;
+            mutable signatures: |machines|::MachinePage;
+            signatures.used = 0;
+            mutable parameters: |machines|::ParameterPage;
+            parameters.used = 0;
+
+            tables.expressions.path_count = 3;
+            tables.expressions.path_members[0] = make_ident(18u64, 21u64);
+            tables.expressions.path_members[1] = make_ident(0u64, 3u64);
+            tables.expressions.path_members[2] = make_ident(22u64, 30u64);
+            tables.expressions.static_count = 2;
+            tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name {
+                path: make_span(0u64, 1u64),
+                application: |exprs|::StaticSymbolApplication { .. }
+            };
+            tables.expressions.static_arguments[1] = |exprs|::StaticMachineArgument::Name {
+                path: make_span(0u64, 1u64),
+                application: |exprs|::StaticSymbolApplication { .. }
+            };
+            tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+                members: make_span(1u64, 1u64),
+                extra: |exprs|::store_name_extra(
+                    @mutable tables.expressions,
+                    make_ident(0u64, 3u64),
+                    make_span(1u64, 1u64),
+                    |exprs|::StaticSymbolApplication { .. }
+                )
+            };
+            tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+                members: |rel|::PageHandleSpan { .. },
+                extra: |exprs|::store_name_extra(
+                    @mutable tables.expressions,
+                    make_ident(5u64, 17u64),
+                    |rel|::PageHandleSpan { .. },
+                    |exprs|::StaticSymbolApplication { .. }
+                )
+            };
+            tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+                slot: |exprs|::store_call(
+                    @mutable tables.expressions,
+                    |exprs|::TableCallExpression {
+                        receiver: make_handle(0u64),
+                        callee: make_handle(1u64),
+                        target: make_ident(5u64, 17u64),
+                        target_is_static: true,
+                        machine_arguments: make_span(0u64, 1u64),
+                        ..
+                    }
+                )
+            };
+            tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name {
+                members: make_span(2u64, 1u64),
+                extra: |exprs|::store_name_extra(
+                    @mutable tables.expressions,
+                    make_ident(22u64, 30u64),
+                    make_span(2u64, 1u64),
+                    |exprs|::StaticSymbolApplication { .. }
+                )
+            };
+            tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name {
+                members: |rel|::PageHandleSpan { .. },
+                extra: |exprs|::store_name_extra(
+                    @mutable tables.expressions,
+                    make_ident(32u64, 44u64),
+                    |rel|::PageHandleSpan { .. },
+                    |exprs|::StaticSymbolApplication { .. }
+                )
+            };
+            tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
+                slot: |exprs|::store_call(
+                    @mutable tables.expressions,
+                    |exprs|::TableCallExpression {
+                        receiver: make_handle(3u64),
+                        callee: make_handle(4u64),
+                        target: make_ident(32u64, 44u64),
+                        target_is_static: true,
+                        machine_arguments: make_span(1u64, 1u64),
+                        ..
+                    }
+                )
+            };
+            tables.expressions.count = 6;
+
+            _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2u64), |rside|::ROOT_SYMBOL, @mutable resolved);
+            require_ok(|resolver|::is_ok(@resolved) && resolved.expr_syms[2] == get_sym && resolved.static_syms[0] == cap_sym);
+
+            _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(5u64), |rside|::ROOT_SYMBOL, @mutable resolved);
+            require_ok(|resolver|::is_ok(@resolved) && resolved.static_syms[1] == |rside|::SYMBOL_NONE);
+        }
+    };
+}

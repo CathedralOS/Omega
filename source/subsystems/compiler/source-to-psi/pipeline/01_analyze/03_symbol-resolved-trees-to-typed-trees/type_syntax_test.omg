@@ -8342,3 +8342,112 @@ public machine test_nested_generic_state_direct_signature_twins()
     let bad_sig: u32 = |calls|::direct_signature(@tables, @resolved, bad_call, inner_sym, |tside|::TYPE_U8, 1u64, 0u64, 10u64, @mutable typed);
     require_ok(bad_sig == |tside|::TYPE_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
 }
+
+public machine test_policy_integer_literal_pattern_arms_twins()
+    satisfies PolicyIntegerBindingTests::run
+    crashes? Trap {
+    // Positive twins: unsuffixed integer literal arms (`1`) matching a `TY_KIND_POLICY_INTEGER`
+    // scrutinee in both `transition` and `match` land at the policy carrier when in range.
+    // Negative twins: out-of-range literal (`999` vs `i8 in Wrapping`) and explicitly suffixed
+    // literal (`1i64` vs `i64 in Wrapping`) both refuse with TYPE_REFUSAL_TYPE_MISMATCH.
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(
+            @mutable tables.expressions,
+            |numbers|::IntegerLiteral { magnitude: 1u64, has_landing: false, .. },
+            |rel|::SyntaxSpan { .. },
+            0
+        )
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(
+            @mutable tables.expressions,
+            |numbers|::IntegerLiteral { magnitude: 999u64, has_landing: false, .. },
+            |rel|::SyntaxSpan { .. },
+            0
+        )
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(
+            @mutable tables.expressions,
+            |numbers|::IntegerLiteral { magnitude: 1u64, has_landing: true, .. },
+            |rel|::SyntaxSpan { .. },
+            0
+        )
+    };
+    tables.expressions.count = 4u64;
+    tables.statements.dispatches.patterns[0] = |flow|::DispatchPattern {
+        pattern: |exprs|::MatchPattern::Value { value: make_handle(1u64) },
+        ..
+    };
+    tables.statements.dispatches.patterns[1] = |flow|::DispatchPattern {
+        pattern: |exprs|::MatchPattern::Value { value: make_handle(2u64) },
+        ..
+    };
+    tables.statements.dispatches.patterns[2] = |flow|::DispatchPattern {
+        pattern: |exprs|::MatchPattern::Value { value: make_handle(3u64) },
+        ..
+    };
+    tables.statements.dispatches.used.patterns = 3u32;
+    tables.expressions.patterns[0] = |exprs|::MatchPattern::Value { value: make_handle(1u64) };
+    tables.expressions.pattern_count = 1u32;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable parameters: |machines|::ParameterPage;
+
+    // Positive twin 1: `transition` on `i64 in Wrapping` with unsuffixed `1`.
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let wrapping_i64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I64, 7u32, 0u32);
+    let wrapping_i8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I8, 7u32, 0u32);
+    typed.expr_types[0] = wrapping_i64;
+    typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
+    let t_ok: |work|::ExprWorkItem = |work|::ExprWorkItem {
+        kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
+        handle: make_handle(0u64),
+        index: 0u32,
+        ..
+    };
+    |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], t_ok, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[1] == |tside|::TYPE_I64);
+
+    // Positive twin 2: `match` on `i64 in Wrapping` with unsuffixed `1`.
+    typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
+    let m_ok: |work|::ExprWorkItem = |work|::ExprWorkItem {
+        kind: |work|::WORK_CHECK_MATCH_PATTERN,
+        handle: make_handle(0u64),
+        index: 0u32,
+        ..
+    };
+    |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], m_ok, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[1] == |tside|::TYPE_I64);
+
+    // Negative twin 1: `transition` on `i8 in Wrapping` with out-of-range `999`.
+    typed.expr_types[0] = wrapping_i8;
+    typed.expr_types[2] = |tside|::TYPE_UNTYPED_INT;
+    let t_oob: |work|::ExprWorkItem = |work|::ExprWorkItem {
+        kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
+        handle: make_handle(0u64),
+        index: 1u32,
+        ..
+    };
+    |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], t_oob, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // Negative twin 2: `transition` on `i64 in Wrapping` with explicitly typed `1i64`.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    typed.expr_types[0] = wrapping_i64;
+    typed.expr_types[3] = |tside|::TYPE_I64;
+    let t_typed: |work|::ExprWorkItem = |work|::ExprWorkItem {
+        kind: |work|::WORK_CHECK_DISPATCH_PATTERN,
+        handle: make_handle(0u64),
+        index: 2u32,
+        ..
+    };
+    |patterns|::check_pattern(@tables.spellings, @tables, @resolved, @parameters.items[..], t_typed, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
