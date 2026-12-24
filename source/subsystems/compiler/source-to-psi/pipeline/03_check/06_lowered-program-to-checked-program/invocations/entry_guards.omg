@@ -3903,6 +3903,16 @@ machine caller_linear_guard_entails(
                                 negative
                             )));
                             let same_rhs: bool8 = same_base(r.base, right);
+                            let le_rhs: bool8 = !equal && !same_rhs && right.local != 0u32 && r.base.local != 0u32 && caller_orders_subject(
+                                program,
+                                caller_machine_idx,
+                                right,
+                                r.base,
+                                false,
+                                branches,
+                                positive,
+                                negative
+                            );
                             let lhs_total: i128 = a.offset +% b.offset +% (c_rc as i128);
                             let rhs_total: i128 = r.offset +% (right_const as i128);
                             (same_lhs || le_lhs) && (
@@ -3911,7 +3921,12 @@ machine caller_linear_guard_entails(
                                         true -> c_eq && lhs_total == rhs_total,
                                         false -> lhs_total <= rhs_total
                                     }
-                                ) || (!equal && r.base.local == 0u32 && !r.base.is_length && bounded_caller_rhs_entails(program, right, lhs_total, rhs_total))
+                                ) || (le_rhs && lhs_total <= rhs_total) || (!equal && r.base.local == 0u32 && !r.base.is_length && bounded_caller_rhs_entails(
+                                    program,
+                                    right,
+                                    lhs_total,
+                                    rhs_total
+                                ))
                             )
                         },
                         _ -> false
@@ -5528,6 +5543,9 @@ machine subject_le_direct(
                     |ir|::ScalarGuard::SubConstUpper { value, upper,.. } -> subject_eq(value, lo) && subject_eq(upper, hi),
                     |ir|::ScalarGuard::LengthBound { value, collection } ->
                         !value.is_length && !collection.is_length && subject_eq(value, lo) && hi.is_length && hi.local == collection.local && hi.field == collection.field,
+                    |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                        carrier == |types|::TYPE_U64 && right_const == 0u64 && right.local != 0u32 && subject_eq(right, hi) && (subject_eq(left_a, lo)
+                            || subject_eq(left_b, lo)),
                     _ -> false
                 };
                 transition hit {
@@ -5579,6 +5597,9 @@ machine subject_le_in_guards(
                 let step: bool8 = g.machine_id == machine_idx && g.carrier == carrier && match g.predicate {
                     |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
                         upper_prefix == 0u32 && subject_eq(lower, lo) && subject_le_direct(program, machine_idx, carrier, upper, hi),
+                    |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                        carrier == |types|::TYPE_U64 && right_const == 0u64 && right.local != 0u32 && (subject_eq(left_a, lo) || subject_eq(left_b, lo))
+                            && subject_le_direct(program, machine_idx, carrier, right, hi),
                     _ -> false
                 };
                 transition step {
