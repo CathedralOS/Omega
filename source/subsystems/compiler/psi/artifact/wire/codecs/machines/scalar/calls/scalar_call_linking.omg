@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use codecs/machines/records/closed_callbacks.omg as callbacks;
 use codecs/machines/scalar/rows/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
@@ -428,6 +429,21 @@ public machine substitute(
                 |conditions|::Operand::Value { id as actual } -> |conditions|::Term::Affine { id: actual, width: width, scale: scale, offset: offset },
                 _ -> |conditions|::Term::Invalid
             },
+        |conditions|::Term::ScaledSum { addend, factor, scale, width } ->
+            match bind(|conditions|::Operand::Value { id: addend }, params, args, table, caller, arguments, inputs, prior) {
+                |conditions|::Operand::Value { id as actual_addend } ->
+                    match bind(|conditions|::Operand::Value { id: factor }, params, args, table, caller, arguments, inputs, prior) {
+                        |conditions|::Operand::Value { id as actual_factor } ->
+                            |conditions|::Term::ScaledSum {
+                                addend: actual_addend,
+                                factor: actual_factor,
+                                scale: scale,
+                                width: width
+                            },
+                        _ -> |conditions|::Term::Invalid
+                    },
+                _ -> |conditions|::Term::Invalid
+            },
         |conditions|::Term::Additive { left, right, subtract } -> {
             let a: |conditions|::Operand = bind(left, params, args, table, caller, arguments, inputs, prior);
             let b: |conditions|::Operand = bind(right, params, args, table, caller, arguments, inputs, prior);
@@ -524,7 +540,15 @@ machine proves_call(
             goal.right = actual(goal.right, table, caller, block, arguments, span, params, args, prior);
             // A syntactically identical expression can still overflow.
             let arithmetic: bool8 = goal.left in |conditions|::Term::Additive || goal.right in |conditions|::Term::Additive;
-            transition (!arithmetic && |conditions|::proved(@caller.requirements, goal)) || satisfies_range(
+            transition (!arithmetic && |conditions|::proved(@caller.requirements, goal)) || prove_scaled_sum_goal(
+                    table,
+                    caller,
+                    block,
+                    arguments,
+                    caller_params,
+                    prior,
+                    goal
+                ) || satisfies_range(table, caller, block, arguments, caller_params, prior, goal) || prove_upper_from_scaled_sum(
                     table,
                     caller,
                     block,
@@ -535,6 +559,237 @@ machine proves_call(
                 ) {
                 false -> false,
                 true -> proves_call(table, caller, block, arguments, caller_params, callee, count - 1, params, args, ops, at)
+            }
+        }
+    }
+
+    machine const_bits_of(
+        prior: @[|scalar|::ScalarOperation],
+        id: u64
+    ) -> i128 {
+        let idx: u64 = |crash_guards|::producer(prior, prior.length, id);
+        match idx < prior.length && prior[idx].kind == |scalar|::INTEGER_CONSTANT && !prior[idx].result.scalar_type.signed {
+            true -> prior[idx].constant as i128,
+            false -> -1i128
+        }
+    }
+
+    machine prove_scaled_sum_delta(
+        caller: @|scalar|::ScalarBodyResult,
+        prior: @[|scalar|::ScalarOperation],
+        addend: u64,
+        factor: u64,
+        scale: u64,
+        width: u16,
+        endpoint: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let ai: u64 = |crash_guards|::producer(prior, prior.length, addend);
+        let fi: u64 = |crash_guards|::producer(prior, prior.length, factor);
+        transition {
+            remaining == 0u64 || remaining > caller.requirements.rows.length -> false,
+            _ -> {
+                let fact: |conditions|::Comparison = caller.requirements.rows[remaining - 1u64];
+                match fact.relation == |proposition|::LESS_OR_EQUAL {
+                    true ->
+                        match fact.left {
+                            |conditions|::Term::ScaledSum { addend as pa, factor as pf, scale as ps, width as pw } ->
+                                match fact.right {
+                                    |conditions|::Term::Constant { bits as pep } -> {
+                                        let direct: bool8 = pa == addend && pf == factor && ps == scale && pw == width && pep <= endpoint;
+                                        let step_ok: bool8 = match ai < prior.length && fi < prior.length && prior[ai].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT
+                                                && prior[fi].kind == |structural|::OP_EXACT_INTEGER_ADD && prior[ai].left == pa && prior[fi].left == pf
+                                                && ps == scale && pw == width && pep <= endpoint {
+                                            true -> {
+                                                let k: i128 = const_bits_of(prior, prior[ai].right);
+                                                let q: i128 = const_bits_of(prior, prior[fi].right);
+                                                k >= 0i128 && q >= 0i128 && scale > 0u64 && (q as u128) <= (k as u128) / (scale as u128)
+                                            },
+                                            false -> false
+                                        };
+                                        transition direct || step_ok {
+                                            true -> true,
+                                            false -> prove_scaled_sum_delta(caller, prior, addend, factor, scale, width, endpoint, remaining - 1u64)
+                                        }
+                                    },
+                                    _ -> prove_scaled_sum_delta(caller, prior, addend, factor, scale, width, endpoint, remaining - 1u64)
+                                },
+                            _ -> prove_scaled_sum_delta(caller, prior, addend, factor, scale, width, endpoint, remaining - 1u64)
+                        },
+                    false -> prove_scaled_sum_delta(caller, prior, addend, factor, scale, width, endpoint, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine prove_scaled_sum_goal(
+        table: @|scalar|::ScalarBlocks,
+        caller: @|scalar|::ScalarBodyResult,
+        block: u64,
+        arguments: @[u64],
+        caller_params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        goal: |conditions|::Comparison
+    ) -> bool8 {
+        transition goal.relation != |proposition|::LESS_OR_EQUAL {
+            true -> false,
+            false ->
+                match goal.left {
+                    |conditions|::Term::ScaledSum { addend, factor, scale, width } ->
+                        match goal.right {
+                            |conditions|::Term::Constant { bits as endpoint } -> {
+                                let ty: |scalar|::ScalarType = |scalar|::unsigned_type(width);
+                                let a_raw: |ranges|::ScalarInterval = |range_evidence|::term_range(
+                                    |conditions|::Term::Value { id: addend },
+                                    ty,
+                                    table,
+                                    caller,
+                                    arguments,
+                                    caller_params,
+                                    prior
+                                );
+                                let f_raw: |ranges|::ScalarInterval = |range_evidence|::term_range(
+                                    |conditions|::Term::Value { id: factor },
+                                    ty,
+                                    table,
+                                    caller,
+                                    arguments,
+                                    caller_params,
+                                    prior
+                                );
+                                let a_iv: |ranges|::ScalarInterval = |range_evidence|::guarded_range(table, caller, prior, arguments, block, addend, a_raw);
+                                let f_iv: |ranges|::ScalarInterval = |range_evidence|::guarded_range(table, caller, prior, arguments, block, factor, f_raw);
+                                let by_interval: bool8 = a_iv.valid && f_iv.valid && a_iv.hi >= 0i128 && f_iv.hi >= 0i128 && scale > 0u64 && (a_iv.hi as u128) <= (endpoint as u128)
+                                    && (f_iv.hi as u128) <= ((endpoint as u128) - (a_iv.hi as u128)) / (scale as u128);
+                                by_interval || prove_scaled_sum_delta(caller, prior, addend, factor, scale, width, endpoint, caller.requirements.count)
+                            },
+                            _ -> false
+                        },
+                    _ -> false
+                }
+        }
+    }
+
+    machine prove_upper_from_scaled_sum(
+        table: @|scalar|::ScalarBlocks,
+        caller: @|scalar|::ScalarBodyResult,
+        block: u64,
+        arguments: @[u64],
+        caller_params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        goal: |conditions|::Comparison
+    ) -> bool8 {
+        transition goal.relation != |proposition|::LESS_OR_EQUAL && goal.relation != |proposition|::LESS {
+            true -> false,
+            false ->
+                match goal.right {
+                    |conditions|::Term::Constant { bits as limit } ->
+                        match goal.left {
+                            |conditions|::Term::Value { id as target } -> {
+                                let ti: u64 = |crash_guards|::producer(prior, prior.length, target);
+                                let add_const: i128 = match ti < prior.length && prior[ti].kind == |structural|::OP_EXACT_INTEGER_ADD {
+                                    true -> const_bits_of(prior, prior[ti].right),
+                                    false -> -1i128
+                                };
+                                let from_add: bool8 = add_const >= 0i128;
+                                let base_id: u64 = match from_add {
+                                    true -> prior[ti].left,
+                                    false -> target
+                                };
+                                let delta: u128 = match add_const >= 0i128 {
+                                    true -> add_const as u128,
+                                    false -> 0u128
+                                };
+                                scan_upper_scaled_sum(
+                                    table,
+                                    caller,
+                                    block,
+                                    arguments,
+                                    caller_params,
+                                    prior,
+                                    base_id,
+                                    delta,
+                                    limit as u128,
+                                    goal.relation == |proposition|::LESS,
+                                    caller.requirements.count
+                                )
+                            },
+                            _ -> false
+                        },
+                    _ -> false
+                }
+        }
+    }
+
+    machine scan_upper_scaled_sum(
+        table: @|scalar|::ScalarBlocks,
+        caller: @|scalar|::ScalarBodyResult,
+        block: u64,
+        arguments: @[u64],
+        caller_params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        target_factor: u64,
+        delta: u128,
+        limit: u128,
+        strict: bool8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0u64 || remaining > caller.requirements.rows.length -> false,
+            _ -> {
+                let fact: |conditions|::Comparison = caller.requirements.rows[remaining - 1u64];
+                let ok: bool8 = match fact.relation == |proposition|::LESS_OR_EQUAL {
+                    true ->
+                        match fact.left {
+                            |conditions|::Term::ScaledSum { addend, factor, scale, width } ->
+                                match fact.right {
+                                    |conditions|::Term::Constant { bits as endpoint } ->
+                                        match factor == target_factor && scale > 0u64 {
+                                            true -> {
+                                                let ty: |scalar|::ScalarType = |scalar|::unsigned_type(width);
+                                                let a_raw: |ranges|::ScalarInterval = |range_evidence|::term_range(
+                                                    |conditions|::Term::Value { id: addend },
+                                                    ty,
+                                                    table,
+                                                    caller,
+                                                    arguments,
+                                                    caller_params,
+                                                    prior
+                                                );
+                                                let a_iv: |ranges|::ScalarInterval = |range_evidence|::guarded_range(
+                                                    table,
+                                                    caller,
+                                                    prior,
+                                                    arguments,
+                                                    block,
+                                                    addend,
+                                                    a_raw
+                                                );
+                                                match a_iv.valid && a_iv.lo >= 0i128 && (a_iv.lo as u128) <= (endpoint as u128) {
+                                                    true -> {
+                                                        let max_factor: u128 = ((endpoint as u128) - (a_iv.lo as u128)) / (scale as u128);
+                                                        match strict {
+                                                            true -> delta < limit && max_factor < limit - delta,
+                                                            false -> delta <= limit && max_factor <= limit - delta
+                                                        }
+                                                    },
+                                                    false -> false
+                                                }
+                                            },
+                                            false -> false
+                                        },
+                                    _ -> false
+                                },
+                            _ -> false
+                        },
+                    false -> false
+                };
+                transition ok {
+                    true -> true,
+                    false -> scan_upper_scaled_sum(table, caller, block, arguments, caller_params, prior, target_factor, delta, limit, strict, remaining - 1u64)
+                }
             }
         }
     }
@@ -555,6 +810,7 @@ machine proves_call(
             |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Constant { .. } -> term,
             |conditions|::Term::Affine { .. } -> |conditions|::Term::Invalid,
+            |conditions|::Term::ScaledSum { .. } -> substitute(term, params, args, table, caller, arguments, inputs, prior),
             |conditions|::Term::Additive { .. } -> substitute(term, params, args, table, caller, arguments, inputs, prior),
             |conditions|::Term::Field { place, slot } -> {
                 actual_field(table, caller, block, arguments, inputs, prior, place, slot)

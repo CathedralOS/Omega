@@ -2124,6 +2124,7 @@ public machine encode_cast(
 public const SCALAR_PROP_EQUAL: u8 = 4u8;
 public const SCALAR_PROP_LESS_THAN: u8 = 5u8;
 public const SCALAR_PROP_LESS_OR_EQUAL: u8 = 6u8;
+public const SCALAR_PROP_MATH_LESS_OR_EQUAL: u8 = 16u8;
 public const MAX_MACHINE_CONTRACT_PROPS: u64 = 32u64;
 
 public data ScalarContractProp [copy] {
@@ -2201,6 +2202,25 @@ machine canonical_contract_prop(
     }
 }
 
+machine write_math_value(
+    writer: @mutable Payload,
+    id: u64
+) {
+    tag(writer, 2u8);
+    carrier(writer);
+    word(writer, id);
+}
+
+machine write_math_unsigned_literal(
+    writer: @mutable Payload,
+    value: u64
+) {
+    tag(writer, 1u8);
+    tag(writer, 0u8);
+    word(writer, value);
+    word(writer, 0u64);
+}
+
 public machine encode_scalar_contract_prop(
     writer: @mutable Payload,
     prop: ScalarContractProp
@@ -2209,6 +2229,31 @@ public machine encode_scalar_contract_prop(
     let left_ok: bool8 = prop.left_value_id != 0u64 || (prop.left_literal >= bounds.minimum && prop.left_literal <= bounds.maximum);
     let right_ok: bool8 = prop.right_value_id != 0u64 || (prop.right_literal >= bounds.minimum && prop.right_literal <= bounds.maximum);
     transition {
+        prop.relation_tag == SCALAR_PROP_MATH_LESS_OR_EQUAL -> {
+            transition prop.carrier.tag != |places|::SCALAR_INTEGER || prop.carrier.signed || prop.carrier.width == 0u16 || prop.carrier.width > 64u16
+                    || !bounds.valid || prop.left_value_id == 0u64 || prop.right_value_id == 0u64 || prop.left_value_id == prop.right_value_id
+                    || prop.left_literal <= 0i128 || prop.left_literal >(18446744073709551615u64 as i128) || prop.right_literal < 0i128 || prop.right_literal >(18446744073709551615u64 as i128) {
+                true -> false,
+                false -> {
+                    writer.carrier = prop.carrier;
+                    count(writer, 1u32);
+                    tag(writer, SCALAR_PROP_MATH_LESS_OR_EQUAL);
+                    count(writer, 5u32);
+                    write_math_value(writer, prop.left_value_id);
+                    write_math_value(writer, prop.right_value_id);
+                    write_math_unsigned_literal(writer, prop.left_literal as u64);
+                    tag(writer, 5u8);
+                    count(writer, 1u32);
+                    count(writer, 2u32);
+                    tag(writer, 3u8);
+                    count(writer, 0u32);
+                    count(writer, 3u32);
+                    count(writer, 1u32);
+                    write_math_unsigned_literal(writer, prop.right_literal as u64);
+                    writer.cursor.ok
+                }
+            }
+        },
         prop.relation_tag < SCALAR_PROP_EQUAL || prop.relation_tag > SCALAR_PROP_LESS_OR_EQUAL -> false,
         prop.carrier.tag != |places|::SCALAR_INTEGER || !bounds.valid -> false,
         prop.left_value_id == 0u64 && prop.right_value_id == 0u64 -> false,

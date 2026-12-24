@@ -202,8 +202,17 @@ machine commit_clauses(
                 left: operand(prop.left_value_id, prop.left_literal),
                 right: operand(prop.right_value_id, prop.right_literal)
             };
-            transition (prop.relation_tag == |evidence|::SCALAR_PROP_EQUAL || prop.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN || prop.relation_tag == |evidence|::SCALAR_PROP_LESS_OR_EQUAL)
-                    && |comparison|::hash_proposition_for_commitment(enc, clause) {
+            transition (prop.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && prop.left_literal > 0i128 && prop.left_literal <= (18446744073709551615u64 as i128)
+                    && prop.right_literal >= 0i128 && prop.right_literal <= (18446744073709551615u64 as i128) && |comparison|::hash_embedded_sum_for_commitment(
+                    enc,
+                    prop.carrier.width,
+                    prop.carrier.signed,
+                    prop.left_value_id,
+                    prop.right_value_id,
+                    prop.left_literal as u64,
+                    prop.right_literal as u64
+                )) || ((prop.relation_tag == |evidence|::SCALAR_PROP_EQUAL || prop.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN || prop.relation_tag == |evidence|::SCALAR_PROP_LESS_OR_EQUAL)
+                    && |comparison|::hash_proposition_for_commitment(enc, clause)) {
                 false -> false,
                 true -> commit_clauses(enc, props, first + 1, count - 1)
             }

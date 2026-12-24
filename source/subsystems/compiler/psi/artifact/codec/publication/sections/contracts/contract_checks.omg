@@ -50,8 +50,13 @@ machine prop_is_well_formed_require(
         true -> prop.right_literal >= range.minimum && prop.right_literal <= range.maximum,
         false -> |scalar|::same_type(find_scalar_param_type(input, spec, prop.right_value_id, 0u64), prop.carrier)
     };
-    prop.relation_tag >= |evidence|::SCALAR_PROP_EQUAL && prop.relation_tag <= |evidence|::SCALAR_PROP_LESS_OR_EQUAL && range.valid && (prop.left_value_id != 0u64
-        || prop.right_value_id != 0u64) && left_ok && right_ok
+    (prop.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && range.valid && !prop.carrier.signed && prop.carrier.width <= 64u16 && prop.left_value_id != 0u64
+        && prop.right_value_id != 0u64 && prop.left_value_id != prop.right_value_id && prop.left_literal > 0i128 && prop.right_literal >= 0i128
+        && |scalar|::same_type(find_scalar_param_type(input, spec, prop.left_value_id, 0u64), prop.carrier) && |scalar|::same_type(
+        find_scalar_param_type(input, spec, prop.right_value_id, 0u64),
+        prop.carrier
+    )) || (prop.relation_tag >= |evidence|::SCALAR_PROP_EQUAL && prop.relation_tag <= |evidence|::SCALAR_PROP_LESS_OR_EQUAL && range.valid && (prop.left_value_id != 0u64
+        || prop.right_value_id != 0u64) && left_ok && right_ok)
 }
 
 machine prop_is_well_formed_ensure(
@@ -143,10 +148,37 @@ machine apply_requires_to_env(
                 false -> false,
                 true -> {
                     let prop: |evidence|::ScalarContractProp = input.contract_requires[slot];
-                    let target_id: u64 = match prop.left_value_id != 0u64 && prop.right_value_id == 0u64 {
+                    match prop.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && prop.left_literal > 0i128 && prop.right_literal >= 0i128 {
+                        true -> {
+                            match prop.left_value_id > 0u64 && prop.left_value_id < 256u64 {
+                                true -> {
+                                    env[prop.left_value_id] = |ranges|::constrain(
+                                        env[prop.left_value_id],
+                                        |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+                                        true,
+                                        prop.right_literal
+                                    );
+                                },
+                                false -> {}
+                            };
+                            match prop.right_value_id > 0u64 && prop.right_value_id < 256u64 {
+                                true -> {
+                                    env[prop.right_value_id] = |ranges|::constrain(
+                                        env[prop.right_value_id],
+                                        |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+                                        true,
+                                        prop.right_literal / prop.left_literal
+                                    );
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    let target_id: u64 = match prop.relation_tag != |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && prop.left_value_id != 0u64 && prop.right_value_id == 0u64 {
                         true -> prop.left_value_id,
                         false ->
-                            match prop.right_value_id != 0u64 && prop.left_value_id == 0u64 {
+                            match prop.relation_tag != |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && prop.right_value_id != 0u64 && prop.left_value_id == 0u64 {
                                 true -> prop.right_value_id,
                                 false -> 0u64
                             }
@@ -385,6 +417,38 @@ machine caller_requires_directly_proves(
     }
 }
 
+machine caller_requires_embedded_sum_proves(
+    input: @|canon|::CanonicalPublishInput,
+    caller: |canon|::PublishedMachineSpec,
+    addend_id: u64,
+    factor_id: u64,
+    scale: i128,
+    endpoint: i128,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires offset <= count
+    terminates by count - offset {
+    transition offset == count {
+        true -> false,
+        false -> {
+            let slot: u64 = (caller.first_contract_require as u64) +| offset;
+            transition slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
+                false -> false,
+                true -> {
+                    let req: |evidence|::ScalarContractProp = input.contract_requires[slot];
+                    let direct: bool8 = req.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && req.left_value_id == addend_id && req.right_value_id == factor_id
+                        && req.left_literal == scale && req.right_literal <= endpoint;
+                    transition direct {
+                        true -> true,
+                        false -> caller_requires_embedded_sum_proves(input, caller, addend_id, factor_id, scale, endpoint, count, offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine call_args_satisfy_callee_requires(
     input: @|canon|::CanonicalPublishInput,
     caller: |canon|::PublishedMachineSpec,
@@ -446,16 +510,31 @@ machine call_args_satisfy_callee_requires(
                         _ -> |ranges|::ScalarInterval { .. }
                     };
                     let same_val: bool8 = left_arg_id != 0u64 && left_arg_id == right_arg_id;
-                    let ok: bool8 = |ranges|::satisfy(left_iv, right_iv, same_val, req.relation_tag) || (left_arg_id != 0u64 && right_arg_id != 0u64
-                        && caller_requires_directly_proves(
-                        input,
-                        caller,
-                        left_arg_id,
-                        right_arg_id,
-                        req.relation_tag,
-                        caller.contract_require_count as u64,
-                        0u64
-                    ));
+                    let ok: bool8 = match req.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL {
+                        true ->
+                            (left_iv.valid && right_iv.valid && left_iv.hi >= 0i128 && right_iv.hi >= 0i128 && req.left_literal > 0i128 && req.right_literal >= 0i128
+                                && left_iv.hi <= req.right_literal && (right_iv.hi as u128) <= ((req.right_literal - left_iv.hi) as u128) / (req.left_literal as u128))
+                                || (left_arg_id != 0u64 && right_arg_id != 0u64 && caller_requires_embedded_sum_proves(
+                                input,
+                                caller,
+                                left_arg_id,
+                                right_arg_id,
+                                req.left_literal,
+                                req.right_literal,
+                                caller.contract_require_count as u64,
+                                0u64
+                            )),
+                        false ->
+                            |ranges|::satisfy(left_iv, right_iv, same_val, req.relation_tag) || (left_arg_id != 0u64 && right_arg_id != 0u64 && caller_requires_directly_proves(
+                                input,
+                                caller,
+                                left_arg_id,
+                                right_arg_id,
+                                req.relation_tag,
+                                caller.contract_require_count as u64,
+                                0u64
+                            ))
+                    };
                     transition ok {
                         true -> call_args_satisfy_callee_requires(input, caller, callee, arg_start, arg_count, env, count, offset + 1u64),
                         false -> false
