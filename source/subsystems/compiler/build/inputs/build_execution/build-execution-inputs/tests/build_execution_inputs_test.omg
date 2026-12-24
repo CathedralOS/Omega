@@ -363,15 +363,15 @@ public machine test_prelude_selects_only_admitted_build_sources()
     |sources|::set(@mutable selection, 9, false);
     let original: u8 = pool[42];
     pool[42] = 0;
-    let altered: |prelude|::PreludeSources = |prelude|::install_prelude(decision, 0, @files[..], @pool[..], @mutable selection);
+    let altered: |prelude|::PreludeSources = install_prelude_for_test(decision, 0, @files[..], @pool[..], @mutable selection);
     require_true(altered.status == |prelude|::PRELUDE_INVALID_SOURCE && !|sources|::active(@selection, 1));
     pool[42] = original;
     let bytes: @[u8] = @pool[..];
     let disabled: |vocabulary|::BuildPreludeDecision = |vocabulary|::BuildPreludeDecision { .. };
-    let skipped: |prelude|::PreludeSources = |prelude|::install_prelude(disabled, 0, @files[..], bytes, @mutable selection);
+    let skipped: |prelude|::PreludeSources = install_prelude_for_test(disabled, 0, @files[..], bytes, @mutable selection);
     require_true(skipped.status == |prelude|::PRELUDE_OK && skipped.count == 0 && !|sources|::active(@selection, 1));
     files[9].origin = |custody|::SOURCE_ORIGIN_USER;
-    let forged: |prelude|::PreludeSources = |prelude|::install_prelude(decision, 0, @files[..], bytes, @mutable selection);
+    let forged: |prelude|::PreludeSources = install_prelude_for_test(decision, 0, @files[..], bytes, @mutable selection);
     require_true(forged.status == |prelude|::PRELUDE_INVALID_SOURCE && forged.count == 0 && !|sources|::active(@selection, 1));
     files[9].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
     let missing: |prelude|::PreludeSources = |prelude|::bind_prelude(decision, 0, @files[..9], bytes);
@@ -391,10 +391,10 @@ public machine test_prelude_selects_only_admitted_build_sources()
     require_true(truncated.status == |prelude|::PRELUDE_INVALID_SOURCE);
     files[9].source.len = saved_length;
     |sources|::set(@mutable selection, 0, false);
-    let unselected: |prelude|::PreludeSources = |prelude|::install_prelude(decision, 0, @files[..], bytes, @mutable selection);
+    let unselected: |prelude|::PreludeSources = install_prelude_for_test(decision, 0, @files[..], bytes, @mutable selection);
     require_true(unselected.status == |prelude|::PRELUDE_UNSELECTED && !|sources|::active(@selection, 9));
     |sources|::set(@mutable selection, 0, true);
-    let installed: |prelude|::PreludeSources = |prelude|::install_prelude(decision, 0, @files[..], bytes, @mutable selection);
+    let installed: |prelude|::PreludeSources = install_prelude_for_test(decision, 0, @files[..], bytes, @mutable selection);
     require_true(installed.status == |prelude|::PRELUDE_OK && installed.count == 28 && installed.has_alias && installed.alias_source_id == 0);
     require_true(installed.source_ids[0] == 1 && installed.source_ids[1] == 2 && installed.source_ids[8] == 9);
     require_true(|prelude|::prelude_selected(@installed, @selection) && |sources|::active(@selection, 0));
@@ -1177,6 +1177,19 @@ public machine test_implicit_core_sources_share_the_authored_build_page()
     }
 }
 
+machine install_prelude_for_test(
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    selection: @mutable |sources|::SourceSelection
+) -> |prelude|::PreludeSources {
+    mutable scratch: [bool8; |sources|::SRC_MAX_FILES];
+    let kind: u8 = |sources|::kind(selection);
+    let length: u64 = |sources|::length(selection);
+    |prelude|::install_prelude_slices(decision, entry_source_id, files, bytes, kind, |sources|::flags_mut(selection), length, @mutable scratch[..])
+}
+
 public machine test_wired_all_build_execution_inputs_entrypoints()
     satisfies BuildExecutionInputsTests::run
     crashes? Trap {
@@ -1184,7 +1197,9 @@ public machine test_wired_all_build_execution_inputs_entrypoints()
     mutable imps: |authored|::EntryImports;
     |bei_ep|::bei_reset_imports(@mutable imps);
     require_true(imps.count == 0u64);
-    require_true(|bei_ep|::bei_local_sources_begin("build.omg", @mutable imps));
+    mutable hdr: |authored|::EntryImportsHeader;
+    mutable paths_buf: [u8; 64];
+    require_true(|bei_ep|::bei_local_sources_begin_slices("build.omg", @mutable hdr, @mutable paths_buf[..]));
 
     // 2. execution_and_snapshot + restricted_requests
     let net_on: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_GRANTED };
@@ -1231,8 +1246,16 @@ public machine test_wired_all_build_execution_inputs_entrypoints()
     let pre_res: |prelude|::PreludeSources = |bei_ep|::bei_bind_prelude(dec, 0u64, @empty_files[..], @empty_pool[..]);
     require_true(pre_res.status != 0u8);
     let empty_flags: [bool8; 0] = [];
-    mutable chain: |succ|::ClosedChain;
-    let sel: |succ|::Selection = |bei_ep|::bei_select_successor("build.omg", 0u64, @empty_flags[..], @empty_files[..], @empty_pool[..], 0u64, @mutable chain);
+    mutable visited: [bool8; 1];
+    let sel: |succ|::Selection = |bei_ep|::bei_select_successor_slices(
+        "build.omg",
+        0u64,
+        @empty_flags[..],
+        @empty_files[..],
+        @empty_pool[..],
+        0u64,
+        @mutable visited[..0u64]
+    );
     let sel_not_selected: bool8 = match sel {
         |succ|::Selection::Selected { .. } -> false,
         _ -> true

@@ -184,13 +184,6 @@ public machine bei_installed_wire_bytes(
     |bei_wc|::wire_bytes()
 }
 
-public machine bei_local_sources_begin(
-    path: @[u8],
-    imports: @mutable |bei_imp|::EntryImports
-) -> bool8 {
-    |bei_loc|::begin(path, imports)
-}
-
 public machine bei_local_sources_begin_slices(
     path: @[u8],
     header: @mutable |bei_imp|::EntryImportsHeader,
@@ -481,18 +474,6 @@ public machine bei_classify_grant_root(
     scope_captured_id: u64
 ) -> |bei_rr|::RestrictedGrantRow {
     |bei_rr|::classify_grant_root(row, has_scope_captured, scope_captured_id)
-}
-
-public machine bei_select_successor(
-    path: @[u8],
-    slot: u64,
-    entries_flags: @[bool8],
-    files: @[|custody|::SourceFile],
-    pool: @[u8],
-    request_count: u64,
-    chain: @mutable |bei_ss|::ClosedChain
-) -> |bei_ss|::Selection {
-    |bei_ss|::select(path, slot, entries_flags, files, pool, request_count, chain)
 }
 
 public machine bei_select_successor_slices(

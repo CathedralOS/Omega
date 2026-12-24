@@ -261,18 +261,6 @@ public machine install_prelude_slices(
     activate_units_slices(decision, entry_source_id, files, units, selection_kind, selection_flags, selection_flag_len, scratch_flags)
 }
 
-public machine install_prelude(
-    decision: |vocabulary|::BuildPreludeDecision,
-    entry_source_id: u64,
-    files: @[|custody|::SourceFile],
-    bytes: @[u8],
-    selection: @mutable |sources|::SourceSelection
-) -> PreludeSources {
-    mutable scratch: [bool8; |sources|::SRC_MAX_FILES];
-    let length: u64 = |sources|::length(selection);
-    install_prelude_slices(decision, entry_source_id, files, bytes, |sources|::kind(selection), |sources|::flags_mut(selection), length, @mutable scratch[..])
-}
-
 machine activate_units_slices(
     decision: |vocabulary|::BuildPreludeDecision,
     entry_source_id: u64,
