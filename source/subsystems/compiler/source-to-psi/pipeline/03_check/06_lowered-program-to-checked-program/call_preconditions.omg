@@ -1615,8 +1615,13 @@ machine guarded_equal(
     let direct_eq: bool8 = match block < workspace.dominators.length && first_op.local != 0u32 && second_op.local != 0u32 {
         false -> false,
         true -> {
-            let guard: |check_workspace|::Dominators = workspace.dominators[block];
-            let order: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, first_op, second_op);
+            let order: |branch_bounds|::Order = |branch_bounds|::relative(
+                @workspace.branches[..],
+                @workspace.dominators[block].positive,
+                @workspace.dominators[block].negative,
+                first_op,
+                second_op
+            );
             order.equal && !order.less && !order.greater
         }
     };
@@ -1677,8 +1682,13 @@ machine guarded(
     let direct: bool8 = match block < workspace.dominators.length && a.local != 0u32 && b.local != 0u32 {
         false -> false,
         true -> {
-            let guard: |check_workspace|::Dominators = workspace.dominators[block];
-            let order: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, a, b);
+            let order: |branch_bounds|::Order = |branch_bounds|::relative(
+                @workspace.branches[..],
+                @workspace.dominators[block].positive,
+                @workspace.dominators[block].negative,
+                a,
+                b
+            );
             !order.greater && (order.less || order.equal) && (!strict || !order.equal)
         }
     };
@@ -1699,8 +1709,13 @@ machine guarded(
                     match base_val != 0u32 && base_op.local != 0u32 {
                         false -> false,
                         true -> {
-                            let guard: |check_workspace|::Dominators = workspace.dominators[block];
-                            let order: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, base_op, b);
+                            let order: |branch_bounds|::Order = |branch_bounds|::relative(
+                                @workspace.branches[..],
+                                @workspace.dominators[block].positive,
+                                @workspace.dominators[block].negative,
+                                base_op,
+                                b
+                            );
                             order.less && !order.equal && !order.greater
                         }
                     }

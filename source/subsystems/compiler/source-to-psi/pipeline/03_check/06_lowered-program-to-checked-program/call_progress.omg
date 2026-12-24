@@ -762,7 +762,6 @@ machine rank_at_call(
     match source.bounded_distance && !source.positive_distance && source.upper_local != 0 && block >= start && slot < owner.block_count as u64
             && slot < workspace.dominators.length {
         true -> {
-            let guard: |check_workspace|::Dominators = workspace.dominators[slot];
             source.positive_distance = match source.upper_path.field != 0 {
                 true ->
                     |record_limits|::bounded_cursor(
@@ -775,14 +774,14 @@ machine rank_at_call(
                             strict: true
                         },
                         @workspace.branches[..],
-                        @guard.positive,
-                        @guard.negative
+                        @workspace.dominators[slot].positive,
+                        @workspace.dominators[slot].negative
                     ),
                 false -> {
                     let order: |branch_bounds|::Order = |branch_bounds|::relative(
                         @workspace.branches[..],
-                        @guard.positive,
-                        @guard.negative,
+                        @workspace.dominators[slot].positive,
+                        @workspace.dominators[slot].negative,
                         |branch_bounds|::Operand { local: source.local, .. },
                         |branch_bounds|::Operand { local: source.upper_local, .. }
                     );
@@ -931,19 +930,24 @@ machine compare_with_dominators(
         transition vid == 0u64 || vid > program.insts.length || vid > verdict.ranges.length || program.insts[vid - 1u64].type_id != carrier {
             true -> false,
             false -> {
-                let guard: |check_workspace|::Dominators = workspace.dominators[block_slot];
                 let src_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: rank_local, .. };
                 let range: |checked|::Interval = verdict.ranges[vid - 1u64];
                 let is_zero: bool8 = unsigned_rank && range.known && range.minimum == 0i128 && range.maximum == 0i128;
                 let zero_below: bool8 = is_zero && !|branch_bounds|::relative(
                     @workspace.branches[..],
-                    @guard.positive,
-                    @guard.negative,
+                    @workspace.dominators[block_slot].positive,
+                    @workspace.dominators[block_slot].negative,
                     |branch_bounds|::zero(),
                     src_op
                 ).equal;
                 let op_v: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, val);
-                let ord: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, op_v, src_op);
+                let ord: |branch_bounds|::Order = |branch_bounds|::relative(
+                    @workspace.branches[..],
+                    @workspace.dominators[block_slot].positive,
+                    @workspace.dominators[block_slot].negative,
+                    op_v,
+                    src_op
+                );
                 zero_below || (ord.less && !ord.equal && !ord.greater)
             }
         }
