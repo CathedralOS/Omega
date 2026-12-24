@@ -981,3 +981,57 @@ public machine test_projected_move_transfer_member_and_plain_linear_retire_twins
     let flat_retire: |homes|::RemainingRoots = |homes|::cleanup(@retire_action[..], @mutable pos, @mutable plain_locals, 1, false);
     |fixtures|::require_true(flat_retire.ok && |sets|::empty(flat_retire.roots));
 }
+
+public machine test_pass_record_allows_shared_borrow_of_live_sum_and_refuses_write_only()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields { case_id: 5, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, .. };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 7,
+        count: 2,
+        case_count: 2,
+        selected_case: 5,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.roots = |sets|::single(1);
+
+    // Positive twin: shared borrow of a live affine sum succeeds and preserves its active case and root.
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
+    |fixtures|::require_true(|homes|::active_case(@locals, 1u64) == 5u64 && |sets|::contains (locals.roots, 1u64));
+
+    // Negative twins: mutable and write-only borrows of the affine sum remain refused.
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_MUTABLE_BORROW));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_WRITE_ONLY_BORROW));
+}
+
+public machine test_plain_fixed_record_array_allows_branch_arrival_while_raw_buffer_refuses()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 9,
+        count: 2,
+        extent: 3,
+        record_element: 1,
+        rank: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.roots = |sets|::single(1);
+    locals.plain = |sets|::single(1);
+
+    // Positive twin: affine fixed array of plain records is recorded in plain and passes arrival.
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 20, |sets|::single(1)));
+
+    // Negative twin: without plain membership, a live affine root is refused at branch arrival.
+    locals.plain = |sets|::PlaceSet { .. };
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 21, |sets|::single(1)));
+}

@@ -395,6 +395,7 @@ public machine satisfies_range(
     transition {
         !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> false,
         |ranges|::satisfy(left, right, same, goal.relation) -> true,
+        |range_evidence|::guarded_comparison(table, caller, prior, arguments, params, block, goal) -> true,
         _ ->
             |ranges|::satisfy(
                 |range_evidence|::guarded_range(table, caller, prior, arguments, block, |conditions|::value_id(goal.left), left),
