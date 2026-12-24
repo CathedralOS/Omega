@@ -48,6 +48,11 @@ public const ST_FLAGS: u16 = 2u16;
 public const ST_IP: u16 = 4u16;
 public const ST_SP: u16 = 8u16;
 public const ST_VECTOR: u16 = 16u16;
+public const ST_FLOATING_CONTROL: u16 = 32u16;
+
+// Canonical floating controls per wiki/spec/build/foreign_bindings.md:365-368.
+public const CANONICAL_MXCSR: u64 = 0x1f80u64;
+public const CANONICAL_FPCR: u64 = 0u64;
 public const ST_INTERRUPT_RESTORED: u16 = 15u16;
 
 public const REG_X86_RAX: u64 = 0u64;
@@ -91,6 +96,9 @@ public const OP_X86_DESCRIPTOR_STORE: u64 = 16u64;
 public const OP_X86_FIXED_TEMPLATE: u64 = 17u64;
 public const OP_X86_REQUIRE_COND: u64 = 18u64;
 public const OP_X86_STOP: u64 = 19u64;
+public const OP_SAVE_FP_CONTROL: u64 = 20u64;
+public const OP_INSTALL_CANONICAL_FP_CONTROL: u64 = 21u64;
+public const OP_RESTORE_FP_CONTROL: u64 = 22u64;
 
 public const PROTO_ACTIVE: u64 = 0u64;
 public const PROTO_FATAL: u64 = 1u64;
