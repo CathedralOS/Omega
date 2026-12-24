@@ -9,8 +9,6 @@
 // - `native-artifact/src/physical/derivation/settlement_identity.rs`
 // - `native-artifact/src/runtime_provisions.rs`
 
-public const MAX_ITEMS: u64 = 16u64;
-
 public const PROFILE_HOSTED: u8 = 0u8;
 public const PROFILE_UEFI_X64: u8 = 1u8;
 

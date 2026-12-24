@@ -160,38 +160,8 @@ public data ComponentProductAdmissionInput [copy] {
 machine zero_digest32(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
@@ -1038,7 +1008,8 @@ data DeriveCursor [copy] {
 
 machine derive_called_requirements_loop(
     called_requirements: @[u64],
-    sealed_table: @|pi|::SealedProviderTable,
+    sealed_entries: @[|pi|::SealedProviderEntry],
+    sealed_count: u64,
     out_imports: @mutable [ImportSlotRow],
     out_outgoing: @mutable [OutgoingAuthorityRow],
     idx: u64,
@@ -1064,7 +1035,7 @@ machine derive_called_requirements_loop(
                     },
                 true -> {
                     let req_id: u64 = called_requirements[idx];
-                    let seal: |pi|::SealLookup = |pi|::lookup_sealed_provider(sealed_table, req_id);
+                    let seal: |pi|::SealLookup = |pi|::lookup_sealed_provider_slice(sealed_entries, sealed_count, req_id);
                     match seal.found {
                         true -> {
                             out_outgoing[out_cursor] = OutgoingAuthorityRow {
@@ -1076,7 +1047,8 @@ machine derive_called_requirements_loop(
                             };
                             derive_called_requirements_loop(
                                 called_requirements,
-                                sealed_table,
+                                sealed_entries,
+                                sealed_count,
                                 out_imports,
                                 out_outgoing,
                                 idx + 1u64,
@@ -1108,7 +1080,8 @@ machine derive_called_requirements_loop(
                                     out_imports[imp_cursor] = ImportSlotRow { slot: slot_u32, requirement_id: req_id };
                                     derive_called_requirements_loop(
                                         called_requirements,
-                                        sealed_table,
+                                        sealed_entries,
+                                        sealed_count,
                                         out_imports,
                                         out_outgoing,
                                         idx + 1u64,
@@ -1353,7 +1326,7 @@ public machine describe_component_facts(
     register_accesses: @[RegisterAccessInventoryRow],
     concrete_service_reach: @[u64],
     custody: @[CustodyInventoryRow],
-    sealed_table: @mutable |pi|::SealedProviderTable,
+    sealed_table_buf: @mutable [|pi|::SealedProviderEntry],
     seal_entries_scratch: @mutable [|pi|::SealedProviderEntry],
     out_providers: @mutable [RetainedProviderSummary],
     out_retained_reqs: @mutable [u64],
@@ -1382,13 +1355,17 @@ public machine describe_component_facts(
             match ret.status != CD_OK || ret.seal_count > seal_entries_scratch.length || ret.provider_count > out_providers.length {
                 true -> cd_error_result(ret.status),
                 false -> {
-                    let built: bool8 = |pi|::build_sealed_provider_table(@seal_entries_scratch[0u64..ret.seal_count], sealed_table);
-                    match !built {
+                    let built: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice(
+                        @seal_entries_scratch[0u64..ret.seal_count],
+                        sealed_table_buf
+                    );
+                    match !built.ok {
                         true -> cd_error_result(CD_ERR_SEALED_TABLE_CAPACITY),
                         false -> {
                             let c_called: DeriveCursor = derive_called_requirements_loop(
                                 called_requirements,
-                                sealed_table,
+                                @sealed_table_buf[..],
+                                built.count,
                                 out_imports,
                                 out_outgoing,
                                 0u64,
@@ -1591,7 +1568,7 @@ public machine admit_native_component_product(
     register_accesses: @[RegisterAccessInventoryRow],
     concrete_service_reach: @[u64],
     custody: @[CustodyInventoryRow],
-    sealed_table: @mutable |pi|::SealedProviderTable,
+    sealed_table_buf: @mutable [|pi|::SealedProviderEntry],
     seal_entries_scratch: @mutable [|pi|::SealedProviderEntry],
     out_providers: @mutable [RetainedProviderSummary],
     out_retained_reqs: @mutable [u64],
@@ -1632,7 +1609,7 @@ public machine admit_native_component_product(
                                 register_accesses,
                                 concrete_service_reach,
                                 custody,
-                                sealed_table,
+                                sealed_table_buf,
                                 seal_entries_scratch,
                                 out_providers,
                                 out_retained_reqs,

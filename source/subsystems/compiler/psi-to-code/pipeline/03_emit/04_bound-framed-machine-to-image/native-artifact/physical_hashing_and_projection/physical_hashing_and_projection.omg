@@ -7,8 +7,6 @@
 // - `native-artifact/src/physical/originals.rs`
 // - `native-artifact/src/physical/derivation/hashing.rs`
 
-public const MAX_ITEMS: u64 = 16u64;
-
 public const ERR_OK: u8 = 0u8;
 public const ERR_DETACHED_PLAN: u8 = 1u8;
 public const ERR_DETACHED_D29_REF: u8 = 2u8;
@@ -295,53 +293,6 @@ public machine validate_optimized_projection_with_scratch(
                             )
                         }
                     }
-                }
-            }
-    }
-}
-
-public machine validate_optimized_projection(
-    authority_terminal: u64,
-    final_plan_psi: u64,
-    sorted_d29_refs: @[D29RefRow],
-    occurrences: @[SourceOccurrenceRow]
-) -> ProjectionSummary {
-    match final_plan_psi != authority_terminal {
-        true -> ProjectionSummary {
-                status: ERR_DETACHED_PLAN,
-                surviving_operators: 0u64,
-                surviving_boundaries: 0u64
-            },
-        _ ->
-            match sorted_d29_refs.length > MAX_ITEMS || occurrences.length > MAX_ITEMS {
-                true -> ProjectionSummary {
-                        status: ERR_CAPACITY,
-                        surviving_operators: 0u64,
-                        surviving_boundaries: 0u64
-                    },
-                _ -> {
-                    mutable d29_ops: [u64; 16] = [
-                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-                    ];
-                    mutable surviving_d29: [bool8; 16] = [
-                        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
-                    ];
-                    mutable seen_machines: [u64; 16] = [
-                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-                    ];
-                    mutable seen_ops: [u64; 16] = [
-                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-                    ];
-                    validate_optimized_projection_with_scratch(
-                        authority_terminal,
-                        final_plan_psi,
-                        sorted_d29_refs,
-                        occurrences,
-                        @mutable d29_ops[..],
-                        @mutable surviving_d29[..],
-                        @mutable seen_machines[..],
-                        @mutable seen_ops[..]
-                    )
                 }
             }
     }

@@ -6,9 +6,6 @@
 // Mirrors:
 // - `native-artifact/src/native_artifact/native_artifact.rs`
 // - `native-artifact/src/native_artifact/identity.rs`
-
-public const MAX_ITEMS: u64 = 16u64;
-
 // NativePhysicalEvidenceScope tags (`identity.rs`)
 public const SCOPE_UNAVAILABLE: u8 = 0u8;
 public const SCOPE_UNOPTIMIZED_COMPLETE: u8 = 1u8;
@@ -244,28 +241,6 @@ public machine validate_boundary_application_coverage_with_scratch(
                     }
             }
     }
-}
-
-public machine validate_boundary_application_coverage(
-    demands_empty: bool8,
-    has_coverage: bool8,
-    scope_tag: u8,
-    coverage_terminal_matches: bool8,
-    demands_match: bool8,
-    sorted_ref_targets: @[u64],
-    module_ops: @[u64]
-) -> u8 {
-    mutable counts: [u8; 16];
-    validate_boundary_application_coverage_with_scratch(
-        demands_empty,
-        has_coverage,
-        scope_tag,
-        coverage_terminal_matches,
-        demands_match,
-        sorted_ref_targets,
-        module_ops,
-        @mutable counts[..]
-    )
 }
 
 // ---------------------------------------------------------------------------

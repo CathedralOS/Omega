@@ -3,21 +3,10 @@
 
 use {wire}/codec_bytes.omg as cb;
 
-public const MAX_LAYOUT_REGIONS: u64 = 16u64;
-public const MAX_ROOT_DESCRIPTORS: u64 = 32u64;
-
 public data RuntimeCodeLayoutHeader [copy] {
     machine_id: u64;
     entry: u64;
     region_count: u64;
-}
-
-public data RuntimeCodeLayout {
-    machine_id: u64;
-    entry: u64;
-    region_count: u64;
-    region_bases: [u64; 16];
-    region_lengths: [u64; 16];
 }
 
 public data RootDescriptorKey [copy] {
@@ -145,39 +134,6 @@ public machine read_runtime_code_layout_slices(
                 },
                 _ -> false
             }
-        },
-        _ -> false
-    }
-}
-
-// Mirrors `runtime_image.rs::RuntimeImageSections::read_descriptor`.
-public machine read_runtime_code_layout(
-    text_address: u64,
-    text_len: u64,
-    data_address: u64,
-    data: @[u8],
-    machine_id: u64,
-    offset: u64,
-    out: @mutable RuntimeCodeLayout
-) -> bool8 {
-    mutable header: RuntimeCodeLayoutHeader;
-    let ok: bool8 = read_runtime_code_layout_slices(
-        text_address,
-        text_len,
-        data_address,
-        data,
-        machine_id,
-        offset,
-        @mutable header,
-        @mutable out.region_bases[..],
-        @mutable out.region_lengths[..]
-    );
-    match ok {
-        true -> {
-            out.machine_id = header.machine_id;
-            out.entry = header.entry;
-            out.region_count = header.region_count;
-            true
         },
         _ -> false
     }

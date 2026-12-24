@@ -65,16 +65,47 @@ public machine test_optimized_projection_and_d29_scoping()
             has_boundary: false
         }
     ];
-    let res: |php|::ProjectionSummary = |php|::validate_optimized_projection(99u64, 99u64, @refs[..], @ok_occs[..]);
+    mutable small_d29_ops: [u64; 4];
+    mutable small_surviving: [bool8; 4];
+    mutable small_seen_m: [u64; 4];
+    mutable small_seen_o: [u64; 4];
+    let res: |php|::ProjectionSummary = |php|::validate_optimized_projection_with_scratch(
+        99u64,
+        99u64,
+        @refs[..],
+        @ok_occs[..],
+        @mutable small_d29_ops[..],
+        @mutable small_surviving[..],
+        @mutable small_seen_m[..],
+        @mutable small_seen_o[..]
+    );
     require_true(res.status == |php|::ERR_OK && res.surviving_operators == 1u64 && res.surviving_boundaries == 1u64);
 
     // Detached final plan rejected.
-    require_true(|php|::validate_optimized_projection(99u64, 100u64, @refs[..], @ok_occs[..]).status == |php|::ERR_DETACHED_PLAN);
+    require_true(|php|::validate_optimized_projection_with_scratch(
+        99u64,
+        100u64,
+        @refs[..],
+        @ok_occs[..],
+        @mutable small_d29_ops[..],
+        @mutable small_surviving[..],
+        @mutable small_seen_m[..],
+        @mutable small_seen_o[..]
+    ).status == |php|::ERR_DETACHED_PLAN);
 
     // Ambiguous surviving D29 op across machines rejected.
     mutable ambig_d29: [|php|::SourceOccurrenceRow; 3] = ok_occs;
     ambig_d29[2u64].operation = 10u64;
-    require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs[..], @ambig_d29[..]).status == |php|::ERR_REPEATED_SURVIVING_D29);
+    require_true(|php|::validate_optimized_projection_with_scratch(
+        99u64,
+        99u64,
+        @refs[..],
+        @ambig_d29[..],
+        @mutable small_d29_ops[..],
+        @mutable small_surviving[..],
+        @mutable small_seen_m[..],
+        @mutable small_seen_o[..]
+    ).status == |php|::ERR_REPEATED_SURVIVING_D29);
 
     // Duplicate (machine, operation) in same machine rejected.
     mutable dup_local: [|php|::SourceOccurrenceRow; 3] = ok_occs;
@@ -82,10 +113,19 @@ public machine test_optimized_projection_and_d29_scoping()
 
     machine = 1u64;
 
-    require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs[..], @dup_local[..]).status == |php|::ERR_DUPLICATE_FINAL_OP);
+    require_true(|php|::validate_optimized_projection_with_scratch(
+        99u64,
+        99u64,
+        @refs[..],
+        @dup_local[..],
+        @mutable small_d29_ops[..],
+        @mutable small_surviving[..],
+        @mutable small_seen_m[..],
+        @mutable small_seen_o[..]
+    ).status == |php|::ERR_DUPLICATE_FINAL_OP);
 
-    // 18-element slice coverage beyond MAX_ITEMS = 16 via caller-provided scratch,
-    // including dirty scratch reuse and ERR_CAPACITY on the 16-element wrapper.
+    // 18-element slice coverage via caller-provided scratch,
+    // including dirty scratch reuse and ERR_CAPACITY on undersized scratch.
     let refs18: [|php|::D29RefRow; 18] = [
         |php|::D29RefRow { terminal: 99u64, operation: 1u64 },
         |php|::D29RefRow { terminal: 99u64, operation: 2u64 },
@@ -216,8 +256,6 @@ public machine test_optimized_projection_and_d29_scoping()
             has_boundary: true
         }
     ];
-    require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs18[..], @occs18[..]).status == |php|::ERR_CAPACITY);
-
     mutable d29_ops_scratch: [u64; 18] = [
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
@@ -230,6 +268,17 @@ public machine test_optimized_projection_and_d29_scoping()
     mutable seen_ops_scratch: [u64; 18] = [
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
+    require_true(|php|::validate_optimized_projection_with_scratch(
+        99u64,
+        99u64,
+        @refs18[..],
+        @occs18[..],
+        @mutable d29_ops_scratch[0u64..16u64],
+        @mutable surviving_d29_scratch[..],
+        @mutable seen_machines_scratch[..],
+        @mutable seen_ops_scratch[..]
+    ).status == |php|::ERR_CAPACITY);
+
     let res18: |php|::ProjectionSummary = |php|::validate_optimized_projection_with_scratch(
         99u64,
         99u64,
