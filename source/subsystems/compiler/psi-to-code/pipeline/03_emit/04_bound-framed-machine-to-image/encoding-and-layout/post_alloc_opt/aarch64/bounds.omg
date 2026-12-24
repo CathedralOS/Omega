@@ -1,4 +1,4 @@
-// 1:1 port of `post_alloc_opt/aarch64_bounds.rs`:
+// 1:1 port of `post_alloc_opt/aarch64/bounds.rs`:
 // Unsigned entry-bound decoding (`CMP Xn, #imm12{, lsl #12}`), `MOVZ Xd, #imm16, lsl #shift`
 // bound constant extraction, redundant unsigned register-guard recognition
 // (`CMP Xinput, Xbound` + `B.HS`/`B.HI`), and single-use physical register tracking

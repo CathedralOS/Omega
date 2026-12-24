@@ -66,7 +66,7 @@ public machine build_block_index_table(
     blocks.length && block_count <= indices.length {
     match block_count == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             let first_id: u64 = blocks[0u64].block_id;
             indices[0u64] = BlockIndexEntry { block_id: first_id, index: 0u64 };
             copy_strictly_increasing(blocks, indices, 1u64, block_count, first_id)
@@ -91,7 +91,7 @@ public machine build_block_index_table(
                         indices[i] = BlockIndexEntry { block_id: cur_id, index: i };
                         copy_strictly_increasing(blocks, indices, i + 1u64, n, cur_id)
                     },
-                    _ -> {
+                    false -> {
                         copy_remaining(blocks, indices, i, n);
                         heapify_indices(indices, n, n / 2u64);
                         extract_indices(indices, n);
@@ -99,7 +99,7 @@ public machine build_block_index_table(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -117,7 +117,7 @@ public machine build_block_index_table(
                 indices[i] = BlockIndexEntry { block_id: blocks[i].block_id, index: i };
                 copy_remaining(blocks, indices, i + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -204,9 +204,9 @@ public machine build_block_index_table(
             true ->
                 match indices[i - 1u64].block_id == indices[i].block_id {
                     true -> false,
-                    _ -> has_no_duplicates(indices, i + 1u64, n)
+                    false -> has_no_duplicates(indices, i + 1u64, n)
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -248,27 +248,27 @@ public machine lookup_block_index(
                                 let e: BlockIndexEntry = indices[mid];
                                 match e.block_id == block_id {
                                     true -> |cb|::OptU64 { some: true, value: e.index },
-                                    _ ->
+                                    false ->
                                         match e.block_id < block_id {
                                             true -> {
                                                 let right_lo: u64 = mid + 1u64;
                                                 let right_span: u64 = rem - 1u64;
                                                 match right_lo <= indices.length && right_span <= indices.length - right_lo && right_span < span {
                                                     true -> bsearch(indices, right_lo, right_span, block_id),
-                                                    _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                                                    false -> |cb|::OptU64 { some: false, value: 0u64 }
                                                 }
                                             },
-                                            _ -> bsearch(indices, lo, half, block_id)
+                                            false -> bsearch(indices, lo, half, block_id)
                                         }
                                 }
                             },
-                            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                            false -> |cb|::OptU64 { some: false, value: 0u64 }
                         }
                     },
-                    _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                    false -> |cb|::OptU64 { some: false, value: 0u64 }
                 }
             },
-            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+            false -> |cb|::OptU64 { some: false, value: 0u64 }
         }
     }
 }
@@ -280,7 +280,7 @@ public machine form_reaches_delta(
 ) -> |lg|::OptI64 {
     match reference_offset > 9223372036854775807u64 {
         true -> |lg|::OptI64 { some: false, value: 0i64 },
-        _ -> check_sub(delta, reference_offset as i64, is_short_form)
+        false -> check_sub(delta, reference_offset as i64, is_short_form)
     }
 
     machine check_sub(
@@ -295,14 +295,14 @@ public machine form_reaches_delta(
                 let disp: i64 = delta - ref_i64;
                 let fits: bool8 = match is_short_form {
                     true -> disp >= -128i64 && disp <= 127i64,
-                    _ -> disp >= -2147483648i64 && disp <= 2147483647i64
+                    false -> disp >= -2147483648i64 && disp <= 2147483647i64
                 };
                 match fits {
                     true -> |lg|::OptI64 { some: true, value: disp },
-                    _ -> |lg|::OptI64 { some: false, value: 0i64 }
+                    false -> |lg|::OptI64 { some: false, value: 0i64 }
                 }
             },
-            _ -> |lg|::OptI64 { some: false, value: 0i64 }
+            false -> |lg|::OptI64 { some: false, value: 0i64 }
         }
     }
 }
@@ -327,7 +327,7 @@ public machine thread_function_jumps(
     };
     match block_count > exits.length {
         true -> ThreadOutcome { status: THREAD_TOO_MANY_BLOCKS, usage: empty_usage },
-        _ -> run_bounded(blocks, block_count, insts, inst_count, indices, exits, budget, empty_usage)
+        false -> run_bounded(blocks, block_count, insts, inst_count, indices, exits, budget, empty_usage)
     }
 
     machine run_bounded(
@@ -345,11 +345,11 @@ public machine thread_function_jumps(
         let built: bool8 = build_block_index_table(blocks, block_count, indices);
         match !built {
             true -> ThreadOutcome { status: THREAD_DUPLICATE_BLOCK, usage: init_usage },
-            _ -> {
+            false -> {
                 let init_status: u8 = init_destinations(blocks, insts, inst_count, indices, exits, 0u64, block_count);
                 match init_status != THREAD_OK {
                     true -> ThreadOutcome { status: init_status, usage: init_usage },
-                    _ -> {
+                    false -> {
                         resolve_all_chains(exits, 0u64, block_count);
                         redirect_insts(insts, 0u64, inst_count, indices, block_count, exits, budget, init_usage)
                     }
@@ -384,7 +384,7 @@ public machine thread_function_jumps(
                                 let found: |cb|::OptU64 = lookup_block_index(indices, n, target);
                                 match !found.some || found.value >= n {
                                     true -> THREAD_MISSING_TARGET,
-                                    _ -> {
+                                    false -> {
                                         exits[i] = DestinationEntry {
                                             state: DEST_FORWARD,
                                             forward_idx: found.value,
@@ -395,7 +395,7 @@ public machine thread_function_jumps(
                                     }
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 exits[i] = DestinationEntry {
                                     state: DEST_END,
                                     forward_idx: IDX_NONE,
@@ -408,7 +408,7 @@ public machine thread_function_jumps(
                     }
                 }
             },
-            _ -> THREAD_OK
+            false -> THREAD_OK
         }
     }
 
@@ -436,14 +436,14 @@ public machine thread_function_jumps(
                                 };
                                 walk_chain(exits, nxt, n, rem - 1u64)
                             },
-                            _ -> DestinationEntry {
+                            false -> DestinationEntry {
                                     state: DEST_CYCLE,
                                     forward_idx: IDX_NONE,
                                     end_block_id: 0u64,
                                     end_offset: 0u64
                                 }
                         },
-                    _ ->
+                    false ->
                         match st.state == DEST_VISITING {
                             true -> DestinationEntry {
                                     state: DEST_CYCLE,
@@ -451,11 +451,11 @@ public machine thread_function_jumps(
                                     end_block_id: 0u64,
                                     end_offset: 0u64
                                 },
-                            _ -> st
+                            false -> st
                         }
                 }
             },
-            _ -> DestinationEntry {
+            false -> DestinationEntry {
                     state: DEST_CYCLE,
                     forward_idx: IDX_NONE,
                     end_block_id: 0u64,
@@ -485,10 +485,10 @@ public machine thread_function_jumps(
                             false -> {}
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -506,11 +506,11 @@ public machine thread_function_jumps(
                         let resolved: DestinationEntry = walk_chain(exits, start, n, n);
                         compress_chain(exits, start, n, resolved, n);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 resolve_all_chains(exits, start + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -531,13 +531,13 @@ public machine thread_function_jumps(
                 let row: ThreadInst = insts[i];
                 match row.branch_kind == |br|::BRANCH_NONE {
                     true -> redirect_insts(insts, i + 1u64, inst_count, indices, block_count, exits, budget, usage),
-                    _ ->
+                    false ->
                         match row.branch_kind != |br|::BRANCH_JUMP && row.branch_kind != |br|::BRANCH_CONDITIONAL {
                             true -> ThreadOutcome { status: THREAD_OVERFLOW, usage: usage },
                             false ->
                                 match usage.rule_evaluations >= budget.rule_evaluations {
                                     true -> ThreadOutcome { status: THREAD_BUDGET_EXCEEDED, usage: usage },
-                                    _ -> {
+                                    false -> {
                                         let u1: |br|::RelaxWorkUsage = |br|::RelaxWorkUsage {
                                             iterations: usage.iterations,
                                             rule_evaluations: usage.rule_evaluations + 1u64,
@@ -548,7 +548,7 @@ public machine thread_function_jumps(
                                         let found: |cb|::OptU64 = lookup_block_index(indices, block_count, row.target_block);
                                         match !found.some || found.value >= block_count || found.value >= exits.length {
                                             true -> ThreadOutcome { status: THREAD_MISSING_TARGET, usage: u1 },
-                                            _ ->
+                                            false ->
                                                 match row.byte_len == 0u64 {
                                                     true ->
                                                         match row.branch_kind == |br|::BRANCH_JUMP && row.target_offset == row.offset && row.displacement == 0i64 {
@@ -559,11 +559,11 @@ public machine thread_function_jumps(
                                                         let ex: DestinationEntry = exits[found.value];
                                                         match ex.state != DEST_END || ex.end_block_id == row.target_block {
                                                             true -> redirect_insts(insts, i + 1u64, inst_count, indices, block_count, exits, budget, u1),
-                                                            _ -> {
+                                                            false -> {
                                                                 let delta_opt: |lg|::OptI64 = |lg|::byte_displacement(ex.end_offset, row.offset);
                                                                 match !delta_opt.some {
                                                                     true -> ThreadOutcome { status: THREAD_OVERFLOW, usage: u1 },
-                                                                    _ -> {
+                                                                    false -> {
                                                                         let disp_opt: |lg|::OptI64 = form_reaches_delta(
                                                                             delta_opt.value,
                                                                             row.reference_offset,
@@ -581,7 +581,7 @@ public machine thread_function_jumps(
                                                                                     budget,
                                                                                     u1
                                                                                 ),
-                                                                            _ ->
+                                                                            false ->
                                                                                 match u1.candidates >= budget.candidates || u1.validation_steps >= budget.validation_steps
                                                                                         || u1.commits >= budget.commits {
                                                                                     true -> ThreadOutcome { status: THREAD_BUDGET_EXCEEDED, usage: u1 },
@@ -630,7 +630,7 @@ public machine thread_function_jumps(
                         }
                 }
             },
-            _ -> ThreadOutcome { status: THREAD_OK, usage: usage }
+            false -> ThreadOutcome { status: THREAD_OK, usage: usage }
         }
     }
 }

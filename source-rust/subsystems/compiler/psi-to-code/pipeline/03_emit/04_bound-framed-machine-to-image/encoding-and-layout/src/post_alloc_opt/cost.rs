@@ -2,7 +2,7 @@
 // critical-path counts weighted by PGO block frequencies), serializing the
 // latency model at unknown or barrier instructions.
 
-use super::{FunctionFragment, aarch64_decode::MemAccess, decode_x86_64};
+use super::{FunctionFragment, aarch64::decode::MemAccess, decode_x86_64};
 use crate::pgo_layout::{FunctionBranchWeights, PgoProfile};
 use optimization_core::emission::Cost;
 

@@ -1,12 +1,12 @@
 //! Lower a vector read consumed only as two integers to an integer LDP.
 //! Keep both lanes, including the original memory footprint, and retain
 //! explicit moves if a lane destination is still occupied at the load.
-use super::aarch64_decode::{PairRegClass, encode_ldp_stp, read_u32_le, simd_reg};
-use super::aarch64_ramp::registers;
-use super::spill_reload::SuccessorGraph;
+use crate::post_alloc_opt::aarch64::decode::{PairRegClass, encode_ldp_stp, read_u32_le, simd_reg};
+use crate::post_alloc_opt::aarch64::ramp::registers;
+use crate::post_alloc_opt::spill_reload::SuccessorGraph;
 use machine_code::FunctionFragment;
 
-pub(super) fn lower(
+pub(in crate::post_alloc_opt) fn lower(
     f: &mut FunctionFragment,
     edges: &SuccessorGraph,
     mut free: u32,
@@ -76,7 +76,7 @@ pub(super) fn lower(
             else {
                 continue;
             };
-            if !super::aarch64_neon::unused(
+            if !crate::post_alloc_opt::aarch64::neon::unused(
                 &f.blocks,
                 edges,
                 b,
@@ -161,8 +161,14 @@ fn stores(f: &mut FunctionFragment, edges: &SuccessorGraph, vectors: u32) -> boo
             ) else {
                 continue;
             };
-            if !super::aarch64_neon::unused(&f.blocks, edges, b, i + 1, v, vectors & (1 << v) != 0)
-            {
+            if !crate::post_alloc_opt::aarch64::neon::unused(
+                &f.blocks,
+                edges,
+                b,
+                i + 1,
+                v,
+                vectors & (1 << v) != 0,
+            ) {
                 continue;
             }
             let rows = &mut f.blocks[b].instructions;

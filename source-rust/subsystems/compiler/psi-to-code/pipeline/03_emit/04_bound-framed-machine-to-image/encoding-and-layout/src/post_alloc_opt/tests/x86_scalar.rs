@@ -1,6 +1,6 @@
 use super::super::{
-    ForeignSiteSet, optimize_block, x86_decode::decode_liveness,
-    x86_peephole::optimize_x86_64_region,
+    ForeignSiteSet, optimize_block, x86::decode::decode_liveness,
+    x86::peephole::optimize_x86_64_region,
 };
 use super::make_x86_single_block_fragment;
 use target::{Architecture, X86FeatureSet, X86TargetFeature};
@@ -461,7 +461,7 @@ fn masked_rotate_matches_logical_shift_at_every_bit_boundary() {
             };
             let mut fragment = make_x86_single_block_fragment(&[&shift, consumer]);
             let rows = &mut fragment.blocks[0].instructions;
-            let changed = super::super::x86_peephole::fold_masked_shifts(rows, true);
+            let changed = super::super::x86::peephole::fold_masked_shifts(rows, true);
             assert_eq!(changed, count + retained <= 64);
             if changed {
                 assert_eq!(rows[0].bytes, [0xc4, 0xe3, 0xfb, 0xf0, 0xd6, count]);
@@ -614,7 +614,7 @@ fn accumulator_masks_and_unit_shifts_define_dwords() {
     let decoded = decode_liveness(mask);
     assert!(!decoded.is_barrier);
     assert_eq!(decoded.reads, 1);
-    assert_eq!(decoded.writes, 1 | super::super::aarch64_decode::REG_FLAGS);
+    assert_eq!(decoded.writes, 1 | super::super::aarch64::decode::REG_FLAGS);
     assert!(decode_liveness(&mask[..4]).is_barrier);
     assert!(decode_liveness(&[0x66, 0x25, 0xff, 0]).is_barrier);
     let byte: &[u8] = &[0x0f, 0xb6, 0xc0];
@@ -673,7 +673,7 @@ fn check_scalar_reload(reload: &[u8], consumer: &[u8], output: &[u8]) {
 
 #[test]
 fn scalar_reload_preserves_address_and_register_effects() {
-    use super::super::aarch64_decode::{MemAccess, REG_FLAGS};
+    use super::super::aarch64::decode::{MemAccess, REG_FLAGS};
     for width in [0, 8] {
         for (address_bits, address, reads) in [
             (0, &[0x44, 0x24, 0xf8][..], 1 << 4),
@@ -727,7 +727,7 @@ fn scalar_reload_preserves_address_and_register_effects() {
 
 #[test]
 fn scalar_reload_preserves_immediates_and_test_order() {
-    use super::super::aarch64_decode::REG_FLAGS;
+    use super::super::aarch64::decode::REG_FLAGS;
     for width in [0, 8] {
         let prefix: &[u8] = if width == 8 { &[0x48] } else { &[] };
         let reload = [prefix, &[0x8b, 0x44, 0x24, 8]].concat();

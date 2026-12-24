@@ -36,8 +36,6 @@
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/derivation.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/rewrite.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/post_allocation/optimization.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/post_alloc_opt/aarch64_ldpstp.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/post_alloc_opt/scheduler.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/object/private_object_composition.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/object_artifact/replay/boundary/completion_receipts.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/runtime_provisions.rs
@@ -208,15 +206,6 @@
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/instruction_roster.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/physical_facts.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/physical_stack_demand.omg
-3 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/branches/branch_patching.omg
-2 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/branches/jump_threading.omg
-2 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/branches/x86_branch_relaxation.omg
-2 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/encoding/body-encoding/body_encoding.omg
-5 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/layout/ordinary_order.omg
-2 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/objects/body_object_pools/private_and_fixed_activations.omg
-4 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/objects/fragment-emission/fragment_emission.omg
-6 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/post_alloc_opt/aarch64/ldpstp.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/post_alloc_opt/spill_reload.omg
 4 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/dynamic/tables.omg
 3 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/function_fragments/layout_selections/layout_selections.omg
 8 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/image/validation/attribution_and_receipts.omg

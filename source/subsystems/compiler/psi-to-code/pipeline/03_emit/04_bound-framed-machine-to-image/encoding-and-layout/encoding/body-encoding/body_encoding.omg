@@ -131,28 +131,28 @@ public machine route_of_kind(
 ) -> RowRouteInfo {
     match kind == KIND_FRAME_OR_MEMORY {
         true -> RowRouteInfo { route: ROUTE_RESOLVED_ADDRESS, channel: HOSTED_NONE },
-        _ ->
+        false ->
             match kind == KIND_HOSTED_WRITE_BYTE {
                 true -> RowRouteInfo {
                         route: ROUTE_RESOLVED_ADDRESS,
                         channel: HOSTED_WRITE_BYTE_I32
                     },
-                _ ->
+                false ->
                     match kind == KIND_INTERNAL_CALL {
                         true -> RowRouteInfo { route: ROUTE_INTERNAL_CALL, channel: HOSTED_NONE },
-                        _ ->
+                        false ->
                             match kind == KIND_FOREIGN_CALL {
                                 true -> RowRouteInfo { route: ROUTE_FOREIGN_CALL, channel: HOSTED_NONE },
-                                _ ->
+                                false ->
                                     match kind == KIND_IMAGE_ADDRESS {
                                         true -> RowRouteInfo { route: ROUTE_BYTE_LITERAL_ADDRESS, channel: HOSTED_NONE },
-                                        _ ->
+                                        false ->
                                             match kind == KIND_CONTROL_BRANCH {
                                                 true -> RowRouteInfo { route: ROUTE_DEFERRED_CONTROL, channel: HOSTED_NONE },
-                                                _ ->
+                                                false ->
                                                     match kind == KIND_HOSTED_EXIT_PROCESS {
                                                         true -> RowRouteInfo { route: ROUTE_ORDINARY, channel: HOSTED_EXIT_PROCESS_I32 },
-                                                        _ -> RowRouteInfo { route: ROUTE_ORDINARY, channel: HOSTED_NONE }
+                                                        false -> RowRouteInfo { route: ROUTE_ORDINARY, channel: HOSTED_NONE }
                                                     }
                                             }
                                     }
@@ -173,7 +173,7 @@ public machine image_address_fields_for_arch(
                 patch_offset: X86_BYTE_LITERAL_FIELD_OFFSET,
                 page_offset_patch: 0u64
             },
-        _ ->
+        false ->
             match arch == ARCH_AARCH64 {
                 true ->
                     ImageAddressFieldSpec {
@@ -182,7 +182,7 @@ public machine image_address_fields_for_arch(
                         patch_offset: AARCH64_BYTE_LITERAL_PAGE_OFFSET,
                         page_offset_patch: AARCH64_BYTE_LITERAL_PAGEOFF_OFFSET
                     },
-                _ -> ImageAddressFieldSpec {
+                false -> ImageAddressFieldSpec {
                         error: BE_ERR_ARTIFACT_MISMATCH,
                         kind: IMG_FIELDS_NONE,
                         patch_offset: 0u64,
@@ -206,28 +206,28 @@ public machine classify_callback_destination(
                 dest_kind: CB_DEST_INVALID,
                 reg_or_offset: 0u64
             },
-        _ ->
+        false ->
             match place_kind == PLACE_PARAMETER && loc_kind == LOC_REGISTER {
                 true -> CallbackDestSpec {
                         error: BE_OK,
                         dest_kind: CB_DEST_REGISTER,
                         reg_or_offset: reg_or_offset
                     },
-                _ ->
+                false ->
                     match place_kind == PLACE_PARAMETER && loc_kind == LOC_STACK {
                         true -> CallbackDestSpec {
                                 error: BE_OK,
                                 dest_kind: CB_DEST_OUTGOING_STACK,
                                 reg_or_offset: reg_or_offset
                             },
-                        _ ->
+                        false ->
                             match place_kind == PLACE_FIELD && loc_kind == LOC_REGISTER && has_field_placements {
                                 true -> CallbackDestSpec {
                                         error: BE_OK,
                                         dest_kind: CB_DEST_RECORD_FIELD,
                                         reg_or_offset: reg_or_offset
                                     },
-                                _ -> CallbackDestSpec {
+                                false -> CallbackDestSpec {
                                         error: BE_ERR_ARTIFACT_MISMATCH,
                                         dest_kind: CB_DEST_INVALID,
                                         reg_or_offset: 0u64
@@ -254,7 +254,7 @@ machine copy_u8_loop(
             dst[dst_off + idx] = src[src_off + idx];
             copy_u8_loop(src, src_off, dst, dst_off, len, idx + 1u64)
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -283,10 +283,10 @@ public machine append_protocol_bytes(
                         next_len: arena_len + src_len
                     }
                 },
-                _ -> AppendArenaResult { error: BE_ERR_CAPACITY, span: empty, next_len: arena_len }
+                false -> AppendArenaResult { error: BE_ERR_CAPACITY, span: empty, next_len: arena_len }
             }
         },
-        _ -> AppendArenaResult {
+        false -> AppendArenaResult {
                 error: BE_ERR_ARENA_OVERFLOW,
                 span: empty,
                 next_len: arena_len
@@ -310,12 +310,12 @@ machine validate_operand_list_loop(
                 true ->
                     match machine_views[op_idx] == expected_views[idx] {
                         true -> validate_operand_list_loop(machine_views, operand_indices, expected_views, idx + 1u64),
-                        _ -> false
+                        false -> false
                     },
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -337,7 +337,7 @@ public machine validate_operand_footprint_slices(
                 true -> BE_OK,
                 _ -> BE_ERR_OPERAND_FOOTPRINT
             },
-        _ -> BE_ERR_OPERAND_FOOTPRINT
+        false -> BE_ERR_OPERAND_FOOTPRINT
     }
 }
 
@@ -362,9 +362,9 @@ machine find_interned_footprint(
         true ->
             match footprint_key_eq(table[idx], key) {
                 true -> idx,
-                _ -> find_interned_footprint(table, count, key, idx + 1u64)
+                false -> find_interned_footprint(table, count, key, idx + 1u64)
             },
-        _ -> count
+        false -> count
     }
 }
 
@@ -393,7 +393,7 @@ public machine intern_validated_row_parts(
                 footprint_handle: 0u32,
                 next_state: state
             },
-        _ ->
+        false ->
             match actual_effects_hash != declared_effects_hash {
                 true -> InternRowResult {
                         error: mismatch_err,
@@ -401,7 +401,7 @@ public machine intern_validated_row_parts(
                         footprint_handle: 0u32,
                         next_state: state
                     },
-                _ ->
+                false ->
                     match encoded_bytes.length != declared_size {
                         true -> InternRowResult {
                                 error: BE_ERR_SIZE_MISMATCH,
@@ -409,7 +409,7 @@ public machine intern_validated_row_parts(
                                 footprint_handle: 0u32,
                                 next_state: state
                             },
-                        _ -> {
+                        false -> {
                             let app: AppendArenaResult = append_protocol_bytes(encoded_bytes, 0u64, encoded_bytes.length, byte_arena, state.byte_len);
                             match app.error != BE_OK {
                                 true -> InternRowResult {
@@ -418,7 +418,7 @@ public machine intern_validated_row_parts(
                                         footprint_handle: 0u32,
                                         next_state: state
                                     },
-                                _ -> {
+                                false -> {
                                     let fp_count: u64 = state.footprint_count;
                                     transition fp_count <= footprint_table.length && fp_count < MAX_U32 {
                                         true -> {
@@ -431,7 +431,7 @@ public machine intern_validated_row_parts(
                                                         footprint_handle: (hit + 1u64) as u32,
                                                         next_state: InternStoreState { byte_len: app.next_len, footprint_count: fp_count }
                                                     },
-                                                _ -> {
+                                                false -> {
                                                     transition fp_count < footprint_table.length {
                                                         true -> {
                                                             footprint_table[fp_count] = key;
@@ -442,7 +442,7 @@ public machine intern_validated_row_parts(
                                                                 next_state: InternStoreState { byte_len: app.next_len, footprint_count: fp_count + 1u64 }
                                                             }
                                                         },
-                                                        _ ->
+                                                        false ->
                                                             InternRowResult {
                                                                 error: BE_ERR_CAPACITY,
                                                                 code_span: empty_span,
@@ -453,7 +453,7 @@ public machine intern_validated_row_parts(
                                                 }
                                             }
                                         },
-                                        _ -> InternRowResult {
+                                        false -> InternRowResult {
                                                 error: BE_ERR_CAPACITY,
                                                 code_span: empty_span,
                                                 footprint_handle: 0u32,

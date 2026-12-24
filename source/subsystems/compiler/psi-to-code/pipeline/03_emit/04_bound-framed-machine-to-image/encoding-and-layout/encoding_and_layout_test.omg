@@ -1666,22 +1666,7 @@ public machine test_function_alignment_padding_and_x86_nops()
 
     // x86-64 body length 5 needs 11 bytes of padding = 9-byte NOP + 2-byte NOP.
     mutable buf: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     buf[0u64] = 0xebu8;
     buf[1u64] = 0x02u8;
@@ -4340,25 +4325,13 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
 
     // 2. Exact positive register folds: MSUB, MADD W, ADD LSL #3, SUB ASR #5, EOR W LSR #7.
     let pos_prod: [u32; 5] = [
-        0x9b02_7c23u32,
-        0x1b02_7c23u32,
-        0xd37d_f023u32,
-        0x9345_fc23u32,
-        0x5307_7c23u32
+        0x9b02_7c23u32, 0x1b02_7c23u32, 0xd37d_f023u32, 0x9345_fc23u32, 0x5307_7c23u32
     ];
     let pos_cons: [u32; 5] = [
-        0xcb03_0083u32,
-        0x0b03_0083u32,
-        0x8b04_0063u32,
-        0xcb03_0083u32,
-        0x4a03_0083u32
+        0xcb03_0083u32, 0x0b03_0083u32, 0x8b04_0063u32, 0xcb03_0083u32, 0x4a03_0083u32
     ];
     let pos_exp: [u32; 5] = [
-        0x9b02_9023u32,
-        0x1b02_1023u32,
-        0x8b01_0c83u32,
-        0xcb81_1483u32,
-        0x4a41_1c83u32
+        0x9b02_9023u32, 0x1b02_1023u32, 0x8b01_0c83u32, 0xcb81_1483u32, 0x4a41_1c83u32
     ];
     verify_positive_folds(@pos_prod[..], @pos_cons[..], @pos_exp[..], 0u64);
 
@@ -4366,27 +4339,11 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
     //    product-minus-addend, dual temp read, temp survives, ADDS flags, mixed widths,
     //    existing accumulator, already shifted, bitfield insert, reserved W shift, W self-copy.
     let neg_prod: [u32; 10] = [
-        0x9b02_7c23u32,
-        0x9b02_7c23u32,
-        0x9b02_7c23u32,
-        0x9b02_7c23u32,
-        0x9b02_7c23u32,
-        0x9b02_1023u32,
-        0xd37d_f023u32,
-        0xd37d_ec23u32,
-        0x5327_7c23u32,
+        0x9b02_7c23u32, 0x9b02_7c23u32, 0x9b02_7c23u32, 0x9b02_7c23u32, 0x9b02_7c23u32, 0x9b02_1023u32, 0xd37d_f023u32, 0xd37d_ec23u32, 0x5327_7c23u32,
         0x2a03_03e3u32
     ];
     let neg_cons: [u32; 10] = [
-        0xcb04_0063u32,
-        0x8b03_0063u32,
-        0x8b04_0065u32,
-        0xab04_0063u32,
-        0x0b04_0063u32,
-        0x8b04_0063u32,
-        0x8b04_0463u32,
-        0x8b04_0063u32,
-        0x4a03_0083u32,
+        0xcb04_0063u32, 0x8b03_0063u32, 0x8b04_0065u32, 0xab04_0063u32, 0x0b04_0063u32, 0x8b04_0063u32, 0x8b04_0463u32, 0x8b04_0063u32, 0x4a03_0083u32,
         0xaa04_03e3u32
     ];
     verify_negative_folds(@neg_prod[..], @neg_cons[..], 0u64);
@@ -4470,7 +4427,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
     }
 }
 
-// Mirrors all 4 unit tests in `post_alloc_opt/aarch64_arguments.rs`.
+// Mirrors all 4 unit tests in `post_alloc_opt/aarch64/arguments.rs`.
 public machine test_aarch64_arguments_tail_copy_rescheduling()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
@@ -4807,40 +4764,10 @@ public machine test_aarch64_neon_and_pairwise_folding()
 
     // 4. `aarch64_pairwise`: exact index literal, `pair_byte_add`, and backward `fold_pairwise_words`.
     let good_lit: [u8; 16] = [
-        0u8,
-        2u8,
-        4u8,
-        6u8,
-        8u8,
-        10u8,
-        12u8,
-        14u8,
-        1u8,
-        3u8,
-        5u8,
-        7u8,
-        9u8,
-        11u8,
-        13u8,
-        15u8
+        0u8, 2u8, 4u8, 6u8, 8u8, 10u8, 12u8, 14u8, 1u8, 3u8, 5u8, 7u8, 9u8, 11u8, 13u8, 15u8
     ];
     let bad_lit: [u8; 16] = [
-        0u8,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8
+        0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
     ];
     require_true(|apair|::is_pairwise_index_literal(@good_lit[..]));
     require_true(!|apair|::is_pairwise_index_literal(@bad_lit[..]));
@@ -4854,11 +4781,7 @@ public machine test_aarch64_neon_and_pairwise_folding()
 
     // Full backward pass: v17 is result (live-out), v18/v19 are caller-saved dead on exit.
     mutable pw_seq: [u32; 5] = [
-        0x4e00_0231u32,
-        0x4e00_0253u32,
-        0x4ed3_3a32u32,
-        0x4ed3_7a31u32,
-        0x4e31_8651u32
+        0x4e00_0231u32, 0x4e00_0253u32, 0x4ed3_3a32u32, 0x4ed3_7a31u32, 0x4e31_8651u32
     ];
     let dead_v: u32 = |apair|::disposable_vector_mask(true, false, 0xffff_ffffu32, 1u32 <<% 17u32);
     require_true(|apair|::fold_pairwise_words(@mutable pw_seq[..], 0u32, dead_v));

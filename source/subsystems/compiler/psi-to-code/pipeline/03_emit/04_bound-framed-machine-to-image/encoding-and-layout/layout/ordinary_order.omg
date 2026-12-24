@@ -80,16 +80,16 @@ public machine derive_block_order(
         let unique_ok: bool8 = build_positions(blocks, count, positions);
         match !unique_ok {
             true -> false,
-            _ -> {
+            false -> {
                 let entry_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, entry_block_id);
                 match !entry_opt.some || entry_opt.value >= count {
                     true -> false,
-                    _ -> {
+                    false -> {
                         let entry: u64 = entry_opt.value;
                         let policy_ok: bool8 = !single_entry_policy || (count == 1u64 && blocks[entry].term_kind == TERM_RETURN);
                         match !policy_ok {
                             true -> false,
-                            _ ->
+                            false ->
                                 run_with_entry(
                                     blocks,
                                     count,
@@ -120,7 +120,7 @@ public machine derive_block_order(
         blocks.length {
         match count == 0u64 {
             true -> true,
-            _ -> {
+            false -> {
                 let first_id: u64 = blocks[0u64].block_id;
                 positions[0u64] = |jt|::BlockIndexEntry { block_id: first_id, index: 0u64 };
                 copy_strictly_increasing(blocks, positions, 1u64, count, first_id)
@@ -146,13 +146,13 @@ public machine derive_block_order(
                         positions[i] = |jt|::BlockIndexEntry { block_id: cur_id, index: i };
                         copy_strictly_increasing(blocks, positions, i + 1u64, n, cur_id)
                     },
-                    _ -> {
+                    false -> {
                         copy_sort(blocks, positions, i, n);
                         check_unique(positions, 1u64, n)
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -171,7 +171,7 @@ public machine derive_block_order(
                 insert_pos(positions, i, e);
                 copy_sort(blocks, positions, i + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -190,12 +190,12 @@ public machine derive_block_order(
                         positions[pos] = prev;
                         insert_pos(positions, pos - 1u64, entry)
                     },
-                    _ -> {
+                    false -> {
                         positions[pos] = entry;
                     }
                 }
             },
-            _ -> {
+            false -> {
                 positions[0u64] = entry;
             }
         }
@@ -212,9 +212,9 @@ public machine derive_block_order(
             true ->
                 match positions[i - 1u64].block_id == positions[i].block_id {
                     true -> false,
-                    _ -> check_unique(positions, i + 1u64, n)
+                    false -> check_unique(positions, i + 1u64, n)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -257,13 +257,13 @@ public machine derive_block_order(
         let ft_ok: bool8 = link_fallthroughs(blocks, count, positions, following, preceding, 0u64);
         match !ft_ok || preceding[entry] != POS_NONE {
             true -> false,
-            _ -> {
+            false -> {
                 count_edges(blocks, count, positions, in_degree, jump_target, 0u64);
                 clear_bool_prefix(visited, 0u64, count);
                 let chains_ok: bool8 = init_chains(count, following, preceding, chain_head, chain_tail, visited, 0u64);
                 match !chains_ok {
                     true -> false,
-                    _ -> {
+                    false -> {
                         link_jumps_pass(0u8, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, 0u64);
                         link_jumps_pass(1u8, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, 0u64);
                         link_jumps_pass(2u8, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, 0u64);
@@ -271,7 +271,7 @@ public machine derive_block_order(
                         let w1: |cb|::OptU64 = emit_chain(blocks, count, following, visited, entry, out_order, 0u64, count);
                         match !w1.some {
                             true -> false,
-                            _ -> {
+                            false -> {
                                 let w2: |cb|::OptU64 = emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, 0u64, w1.value);
                                 w2.some && w2.value == count
                             }
@@ -305,7 +305,7 @@ public machine derive_block_order(
                 chain_tail[i] = i;
                 init_arrays(following, preceding, in_degree, jump_target, chain_head, chain_tail, i + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -331,11 +331,11 @@ public machine derive_block_order(
                                 let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, blk.fallthrough_target);
                                 match !dst_opt.some || dst_opt.value >= count {
                                     true -> false,
-                                    _ -> {
+                                    false -> {
                                         let dst: u64 = dst_opt.value;
                                         match dst == src || preceding[dst] != POS_NONE {
                                             true -> false,
-                                            _ -> {
+                                            false -> {
                                                 preceding[dst] = src;
                                                 following[src] = dst;
                                                 link_fallthroughs(blocks, count, positions, following, preceding, src + 1u64)
@@ -344,11 +344,11 @@ public machine derive_block_order(
                                     }
                                 }
                             },
-                            _ -> link_fallthroughs(blocks, count, positions, following, preceding, src + 1u64)
+                            false -> link_fallthroughs(blocks, count, positions, following, preceding, src + 1u64)
                         }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -376,14 +376,14 @@ public machine derive_block_order(
                                     true -> {
                                         in_degree[dst_opt.value] = d0 + 1u64;
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 };
                                 jump_target[src] = dst_opt.value;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ ->
+                    false ->
                         match blk.term_kind == TERM_COND {
                             true -> {
                                 let t_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, blk.taken_or_jump_target);
@@ -394,10 +394,10 @@ public machine derive_block_order(
                                             true -> {
                                                 in_degree[t_opt.value] = d1 + 1u64;
                                             },
-                                            _ -> {}
+                                            false -> {}
                                         };
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 };
                                 let f_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, blk.fallthrough_target);
                                 match f_opt.some && f_opt.value < count {
@@ -407,18 +407,18 @@ public machine derive_block_order(
                                             true -> {
                                                 in_degree[f_opt.value] = d2 + 1u64;
                                             },
-                                            _ -> {}
+                                            false -> {}
                                         };
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 };
                             },
-                            _ -> {}
+                            false -> {}
                         }
                 };
                 count_edges(blocks, count, positions, in_degree, jump_target, src + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -438,15 +438,15 @@ public machine derive_block_order(
                     true ->
                         match init_visited[nxt] {
                             true -> |cb|::OptU64 { some: false, value: 0u64 },
-                            _ -> {
+                            false -> {
                                 init_visited[nxt] = true;
                                 walk_fallthrough_chain(count, following, init_visited, nxt, rem - 1u64)
                             }
                         },
-                    _ -> |cb|::OptU64 { some: true, value: cur }
+                    false -> |cb|::OptU64 { some: true, value: cur }
                 }
             },
-            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+            false -> |cb|::OptU64 { some: false, value: 0u64 }
         }
     }
 
@@ -470,16 +470,16 @@ public machine derive_block_order(
                         let tail_opt: |cb|::OptU64 = walk_fallthrough_chain(count, following, init_visited, root, count);
                         match !tail_opt.some || tail_opt.value >= count {
                             true -> false,
-                            _ -> {
+                            false -> {
                                 chain_head[tail_opt.value] = root;
                                 chain_tail[root] = tail_opt.value;
                                 init_chains(count, following, preceding, chain_head, chain_tail, init_visited, root + 1u64)
                             }
                         }
                     },
-                    _ -> init_chains(count, following, preceding, chain_head, chain_tail, init_visited, root + 1u64)
+                    false -> init_chains(count, following, preceding, chain_head, chain_tail, init_visited, root + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -498,7 +498,7 @@ public machine derive_block_order(
         let blocked: bool8 = following[src] != POS_NONE || dst == entry || dst == src || preceding[dst] != POS_NONE || chain_head[src] == dst;
         match blocked {
             true -> {},
-            _ -> {
+            false -> {
                 let head: u64 = chain_head[src];
                 let tail: u64 = chain_tail[dst];
                 match head < count && tail < count {
@@ -508,7 +508,7 @@ public machine derive_block_order(
                         chain_tail[head] = tail;
                         chain_head[tail] = head;
                     },
-                    _ -> {}
+                    false -> {}
                 }
             }
         }
@@ -536,24 +536,24 @@ public machine derive_block_order(
                     true -> {
                         let eligible: bool8 = match pass_kind == 0u8 {
                             true -> in_degree[dst] == 1u64,
-                            _ ->
+                            false ->
                                 match pass_kind == 1u8 {
                                     true -> preceding[src] == POS_NONE,
-                                    _ -> true
+                                    false -> true
                                 }
                         };
                         match eligible {
                             true -> {
                                 try_link_jump(src, dst, count, entry, following, preceding, chain_head, chain_tail);
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 link_jumps_pass(pass_kind, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, src + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -574,18 +574,18 @@ public machine derive_block_order(
             true ->
                 match visited[cur] || written >= count {
                     true -> |cb|::OptU64 { some: false, value: written },
-                    _ -> {
+                    false -> {
                         visited[cur] = true;
                         out_order[written] = blocks[cur].block_id;
                         let next_w: u64 = written + 1u64;
                         let nxt: u64 = following[cur];
                         match nxt < count {
                             true -> emit_chain(blocks, count, following, visited, nxt, out_order, next_w, rem - 1u64),
-                            _ -> |cb|::OptU64 { some: true, value: next_w }
+                            false -> |cb|::OptU64 { some: true, value: next_w }
                         }
                     }
                 },
-            _ -> |cb|::OptU64 { some: false, value: written }
+            false -> |cb|::OptU64 { some: false, value: written }
         }
     }
 
@@ -611,12 +611,12 @@ public machine derive_block_order(
                         let w: |cb|::OptU64 = emit_chain(blocks, count, following, visited, idx, out_order, written, count);
                         match !w.some {
                             true -> w,
-                            _ -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, idx + 1u64, w.value)
+                            false -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, idx + 1u64, w.value)
                         }
                     },
-                    _ -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, idx + 1u64, written)
+                    false -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, idx + 1u64, written)
                 },
-            _ -> |cb|::OptU64 { some: true, value: written }
+            false -> |cb|::OptU64 { some: true, value: written }
         }
     }
 }

@@ -14,7 +14,7 @@
 // VEX vector instruction. Non-AVX fallback branches in runtime-dispatched
 // functions are never rewritten.
 
-use super::spill_reload::SuccessorGraph;
+use crate::post_alloc_opt::spill_reload::SuccessorGraph;
 use machine_code::FunctionFragment;
 use selected_instructions::SelectedProgramContracts;
 
@@ -24,7 +24,7 @@ use selected_instructions::SelectedProgramContracts;
 /// `vpbroadcast{b,w,d,q}` when AVX2 is guaranteed.
 ///
 /// Returns `true` if any instruction bytes were modified.
-pub(super) fn promote_legacy_sse_to_vex(
+pub(in crate::post_alloc_opt) fn promote_legacy_sse_to_vex(
     fragment: &mut FunctionFragment,
     successors: &SuccessorGraph,
     contracts: Option<&SelectedProgramContracts>,
@@ -121,7 +121,7 @@ fn classify_vex_vector_prefix(bytes: &[u8]) -> (bool, bool) {
         // A recognized, complete EVEX vector instruction proves AVX locally.
         // Do not infer AVX2 from the prefix or accept other 0x62 encodings.
         [0x62, ..] => (
-            super::x86_peephole::decode_vex_simd_gpr_reads(bytes).is_some(),
+            crate::post_alloc_opt::x86::peephole::decode_vex_simd_gpr_reads(bytes).is_some(),
             false,
         ),
         // 2-byte VEX (`0xc5 byte1 opcode ...`): map is always 0F (map 1), W=0.

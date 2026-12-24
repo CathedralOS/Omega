@@ -14,13 +14,13 @@
 //    and forward consecutive XMM stack-lane stores into YMM reloads.
 // 6. Reuse unchanged stack values and fold self-extensions into their producers.
 
-use super::aarch64_decode::{MemAccess, MemLoc, REG_FLAGS};
-use super::aarch64_ldpstp::may_alias_loc;
-use super::x86_decode::{bmi2_register_shift, decode_liveness, decode_x86_64};
+use crate::post_alloc_opt::aarch64::decode::{MemAccess, MemLoc, REG_FLAGS};
+use crate::post_alloc_opt::aarch64::ldpstp::may_alias_loc;
+use crate::post_alloc_opt::x86::decode::{bmi2_register_shift, decode_liveness, decode_x86_64};
 use machine_code::FunctionFragmentInstructionSpan;
 use selected_instructions::MachineAlternativeFamily;
 
-#[path = "x86_memory_folds.rs"]
+#[path = "memory_folds.rs"]
 mod memory_folds;
 
 /// Fixed-capacity stack buffer for rewritten x86-64 instructions (at most 15 bytes,
@@ -91,7 +91,7 @@ fn is_conditional_self_move64(bytes: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-pub(super) fn optimize_x86_64_region(
+pub(in crate::post_alloc_opt) fn optimize_x86_64_region(
     region: &mut [FunctionFragmentInstructionSpan],
     flags_dead_at_end: bool,
     live_gpr_at_end: u16,
@@ -101,7 +101,7 @@ pub(super) fn optimize_x86_64_region(
 
 /// The optional branch is the only remaining reader at the region exit.
 /// Keep flags live for every rewrite that does not inspect its condition.
-pub(super) fn optimize_with_branch(
+pub(in crate::post_alloc_opt) fn optimize_with_branch(
     region: &mut [FunctionFragmentInstructionSpan],
     flags_dead_at_end: bool,
     live_gpr_at_end: u16,
@@ -240,7 +240,7 @@ pub(super) fn optimize_with_branch(
             let preserves_flags = region[i].bytes.as_slice() == [0xc5, 0xf8, 0x77]
                 || decode_vex_simd_gpr_reads(&region[i].bytes).is_some();
             if !preserves_flags {
-                let d = super::x86_decode::decode_liveness(&region[i].bytes);
+                let d = crate::post_alloc_opt::x86::decode::decode_liveness(&region[i].bytes);
                 if d.is_barrier
                     || (d.writes & REG_FLAGS) != 0
                     || ((d.writes as u16) & kf.dep_gprs()) != 0
@@ -554,7 +554,7 @@ pub(super) fn optimize_with_branch(
 
 // Recognize the adjacent high limb before and after scheduling. The decoder
 // tracks the implicit carry input so the scheduler respects its producer.
-pub(super) fn fuse_carry(
+pub(in crate::post_alloc_opt) fn fuse_carry(
     rows: &mut [FunctionFragmentInstructionSpan],
     flags_dead: bool,
     live: u16,
@@ -672,7 +672,7 @@ pub(super) fn fuse_carry(
             .iter()
             .filter(|r| !r.bytes.is_empty())
             .any(|r| {
-                let d = super::x86_decode::decode_liveness(&r.bytes);
+                let d = crate::post_alloc_opt::x86::decode::decode_liveness(&r.bytes);
                 (d.reads | d.writes) & (1u128 << h) != 0
             })
         {
@@ -717,7 +717,7 @@ fn carry_consumer(
         if sum(&row.bytes).is_some() || sub_regs(&row.bytes).is_some() {
             return Some(start + offset);
         }
-        let d = super::x86_decode::decode_liveness(&row.bytes);
+        let d = crate::post_alloc_opt::x86::decode::decode_liveness(&row.bytes);
         if d.is_barrier || (d.reads | d.writes) & protected != 0 {
             return None;
         }
@@ -783,7 +783,7 @@ impl FlagsLivenessCursor {
             if row.bytes.is_empty() {
                 continue;
             }
-            let d = super::x86_decode::decode_liveness(&row.bytes);
+            let d = crate::post_alloc_opt::x86::decode::decode_liveness(&row.bytes);
             if d.is_barrier {
                 if row.bytes.as_slice() == [0xc5, 0xf8, 0x77]
                     || decode_vex_simd_gpr_reads(&row.bytes).is_some()
@@ -1505,7 +1505,7 @@ fn scan_source_nonzero(
         {
             return true;
         }
-        let effects = super::x86_decode::decode_liveness(bytes);
+        let effects = crate::post_alloc_opt::x86::decode::decode_liveness(bytes);
         if effects.is_barrier || effects.writes & (1 << source) != 0 {
             return false;
         }
@@ -1519,7 +1519,7 @@ fn scan_scratch(following: &[FunctionFragmentInstructionSpan], destination: u8) 
         if row.bytes.is_empty() {
             continue;
         }
-        let effects = super::x86_decode::decode_liveness(&row.bytes);
+        let effects = crate::post_alloc_opt::x86::decode::decode_liveness(&row.bytes);
         if effects.is_barrier {
             break;
         }
@@ -1535,7 +1535,7 @@ fn scan_scratch(following: &[FunctionFragmentInstructionSpan], destination: u8) 
 /// On BMI2, RORX can extract the same low field as a copied right shift.
 /// The consumer must overwrite the rotated value and discard every wrapped
 /// bit. AND replaces the shift flags, while MOVZX leaves them live.
-pub(super) fn fold_masked_shifts(
+pub(in crate::post_alloc_opt) fn fold_masked_shifts(
     region: &mut [FunctionFragmentInstructionSpan],
     flags_dead_at_end: bool,
 ) -> bool {
@@ -3189,7 +3189,7 @@ fn try_fold_mov_into_alu_or_cmp(
 
 /// Returns `true` if `bytes` performs a partial (8-bit or 16-bit) GPR write that does
 /// not overwrite all 64 bits of the destination register.
-pub(super) fn is_partial_gpr_write(bytes: &[u8]) -> bool {
+pub(in crate::post_alloc_opt) fn is_partial_gpr_write(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
     }
@@ -3221,7 +3221,7 @@ fn is_gpr_dead_from(
         if row.bytes.is_empty() {
             continue;
         }
-        let d = super::x86_decode::decode_liveness(&row.bytes);
+        let d = crate::post_alloc_opt::x86::decode::decode_liveness(&row.bytes);
         if !d.is_barrier {
             if (d.reads & reg_bit) != 0 {
                 return false;
@@ -3248,7 +3248,7 @@ fn is_gpr_dead_from(
 /// write GPRs). Used by `spill_reload` to avoid flushing cached spill slots across
 /// VEX/EVEX SIMD loads, ALU ops, and non-escaping stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum VexMemEffect {
+pub(in crate::post_alloc_opt) enum VexMemEffect {
     NoneOrLoad,
     StoreSp { offset: i64, size: u8 },
     StoreOther,
@@ -3256,7 +3256,7 @@ pub(super) enum VexMemEffect {
 
 /// Classify a recognized VEX/EVEX SIMD instruction's memory effect (returns `None` for
 /// unrecognized instructions or reg-reg `vmovd`/`vmovq` that touch GPRs).
-pub(super) fn classify_vex_simd_mem(bytes: &[u8]) -> Option<VexMemEffect> {
+pub(in crate::post_alloc_opt) fn classify_vex_simd_mem(bytes: &[u8]) -> Option<VexMemEffect> {
     let vex = VexPrefix::parse(bytes)?;
     let Some(addr) = vex.simd_operand(bytes)? else {
         return Some(VexMemEffect::NoneOrLoad);
@@ -3297,7 +3297,7 @@ pub(super) fn classify_vex_simd_mem(bytes: &[u8]) -> Option<VexMemEffect> {
 
 /// Conservatively decode GPR reads for recognized VEX/EVEX SIMD instructions (which never
 /// write GPRs). Returns `None` for any unrecognized or GPR-writing VEX instruction.
-pub(super) fn decode_vex_simd_gpr_reads(bytes: &[u8]) -> Option<u16> {
+pub(in crate::post_alloc_opt) fn decode_vex_simd_gpr_reads(bytes: &[u8]) -> Option<u16> {
     let vex = VexPrefix::parse(bytes)?;
     Some(
         vex.simd_operand(bytes)?
@@ -3529,7 +3529,9 @@ fn vector_move(bytes: &[u8]) -> Option<VectorMove> {
 /// YMM loads through the stack address just materialized by LEA. A copy
 /// may interleave stores through a second, provably disjoint stack address.
 /// An unknown destination requires rereading memory instead of reusing lanes.
-pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) -> bool {
+pub(in crate::post_alloc_opt) fn forward_stack_lanes(
+    rows: &mut [FunctionFragmentInstructionSpan],
+) -> bool {
     let mut changed = false;
     // Visit later addresses first. Splitting a reload creates a compound
     // span that must remain a barrier to the SIMD decoder.
@@ -3640,8 +3642,8 @@ fn split_lane_reload(bytes: &[u8]) -> Option<EncodedInsn16> {
 
 #[cfg(test)]
 mod vector_tests {
-    use super::super::tests::make_row;
     use super::*;
+    use crate::post_alloc_opt::tests::make_row;
     use machine_code::FunctionFragmentControlProvenance;
 
     fn optimize(instructions: &[&[u8]]) -> Vec<Vec<u8>> {

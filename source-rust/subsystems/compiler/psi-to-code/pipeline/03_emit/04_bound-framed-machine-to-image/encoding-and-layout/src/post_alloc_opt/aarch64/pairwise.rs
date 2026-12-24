@@ -1,7 +1,7 @@
 //! Collapse even/odd byte permutations, ZIP1/ZIP2 and wrapping ADD to
 //! a pairwise byte addition. Require the exact immutable index vector,
 //! and prove no intervening use or live-out of any removed temporary.
-use super::{ForeignSiteSet, aarch64_decode::decode_aarch64};
+use crate::post_alloc_opt::{ForeignSiteSet, aarch64::decode::decode_aarch64};
 use calling_conventions::MachineRegister;
 use machine_code::{FunctionFragment, FunctionFragmentControlProvenance as Control};
 use selected_instructions::{SelectedImageAddressReference as Ref, SelectedProgramContracts};
@@ -63,7 +63,10 @@ fn effects(w: u32) -> Option<(u32, u32)> {
     let u = decode_aarch64(w);
     (!u.is_barrier && (u.reads | u.writes) >> 32 == 0).then_some((0, 0))
 }
-pub(super) fn fold(f: &mut FunctionFragment, c: &SelectedProgramContracts) -> bool {
+pub(in crate::post_alloc_opt) fn fold(
+    f: &mut FunctionFragment,
+    c: &SelectedProgramContracts,
+) -> bool {
     let Some(abi) = c.function_abi(f.machine) else {
         return false;
     };

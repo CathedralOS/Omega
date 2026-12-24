@@ -19,28 +19,15 @@
 // `--every-validator`. Unit tests live in `tests.rs` and
 // `tests/aarch64_control.rs`.
 
-mod aarch64_arguments;
-mod aarch64_arithmetic;
-mod aarch64_borrow;
-mod aarch64_bounds;
-mod aarch64_control;
-mod aarch64_decode;
-mod aarch64_lanes;
-mod aarch64_ldpstp;
-mod aarch64_neon;
-mod aarch64_pairwise;
-mod aarch64_ramp;
-mod aarch64_records;
+mod aarch64;
 pub(crate) mod cost;
 mod scheduler;
 mod spill_reload;
-mod x86_decode;
-mod x86_peephole;
-mod x86_vex_promote;
+mod x86;
 
 use crate::frame_application::FunctionFragmentFrameApplicationError;
-use aarch64_decode::{DecodedInsn, REG_FLAGS};
-use aarch64_ldpstp::optimize_aarch64_region;
+use aarch64::decode::{DecodedInsn, REG_FLAGS};
+use aarch64::ldpstp::optimize_aarch64_region;
 use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBranchEvidence,
     FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan, FunctionTargetFrameLayout,
@@ -48,8 +35,8 @@ use machine_code::{
 use scheduler::{MAX_SCHED_REGION, schedule_region_into};
 use selected_instructions::SelectedBlockId;
 use target::Architecture;
-use x86_decode::decode_x86_64;
-use x86_peephole::{decode_vex_simd_gpr_reads, is_partial_gpr_write};
+use x86::decode::decode_x86_64;
+use x86::peephole::{decode_vex_simd_gpr_reads, is_partial_gpr_write};
 
 /// Join the selected spill ledger to bytes by machine and instruction ID.
 /// Offsets are relative to the function and are final only after layout.
@@ -157,10 +144,10 @@ fn aarch64_written_registers(fragment: &FunctionFragment) -> (u32, u32) {
             }
             for &bytes in row.bytes.as_chunks::<4>().0 {
                 let word = u32::from_le_bytes(bytes);
-                if let Some((_, w)) = aarch64_ramp::registers(word) {
+                if let Some((_, w)) = aarch64::ramp::registers(word) {
                     writes |= w;
                 } else {
-                    let decoded = aarch64_decode::decode_aarch64(word);
+                    let decoded = aarch64::decode::decode_aarch64(word);
                     if !decoded.is_barrier {
                         writes |= decoded.writes;
                     }
@@ -236,11 +223,11 @@ pub(crate) fn optimize_function_fragment_with_scratch(
     trace_spans(fragment, "forwarded");
     if architecture == Architecture::Aarch64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
-        changed |= aarch64_neon::fold_shift_add(fragment, &successors, contracts);
+        changed |= aarch64::neon::fold_shift_add(fragment, &successors, contracts);
     } else if architecture == Architecture::X86_64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
         let entry_avx_proven = frame_layout.is_some_and(|frame| frame.use_vex_xmm_saves);
-        changed |= x86_vex_promote::promote_legacy_sse_to_vex(
+        changed |= x86::vex_promote::promote_legacy_sse_to_vex(
             fragment,
             &successors,
             contracts,
@@ -319,14 +306,14 @@ pub(crate) fn optimize_function_fragment_with_scratch(
     changed |= elide_fallthrough_jumps(fragment);
     if architecture == Architecture::Aarch64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
-        let vectors = aarch64_neon::return_scratch(fragment, contracts);
+        let vectors = aarch64::neon::return_scratch(fragment, contracts);
         if let (Some(c), Some(ctx)) = (contracts, placement.as_mut()) {
-            changed |= aarch64_pairwise::fold(fragment, c);
+            changed |= aarch64::pairwise::fold(fragment, c);
             changed |=
-                aarch64_borrow::promote(fragment, &successors, c, ctx.controls, writable_gprs)
+                aarch64::borrow::promote(fragment, &successors, c, ctx.controls, writable_gprs)
                     .is_some();
         }
-        changed |= aarch64_ramp::fold(
+        changed |= aarch64::ramp::fold(
             fragment,
             &successors,
             contracts,
@@ -336,7 +323,7 @@ pub(crate) fn optimize_function_fragment_with_scratch(
             writable_vectors,
         );
 
-        if aarch64_control::fold_tests(fragment, &successors) {
+        if aarch64::control::fold_tests(fragment, &successors) {
             changed = true;
             if let Some(rebuilt) = spill_reload::build_successors(fragment) {
                 successors = rebuilt;
@@ -344,7 +331,7 @@ pub(crate) fn optimize_function_fragment_with_scratch(
                 if let Some(context) = placement.as_mut()
                     && let Some(contracts) = context.contracts
                 {
-                    changed |= aarch64_arguments::shorten_tail_copies(fragment, contracts);
+                    changed |= aarch64::arguments::shorten_tail_copies(fragment, contracts);
                 }
                 if changed {
                     rebuild_fragment_layout(fragment, epilogues)?;
@@ -367,17 +354,17 @@ pub(crate) fn optimize_function_fragment_with_scratch(
                 && abi.assembly_hardware_entry.is_none()
                 && abi.assembly_register_versions.is_empty()
             {
-                let scratch = aarch64_arguments::return_scratch(&abi.call_plan);
-                changed |= aarch64_bounds::prune_redundant_bounds(
+                let scratch = aarch64::arguments::return_scratch(&abi.call_plan);
+                changed |= aarch64::bounds::prune_redundant_bounds(
                     fragment,
                     &successors,
                     context.controls,
                     scratch,
                 );
             }
-            changed |= aarch64_control::rotate_loop_tests(fragment, context.controls, &successors);
+            changed |= aarch64::control::rotate_loop_tests(fragment, context.controls, &successors);
             if let Some(contracts) = context.contracts {
-                changed |= aarch64_arguments::shorten_tail_copies(fragment, contracts);
+                changed |= aarch64::arguments::shorten_tail_copies(fragment, contracts);
             }
         }
     } else if let Some(context) = placement.as_ref() {
@@ -880,7 +867,7 @@ fn x86_64_row_liveness_transfer(
         // `vzeroupper` neither reads nor writes GPRs or RFLAGS.
         return (u32::MAX, 0);
     }
-    let d = x86_decode::decode_liveness(&row.bytes);
+    let d = x86::decode::decode_liveness(&row.bytes);
     if !d.is_barrier {
         let writes_gpr = if is_partial_gpr_write(&row.bytes) {
             0
@@ -1061,7 +1048,7 @@ fn is_region_eligible(
                 || (len >= 8
                     && len.is_multiple_of(4)
                     && row.bytes.as_chunks::<4>().0.iter().all(|bytes| {
-                        !aarch64_decode::decode_aarch64(u32::from_le_bytes(*bytes)).is_barrier
+                        !aarch64::decode::decode_aarch64(u32::from_le_bytes(*bytes)).is_barrier
                     }))
         }
         Architecture::X86_64 => !row.bytes.is_empty(),
@@ -1133,7 +1120,7 @@ fn optimize_block(
         if architecture == Architecture::X86_64
             && deployment.contains(target::X86TargetFeature::Bmi2)
         {
-            changed |= x86_peephole::fold_masked_shifts(&mut rows[start..end], flags_dead_at_end);
+            changed |= x86::peephole::fold_masked_shifts(&mut rows[start..end], flags_dead_at_end);
         }
         // The branch lies outside the region. It is the last flag reader
         // only when the union of successor demands excludes flags.
@@ -1189,7 +1176,7 @@ fn optimize_region(
                 aarch64_words.push(Some(u32::from_le_bytes(bytes)));
             }
         }
-        let folded = aarch64_arithmetic::fold_register_operations(aarch64_words);
+        let folded = aarch64::arithmetic::fold_register_operations(aarch64_words);
         if optimize_aarch64_region(aarch64_words) || folded {
             changed = true;
             let mut cursor = 0usize;
@@ -1239,12 +1226,12 @@ fn optimize_region(
 
     // Pass 1 (x86-64): redundant `test` elision, `mov r32, 0 -> xor r32, r32`,
     // double-`sete` collapse, and memory-operand folding.
-    if x86_peephole::optimize_with_branch(region, flags_dead_at_end, live_gpr_at_end, final_branch)
+    if x86::peephole::optimize_with_branch(region, flags_dead_at_end, live_gpr_at_end, final_branch)
     {
         changed = true;
     }
 
-    changed |= x86_peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end);
+    changed |= x86::peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end);
     let mut active_indices = [0usize; MAX_SCHED_REGION];
     let mut decoded = [DecodedInsn::BARRIER; MAX_SCHED_REGION];
     let mut order = [0usize; MAX_SCHED_REGION];
@@ -1297,8 +1284,8 @@ fn optimize_region(
         };
     }
 
-    changed |= x86_peephole::forward_stack_lanes(region);
-    changed | x86_peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end)
+    changed |= x86::peephole::forward_stack_lanes(region);
+    changed | x86::peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end)
 }
 
 fn rebuild_fragment_layout(

@@ -6,13 +6,13 @@ mod aarch64_control;
 mod x86_memory_folds;
 mod x86_scalar;
 
-use super::aarch64_decode::{
+use super::aarch64::decode::{
     PairRegClass, SingleRegClass, decode_aarch64, encode_ldp_stp, encode_post_index_pair,
     encode_post_index_single,
 };
-use super::aarch64_ldpstp::optimize_aarch64_region;
+use super::aarch64::ldpstp::optimize_aarch64_region;
 use super::scheduler::schedule_region;
-use super::x86_decode::decode_x86_64;
+use super::x86::decode::decode_x86_64;
 use super::{optimize_function_fragment, replay_optimized_source};
 use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBlockSpan,
@@ -293,7 +293,7 @@ fn x86_64_list_scheduler_hides_load_latency_and_preserves_rflags() {
 
 #[test]
 fn list_scheduler_serializes_barriers_including_preceding_zero_reg_ops() {
-    use super::aarch64_decode::DecodedInsn;
+    use super::aarch64::decode::DecodedInsn;
 
     // Positive twin: independent `add` hoists ahead of load->use stall.
     let load = decode_aarch64(ldr_x(0, 1, 0));
@@ -1244,7 +1244,7 @@ fn x86_dword_forwarding_preserves_zero_extension_and_invalidates_overlaps() {
 
 #[test]
 fn x86_scalar_load_folding_respects_dependencies_and_operand_order() {
-    use super::x86_peephole::optimize_x86_64_region;
+    use super::x86::peephole::optimize_x86_64_region;
     let optimize = |instructions: &[&[u8]], live| {
         let mut fragment = make_x86_single_block_fragment(instructions);
         let rows = &mut fragment.blocks[0].instructions;
@@ -1916,7 +1916,7 @@ fn x86_peephole_elides_redundant_cmp_across_flag_preserving_insns() {
 
 #[test]
 fn x86_folds_same_width_loads_into_integer_multiply() {
-    use super::x86_peephole::optimize_x86_64_region;
+    use super::x86::peephole::optimize_x86_64_region;
     let fold = |load: &[u8], multiply: &[u8], live: u16| {
         let mut fragment = make_x86_single_block_fragment(&[load, multiply]);
         let rows = &mut fragment.blocks[0].instructions;
@@ -2373,7 +2373,7 @@ fn x86_peephole_elides_dead_rsp_loads_and_folds_vex_load_across_vpack_vperm() {
 
 #[test]
 fn carry_fold_observes_flags_aliases_and_live_temporaries() {
-    use super::x86_peephole::fuse_carry;
+    use super::x86::peephole::fuse_carry;
     let mut f = make_x86_single_block_fragment(&[
         &[0x0f, 0x92, 0xc0],
         &[0x0f, 0xb6, 0xc0],
@@ -2431,15 +2431,15 @@ fn high_limb_carry_through_flag_preserving_bmi2() {
         &[0x48, 0x21, 0xc8],
     ]);
     let rows = &mut f.blocks[0].instructions;
-    let d = super::x86_decode::decode_liveness(&rows[7].bytes);
+    let d = super::x86::decode::decode_liveness(&rows[7].bytes);
     assert_eq!((d.reads, d.writes), ((1 << 8) | 1, 1 << 9));
-    assert!(super::x86_peephole::fuse_carry(rows, false, 0xffff));
+    assert!(super::x86::peephole::fuse_carry(rows, false, 0xffff));
     assert_eq!(rows[2].bytes, [0x4c, 0x11, 0xd0]);
 }
 
 #[test]
 fn carry_survives_independent_spill_traffic_only() {
-    use super::x86_peephole::fuse_carry;
+    use super::x86::peephole::fuse_carry;
     let mut f = make_x86_single_block_fragment(&[
         &[0x0f, 0x92, 0xc0],
         &[0x0f, 0xb6, 0xc0],
@@ -2468,7 +2468,7 @@ fn carry_survives_independent_spill_traffic_only() {
 
 #[test]
 fn fused_product_ends_carry_lifetime_but_preserves_its_inputs() {
-    use super::{aarch64_decode::REG_FLAGS, x86_decode::decode_liveness};
+    use super::{aarch64::decode::REG_FLAGS, x86::decode::decode_liveness};
     for m in [0xe1, 0xe9] {
         let d = decode_liveness(&[0x49, 0xf7, m]);
         assert_eq!(d.reads, 1 | (1 << 9));
@@ -2479,7 +2479,7 @@ fn fused_product_ends_carry_lifetime_but_preserves_its_inputs() {
 
 #[test]
 fn carry_into_distinct_high_sum_respects_liveness_and_aliasing() {
-    use super::x86_peephole::fuse_carry;
+    use super::x86::peephole::fuse_carry;
     for (dst, expected) in [
         (0, [0x48, 0x11, 0xd8]),
         (1, [0x48, 0x11, 0xd9]),
@@ -2525,7 +2525,7 @@ fn forward_stack_lanes_preserves_stores_and_checks_source_liveness() {
     ];
     let mut fragment = make_x86_single_block_fragment(insns);
     let rows = &mut fragment.blocks[0].instructions;
-    assert!(super::x86_peephole::forward_stack_lanes(rows));
+    assert!(super::x86::peephole::forward_stack_lanes(rows));
     for (row, original) in rows[..5].iter().zip(insns) {
         assert_eq!(row.bytes, *original);
     }
@@ -2557,14 +2557,14 @@ fn forward_stack_lanes_requires_complete_uninterrupted_stack_coverage() {
         let mut insns = original;
         insns[index] = replacement;
         let mut fragment = make_x86_single_block_fragment(&insns);
-        assert!(!super::x86_peephole::forward_stack_lanes(
+        assert!(!super::x86::peephole::forward_stack_lanes(
             &mut fragment.blocks[0].instructions
         ));
     }
     let mut insns = original.to_vec();
     insns.insert(3, &[0x48, 0x89, 0xd1]); // clobber rcx
     let mut fragment = make_x86_single_block_fragment(&insns);
-    assert!(!super::x86_peephole::forward_stack_lanes(
+    assert!(!super::x86::peephole::forward_stack_lanes(
         &mut fragment.blocks[0].instructions
     ));
 }
@@ -2597,7 +2597,7 @@ fn forward_stack_lanes_crosses_only_disjoint_copy_stores() {
         insns[7] = &store;
         let mut fragment = make_x86_single_block_fragment(&insns);
         let rows = &mut fragment.blocks[0].instructions;
-        assert!(super::x86_peephole::forward_stack_lanes(rows));
+        assert!(super::x86::peephole::forward_stack_lanes(rows));
         assert_eq!(rows[6].bytes, [0xc4, 0xe3, 0x7d, 0x18, 0xc1, 1]);
         assert_eq!(rows[7].bytes, store);
         if forward {
@@ -2620,7 +2620,7 @@ fn forward_stack_lanes_crosses_only_disjoint_copy_stores() {
         let lea = [0x48, 0x8d, replacement, 0x24, 32];
         insns[1] = &lea;
         let mut fragment = make_x86_single_block_fragment(&insns);
-        assert!(!super::x86_peephole::forward_stack_lanes(
+        assert!(!super::x86::peephole::forward_stack_lanes(
             &mut fragment.blocks[0].instructions
         ));
     }
@@ -2635,7 +2635,7 @@ fn stack_lane_setup_may_cross_simd_only_before_the_first_store() {
     let load = &[0xc5, 0xfc, 0x10, 2][..];
     let mut fragment = make_x86_single_block_fragment(&[lea, extract, low, high, load]);
     let rows = &mut fragment.blocks[0].instructions;
-    assert!(super::x86_peephole::forward_stack_lanes(rows));
+    assert!(super::x86::peephole::forward_stack_lanes(rows));
     assert_eq!(rows[1].bytes, extract);
     assert_eq!(rows[4].bytes, [0xc4, 0xe3, 0x7d, 0x18, 0xc1, 1]);
 
@@ -2648,7 +2648,7 @@ fn stack_lane_setup_may_cross_simd_only_before_the_first_store() {
         [lea, &[0xc5, 0xf8, 0x10, 0xc0, 0x90], low, high, load], // compound span
     ] {
         let mut fragment = make_x86_single_block_fragment(&insns);
-        assert!(!super::x86_peephole::forward_stack_lanes(
+        assert!(!super::x86::peephole::forward_stack_lanes(
             &mut fragment.blocks[0].instructions
         ));
     }
@@ -2673,7 +2673,7 @@ fn split_stack_reload_keeps_extended_registers_and_checks_disp8() {
         sequence.push(&load);
         let mut fragment = make_x86_single_block_fragment(&sequence);
         let rows = &mut fragment.blocks[0].instructions;
-        assert!(super::x86_peephole::forward_stack_lanes(rows));
+        assert!(super::x86::peephole::forward_stack_lanes(rows));
         let reload = &rows.last().unwrap().bytes;
         if disp == 32 {
             assert_eq!(
@@ -2716,7 +2716,7 @@ fn stack_copies_with_interleaved_addresses_split_both_reloads() {
     }
     let mut fragment = make_x86_single_block_fragment(&insns);
     let rows = &mut fragment.blocks[0].instructions;
-    assert!(super::x86_peephole::forward_stack_lanes(rows));
+    assert!(super::x86::peephole::forward_stack_lanes(rows));
     for (index, operand) in [(8, 0x42), (15, 0x41)] {
         assert_eq!(
             rows[index].bytes,
@@ -2800,7 +2800,7 @@ fn x86_dead_vector_load_elision_respects_vmovss_and_vmovsd_vvvv_read() {
 
     // Positive control: `load_xmm0` is dead before `kill_xmm0` and is elided.
     let mut pos = make_x86_single_block_fragment(&[load_xmm0, full_move, kill_xmm0]);
-    assert!(super::x86_peephole::optimize_x86_64_region(
+    assert!(super::x86::peephole::optimize_x86_64_region(
         &mut pos.blocks[0].instructions,
         true,
         0,
@@ -2814,7 +2814,7 @@ fn x86_dead_vector_load_elision_respects_vmovss_and_vmovsd_vvvv_read() {
     // so `load_xmm0` is live and must be preserved.
     for merge_insn in [merge_vmovsd_0x10, merge_vmovss_0x11] {
         let mut neg = make_x86_single_block_fragment(&[load_xmm0, merge_insn, kill_xmm0]);
-        super::x86_peephole::optimize_x86_64_region(&mut neg.blocks[0].instructions, true, 0);
+        super::x86::peephole::optimize_x86_64_region(&mut neg.blocks[0].instructions, true, 0);
         assert_eq!(
             neg.blocks[0].instructions[0].bytes, load_xmm0,
             "stack load into xmm0 must not be elided when read as vvvv by scalar merge move"
@@ -2824,8 +2824,8 @@ fn x86_dead_vector_load_elision_respects_vmovss_and_vmovsd_vvvv_read() {
 
 #[test]
 fn x86_liveness_sees_the_input_copy_and_variable_shift_count() {
-    use super::aarch64_decode::REG_FLAGS;
-    use super::x86_decode::decode_liveness;
+    use super::aarch64::decode::REG_FLAGS;
+    use super::x86::decode::decode_liveness;
     // mov r10, rdi; shr r10, cl. A masked count of zero leaves flags live.
     let pair = [0x49, 0x89, 0xfa, 0x49, 0xd3, 0xea];
     let effects = decode_liveness(&pair);
@@ -2841,7 +2841,7 @@ fn x86_liveness_sees_the_input_copy_and_variable_shift_count() {
 
 #[test]
 fn x86_decode_fails_closed_on_16bit_prefix_and_tracks_partial_movb_and_zero_shift_flags() {
-    use super::aarch64_decode::REG_FLAGS;
+    use super::aarch64::decode::REG_FLAGS;
 
     // 1. 0x66 without REX.W selects 16-bit operands/immediates -> must decode as BARRIER
     // (matching Omega `decode_x86_64_insn`), while 0x66 + REX.W stays 64-bit.
@@ -2904,7 +2904,7 @@ fn x86_decode_fails_closed_on_16bit_prefix_and_tracks_partial_movb_and_zero_shif
     }
 
     // 4. Memory-operand `imul` (`0x0f 0xaf`, `0x6b`, `0x69`) reports 4-byte access without REX.W and 8-byte with REX.W.
-    use super::aarch64_decode::{MemAccess, MemLoc};
+    use super::aarch64::decode::{MemAccess, MemLoc};
     for (bytes, expected_size) in [
         (&[0x0f, 0xaf, 0x44, 0x24, 0x08][..], 4u8), // imul eax, [rsp+8]
         (&[0x48, 0x0f, 0xaf, 0x44, 0x24, 0x08][..], 8u8), // imul rax, [rsp+8]
@@ -2931,7 +2931,7 @@ fn x86_decode_fails_closed_on_16bit_prefix_and_tracks_partial_movb_and_zero_shif
 
 #[test]
 fn aarch64_decode_tracks_rd_reads_on_bsl_bit_bif_saba_and_rejects_prfm() {
-    use super::aarch64_decode::simd_reg;
+    use super::aarch64::decode::simd_reg;
 
     // Positive controls: `orr v0.16b, v1.16b, v2.16b` and `eor v0.16b, v1.16b, v2.16b` overwrite v0 without reading it.
     for pure_bitwise in [0x4ea2_1c20u32, 0x6e22_1c20u32] {
@@ -2966,7 +2966,7 @@ fn aarch64_decode_tracks_rd_reads_on_bsl_bit_bif_saba_and_rejects_prfm() {
 #[test]
 fn x86_spill_reload_invalidates_cached_slot_across_vmovntdq_and_cmov_rsp_escape() {
     use super::spill_reload::eliminate_redundant_spill_reloads;
-    use super::x86_peephole::{VexMemEffect, classify_vex_simd_mem};
+    use super::x86::peephole::{VexMemEffect, classify_vex_simd_mem};
 
     // 1. `vmovntdq` (`VEX.66.0F.E7`) is a memory-only store, never `NoneOrLoad`.
     let vmovntdq_sp = [0xc5, 0xf9, 0xe7, 0x44, 0x24, 0x10]; // vmovntdq %xmm0, 16(%rsp)
@@ -3065,8 +3065,8 @@ fn aarch64_spill_reload_detects_multi_word_and_extended_reg_sp_escape() {
 #[test]
 fn x86_peephole_respects_vmovntdq_read_and_fails_closed_on_vmaskmovdqu_and_high_byte_movzx() {
     use super::spill_reload::eliminate_redundant_spill_reloads;
-    use super::x86_decode::decode_x86_64;
-    use super::x86_peephole::{
+    use super::x86::decode::decode_x86_64;
+    use super::x86::peephole::{
         classify_vex_simd_mem, decode_vex_simd_gpr_reads, optimize_x86_64_region,
     };
 
@@ -3147,7 +3147,7 @@ fn x86_peephole_respects_vmovntdq_read_and_fails_closed_on_vmaskmovdqu_and_high_
 
 #[test]
 fn aarch64_fail_closed_encoders_and_unallocated_immediate_and_bitfield_encodings() {
-    use super::aarch64_decode::{
+    use super::aarch64::decode::{
         PairRegClass, SingleRegClass, decode_aarch64, encode_ldp_stp, encode_post_index_pair,
         encode_post_index_single,
     };
@@ -3212,7 +3212,7 @@ fn x86_vector_loops_reuse_only_proven_byte_counts() {
         let rows = &mut fragment.blocks[0].instructions;
         rows[1].alternative = key;
         rows[3].alternative = key;
-        super::x86_peephole::optimize_x86_64_region(rows, false, u16::MAX);
+        super::x86::peephole::optimize_x86_64_region(rows, false, u16::MAX);
         assert!(rows[1].bytes.len() < original.len());
         assert!(rows[1].bytes.ends_with(&[0x48, 0x39, 0xc1, 0x72, 0xdb]));
         assert_eq!(rows[4].bytes, [0x0f, 0x94, 0xc2]);
@@ -3228,7 +3228,7 @@ fn x86_vector_loops_reuse_only_proven_byte_counts() {
 
 #[test]
 fn x86_single_span_folds_require_dead_flags_and_exact_operands() {
-    use super::x86_peephole::optimize_x86_64_region;
+    use super::x86::peephole::optimize_x86_64_region;
 
     let optimize = |bytes: &[u8], flags_dead| {
         let mut fragment = make_x86_single_block_fragment(&[bytes]);
@@ -3261,8 +3261,8 @@ fn x86_single_span_folds_require_dead_flags_and_exact_operands() {
 
 #[test]
 fn aarch64_atomics_and_fences_decode_as_barriers_and_block_scheduler_reordering() {
-    use super::aarch64_decode::decode_aarch64;
-    use super::aarch64_ldpstp::optimize_aarch64_region;
+    use super::aarch64::decode::decode_aarch64;
+    use super::aarch64::ldpstp::optimize_aarch64_region;
     use super::scheduler::schedule_region;
 
     // Every AArch64 atomic & fence opcode must decode conservatively as a barrier.
@@ -3714,7 +3714,7 @@ fn x86_peephole_does_not_elide_mov_r32_self_after_multi_insn_span_or_zero_count_
 
 #[test]
 fn aarch64_decode_and_ramp_registers_harden_bitmasks_and_partial_vector_ins() {
-    use super::aarch64_decode::{REG_FLAGS, REG_SP, decode_aarch64, gpr_or_zr, simd_reg};
+    use super::aarch64::decode::{REG_FLAGS, REG_SP, decode_aarch64, gpr_or_zr, simd_reg};
 
     // Flag-setting MTE `subps x0, x0, x1` (`S = 1`) must decode as a barrier,
     // while `udiv x0, x1, x2` decodes cleanly.
@@ -3732,14 +3732,14 @@ fn aarch64_decode_and_ramp_registers_harden_bitmasks_and_partial_vector_ins() {
     assert_eq!(fcmp.writes, REG_FLAGS);
 
     // `ins v0.d[1], x1` preserves lane 0 of `v0`, so `registers` must include `v0` in `reads`.
-    let (ins_reads, ins_writes) = super::aarch64_ramp::registers(0x4e18_1c20).unwrap();
+    let (ins_reads, ins_writes) = super::aarch64::ramp::registers(0x4e18_1c20).unwrap();
     assert_eq!(ins_reads, gpr_or_zr(1) | simd_reg(0));
     assert_eq!(ins_writes, simd_reg(0));
 
     // `ins v0.d[1], xzr` and `fmov xzr, d0` must not treat XZR (31) as `REG_SP`.
-    let (ins_zr_reads, _) = super::aarch64_ramp::registers(0x4e18_1fe0).unwrap();
+    let (ins_zr_reads, _) = super::aarch64::ramp::registers(0x4e18_1fe0).unwrap();
     assert_eq!(ins_zr_reads & REG_SP, 0);
     assert_eq!(ins_zr_reads, simd_reg(0));
-    let (_, fmov_zr_writes) = super::aarch64_ramp::registers(0x9e66_001f).unwrap();
+    let (_, fmov_zr_writes) = super::aarch64::ramp::registers(0x9e66_001f).unwrap();
     assert_eq!(fmov_zr_writes, 0);
 }

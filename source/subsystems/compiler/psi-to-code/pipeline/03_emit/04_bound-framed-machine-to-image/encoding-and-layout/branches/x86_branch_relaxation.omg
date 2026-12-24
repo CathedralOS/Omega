@@ -96,17 +96,17 @@ public machine checked_delta(
             let diff: u64 = target -base;
             transition diff <= 9223372036854775807u64 {
                 true -> DeltaResult { ok: true, value: diff as i64 },
-                _ -> DeltaResult { ok: false, value: 0i64 }
+                false -> DeltaResult { ok: false, value: 0i64 }
             }
         },
-        _ -> {
+        false -> {
             let diff: u64 = base - target;
             transition diff <= 9223372036854775807u64 {
                 true -> DeltaResult { ok: true, value: 0i64 - (diff as i64) },
-                _ -> {
+                false -> {
                     transition diff == 9223372036854775808u64 {
                         true -> DeltaResult { ok: true, value: -9223372036854775807i64 - 1i64 },
-                        _ -> DeltaResult { ok: false, value: 0i64 }
+                        false -> DeltaResult { ok: false, value: 0i64 }
                     }
                 }
             }
@@ -128,16 +128,16 @@ public machine prospective_short_displacement(
 ) -> ProspectiveResult {
     transition row_offset > 18446744073709551613u64 {
         true -> ProspectiveResult { ok: false, fits_i8: false, displacement: 0i64 },
-        _ -> {
+        false -> {
             let end_short: u64 = row_offset + SHORT_WIDTH;
             transition target_offset > row_offset {
                 true -> {
                     transition target_offset < SHORT_FORM_SAVED_BYTES {
                         true -> ProspectiveResult { ok: false, fits_i8: false, displacement: 0i64 },
-                        _ -> finish(target_offset - SHORT_FORM_SAVED_BYTES, end_short)
+                        false -> finish(target_offset - SHORT_FORM_SAVED_BYTES, end_short)
                     }
                 },
-                _ -> finish(target_offset, end_short)
+                false -> finish(target_offset, end_short)
             }
         }
     }
@@ -166,7 +166,7 @@ public machine sort_block_offsets(
     requires count <= entries.length {
     transition count <= 1u64 {
         true -> {},
-        _ -> {
+        false -> {
             build_heap(entries, count, count / 2u64);
             extract_heap(entries, count);
         }
@@ -189,10 +189,10 @@ public machine sort_block_offsets(
                         let right_child: u64 = heap_count - (tail_count - 1u64);
                         match entries[left_child].block_id < entries[right_child].block_id {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 transition heap_count - largest_child < heap_count - root_index && entries[root_index].block_id < entries[largest_child].block_id {
                     true -> {
@@ -201,10 +201,10 @@ public machine sort_block_offsets(
                         entries[largest_child] = saved_root;
                         sift_down(entries, heap_count, largest_child)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -221,7 +221,7 @@ public machine sort_block_offsets(
                 sift_down(entries, heap_count, root_index);
                 build_heap(entries, heap_count, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -240,7 +240,7 @@ public machine sort_block_offsets(
                 sift_down(entries, last_index, 0u64);
                 extract_heap(entries, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -274,28 +274,28 @@ public machine lookup_block_offset(
                                 let cur: BlockOffsetEntry = entries[mid];
                                 transition cur.block_id == block_id {
                                     true -> OptU64 { some: true, value: cur.offset },
-                                    _ -> {
+                                    false -> {
                                         transition cur.block_id < block_id {
                                             true -> {
                                                 let right_lo: u64 = mid + 1u64;
                                                 let right_span: u64 = rem - 1u64;
                                                 match right_lo <= entries.length && right_span <= entries.length - right_lo && right_span < span {
                                                     true -> bsearch(entries, right_lo, right_span, block_id),
-                                                    _ -> OptU64 { some: false, value: 0u64 }
+                                                    false -> OptU64 { some: false, value: 0u64 }
                                                 }
                                             },
-                                            _ -> bsearch(entries, lo, half, block_id)
+                                            false -> bsearch(entries, lo, half, block_id)
                                         }
                                     }
                                 }
                             },
-                            _ -> OptU64 { some: false, value: 0u64 }
+                            false -> OptU64 { some: false, value: 0u64 }
                         }
                     },
-                    _ -> OptU64 { some: false, value: 0u64 }
+                    false -> OptU64 { some: false, value: 0u64 }
                 }
             },
-            _ -> OptU64 { some: false, value: 0u64 }
+            false -> OptU64 { some: false, value: 0u64 }
         }
     }
 }
@@ -316,11 +316,11 @@ public machine reflow_function(
             sort_block_offsets(offsets, block_count);
             transition has_duplicate_block_ids(@offsets[..], block_count, 0u64) {
                 true -> OptU64 { some: false, value: 0u64 },
-                _ -> {
+                false -> {
                     let ok: bool8 = rewrite_blocks(blocks, 0u64, block_count, insts, offsets, block_count);
                     transition ok {
                         true -> tot,
-                        _ -> OptU64 { some: false, value: 0u64 }
+                        false -> OptU64 { some: false, value: 0u64 }
                     }
                 }
             }
@@ -339,7 +339,7 @@ public machine reflow_function(
             true ->
                 match offsets[idx].block_id == offsets[idx + 1u64].block_id {
                     true -> true,
-                    _ -> has_duplicate_block_ids(offsets, count, idx + 1u64)
+                    false -> has_duplicate_block_ids(offsets, count, idx + 1u64)
                 }
         }
     }
@@ -357,7 +357,7 @@ public machine reflow_function(
                 let r: InstRow = insts[inst_index];
                 transition r.byte_len > 18446744073709551615u64 - off {
                     true -> OptU64 { some: false, value: 0u64 },
-                    _ -> {
+                    false -> {
                         insts[inst_index] = InstRow {
                             inst_id: r.inst_id,
                             offset: off,
@@ -373,7 +373,7 @@ public machine reflow_function(
                     }
                 }
             },
-            _ -> OptU64 { some: true, value: off }
+            false -> OptU64 { some: true, value: off }
         }
     }
 
@@ -393,10 +393,10 @@ public machine reflow_function(
                 let blk: BlockLayout = blocks[block_index];
                 transition blk.inst_start > insts.length {
                     true -> OptU64 { some: false, value: 0u64 },
-                    _ -> {
+                    false -> {
                         transition blk.inst_len > insts.length - blk.inst_start {
                             true -> OptU64 { some: false, value: 0u64 },
-                            _ -> {
+                            false -> {
                                 offsets[block_index] = BlockOffsetEntry { block_id: blk.block_id, offset: off };
                                 let next_off: OptU64 = assign_insts(insts, blk.inst_start, blk.inst_start + blk.inst_len, off);
                                 transition next_off.some {
@@ -404,7 +404,7 @@ public machine reflow_function(
                                     _ -> {
                                         transition next_off.value < off {
                                             true -> OptU64 { some: false, value: 0u64 },
-                                            _ -> {
+                                            false -> {
                                                 blocks[block_index] = BlockLayout {
                                                     block_id: blk.block_id,
                                                     offset: off,
@@ -422,7 +422,7 @@ public machine reflow_function(
                     }
                 }
             },
-            _ -> OptU64 { some: true, value: off }
+            false -> OptU64 { some: true, value: off }
         }
     }
 
@@ -440,10 +440,10 @@ public machine reflow_function(
                 let r: InstRow = insts[inst_index];
                 transition r.branch_kind == BRANCH_NONE {
                     true -> rewrite_insts(insts, inst_index + 1u64, end, offsets, block_count),
-                    _ -> {
+                    false -> {
                         transition r.byte_len > 18446744073709551615u64 - r.offset {
                             true -> false,
-                            _ -> {
+                            false -> {
                                 let row_end: u64 = r.offset + r.byte_len;
                                 let tgt: OptU64 = lookup_block_offset(offsets, block_count, r.target_block);
                                 transition tgt.some {
@@ -463,7 +463,7 @@ public machine reflow_function(
                                                         };
                                                         transition !jump_ok {
                                                             true -> false,
-                                                            _ -> {
+                                                            false -> {
                                                                 insts[inst_index] = InstRow {
                                                                     inst_id: r.inst_id,
                                                                     offset: r.offset,
@@ -479,7 +479,7 @@ public machine reflow_function(
                                                             }
                                                         }
                                                     },
-                                                    _ -> {
+                                                    false -> {
                                                         transition r.branch_kind == BRANCH_CONDITIONAL {
                                                             false -> false,
                                                             true -> {
@@ -491,7 +491,7 @@ public machine reflow_function(
                                                                 };
                                                                 transition !ft.some || ft.value != row_end || !cond_fits {
                                                                     true -> false,
-                                                                    _ -> {
+                                                                    false -> {
                                                                         insts[inst_index] = InstRow {
                                                                             inst_id: r.inst_id,
                                                                             offset: r.offset,
@@ -519,7 +519,7 @@ public machine reflow_function(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -539,10 +539,10 @@ public machine reflow_function(
                 let blk: BlockLayout = blocks[block_index];
                 transition blk.inst_start > insts.length {
                     true -> false,
-                    _ -> {
+                    false -> {
                         transition blk.inst_len > insts.length - blk.inst_start {
                             true -> false,
-                            _ -> {
+                            false -> {
                                 transition rewrite_insts(insts, blk.inst_start, blk.inst_start + blk.inst_len, offsets, offset_count) {
                                     false -> false,
                                     _ -> rewrite_blocks(blocks, block_index + 1u64, block_count, insts, offsets, offset_count)
@@ -552,7 +552,7 @@ public machine reflow_function(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -583,7 +583,7 @@ public machine elide_fallthrough_jumps(
     };
     transition block_count < 2u64 {
         true -> RelaxOutcome { status: RELAX_OK, total_bytes: 0u64, usage: init_u },
-        _ -> scan(blocks, 1u64, block_count, insts, offsets, budget, init_u)
+        false -> scan(blocks, 1u64, block_count, insts, offsets, budget, init_u)
     }
 
     machine scan(
@@ -606,7 +606,7 @@ public machine elide_fallthrough_jumps(
                             total_bytes: 0u64,
                             usage: u
                         },
-                    _ -> {
+                    false -> {
                         let u1: RelaxWorkUsage = RelaxWorkUsage {
                             iterations: u.iterations,
                             rule_evaluations: u.rule_evaluations + 1u64,
@@ -618,13 +618,13 @@ public machine elide_fallthrough_jumps(
                         let prev: BlockLayout = blocks[block_index - 1u64];
                         transition prev.inst_start > insts.length {
                             true -> RelaxOutcome { status: RELAX_ERR_OVERFLOW, total_bytes: 0u64, usage: u1 },
-                            _ -> {
+                            false -> {
                                 transition prev.inst_len > insts.length - prev.inst_start {
                                     true -> RelaxOutcome { status: RELAX_ERR_OVERFLOW, total_bytes: 0u64, usage: u1 },
-                                    _ -> {
+                                    false -> {
                                         transition prev.inst_len == 0u64 {
                                             true -> scan(blocks, block_index + 1u64, block_count, insts, offsets, budget, u1),
-                                            _ -> {
+                                            false -> {
                                                 let end_index: u64 = prev.inst_start + prev.inst_len;
                                                 let last_index: u64 = end_index - 1u64;
                                                 transition last_index < insts.length {
@@ -632,10 +632,10 @@ public machine elide_fallthrough_jumps(
                                                         let step: ElideStep = try_elide_last(insts, budget, u1, next_id, last_index);
                                                         transition step.ok {
                                                             true -> scan(blocks, block_index + 1u64, block_count, insts, offsets, budget, step.usage),
-                                                            _ -> RelaxOutcome { status: step.status, total_bytes: 0u64, usage: step.usage }
+                                                            false -> RelaxOutcome { status: step.status, total_bytes: 0u64, usage: step.usage }
                                                         }
                                                     },
-                                                    _ -> RelaxOutcome { status: RELAX_ERR_OVERFLOW, total_bytes: 0u64, usage: u1 }
+                                                    false -> RelaxOutcome { status: RELAX_ERR_OVERFLOW, total_bytes: 0u64, usage: u1 }
                                                 }
                                             }
                                         }
@@ -646,20 +646,20 @@ public machine elide_fallthrough_jumps(
                     }
                 }
             },
-            _ -> {
+            false -> {
                 transition u.commits > 0u64 {
                     true -> {
                         let tot: OptU64 = reflow_function(blocks, block_count, insts, offsets);
                         transition tot.some {
                             true -> RelaxOutcome { status: RELAX_OK, total_bytes: tot.value, usage: u },
-                            _ -> RelaxOutcome {
+                            false -> RelaxOutcome {
                                     status: RELAX_ERR_FALLTHROUGH_MISMATCH,
                                     total_bytes: 0u64,
                                     usage: u
                                 }
                         }
                     },
-                    _ -> RelaxOutcome { status: RELAX_OK, total_bytes: 0u64, usage: u }
+                    false -> RelaxOutcome { status: RELAX_OK, total_bytes: 0u64, usage: u }
                 }
             }
         }
@@ -676,10 +676,10 @@ public machine elide_fallthrough_jumps(
         let row: InstRow = insts[last_index];
         transition row.branch_kind != BRANCH_JUMP || row.byte_len == 0u64 || row.target_block != next_id {
             true -> ElideStep { ok: true, status: RELAX_OK, usage: u1 },
-            _ -> {
+            false -> {
                 transition u1.candidates >= budget.candidates {
                     true -> ElideStep { ok: false, status: RELAX_ERR_BUDGET_CANDIDATES, usage: u1 },
-                    _ -> {
+                    false -> {
                         let u2: RelaxWorkUsage = RelaxWorkUsage {
                             iterations: u1.iterations,
                             rule_evaluations: u1.rule_evaluations,
@@ -689,10 +689,10 @@ public machine elide_fallthrough_jumps(
                         };
                         transition row.displacement != 0i64 {
                             true -> ElideStep { ok: false, status: RELAX_ERR_FALLTHROUGH_MISMATCH, usage: u2 },
-                            _ -> {
+                            false -> {
                                 transition u2.commits >= budget.commits {
                                     true -> ElideStep { ok: false, status: RELAX_ERR_BUDGET_COMMITS, usage: u2 },
-                                    _ -> {
+                                    false -> {
                                         insts[last_index] = InstRow {
                                             inst_id: row.inst_id,
                                             offset: row.offset,
@@ -772,7 +772,7 @@ public machine relax_function_branches(
                     total_bytes: prev_bytes,
                     usage: u
                 },
-            _ -> {
+            false -> {
                 let u1: RelaxWorkUsage = RelaxWorkUsage {
                     iterations: u.iterations + 1u64,
                     rule_evaluations: u.rule_evaluations,
@@ -783,7 +783,7 @@ public machine relax_function_branches(
                 let swept_res: RelaxOutcome = sweep_insts(insts, 0u64, inst_count, offsets, block_count, budget, u1, 0u64);
                 transition swept_res.status != RELAX_OK {
                     true -> swept_res,
-                    _ -> {
+                    false -> {
                         let swept_count: u64 = swept_res.total_bytes;
                         transition swept_count == 0u64 {
                             true -> RelaxOutcome {
@@ -791,7 +791,7 @@ public machine relax_function_branches(
                                     total_bytes: prev_bytes,
                                     usage: swept_res.usage
                                 },
-                            _ -> {
+                            false -> {
                                 let next_tot: OptU64 = reflow_function(blocks, block_count, insts, offsets);
                                 transition next_tot.some {
                                     false -> RelaxOutcome {
@@ -806,7 +806,7 @@ public machine relax_function_branches(
                                                     total_bytes: prev_bytes,
                                                     usage: swept_res.usage
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 let saved: u64 = swept_count + swept_count + swept_count + swept_count;
                                                 transition next_tot.value > prev_bytes || prev_bytes - next_tot.value != saved {
                                                     true ->
@@ -815,7 +815,7 @@ public machine relax_function_branches(
                                                             total_bytes: next_tot.value,
                                                             usage: swept_res.usage
                                                         },
-                                                    _ ->
+                                                    false ->
                                                         sweep_loop(
                                                             blocks,
                                                             block_count,
@@ -859,14 +859,14 @@ public machine relax_function_branches(
                 let row: InstRow = insts[inst_index];
                 transition row.branch_kind != BRANCH_CONDITIONAL {
                     true -> sweep_insts(insts, inst_index + 1u64, inst_count, offsets, block_count, budget, u, swept),
-                    _ -> {
+                    false -> {
                         transition u.rule_evaluations >= budget.rule_evaluations {
                             true -> RelaxOutcome {
                                     status: RELAX_ERR_BUDGET_RULE_EVALS,
                                     total_bytes: swept,
                                     usage: u
                                 },
-                            _ -> {
+                            false -> {
                                 let u1: RelaxWorkUsage = RelaxWorkUsage {
                                     iterations: u.iterations,
                                     rule_evaluations: u.rule_evaluations + 1u64,
@@ -876,10 +876,10 @@ public machine relax_function_branches(
                                 };
                                 transition row.byte_len == SHORT_WIDTH {
                                     true -> sweep_insts(insts, inst_index + 1u64, inst_count, offsets, block_count, budget, u1, swept),
-                                    _ -> {
+                                    false -> {
                                         transition row.byte_len != NEAR_WIDTH {
                                             true -> RelaxOutcome { status: RELAX_ERR_OVERFLOW, total_bytes: swept, usage: u1 },
-                                            _ -> {
+                                            false -> {
                                                 let tgt: OptU64 = lookup_block_offset(offsets, block_count, row.target_block);
                                                 transition tgt.some {
                                                     false -> RelaxOutcome {
@@ -891,7 +891,7 @@ public machine relax_function_branches(
                                                         let pr: ProspectiveResult = prospective_short_displacement(row.offset, tgt.value);
                                                         transition !pr.ok {
                                                             true -> RelaxOutcome { status: RELAX_ERR_OVERFLOW, total_bytes: swept, usage: u1 },
-                                                            _ -> {
+                                                            false -> {
                                                                 transition !pr.fits_i8 {
                                                                     true ->
                                                                         sweep_insts(
@@ -904,11 +904,11 @@ public machine relax_function_branches(
                                                                             u1,
                                                                             swept
                                                                         ),
-                                                                    _ -> {
+                                                                    false -> {
                                                                         let step: RelaxOutcome = commit_one(insts, inst_index, row, budget, u1, swept);
                                                                         transition step.status != RELAX_OK {
                                                                             true -> step,
-                                                                            _ ->
+                                                                            false ->
                                                                                 sweep_insts(
                                                                                     insts,
                                                                                     inst_index + 1u64,
@@ -935,7 +935,7 @@ public machine relax_function_branches(
                     }
                 }
             },
-            _ -> RelaxOutcome { status: RELAX_OK, total_bytes: swept, usage: u }
+            false -> RelaxOutcome { status: RELAX_OK, total_bytes: swept, usage: u }
         }
     }
 
@@ -954,24 +954,24 @@ public machine relax_function_branches(
                     total_bytes: swept,
                     usage: u
                 },
-            _ -> {
+            false -> {
                 transition u.validation_steps >= budget.validation_steps {
                     true -> RelaxOutcome {
                             status: RELAX_ERR_BUDGET_VALIDATIONS,
                             total_bytes: swept,
                             usage: u
                         },
-                    _ -> {
+                    false -> {
                         transition u.commits >= budget.commits {
                             true -> RelaxOutcome {
                                     status: RELAX_ERR_BUDGET_COMMITS,
                                     total_bytes: swept,
                                     usage: u
                                 },
-                            _ -> {
+                            false -> {
                                 transition swept == 18446744073709551615u64 {
                                     true -> RelaxOutcome { status: RELAX_ERR_OVERFLOW, total_bytes: swept, usage: u },
-                                    _ -> {
+                                    false -> {
                                         insts[inst_index] = InstRow {
                                             inst_id: row.inst_id,
                                             offset: row.offset,

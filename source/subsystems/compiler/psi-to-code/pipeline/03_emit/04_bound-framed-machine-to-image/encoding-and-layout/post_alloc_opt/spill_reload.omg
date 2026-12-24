@@ -107,37 +107,8 @@ public data SpillDataflowResult [copy] {
 }
 
 const REG_BITS: [u32; 31] = [
-    1u32,
-    2u32,
-    4u32,
-    8u32,
-    16u32,
-    32u32,
-    64u32,
-    128u32,
-    256u32,
-    512u32,
-    1024u32,
-    2048u32,
-    4096u32,
-    8192u32,
-    16384u32,
-    32768u32,
-    65536u32,
-    131072u32,
-    262144u32,
-    524288u32,
-    1048576u32,
-    2097152u32,
-    4194304u32,
-    8388608u32,
-    16777216u32,
-    33554432u32,
-    67108864u32,
-    134217728u32,
-    268435456u32,
-    536870912u32,
-    1073741824u32
+    1u32, 2u32, 4u32, 8u32, 16u32, 32u32, 64u32, 128u32, 256u32, 512u32, 1024u32, 2048u32, 4096u32, 8192u32, 16384u32, 32768u32, 65536u32, 131072u32, 262144u32,
+    524288u32, 1048576u32, 2097152u32, 4194304u32, 8388608u32, 16777216u32, 33554432u32, 67108864u32, 134217728u32, 268435456u32, 536870912u32, 1073741824u32
 ];
 
 public machine slot_overlaps(
@@ -150,7 +121,7 @@ public machine slot_overlaps(
     let b_start: i64 = other_offset;
     let b_end: i64 = match b_start > 9223372036854775551i64 {
         true -> 9223372036854775807i64,
-        _ -> b_start + (other_size as i64)
+        false -> b_start + (other_size as i64)
     };
     a_start < b_end && b_start < a_end
 }
@@ -160,70 +131,12 @@ public machine slot_state_empty(
     SlotState {
         occupied: 0u32,
         offsets: [
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32,
-            0i32
+            0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32,
+            0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32
         ],
         sizes: [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8
         ]
     }
 }
@@ -245,12 +158,12 @@ public machine slot_state_set(
             st.sizes[reg as u64] = key.size;
             st.occupied = st.occupied | REG_BITS[reg as u64];
         },
-        _ -> {
+        false -> {
             transition (reg as u64) < MAX_REGS {
                 true -> {
                     st.occupied = st.occupied & ~REG_BITS[reg as u64];
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -264,7 +177,7 @@ public machine slot_state_clear_reg(
         true -> {
             st.occupied = st.occupied & ~REG_BITS[reg as u64];
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -292,17 +205,17 @@ public machine slot_state_copy_reg(
                             st.sizes[dst as u64] = st.sizes[src as u64];
                             st.occupied = st.occupied | dst_bit;
                         },
-                        _ -> {
+                        false -> {
                             st.occupied = st.occupied & ~dst_bit;
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     st.occupied = st.occupied & ~dst_bit;
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -316,7 +229,7 @@ public machine slot_state_has_key(
             let bit: u32 = REG_BITS[reg as u64];
             (st.occupied & bit) != 0u32 && st.offsets[reg as u64] == key.offset && st.sizes[reg as u64] == key.size
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -328,7 +241,7 @@ public machine slot_state_eq(
     requires reg_count <= MAX_REGS {
     transition a.occupied != b.occupied {
         true -> false,
-        _ -> check(a, b, reg_count, 0u64)
+        false -> check(a, b, reg_count, 0u64)
     }
 
     machine check(
@@ -346,13 +259,13 @@ public machine slot_state_eq(
                     true -> {
                         transition x.offsets[idx] == y.offsets[idx] && x.sizes[idx] == y.sizes[idx] {
                             true -> check(x, y, n, idx + 1u64),
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> check(x, y, n, idx + 1u64)
+                    false -> check(x, y, n, idx + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -365,7 +278,7 @@ public machine slot_state_find_reg_holding(
     requires reg_count <= MAX_REGS {
     transition st.occupied == 0u32 {
         true -> 255u8,
-        _ -> scan(st, key, reg_count, 0u64)
+        false -> scan(st, key, reg_count, 0u64)
     }
 
     machine scan(
@@ -381,10 +294,10 @@ public machine slot_state_find_reg_holding(
                 let bit: u32 = REG_BITS[idx];
                 transition (s.occupied & bit) != 0u32 && s.offsets[idx] == k.offset && s.sizes[idx] == k.size {
                     true -> idx as u8,
-                    _ -> scan(s, k, n, idx + 1u64)
+                    false -> scan(s, k, n, idx + 1u64)
                 }
             },
-            _ -> 255u8
+            false -> 255u8
         }
     }
 }
@@ -396,7 +309,7 @@ public machine slot_state_invalidate_overlapping(
 ) {
     transition st.occupied == 0u32 {
         true -> {},
-        _ -> walk(st, offset, size, 0u64)
+        false -> walk(st, offset, size, 0u64)
     }
 
     machine walk(
@@ -417,14 +330,14 @@ public machine slot_state_invalidate_overlapping(
                             true -> {
                                 s.occupied = s.occupied & ~bit;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 walk(s, off, sz, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -457,10 +370,10 @@ public machine is_slot_non_escaping(
                 let r: EscapeRange = rs[idx];
                 transition s >= r.lo && e <= r.hi {
                     true -> true,
-                    _ -> scan(rs, s, e, idx + 1u64)
+                    false -> scan(rs, s, e, idx + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -774,14 +687,14 @@ public machine slot_state_keep_only_non_escaping(
                             true -> {
                                 s.occupied = s.occupied & ~bit;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 walk(s, e, rs, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -796,7 +709,7 @@ public machine slot_state_keep_only_mask_and_non_escaping(
         true -> {
             st.occupied = 0u32;
         },
-        _ -> {
+        false -> {
             st.occupied = st.occupied & keep_mask;
             slot_state_keep_only_non_escaping(st, esc, ranges);
         }
@@ -813,7 +726,7 @@ public machine slot_state_intersect(
     let common: u32 = a.occupied & b.occupied;
     transition common == 0u32 {
         true -> out,
-        _ -> {
+        false -> {
             walk(a, b, common, reg_count, 0u64, @mutable out);
             out
         }
@@ -838,11 +751,11 @@ public machine slot_state_intersect(
                         dst.sizes[idx] = x.sizes[idx];
                         dst.occupied = dst.occupied | bit;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 walk(x, y, common, n, idx + 1u64, dst)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -855,7 +768,7 @@ public machine match_x86_64_rsp64_mem(
     let none: X86MemMatch = X86MemMatch { matched: false, reg: 0u8, disp: 0i64 };
     transition bytes.length < 4u64 {
         true -> none,
-        _ -> {
+        false -> {
             let rex: u8 = bytes[0u64];
             let op: u8 = bytes[1u64];
             let modrm: u8 = bytes[2u64];
@@ -870,7 +783,7 @@ public machine match_x86_64_rsp64_mem(
                             let b4: u8 = bytes[4u64];
                             let d8: i64 = match b4 < 128u8 {
                                 true -> b4 as i64,
-                                _ -> (b4 as i64) - 256i64
+                                false -> (b4 as i64) - 256i64
                             };
                             X86MemMatch { matched: true, reg: reg, disp: d8 }
                         },
@@ -878,14 +791,14 @@ public machine match_x86_64_rsp64_mem(
                             let raw: u32 = (bytes[4u64] as u32) | ((bytes[5u64] as u32) << 8u32) | ((bytes[6u64] as u32) << 16u32) | ((bytes[7u64] as u32) << 24u32);
                             let d32: i64 = match raw < 2147483648u32 {
                                 true -> raw as i64,
-                                _ -> (raw as i64) - 4294967296i64
+                                false -> (raw as i64) - 4294967296i64
                             };
                             X86MemMatch { matched: true, reg: reg, disp: d32 }
                         },
                         _ -> none
                     }
                 },
-                _ -> none
+                false -> none
             }
         }
     }
@@ -923,10 +836,10 @@ public machine match_x86_64_mov_r64_r64(
                         _ -> none
                     }
                 },
-                _ -> none
+                false -> none
             }
         },
-        _ -> none
+        false -> none
     }
 }
 
@@ -961,7 +874,7 @@ public machine match_x86_64_reg_only_write(
                     let rm: u8 = b2 & 7u8;
                     let dst: u8 = match rm < 4u8 {
                         true -> rm,
-                        _ -> rm - 4u8
+                        false -> rm - 4u8
                     };
                     RegOnlyWriteMatch { matched: true, dst: dst }
                 },
@@ -985,7 +898,7 @@ public machine match_x86_64_reg_only_write(
                         _ -> none
                     }
                 },
-                _ -> none
+                false -> none
             }
         },
         _ -> none
@@ -1010,7 +923,7 @@ public machine match_aarch64_sp_x_mem(
                 offset: (imm12 as i64) * 8i64
             }
         },
-        _ -> none
+        false -> none
     }
 }
 
@@ -1024,10 +937,10 @@ public machine match_aarch64_mov_x(
             let src: u8 = ((word >> 16u32) & 0x1fu32) as u8;
             transition dst < 31u8 && src < 31u8 {
                 true -> MovRegMatch { matched: true, src: src, dst: dst },
-                _ -> MovRegMatch { matched: false, src: 0u8, dst: 0u8 }
+                false -> MovRegMatch { matched: false, src: 0u8, dst: 0u8 }
             }
         },
-        _ -> MovRegMatch { matched: false, src: 0u8, dst: 0u8 }
+        false -> MovRegMatch { matched: false, src: 0u8, dst: 0u8 }
     }
 }
 
@@ -1061,11 +974,11 @@ public machine step_spill_row_analyze(
 ) {
     let sp_reg: u8 = match arch == |tp|::ARCH_X86_64 {
         true -> X86_RSP,
-        _ -> AARCH64_SP
+        false -> AARCH64_SP
     };
     let sp_mask: u32 = match arch == |tp|::ARCH_X86_64 {
         true -> 16u32,
-        _ -> 2147483648u32
+        false -> 2147483648u32
     };
     transition {
         row.kind == SR_ROW_NOP_OR_BRANCH -> {},
@@ -1073,17 +986,17 @@ public machine step_spill_row_analyze(
         row.kind == SR_ROW_LOAD_SP -> {
             match row.reg_a == sp_reg {
                 true -> slot_state_clear(st),
-                _ -> slot_state_set(st, row.reg_a, SlotKey { offset: row.slot_offset, size: row.slot_size })
+                false -> slot_state_set(st, row.reg_a, SlotKey { offset: row.slot_offset, size: row.slot_size })
             };
         },
         row.kind == SR_ROW_STORE_SP -> {
             match row.slot_size == 0u8 {
                 true -> slot_state_clear(st),
-                _ -> {
+                false -> {
                     slot_state_invalidate_overlapping(st, row.slot_offset as i64, row.slot_size);
                     match row.reg_a == sp_reg {
                         true -> {},
-                        _ -> slot_state_set(st, row.reg_a, SlotKey { offset: row.slot_offset, size: row.slot_size })
+                        false -> slot_state_set(st, row.reg_a, SlotKey { offset: row.slot_offset, size: row.slot_size })
                     };
                 }
             };
@@ -1098,7 +1011,7 @@ public machine step_spill_row_analyze(
         row.kind == SR_ROW_WRITE_GPRS -> {
             match (row.written_mask & sp_mask) != 0u32 {
                 true -> slot_state_clear(st),
-                _ -> slot_state_clear_mask(st, row.written_mask)
+                false -> slot_state_clear_mask(st, row.written_mask)
             };
         },
         row.kind == SR_ROW_STORE_OTHER -> slot_state_keep_only_non_escaping(st, esc, ranges),
@@ -1131,10 +1044,10 @@ public machine run_spill_reload_dataflow(
     blocks.length <= in_queue.length && rows.length <= out_rewrites.length && work_queue.length >= 1u64 {
     let reg_count: u64 = match arch == |tp|::ARCH_X86_64 {
         true -> 16u64,
-        _ ->
+        false ->
             match arch == |tp|::ARCH_AARCH64 {
                 true -> 31u64,
-                _ -> 0u64
+                false -> 0u64
             }
     };
     transition {
@@ -1158,12 +1071,12 @@ public machine run_spill_reload_dataflow(
             in_queue[0u64] = true;
             let budget: u64 = match blocks.length <= 1048576u64 {
                 true -> blocks.length * 64u64 + 64u64,
-                _ -> 67108864u64
+                false -> 67108864u64
             };
             let conv: bool8 = fixpoint(arch, reg_count, blocks, rows, succs, esc, ranges, in_init, in_states, work_queue, in_queue, 0u64, 1u64, budget);
             transition conv {
                 true -> rewrite_blocks(arch, reg_count, blocks, rows, esc, ranges, @in_init[..], @in_states[..], out_rewrites, 0u64, 0u64, 0u64),
-                _ -> SpillDataflowResult {
+                false -> SpillDataflowResult {
                         ok: false,
                         changed: false,
                         deleted_count: 0u64,
@@ -1189,7 +1102,7 @@ public machine run_spill_reload_dataflow(
                 inq[idx] = false;
                 init_arrays(n, init_f, states, inq, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1209,7 +1122,7 @@ public machine run_spill_reload_dataflow(
                 step_spill_row_analyze(rows[start], st, arch, esc, ranges);
                 analyze_block(arch, rows, start + 1u64, end, esc, ranges, st)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1249,7 +1162,7 @@ public machine run_spill_reload_dataflow(
                                 let cur: SlotState = in_states[succ];
                                 slot_state_intersect(@cur, @out_st, reg_count)
                             },
-                            _ -> out_st
+                            false -> out_st
                         };
                         let prev_st: SlotState = in_states[succ];
                         let changed: bool8 = !was_init || !slot_state_eq(@prev_st, @merged, reg_count);
@@ -1263,7 +1176,7 @@ public machine run_spill_reload_dataflow(
                                             true -> {
                                                 let slot: u64 = match q_head < wq.length - q_len {
                                                     true -> q_head + q_len,
-                                                    _ -> q_len - (wq.length - q_head)
+                                                    false -> q_len - (wq.length - q_head)
                                                 };
                                                 inq[succ] = true;
                                                 wq[slot] = succ;
@@ -1283,19 +1196,19 @@ public machine run_spill_reload_dataflow(
                                                 )
                                             },
                                             // Fail closed instead of dropping a live CFG update.
-                                            _ -> WorklistPushResult { ok: false, q_len: q_len }
+                                            false -> WorklistPushResult { ok: false, q_len: q_len }
                                         }
                                     },
-                                    _ -> push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_head, q_len)
+                                    false -> push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_head, q_len)
                                 }
                             },
-                            _ -> push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_head, q_len)
+                            false -> push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_head, q_len)
                         }
                     },
-                    _ -> WorklistPushResult { ok: false, q_len: q_len }
+                    false -> WorklistPushResult { ok: false, q_len: q_len }
                 }
             },
-            _ -> WorklistPushResult { ok: true, q_len: q_len }
+            false -> WorklistPushResult { ok: true, q_len: q_len }
         }
     }
 
@@ -1327,7 +1240,7 @@ public machine run_spill_reload_dataflow(
                 let bidx: u64 = wq[q_head];
                 let next_head: u64 = match q_head + 1u64 < wq.length {
                     true -> q_head + 1u64,
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 let popped_len: u64 = q_len - 1u64;
                 transition bidx < blocks.length {
@@ -1376,13 +1289,13 @@ public machine run_spill_reload_dataflow(
                                             pushed.q_len,
                                             steps - 1u64
                                         ),
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -1408,7 +1321,7 @@ public machine run_spill_reload_dataflow(
                 let r: SpillRowSpec = rows[idx];
                 let sp_reg: u8 = match arch == |tp|::ARCH_X86_64 {
                     true -> X86_RSP,
-                    _ -> AARCH64_SP
+                    false -> AARCH64_SP
                 };
                 transition r.rewritable && r.kind == SR_ROW_LOAD_SP && r.slot_size > 0u8 && r.reg_a != sp_reg && (r.reg_a as u64) < reg_count {
                     true -> {
@@ -1418,11 +1331,11 @@ public machine run_spill_reload_dataflow(
                                 out_rewrites[idx] = SpillRewriteOut { kind: REWRITE_DELETE, src_reg: r.reg_a, dst_reg: r.reg_a };
                                 let next_del: u64 = match del_cnt < 18446744073709551615u64 {
                                     true -> del_cnt + 1u64,
-                                    _ -> del_cnt
+                                    false -> del_cnt
                                 };
                                 rewrite_rows(arch, reg_count, rows, idx + 1u64, end, esc, ranges, st, out_rewrites, next_del, fwd_cnt)
                             },
-                            _ -> {
+                            false -> {
                                 let holder: u8 = slot_state_find_reg_holding(st, key, reg_count);
                                 transition holder != 255u8 {
                                     true -> {
@@ -1430,11 +1343,11 @@ public machine run_spill_reload_dataflow(
                                         slot_state_set(st, r.reg_a, key);
                                         let next_fwd: u64 = match fwd_cnt < 18446744073709551615u64 {
                                             true -> fwd_cnt + 1u64,
-                                            _ -> fwd_cnt
+                                            false -> fwd_cnt
                                         };
                                         rewrite_rows(arch, reg_count, rows, idx + 1u64, end, esc, ranges, st, out_rewrites, del_cnt, next_fwd)
                                     },
-                                    _ -> {
+                                    false -> {
                                         out_rewrites[idx] = SpillRewriteOut { kind: REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
                                         slot_state_set(st, r.reg_a, key);
                                         rewrite_rows(arch, reg_count, rows, idx + 1u64, end, esc, ranges, st, out_rewrites, del_cnt, fwd_cnt)
@@ -1443,14 +1356,14 @@ public machine run_spill_reload_dataflow(
                             }
                         }
                     },
-                    _ -> {
+                    false -> {
                         out_rewrites[idx] = SpillRewriteOut { kind: REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
                         step_spill_row_analyze(r, st, arch, esc, ranges);
                         rewrite_rows(arch, reg_count, rows, idx + 1u64, end, esc, ranges, st, out_rewrites, del_cnt, fwd_cnt)
                     }
                 }
             },
-            _ -> SpillDataflowResult {
+            false -> SpillDataflowResult {
                     ok: true,
                     changed: del_cnt > 0u64 || fwd_cnt > 0u64,
                     deleted_count: del_cnt,
@@ -1489,7 +1402,7 @@ public machine run_spill_reload_dataflow(
                         let row_end: u64 = rs + rl;
                         mutable st: SlotState = match in_init[bidx] {
                             true -> in_states[bidx],
-                            _ -> slot_state_empty()
+                            false -> slot_state_empty()
                         };
                         let br: SpillDataflowResult = rewrite_rows(
                             arch,
@@ -1519,7 +1432,7 @@ public machine run_spill_reload_dataflow(
                             br.forwarded_count
                         )
                     },
-                    _ -> SpillDataflowResult {
+                    false -> SpillDataflowResult {
                             ok: false,
                             changed: false,
                             deleted_count: del_total,
@@ -1527,7 +1440,7 @@ public machine run_spill_reload_dataflow(
                         }
                 }
             },
-            _ -> SpillDataflowResult {
+            false -> SpillDataflowResult {
                     ok: true,
                     changed: del_total > 0u64 || fwd_total > 0u64,
                     deleted_count: del_total,

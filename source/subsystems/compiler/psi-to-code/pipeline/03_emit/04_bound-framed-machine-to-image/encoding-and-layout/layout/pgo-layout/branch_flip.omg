@@ -155,11 +155,11 @@ public machine invert_aarch64_cond_word(
     // `b.<cond> imm19`: top 8 bits = 0x54, bit 4 = 0. Condition is bits 3..0; XOR 1 inverts.
     transition (instruction_word & 0xff000010u32) == 0x54000000u32 {
         true -> OptInstructionWord { some: true, word: instruction_word ^ 1u32 },
-        _ -> {
+        false -> {
             // `cbz` / `cbnz` (32-bit 0x34/0x35 or 64-bit 0xb4/0xb5): bit 24 distinguishes cbz vs cbnz.
             match (instruction_word & 0x7e000000u32) == 0x34000000u32 {
                 true -> OptInstructionWord { some: true, word: instruction_word ^ (1u32 << 24u32) },
-                _ -> OptInstructionWord { some: false, word: 0u32 }
+                false -> OptInstructionWord { some: false, word: 0u32 }
             }
         }
     }
@@ -176,7 +176,7 @@ public machine invert_branch_alternative(
             // Short `jcc rel8`: [0x70..=0x7f, disp8]. Flipping bit 0 inverts the condition.
             transition alternative.byte_length != 2u8 || updated_bytes[0u64] < 0x70u8 || updated_bytes[0u64] > 0x7fu8 {
                 true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
-                _ -> {
+                false -> {
                     updated_bytes[0u64] = updated_bytes[0u64] ^ 1u8;
                     OptBranchAlternative {
                         some: true,
@@ -195,7 +195,7 @@ public machine invert_branch_alternative(
             // Near `jcc rel32`: [0x0f, 0x80..=0x8f, disp32]. Flipping bit 0 of byte 1 inverts.
             transition alternative.byte_length != 6u8 || updated_bytes[0u64] != 0x0fu8 || updated_bytes[1u64] < 0x80u8 || updated_bytes[1u64] > 0x8fu8 {
                 true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
-                _ -> {
+                false -> {
                     updated_bytes[1u64] = updated_bytes[1u64] ^ 1u8;
                     OptBranchAlternative {
                         some: true,
@@ -213,12 +213,12 @@ public machine invert_branch_alternative(
         architecture == ARCH_AARCH64 && alternative.field == FIELD_AARCH64_CONDITIONAL19 -> {
             transition alternative.byte_length != 4u8 {
                 true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
-                _ -> {
+                false -> {
                     let word: u32 = u32_from_le(updated_bytes[0u64], updated_bytes[1u64], updated_bytes[2u64], updated_bytes[3u64]);
                     let flipped: OptInstructionWord = invert_aarch64_cond_word(word);
                     transition !flipped.some {
                         true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
-                        _ -> {
+                        false -> {
                             updated_bytes[0u64] = (flipped.word & 255u32) as u8;
                             updated_bytes[1u64] = ((flipped.word >> 8u32) & 255u32) as u8;
                             updated_bytes[2u64] = ((flipped.word >> 16u32) & 255u32) as u8;
@@ -242,12 +242,12 @@ public machine invert_branch_alternative(
             // Widened conditional pair: word 0 is inverted short conditional over word 1 (`b imm26`).
             transition alternative.byte_length != 8u8 {
                 true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
-                _ -> {
+                false -> {
                     let word_zero: u32 = u32_from_le(updated_bytes[0u64], updated_bytes[1u64], updated_bytes[2u64], updated_bytes[3u64]);
                     let flipped_zero: OptInstructionWord = invert_aarch64_cond_word(word_zero);
                     transition !flipped_zero.some {
                         true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
-                        _ -> {
+                        false -> {
                             updated_bytes[0u64] = (flipped_zero.word & 255u32) as u8;
                             updated_bytes[1u64] = ((flipped_zero.word >> 8u32) & 255u32) as u8;
                             updated_bytes[2u64] = ((flipped_zero.word >> 16u32) & 255u32) as u8;
@@ -283,21 +283,21 @@ public machine invert_control_alternatives(
             let flipped_baseline: OptBranchAlternative = invert_branch_alternative(architecture, original.baseline, flipped_family);
             transition !flipped_baseline.some {
                 true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
-                _ -> {
+                false -> {
                     let flipped_widened: OptBranchAlternative = match original.has_widened {
                         true -> invert_branch_alternative(architecture, original.widened, flipped_family),
-                        _ -> OptBranchAlternative { some: true, alternative: empty_branch_alternative() }
+                        false -> OptBranchAlternative { some: true, alternative: empty_branch_alternative() }
                     };
                     transition !flipped_widened.some {
                         true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
-                        _ -> {
+                        false -> {
                             let flipped_shortened: OptBranchAlternative = match original.has_shortened {
                                 true -> invert_branch_alternative(architecture, original.shortened, flipped_family),
-                                _ -> OptBranchAlternative { some: true, alternative: empty_branch_alternative() }
+                                false -> OptBranchAlternative { some: true, alternative: empty_branch_alternative() }
                             };
                             transition !flipped_shortened.some {
                                 true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
-                                _ ->
+                                false ->
                                     OptControlAlternatives {
                                         some: true,
                                         alternatives: EncodedControlAlternatives {
@@ -334,7 +334,7 @@ public machine sort_control_overrides(
                     extract_overrides(overrides, override_count)
                 }
             },
-        _ -> {}
+        false -> {}
     }
 
     machine is_overrides_sorted(
@@ -459,18 +459,18 @@ machine binary_search_overrides(
                                     let next_low: u64 = mid_index + 1u64;
                                     transition next_low <= entries.length && right_span <= entries.length - next_low {
                                         true -> binary_search_overrides(entries, next_low, right_span, target_id),
-                                        _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
+                                        false -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
                                     }
                                 }
                             }
                         },
-                        _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
+                        false -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
                     }
                 },
-                _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
+                false -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
             }
         },
-        _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
+        false -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
     }
 }
 
@@ -489,7 +489,7 @@ public machine resolved_controls_get(
             let override_hit: OptControlAlternatives = binary_search_overrides(sorted_overrides, 0u64, override_count, instruction_id);
             transition override_hit.some {
                 true -> override_hit,
-                _ -> linear_lookup(base_entries, base_count, instruction_id, 0u64)
+                false -> linear_lookup(base_entries, base_count, instruction_id, 0u64)
             }
         },
         false -> linear_lookup(base_entries, base_count, instruction_id, 0u64)
@@ -508,10 +508,10 @@ public machine resolved_controls_get(
                 let entry: ControlOverrideEntry = entries[entry_index];
                 transition entry.instruction_id == target_id {
                     true -> OptControlAlternatives { some: true, alternatives: entry.alternatives },
-                    _ -> linear_lookup(entries, count, target_id, entry_index + 1u64)
+                    false -> linear_lookup(entries, count, target_id, entry_index + 1u64)
                 }
             },
-            _ -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
+            false -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
         }
     }
 }

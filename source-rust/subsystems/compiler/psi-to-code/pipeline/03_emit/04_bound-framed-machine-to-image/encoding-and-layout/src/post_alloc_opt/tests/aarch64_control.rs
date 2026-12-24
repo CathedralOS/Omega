@@ -185,7 +185,7 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
     let original_controls = controls.clone();
     if scratch != 0 {
         let successors = super::super::spill_reload::build_successors(&fragment).unwrap();
-        if super::super::aarch64_bounds::prune_redundant_bounds(
+        if super::super::aarch64::bounds::prune_redundant_bounds(
             &mut fragment,
             &successors,
             &mut controls,
@@ -858,7 +858,7 @@ fn integer_lane_loads_keep_vector_reads_and_occupied_destinations() {
         )]);
         let edges = super::super::spill_reload::build_successors(&f).unwrap();
         assert_eq!(
-            super::super::aarch64_lanes::lower(&mut f, &edges, 1 << 14, 0),
+            super::super::aarch64::lanes::lower(&mut f, &edges, 1 << 14, 0),
             expected
         );
         if expected {
@@ -883,7 +883,7 @@ fn unused_lane_still_reads_the_full_pair_and_keeps_live_vector_consumers() {
         let mut f = placed(&[(&[super::ldr_q(5, 7, 32), 0x9e66_00abu32, end], Return)]);
         let edges = super::super::spill_reload::build_successors(&f).unwrap();
         assert_eq!(
-            super::super::aarch64_lanes::lower(&mut f, &edges, 0, 0),
+            super::super::aarch64::lanes::lower(&mut f, &edges, 0, 0),
             accept
         );
         if accept {
@@ -974,10 +974,10 @@ fn written_masks(fragment: &FunctionFragment) -> (u32, u32) {
             }
             for &bytes in row.bytes.as_chunks::<4>().0 {
                 let word = u32::from_le_bytes(bytes);
-                if let Some((_, w)) = super::super::aarch64_ramp::registers(word) {
+                if let Some((_, w)) = super::super::aarch64::ramp::registers(word) {
                     writes |= w;
                 } else {
-                    let dec = super::super::aarch64_decode::decode_aarch64(word);
+                    let dec = super::super::aarch64::decode::decode_aarch64(word);
                     if !dec.is_barrier {
                         writes |= dec.writes;
                     }

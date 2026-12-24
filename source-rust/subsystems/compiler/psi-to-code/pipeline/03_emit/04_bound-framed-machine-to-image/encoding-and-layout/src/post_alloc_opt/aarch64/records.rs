@@ -1,12 +1,12 @@
 //! Scalar replacement of local stack records in single-entry leaf loops.
 //! Track word slices of each doubleword, keeping external memory transfers
 //! ordered and full-width. Decline if any value would require a new spill.
-use super::aarch64_decode::{
+use crate::post_alloc_opt::aarch64::decode::{
     MemAccess, MemLoc, PairRegClass, REG_SP, decode_aarch64, encode_ldp_stp, read_u32_le,
 };
-use super::aarch64_ramp::registers;
-use super::spill_reload::SuccessorGraph;
-use super::{ForeignSiteSet, has_instruction_boundary};
+use crate::post_alloc_opt::aarch64::ramp::registers;
+use crate::post_alloc_opt::spill_reload::SuccessorGraph;
+use crate::post_alloc_opt::{ForeignSiteSet, has_instruction_boundary};
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence as Branch, FunctionTargetFrameLayout,
 };
@@ -367,7 +367,7 @@ impl Graph {
     }
 }
 
-pub(super) fn lower(
+pub(in crate::post_alloc_opt) fn lower(
     f: &mut FunctionFragment,
     edges: &SuccessorGraph,
     frame: &FunctionTargetFrameLayout,
@@ -444,7 +444,7 @@ pub(super) fn lower(
     let &[exit, first] = edges.of(h) else {
         return None;
     };
-    let (cmp, cond) = super::aarch64_control::guard(&f.blocks[h])?;
+    let (cmp, cond) = crate::post_alloc_opt::aarch64::control::guard(&f.blocks[h])?;
     if f.blocks[h].instructions.len() != 2 || !edges.of(exit as usize).is_empty() {
         return None;
     }
@@ -731,7 +731,7 @@ fn advance(
 // When the wrapping base is otherwise dead, bias it down one stride.
 // The next record's loads can then use constant displacements directly.
 fn bias(out: &mut Vec<(Location, u32)>, ptr: u32, tmp: u32, base: u32, stride: u32) -> Option<u32> {
-    use super::aarch64_decode::match_signed_offset_pair_op;
+    use crate::post_alloc_opt::aarch64::decode::match_signed_offset_pair_op;
     let mut patches = Vec::new();
     let mut active = true;
     for (i, &(_, w)) in out.iter().enumerate().skip(3) {

@@ -198,7 +198,7 @@ public machine fragment_call_state(
 ) -> u8 {
     match state == CALL_STATE_IMPORT {
         true -> CALL_STATE_IMPORT,
-        _ -> CALL_STATE_FIXED_ACTIVATION
+        false -> CALL_STATE_FIXED_ACTIVATION
     }
 }
 
@@ -220,15 +220,15 @@ machine aligned_strict_loop(
                         true ->
                             match m < selected[next] {
                                 true -> aligned_strict_loop(selected, layout, protocol, next),
-                                _ -> false
+                                false -> false
                             },
-                        _ -> true
+                        false -> true
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -241,7 +241,7 @@ public machine rosters_are_aligned_strict(
 ) -> bool8 {
     transition selected.length == layout.length && selected.length == protocol.length {
         true -> aligned_strict_loop(selected, layout, protocol, 0u64),
-        _ -> false
+        false -> false
     }
 }
 
@@ -298,12 +298,12 @@ public machine translate_internal_fixup(
         true ->
             match origin.has_callee {
                 true -> InternalFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_internal_placed() },
-                _ -> InternalFixupResult { error: FE_OK, placed: empty_internal_placed() }
+                false -> InternalFixupResult { error: FE_OK, placed: empty_internal_placed() }
             },
-        _ ->
+        false ->
             match !origin.has_callee || f.state != FIXUP_STATE_UNRESOLVED_ZERO_V1 || f.callee != origin.callee || row.has_branch {
                 true -> InternalFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_internal_placed() },
-                _ -> {
+                false -> {
                     let op_off: u64 = f.opcode_row_offset as u64;
                     let patch_off: u64 = f.patch_row_offset as u64;
                     let ref_off: u64 = f.reference_row_offset as u64;
@@ -323,7 +323,7 @@ public machine translate_internal_fixup(
                                     addend: f.addend
                                 }
                             },
-                        _ -> InternalFixupResult {
+                        false -> InternalFixupResult {
                                 error: FE_ERR_OFFSET_OVERFLOW,
                                 placed: empty_internal_placed()
                             }
@@ -344,16 +344,16 @@ public machine translate_foreign_fixup(
         true ->
             match f.present || row.internal_fixup.present || row.has_branch {
                 true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
-                _ -> ForeignFixupResult { error: FE_OK, placed: empty_foreign_placed() }
+                false -> ForeignFixupResult { error: FE_OK, placed: empty_foreign_placed() }
             },
-        _ ->
+        false ->
             match !f.present {
                 true ->
                     match origin.has_foreign {
                         true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
-                        _ -> ForeignFixupResult { error: FE_OK, placed: empty_foreign_placed() }
+                        false -> ForeignFixupResult { error: FE_OK, placed: empty_foreign_placed() }
                     },
-                _ ->
+                false ->
                     match !origin.has_foreign || !is_valid_call_state(f.state) || f.boundary_id != origin.foreign_boundary || f.ordinal != origin.foreign_ordinal
                             || row.has_branch || row.internal_fixup.present {
                         true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
@@ -379,7 +379,7 @@ public machine translate_foreign_fixup(
                                             callback_count: f.callback_count
                                         }
                                     },
-                                _ -> ForeignFixupResult {
+                                false -> ForeignFixupResult {
                                         error: FE_ERR_OFFSET_OVERFLOW,
                                         placed: empty_foreign_placed()
                                     }
@@ -425,9 +425,9 @@ public machine translate_callback_materialization(
                             page_offset_patch_function_offset: 0u64
                         }
                     },
-                _ -> CallbackTranslateResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty }
+                false -> CallbackTranslateResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty }
             },
-        _ ->
+        false ->
             match cb.encoding_kind == CB_ENC_AARCH64_PAGE_ADDR {
                 true ->
                     match offset <= MAX_U64 - code_off && offset <= MAX_U64 - p_off && offset <= MAX_U64 - pageoff {
@@ -443,9 +443,9 @@ public machine translate_callback_materialization(
                                     page_offset_patch_function_offset: offset + pageoff
                                 }
                             },
-                        _ -> CallbackTranslateResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty }
+                        false -> CallbackTranslateResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty }
                     },
-                _ -> CallbackTranslateResult { error: FE_ERR_ROOT_MISMATCH, placed: empty }
+                false -> CallbackTranslateResult { error: FE_ERR_ROOT_MISMATCH, placed: empty }
             }
     }
 }
@@ -459,7 +459,7 @@ public machine translate_image_address_fixup(
     let f: ImageFixupRow = row.image_fixup;
     match f.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
         true -> ImageFixupResult { error: FE_OK, placed: empty_image_placed() },
-        _ ->
+        false ->
             match f.fields_kind != IMG_FIELDS_NONE && origin.has_image_ref && f.reference_id == origin.image_ref_id && !row.has_branch {
                 true -> {
                     let p_off: u64 = f.patch_row_offset as u64;
@@ -477,9 +477,9 @@ public machine translate_image_address_fixup(
                                             page_offset_patch_function_offset: 0u64
                                         }
                                     },
-                                _ -> ImageFixupResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty_image_placed() }
+                                false -> ImageFixupResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty_image_placed() }
                             },
-                        _ ->
+                        false ->
                             match f.fields_kind == IMG_FIELDS_AARCH64_PAGE_ADDR {
                                 true ->
                                     match offset <= MAX_U64 - p_off && offset <= MAX_U64 - pageoff {
@@ -493,13 +493,13 @@ public machine translate_image_address_fixup(
                                                     page_offset_patch_function_offset: offset + pageoff
                                                 }
                                             },
-                                        _ -> ImageFixupResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty_image_placed() }
+                                        false -> ImageFixupResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty_image_placed() }
                                     },
-                                _ -> ImageFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_image_placed() }
+                                false -> ImageFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_image_placed() }
                             }
                     }
                 },
-                _ -> ImageFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_image_placed() }
+                false -> ImageFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_image_placed() }
             }
     }
 }
@@ -519,7 +519,7 @@ machine copy_bytes_loop(
             dst[dst_start + idx] = src[src_start + idx];
             copy_bytes_loop(src, src_start, dst, dst_start, len, idx + 1u64)
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -547,14 +547,14 @@ machine emit_instructions_loop(
                         total_bytes: out_byte_pos,
                         emitted_spans: out_span_pos
                     },
-                _ ->
+                false ->
                     match source_off != row.offset {
                         true -> EmitSummary {
                                 error: FE_ERR_ROOT_MISMATCH,
                                 total_bytes: out_byte_pos,
                                 emitted_spans: out_span_pos
                             },
-                        _ -> {
+                        false -> {
                             let int_res: InternalFixupResult = translate_internal_fixup(row, orig, out_byte_pos);
                             let for_res: ForeignFixupResult = translate_foreign_fixup(row, orig, out_byte_pos);
                             let img_res: ImageFixupResult = translate_image_address_fixup(row, orig, out_byte_pos);
@@ -564,21 +564,21 @@ machine emit_instructions_loop(
                                         total_bytes: out_byte_pos,
                                         emitted_spans: out_span_pos
                                     },
-                                _ ->
+                                false ->
                                     match for_res.error != FE_OK {
                                         true -> EmitSummary {
                                                 error: for_res.error,
                                                 total_bytes: out_byte_pos,
                                                 emitted_spans: out_span_pos
                                             },
-                                        _ ->
+                                        false ->
                                             match img_res.error != FE_OK {
                                                 true -> EmitSummary {
                                                         error: img_res.error,
                                                         total_bytes: out_byte_pos,
                                                         emitted_spans: out_span_pos
                                                     },
-                                                _ -> {
+                                                false -> {
                                                     let b_start: u64 = row.bytes_start;
                                                     let b_len: u64 = row.bytes_len;
                                                     transition b_start <= row_bytes.length && b_len <= row_bytes.length - b_start && b_len <= out_bytes.length - out_byte_pos
@@ -626,14 +626,14 @@ machine emit_instructions_loop(
                     }
             }
         },
-        _ ->
+        false ->
             match remaining == 0u64 {
                 true -> EmitSummary {
                         error: FE_OK,
                         total_bytes: out_byte_pos,
                         emitted_spans: out_span_pos
                     },
-                _ -> EmitSummary {
+                false -> EmitSummary {
                         error: FE_ERR_MISSING_INSTRUCTION,
                         total_bytes: out_byte_pos,
                         emitted_spans: out_span_pos
@@ -667,7 +667,7 @@ machine emit_blocks_loop(
                         total_bytes: out_byte_pos,
                         emitted_spans: out_span_pos
                     },
-                _ -> {
+                false -> {
                     let start: u64 = blk.inst_start;
                     let count: u64 = blk.inst_count;
                     transition start == out_span_pos && start <= rows.length && start <= origins.length {
@@ -701,17 +701,17 @@ machine emit_blocks_loop(
                                                 out_spans,
                                                 res.emitted_spans
                                             ),
-                                        _ -> EmitSummary {
+                                        false -> EmitSummary {
                                                 error: FE_ERR_ROOT_MISMATCH,
                                                 total_bytes: res.total_bytes,
                                                 emitted_spans: res.emitted_spans
                                             }
                                     }
                                 },
-                                _ -> res
+                                false -> res
                             }
                         },
-                        _ -> EmitSummary {
+                        false -> EmitSummary {
                                 error: FE_ERR_MISSING_BLOCK,
                                 total_bytes: out_byte_pos,
                                 emitted_spans: out_span_pos
@@ -720,7 +720,7 @@ machine emit_blocks_loop(
                 }
             }
         },
-        _ -> EmitSummary {
+        false -> EmitSummary {
                 error: FE_OK,
                 total_bytes: out_byte_pos,
                 emitted_spans: out_span_pos
@@ -744,7 +744,7 @@ public machine emit_function_fragment(
                 total_bytes: 0u64,
                 emitted_spans: 0u64
             },
-        _ -> {
+        false -> {
             let res: EmitSummary = emit_blocks_loop(blocks, origins, rows, row_bytes, 0u64, 0u64, out_bytes, 0u64, out_spans, 0u64);
             match res.error == FE_OK && (res.total_bytes != expected_byte_count || res.emitted_spans != rows.length) {
                 true -> EmitSummary {
@@ -752,7 +752,7 @@ public machine emit_function_fragment(
                         total_bytes: res.total_bytes,
                         emitted_spans: res.emitted_spans
                     },
-                _ -> res
+                false -> res
             }
         }
     }
@@ -767,7 +767,7 @@ machine matches_relative_offset(
 ) -> bool8 {
     match absolute >= row_offset {
         true -> absolute - row_offset == (relative as u64),
-        _ -> false
+        false -> false
     }
 }
 
@@ -785,9 +785,9 @@ machine bytes_equal_loop(
         true ->
             match a[a_off + idx] == b[b_off + idx] {
                 true -> bytes_equal_loop(a, a_off, b, b_off, len, idx + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -805,15 +805,15 @@ public machine validate_foreign_call_fixup(
                 true ->
                     match !row.has_branch && !row.internal_fixup.present {
                         true -> FE_OK,
-                        _ -> FE_ERR_ARTIFACT_MISMATCH
+                        false -> FE_ERR_ARTIFACT_MISMATCH
                     },
-                _ ->
+                false ->
                     match !origin.has_foreign {
                         true -> FE_OK,
-                        _ -> FE_ERR_ARTIFACT_MISMATCH
+                        false -> FE_ERR_ARTIFACT_MISMATCH
                     }
             },
-        _ ->
+        false ->
             match s.present && p.present && !origin.import_free && origin.has_foreign && is_valid_call_state(s.state) && origin.foreign_boundary == s.boundary_id
                     && origin.foreign_ordinal == s.ordinal && !row.has_branch && !row.internal_fixup.present && p.boundary_id == s.boundary_id
                     && p.ordinal == s.ordinal && p.kind == s.kind && p.state == fragment_call_state(s.state) && matches_relative_offset(
@@ -844,23 +844,23 @@ public machine validate_instruction_span(
         && span.branch_tag == row.branch_tag;
     match !header_ok {
         true -> FE_ERR_ARTIFACT_MISMATCH,
-        _ -> {
+        false -> {
             let f_status: u8 = validate_foreign_call_fixup(origin, row, span);
             match f_status != FE_OK {
                 true -> f_status,
-                _ -> {
+                false -> {
                     let img_s: ImageFixupRow = row.image_fixup;
                     let img_p: ImageFixupPlaced = span.image_fixup;
                     let img_ok: bool8 = match img_s.fields_kind == IMG_FIELDS_NONE && img_p.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
                         true -> true,
-                        _ ->
+                        false ->
                             match img_s.fields_kind != IMG_FIELDS_NONE && img_p.fields_kind == img_s.fields_kind && origin.has_image_ref && !row.has_branch
                                     && img_s.reference_id == origin.image_ref_id && img_p.reference_id == origin.image_ref_id {
                                 true ->
                                     match img_s.fields_kind == IMG_FIELDS_X86_REL32 {
                                         true ->
                                             matches_relative_offset(row.offset, img_s.patch_row_offset, img_p.patch_function_offset) && img_p.page_offset_patch_function_offset == 0u64,
-                                        _ ->
+                                        false ->
                                             match img_s.fields_kind == IMG_FIELDS_AARCH64_PAGE_ADDR {
                                                 true ->
                                                     matches_relative_offset(row.offset, img_s.patch_row_offset, img_p.patch_function_offset) && matches_relative_offset(
@@ -868,7 +868,7 @@ public machine validate_instruction_span(
                                                         img_s.page_offset_patch_row_offset,
                                                         img_p.page_offset_patch_function_offset
                                                     ),
-                                                _ -> false
+                                                false -> false
                                             }
                                     },
                                 _ -> false
@@ -878,7 +878,7 @@ public machine validate_instruction_span(
                     let int_p: InternalFixupPlaced = span.internal_fixup;
                     let int_ok: bool8 = match !int_s.present && !int_p.present && !origin.has_callee {
                         true -> true,
-                        _ ->
+                        false ->
                             int_s.present && int_p.present && origin.has_callee && !row.has_branch && int_s.callee == origin.callee && int_p.callee == origin.callee
                                 && int_s.state == FIXUP_STATE_UNRESOLVED_ZERO_V1 && int_p.state == FIXUP_STATE_UNRESOLVED_ZERO_V1 && int_s.kind == int_p.kind
                                 && matches_relative_offset(row.offset, int_s.opcode_row_offset, int_p.opcode_function_offset) && matches_relative_offset(
@@ -890,7 +890,7 @@ public machine validate_instruction_span(
                     };
                     match !img_ok || !int_ok {
                         true -> FE_ERR_ARTIFACT_MISMATCH,
-                        _ -> {
+                        false -> {
                             let r_start: u64 = row.bytes_start;
                             let r_len: u64 = row.bytes_len;
                             let c_start: u64 = span.offset;
@@ -898,9 +898,9 @@ public machine validate_instruction_span(
                                 true ->
                                     match bytes_equal_loop(row_bytes, r_start, claimed_bytes, c_start, r_len, 0u64) {
                                         true -> FE_OK,
-                                        _ -> FE_ERR_ARTIFACT_MISMATCH
+                                        false -> FE_ERR_ARTIFACT_MISMATCH
                                     },
-                                _ -> FE_ERR_ARTIFACT_MISMATCH
+                                false -> FE_ERR_ARTIFACT_MISMATCH
                             }
                         }
                     }
@@ -928,23 +928,23 @@ machine validate_spans_loop(
             let span: EmittedSpanRow = spans[idx];
             match row.offset != offset || row.instruction_id != orig.instruction_id {
                 true -> FE_ERR_ARTIFACT_MISMATCH,
-                _ -> {
+                false -> {
                     let st: u8 = validate_instruction_span(orig, row, row_bytes, span, claimed_bytes);
                     match st != FE_OK {
                         true -> st,
-                        _ ->
+                        false ->
                             match offset <= MAX_U64 - span.bytes_len {
                                 true -> validate_spans_loop(origins, rows, row_bytes, spans, claimed_bytes, idx + 1u64, offset + span.bytes_len),
-                                _ -> FE_ERR_OFFSET_OVERFLOW
+                                false -> FE_ERR_OFFSET_OVERFLOW
                             }
                     }
                 }
             }
         },
-        _ ->
+        false ->
             match offset == claimed_bytes.length {
                 true -> FE_OK,
-                _ -> FE_ERR_ARTIFACT_MISMATCH
+                false -> FE_ERR_ARTIFACT_MISMATCH
             }
     }
 }
@@ -959,7 +959,7 @@ public machine validate_resolved_function_fragment(
 ) -> u8 {
     transition rows.length == origins.length && rows.length == spans.length {
         true -> validate_spans_loop(origins, rows, row_bytes, spans, claimed_bytes, 0u64, 0u64),
-        _ -> FE_ERR_ARTIFACT_MISMATCH
+        false -> FE_ERR_ARTIFACT_MISMATCH
     }
 }
 
