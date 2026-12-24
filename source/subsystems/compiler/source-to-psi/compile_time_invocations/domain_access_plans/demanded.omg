@@ -1061,3 +1061,118 @@ public machine demanded_policy_domains(
         }
     }
 }
+
+
+public data TypeKindTag [copy] {
+    case Other;
+    case Constrained;
+    case Reference;
+    case Named;
+    case Generic;
+    case FixedArray;
+    case Slice;
+}
+
+public machine decode_type_kind(
+    raw: u8
+) -> TypeKindTag {
+    match raw {
+        1u8 -> TypeKindTag::Constrained,
+        2u8 -> TypeKindTag::Reference,
+        3u8 -> TypeKindTag::Named,
+        4u8 -> TypeKindTag::Generic,
+        5u8 -> TypeKindTag::FixedArray,
+        6u8 -> TypeKindTag::Slice,
+        _ -> TypeKindTag::Other
+    }
+}
+
+public data ExprKindTag [copy] {
+    case Other;
+    case Name;
+    case Cast;
+    case Member;
+    case Indexed;
+    case Borrow;
+    case Call;
+    case StructLiteral;
+    case ZeroValue;
+    case Block;
+    case Match;
+    case SavedSubject;
+    case ArrayLiteral;
+    case Atomic;
+    case Binary;
+    case Unary;
+    case Range;
+    case TypeExpression;
+}
+
+public machine decode_expr_kind(
+    raw: u8
+) -> ExprKindTag {
+    match raw {
+        1u8 -> ExprKindTag::Name,
+        2u8 -> ExprKindTag::Cast,
+        3u8 -> ExprKindTag::Member,
+        4u8 -> ExprKindTag::Indexed,
+        5u8 -> ExprKindTag::Borrow,
+        6u8 -> ExprKindTag::Call,
+        7u8 -> ExprKindTag::StructLiteral,
+        8u8 -> ExprKindTag::ZeroValue,
+        9u8 -> ExprKindTag::Block,
+        10u8 -> ExprKindTag::Match,
+        11u8 -> ExprKindTag::SavedSubject,
+        12u8 -> ExprKindTag::ArrayLiteral,
+        13u8 -> ExprKindTag::Atomic,
+        14u8 -> ExprKindTag::Binary,
+        15u8 -> ExprKindTag::Unary,
+        16u8 -> ExprKindTag::Range,
+        17u8 -> ExprKindTag::TypeExpression,
+        _ -> ExprKindTag::Other
+    }
+}
+
+public data StmtKindTag [copy] {
+    case Other;
+    case LocalData;
+    case Assignment;
+    case Call;
+    case Transition;
+    case AssemblyFact;
+    case Expression;
+    case Evaluate;
+}
+
+public machine decode_stmt_kind(
+    raw: u8
+) -> StmtKindTag {
+    match raw {
+        1u8 -> StmtKindTag::LocalData,
+        2u8 -> StmtKindTag::Assignment,
+        3u8 -> StmtKindTag::Call,
+        4u8 -> StmtKindTag::Transition,
+        5u8 -> StmtKindTag::AssemblyFact,
+        6u8 -> StmtKindTag::Expression,
+        7u8 -> StmtKindTag::Evaluate,
+        _ -> StmtKindTag::Other
+    }
+}
+
+public data WorkKindTag [copy] {
+    case Other;
+    case Expression;
+    case Statement;
+    case Destructure;
+}
+
+public machine decode_work_kind(
+    raw: u8
+) -> WorkKindTag {
+    match raw {
+        1u8 -> WorkKindTag::Expression,
+        2u8 -> WorkKindTag::Statement,
+        3u8 -> WorkKindTag::Destructure,
+        _ -> WorkKindTag::Other
+    }
+}

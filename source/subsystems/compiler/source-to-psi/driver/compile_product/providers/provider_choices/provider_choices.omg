@@ -1071,13 +1071,19 @@ public machine validate_provider_constant_selection(
     match check.provider_item_kind {
         0u8 -> CONST_PROVIDER_OK,
         1u8 ->
-            match {
-                check.has_static_arguments -> CONST_PROVIDER_REJECT_STATIC_ARGS,
-                check.const_schema_id != check.expected_trait_schema_id -> CONST_PROVIDER_REJECT_SCHEMA_MISMATCH,
-                check.forwards_to_conformance && check.forwarded_schema_id != check.expected_trait_schema_id -> CONST_PROVIDER_REJECT_SCHEMA_MISMATCH,
-                !check.all_fields_resolve_to_machines -> CONST_PROVIDER_REJECT_UNRESOLVED_MEMBER,
-                _ -> CONST_PROVIDER_OK
-            },
+            match (check.has_static_arguments) {
+    true -> CONST_PROVIDER_REJECT_STATIC_ARGS,
+    false -> match (check.const_schema_id != check.expected_trait_schema_id) {
+    true -> CONST_PROVIDER_REJECT_SCHEMA_MISMATCH,
+    false -> match (check.forwards_to_conformance && check.forwarded_schema_id != check.expected_trait_schema_id) {
+    true -> CONST_PROVIDER_REJECT_SCHEMA_MISMATCH,
+    false -> match (!check.all_fields_resolve_to_machines) {
+    true -> CONST_PROVIDER_REJECT_UNRESOLVED_MEMBER,
+    false -> CONST_PROVIDER_OK
+}
+}
+}
+},
         _ -> CONST_PROVIDER_REJECT_NOT_PROVIDER_ITEM
     }
 }
@@ -1100,13 +1106,19 @@ public machine validate_native_access_provider_arguments(
     check: NativeAccessArgumentCheck
 ) -> u8
     reaches none {
-    match {
-        !check.storage_is_layout_or_clayout -> NATIVE_ACCESS_ORDINARY_VALUE_STORAGE,
-        check.storage_semantic_type_id != check.expected_semantic_type_id -> NATIVE_ACCESS_STORAGE_TYPE_MISMATCH,
-        !check.placement_has_access_policy -> NATIVE_ACCESS_MISSING_ACCESS_POLICY,
-        check.placement_carrier_type_id != check.expected_semantic_type_id -> NATIVE_ACCESS_PLACEMENT_CARRIER_MISMATCH,
-        _ -> NATIVE_ACCESS_OK
-    }
+    match (!check.storage_is_layout_or_clayout) {
+    true -> NATIVE_ACCESS_ORDINARY_VALUE_STORAGE,
+    false -> match (check.storage_semantic_type_id != check.expected_semantic_type_id) {
+    true -> NATIVE_ACCESS_STORAGE_TYPE_MISMATCH,
+    false -> match (!check.placement_has_access_policy) {
+    true -> NATIVE_ACCESS_MISSING_ACCESS_POLICY,
+    false -> match (check.placement_carrier_type_id != check.expected_semantic_type_id) {
+    true -> NATIVE_ACCESS_PLACEMENT_CARRIER_MISMATCH,
+    false -> NATIVE_ACCESS_OK
+}
+}
+}
+}
 }
 
 // Mirrors `#24199` `compile_product.rs`:

@@ -77,8 +77,8 @@ machine run_body_worklist_loop(
                         true -> $local_count,
                         false -> locals.length
                     };
-                    match item.kind {
-                        1u8 -> { // |demanded|::WORK_KIND_EXPRESSION
+                    match |demanded|::decode_work_kind(item.kind) {
+                        |demanded|::WorkKindTag::Expression -> {
                             let expr_position: u64 = item.handle as u64;
                             match expr_position < expr_nodes.length && expr_position < seen_expr_epochs.length && seen_expr_epochs[expr_position] != seen_expr_epoch {
                                 false -> {},
@@ -180,8 +180,8 @@ machine run_body_worklist_loop(
                                         scratch_type_frames
                                     );
                                     |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.materialization_source);
-                                    match node.kind {
-                                        9u8 -> { // |demanded|::EXPR_KIND_BLOCK
+                                    match |demanded|::decode_expr_kind(node.kind) {
+                                        |demanded|::ExprKindTag::Block -> { // |demanded|::EXPR_KIND_BLOCK
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                             match node.stmts_start <= statement_arg_pool.length && node.stmts_length <= statement_arg_pool.length - node.stmts_start {
                                                 true -> {
@@ -198,7 +198,7 @@ machine run_body_worklist_loop(
                                                 false -> {}
                                             };
                                         },
-                                        10u8 -> { // |demanded|::EXPR_KIND_MATCH
+                                        |demanded|::ExprKindTag::Match -> { // |demanded|::EXPR_KIND_MATCH
                                             match node.match_subjects_start <= expression_arg_pool.length && node.match_subjects_length <= expression_arg_pool.length - node.match_subjects_start {
                                                 true -> {
                                                     |body_worklist|::scan_expr_list_types_loop(
@@ -308,11 +308,11 @@ machine run_body_worklist_loop(
                                                 false -> {}
                                             };
                                         },
-                                        11u8 -> { // |demanded|::EXPR_KIND_SAVED_SUBJECT
+                                        |demanded|::ExprKindTag::SavedSubject -> { // |demanded|::EXPR_KIND_SAVED_SUBJECT
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.secondary_expr);
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
-                                        12u8 -> { // |demanded|::EXPR_KIND_ARRAY_LITERAL
+                                        |demanded|::ExprKindTag::ArrayLiteral -> { // |demanded|::EXPR_KIND_ARRAY_LITERAL
                                             match node.expr_args_start <= expression_arg_pool.length && node.expr_args_length <= expression_arg_pool.length - node.expr_args_start {
                                                 true -> {
                                                     |body_worklist|::push_work_slice_reverse_loop(
@@ -328,7 +328,7 @@ machine run_body_worklist_loop(
                                                 false -> {}
                                             };
                                         },
-                                        13u8 -> { // |demanded|::EXPR_KIND_ATOMIC
+                                        |demanded|::ExprKindTag::Atomic -> { // |demanded|::EXPR_KIND_ATOMIC
                                             match node.expr_args_start <= expression_arg_pool.length && node.expr_args_length <= expression_arg_pool.length - node.expr_args_start {
                                                 true -> {
                                                     |body_worklist|::scan_expr_list_types_loop(
@@ -429,7 +429,7 @@ machine run_body_worklist_loop(
                                             );
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
-                                        14u8 -> { // |demanded|::EXPR_KIND_BINARY
+                                        |demanded|::ExprKindTag::Binary -> { // |demanded|::EXPR_KIND_BINARY
                                             |expression_types|::scan_expr_type_domains(
                                                 symbol_metas,
                                                 static_args,
@@ -515,7 +515,7 @@ machine run_body_worklist_loop(
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.secondary_expr);
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
-                                        15u8 -> { // |demanded|::EXPR_KIND_UNARY
+                                        |demanded|::ExprKindTag::Unary -> { // |demanded|::EXPR_KIND_UNARY
                                             |expression_types|::scan_expr_type_domains(
                                                 symbol_metas,
                                                 static_args,
@@ -559,7 +559,7 @@ machine run_body_worklist_loop(
                                             );
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
-                                        2u8 -> { // |demanded|::EXPR_KIND_CAST
+                                        |demanded|::ExprKindTag::Cast -> { // |demanded|::EXPR_KIND_CAST
                                             |demanded|::demand_domain(
                                                 symbol_metas,
                                                 static_args,
@@ -626,7 +626,7 @@ machine run_body_worklist_loop(
                                             );
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
-                                        6u8 -> { // |demanded|::EXPR_KIND_CALL
+                                        |demanded|::ExprKindTag::Call -> { // |demanded|::EXPR_KIND_CALL
                                             match |domain_classification|::is_access_borrow_or_vocab_call(symbol_metas, node.symbol) {
                                                 true -> {
                                                     |demanded|::scan_type_domains(
@@ -787,7 +787,7 @@ machine run_body_worklist_loop(
                                             };
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
-                                        4u8 -> { // |demanded|::EXPR_KIND_INDEXED
+                                        |demanded|::ExprKindTag::Indexed -> { // |demanded|::EXPR_KIND_INDEXED
                                             |expression_types|::scan_expr_type_domains(
                                                 symbol_metas,
                                                 static_args,
@@ -832,7 +832,7 @@ machine run_body_worklist_loop(
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.secondary_expr);
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
-                                        3u8 -> { // |demanded|::EXPR_KIND_MEMBER
+                                        |demanded|::ExprKindTag::Member -> { // |demanded|::EXPR_KIND_MEMBER
                                             |expression_types|::scan_expr_type_domains(
                                                 symbol_metas,
                                                 static_args,
@@ -876,7 +876,7 @@ machine run_body_worklist_loop(
                                             );
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
-                                        5u8 -> { // |demanded|::EXPR_KIND_BORROW
+                                        |demanded|::ExprKindTag::Borrow -> { // |demanded|::EXPR_KIND_BORROW
                                             |expression_types|::scan_expr_type_domains(
                                                 symbol_metas,
                                                 static_args,
@@ -920,11 +920,11 @@ machine run_body_worklist_loop(
                                             );
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
-                                        16u8 -> { // |demanded|::EXPR_KIND_RANGE
+                                        |demanded|::ExprKindTag::Range -> { // |demanded|::EXPR_KIND_RANGE
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.secondary_expr);
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, node.primary_expr);
                                         },
-                                        7u8 -> { // |demanded|::EXPR_KIND_STRUCT_LITERAL
+                                        |demanded|::ExprKindTag::StructLiteral -> { // |demanded|::EXPR_KIND_STRUCT_LITERAL
                                             |demanded|::scan_type_domains(
                                                 symbol_metas,
                                                 static_args,
@@ -1046,7 +1046,7 @@ machine run_body_worklist_loop(
                                                 false -> {}
                                             };
                                         },
-                                        8u8 -> { // |demanded|::EXPR_KIND_ZERO_VALUE
+                                        |demanded|::ExprKindTag::ZeroValue -> { // |demanded|::EXPR_KIND_ZERO_VALUE
                                             |data_domains|::scan_zeroed_type_domains(
                                                 symbol_metas,
                                                 static_args,
@@ -1077,7 +1077,7 @@ machine run_body_worklist_loop(
                                                 scratch_zero_types
                                             );
                                         },
-                                        17u8 -> { // |demanded|::EXPR_KIND_TYPE_EXPRESSION
+                                        |demanded|::ExprKindTag::TypeExpression -> { // |demanded|::EXPR_KIND_TYPE_EXPRESSION
                                             |demanded|::scan_type_domains(
                                                 symbol_metas,
                                                 static_args,
@@ -1104,12 +1104,13 @@ machine run_body_worklist_loop(
                                                 scratch_type_frames
                                             );
                                         },
-                                        _ -> {}
+                                        |demanded|::ExprKindTag::Other -> {},
+                                        |demanded|::ExprKindTag::Name -> {}
                                     };
                                 }
                             };
                         },
-                        3u8 -> { // |demanded|::WORK_KIND_DESTRUCTURE
+                        |demanded|::WorkKindTag::Destructure -> {
                             let pattern_position: u64 = item.handle as u64;
                             match pattern_position < destructure_patterns.length {
                                 false -> {},
@@ -1210,14 +1211,14 @@ machine run_body_worklist_loop(
                                 }
                             };
                         },
-                        2u8 -> { // |demanded|::WORK_KIND_STATEMENT
+                        |demanded|::WorkKindTag::Statement -> {
                             let stmt_position: u64 = item.handle as u64;
                             match stmt_position < statement_nodes.length {
                                 false -> {},
                                 true -> {
                                     let stmt: |demanded|::StatementNodeRecord = statement_nodes[stmt_position];
-                                    match stmt.kind {
-                                        1u8 -> { // |demanded|::STMT_KIND_LOCAL_DATA
+                                    match |demanded|::decode_stmt_kind(stmt.kind) {
+                                        |demanded|::StmtKindTag::LocalData -> { // |demanded|::STMT_KIND_LOCAL_DATA
                                             match |reflection|::symbol_key_is_valid(stmt.local_symbol) && stmt.local_type != |demanded|::INVALID_HANDLE
                                                     && current_local_count < locals.length {
                                                 true -> {
@@ -1351,7 +1352,7 @@ machine run_body_worklist_loop(
                                                 false -> {}
                                             };
                                         },
-                                        2u8 -> { // |demanded|::STMT_KIND_ASSIGNMENT
+                                        |demanded|::StmtKindTag::Assignment -> { // |demanded|::STMT_KIND_ASSIGNMENT
                                             |expression_types|::scan_expr_type_domains(
                                                 symbol_metas,
                                                 static_args,
@@ -1396,7 +1397,7 @@ machine run_body_worklist_loop(
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.secondary_expr);
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
                                         },
-                                        3u8 -> { // |demanded|::STMT_KIND_CALL
+                                        |demanded|::StmtKindTag::Call -> { // |demanded|::STMT_KIND_CALL
                                             // CRITICAL: StatementNode::Call strictly reads `statement_arg_pool`!
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
                                             match |domain_classification|::is_access_borrow_or_vocab_call(symbol_metas, stmt.target_symbol) {
@@ -1492,7 +1493,7 @@ machine run_body_worklist_loop(
                                                 false -> {}
                                             };
                                         },
-                                        4u8 -> { // |demanded|::STMT_KIND_TRANSITION
+                                        |demanded|::StmtKindTag::Transition -> { // |demanded|::STMT_KIND_TRANSITION
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
                                             match stmt.transition_patterns_start <= transition_patterns.length && stmt.transition_patterns_length <= transition_patterns.length - stmt.transition_patterns_start {
                                                 true -> {
@@ -1559,7 +1560,7 @@ machine run_body_worklist_loop(
                                                 false -> {}
                                             };
                                         },
-                                        5u8 -> { // |demanded|::STMT_KIND_ASSEMBLY_FACT
+                                        |demanded|::StmtKindTag::AssemblyFact -> { // |demanded|::STMT_KIND_ASSEMBLY_FACT
                                             match stmt.has_assembly_fact {
                                                 true -> {
                                                     |type_domains|::demand_proof_facts(
@@ -1582,18 +1583,18 @@ machine run_body_worklist_loop(
                                                 false -> {}
                                             };
                                         },
-                                        6u8 -> { // |demanded|::STMT_KIND_EXPRESSION
+                                        |demanded|::StmtKindTag::Expression -> { // |demanded|::STMT_KIND_EXPRESSION
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
                                         },
-                                        7u8 -> { // |demanded|::STMT_KIND_EVALUATE
+                                        |demanded|::StmtKindTag::Evaluate -> { // |demanded|::STMT_KIND_EVALUATE
                                             |body_worklist|::push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, stmt.primary_expr);
                                         },
-                                        _ -> {}
+                                        |demanded|::StmtKindTag::Other -> {}
                                     };
                                 }
                             };
                         },
-                        _ -> {}
+                        |demanded|::WorkKindTag::Other -> {}
                     };
                 }
             };

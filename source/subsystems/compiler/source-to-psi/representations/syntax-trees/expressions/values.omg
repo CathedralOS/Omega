@@ -425,8 +425,27 @@ public machine note_mark_call_node(
                 },
                 false -> {}
             },
-        _ -> {}
-    };
+    ExpressionNode::ZeroValue { .. } -> {},
+    ExpressionNode::TypeExpression { .. } -> {},
+    ExpressionNode::Match { .. } -> {},
+    ExpressionNode::SavedSubject { .. } -> {},
+    ExpressionNode::Block { .. } -> {},
+    ExpressionNode::Float { .. } -> {},
+    ExpressionNode::Integer { .. } -> {},
+    ExpressionNode::String { .. } -> {},
+    ExpressionNode::Name { .. } -> {},
+    ExpressionNode::StructLiteral { .. } -> {},
+    ExpressionNode::Member { .. } -> {},
+    ExpressionNode::Boolean { .. } -> {},
+    ExpressionNode::ArrayLiteral { .. } -> {},
+    ExpressionNode::Indexed { .. } -> {},
+    ExpressionNode::Range { .. } -> {},
+    ExpressionNode::Membership { .. } -> {},
+    ExpressionNode::Cast { .. } -> {},
+    ExpressionNode::Borrow { .. } -> {},
+    ExpressionNode::Unary { .. } -> {},
+    ExpressionNode::Binary { .. } -> {}
+};
 }
 
 public machine same_identifier(

@@ -37,15 +37,17 @@ public machine candidates(
                         display_path_id: name as u64,
                         name_id: name as u64
                     };
-                    match {
-                        !rows[0].in_scope -> {
+                    match (!rows[0].in_scope) {
+    true -> {
                             rows[0] = row;
                         },
-                        visible -> {
+    false -> match (visible) {
+    true -> {
                             rows[1] = row;
                         },
-                        _ -> {}
-                    }
+    false -> {}
+}
+}
                 },
                 false -> {}
             };

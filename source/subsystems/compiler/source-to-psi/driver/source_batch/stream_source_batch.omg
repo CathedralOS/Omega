@@ -182,8 +182,17 @@ machine build_manifest(
                         false -> {}
                     };
                 },
-                _ -> {}
-            };
+    |parser|::Root::Data { .. } -> {},
+    |parser|::Root::Measure { .. } -> {},
+    |parser|::Root::Mathematical { .. } -> {},
+    |parser|::Root::Domain { .. } -> {},
+    |parser|::Root::Constant { .. } -> {},
+    |parser|::Root::Conformance { .. } -> {},
+    |parser|::Root::Trait { .. } -> {},
+    |parser|::Root::Capability { .. } -> {},
+    |parser|::Root::Package { .. } -> {},
+    |parser|::Root::Use { .. } -> {}
+};
             build_manifest(roots, root_syms, index + 1u64, limit, manifest)
         }
     }

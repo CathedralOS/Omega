@@ -792,20 +792,22 @@ machine clear_prepared_symbol_prefix(
     )
         requires limit <= column.length && index <= limit
         terminates by limit - index {
-        transition {
-            limit >= 4u64 && index <= limit - 4u64 -> {
+        transition (limit >= 4u64 && index <= limit - 4u64) {
+    true -> {
                 column[index] = 0u8;
                 column[index + 1u64] = 0u8;
                 column[index + 2u64] = 0u8;
                 column[index + 3u64] = 0u8;
                 clear_u8_prefix(column, index + 4u64, limit)
             },
-            index < limit -> {
+    false -> { transition (index < limit) {
+    true -> {
                 column[index] = 0u8;
                 clear_u8_prefix(column, index + 1u64, limit)
             },
-            _ -> {}
-        }
+    false -> {}
+} }
+}
     }
 
     machine clear_u32_prefix(
@@ -815,20 +817,22 @@ machine clear_prepared_symbol_prefix(
     )
         requires limit <= column.length && index <= limit
         terminates by limit - index {
-        transition {
-            limit >= 4u64 && index <= limit - 4u64 -> {
+        transition (limit >= 4u64 && index <= limit - 4u64) {
+    true -> {
                 column[index] = 0u32;
                 column[index + 1u64] = 0u32;
                 column[index + 2u64] = 0u32;
                 column[index + 3u64] = 0u32;
                 clear_u32_prefix(column, index + 4u64, limit)
             },
-            index < limit -> {
+    false -> { transition (index < limit) {
+    true -> {
                 column[index] = 0u32;
                 clear_u32_prefix(column, index + 1u64, limit)
             },
-            _ -> {}
-        }
+    false -> {}
+} }
+}
     }
 
     machine clear_bodies_prefix(

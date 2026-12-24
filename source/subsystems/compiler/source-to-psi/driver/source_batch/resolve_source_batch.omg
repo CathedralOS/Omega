@@ -197,11 +197,13 @@ machine resolve_members(
                         },
                         MemberPass::Resume -> {
                             let sym: u32 = |inline_members|::symbol(resolved, owner, slot);
-                            match {
-                                sym == |rside|::SYMBOL_NONE -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
-                                requested(resolved, sym) -> resume_machine(source, roots, members, resolved, sym, declaration),
-                                _ -> {}
-                            };
+                            match (sym == |rside|::SYMBOL_NONE) {
+    true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+    false -> match (requested(resolved, sym)) {
+    true -> resume_machine(source, roots, members, resolved, sym, declaration),
+    false -> {}
+}
+};
                         },
                         MemberPass::Resolve { headers_only } -> {
                             let sym: u32 = |inline_members|::symbol(resolved, owner, slot);
@@ -335,9 +337,16 @@ machine index_roots(
                         true -> {
                             defer_machine(resolved, machine_sym, declaration);
                             match origin {
-                                PageOrigin::Bundled { file,.. } if file == |core_files|::BF_CORE_NUMERIC_POLICY && declaration.is_public && declaration.spelling.found && declaration.parameters.count == 2 ->
-                                    |stage02_resolve|::index_operator(resolved, declaration.spelling.op, machine_sym),
-                                _ -> {}
+                                PageOrigin::Bundled { file, .. } ->
+                                    match file == |core_files|::BF_CORE_NUMERIC_POLICY && declaration.is_public && declaration.spelling.found && declaration.parameters.count == 2 {
+                                        true -> |stage02_resolve|::index_operator(resolved, declaration.spelling.op, machine_sym),
+                                        false -> {}
+                                    },
+                                PageOrigin::User -> {},
+                                PageOrigin::Toolchain -> {},
+                                PageOrigin::BuildPrelude -> {},
+                                PageOrigin::PreludeModule -> {},
+                                PageOrigin::BuildNamespace -> {}
                             };
                         },
                         false -> {}
@@ -351,45 +360,67 @@ machine index_roots(
             root_syms[root_index] = sym;
             match (origin in PageOrigin::BuildPrelude) && sym > 0 && (sym as u64) <= resolved.symbol_name.length {
                 false -> {},
-                true -> {
-                    let slot: u64 = (sym - 1) as u64;
-                    let name: u32 = resolved.symbol_name[slot];
-                    let boundary: bool8 = match root_entry {
-                        |parser|::Root::Trait { declaration } -> declaration.is_boundary,
-                        _ -> false
-                    };
-                    match {
-                        !resolved.symbol_is_public[slot] || resolved.symbol_parent[slot] != |rside|::ROOT_SYMBOL || name == 0 -> {},
-                        resolved.symbol_kind[slot] == |rside|::KIND_DATA -> {
-                            |rside|::mark_cold(resolved, |rside|::COLD_BUILD_PRELUDE_DATA, slot);
-                            resolved.build_prelude_data[slot] = true;
-                            match |rside|::name_equals(@resolved.names, name, "BuildPlan") {
-                                true -> {
-                                    resolved.build_plan = sym;
-                                },
-                                false -> {}
-                            };
-                        },
-                        boundary && |rside|::name_equals(@resolved.names, name, "BuildRequestOperations") -> {
-                            resolved.request_protocol = sym;
-                        },
-                        boundary && |rside|::name_equals(@resolved.names, name, |ops|::selection_protocol_name()) -> {
-                            resolved.selection_protocol = sym;
-                        },
-                        resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && |rside|::name_equals(@resolved.names, name, "build_selection_receiver") -> {
-                            resolved.selection_receiver = sym;
-                        },
-                        resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && |rside|::name_equals(@resolved.names, name, "build_selection_target") -> {
-                            resolved.selection_target = sym;
-                        },
-                        _ -> {}
-                    };
-                }
+                true -> index_build_prelude_root(root_entry, sym, resolved)
             };
             index_roots(source, roots, members, root_index + 1u64, limit, root_syms, origin, deferred, resolved)
         },
         false -> {}
     }
+}
+
+machine index_build_prelude_root(
+    root_entry: |parser|::Root,
+    sym: u32,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+)
+    requires sym > 0 && (sym as u64) <= resolved.symbol_name.length {
+    let slot: u64 = (sym - 1) as u64;
+    let name: u32 = resolved.symbol_name[slot];
+    let boundary: bool8 = match root_entry {
+        |parser|::Root::Trait { declaration } -> declaration.is_boundary,
+        _ -> false
+    };
+    match !resolved.symbol_is_public[slot] || resolved.symbol_parent[slot] != |rside|::ROOT_SYMBOL || name == 0 {
+        true -> {},
+        false ->
+            match resolved.symbol_kind[slot] == |rside|::KIND_DATA {
+                true -> {
+                    |rside|::mark_cold(resolved, |rside|::COLD_BUILD_PRELUDE_DATA, slot);
+                    resolved.build_prelude_data[slot] = true;
+                    match |rside|::name_equals(@resolved.names, name, "BuildPlan") {
+                        true -> {
+                            resolved.build_plan = sym;
+                        },
+                        false -> {}
+                    };
+                },
+                false ->
+                    match boundary && |rside|::name_equals(@resolved.names, name, "BuildRequestOperations") {
+                        true -> {
+                            resolved.request_protocol = sym;
+                        },
+                        false ->
+                            match boundary && |rside|::name_equals(@resolved.names, name, |ops|::selection_protocol_name()) {
+                                true -> {
+                                    resolved.selection_protocol = sym;
+                                },
+                                false ->
+                                    match resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && |rside|::name_equals(@resolved.names, name, "build_selection_receiver") {
+                                        true -> {
+                                            resolved.selection_receiver = sym;
+                                        },
+                                        false ->
+                                            match resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && |rside|::name_equals(@resolved.names, name, "build_selection_target") {
+                                                true -> {
+                                                    resolved.selection_target = sym;
+                                                },
+                                                false -> {}
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
 }
 
 // Stage 03 reads the annotation of each const or value parameter before
@@ -418,8 +449,12 @@ machine resolve_alias_parameters(
                     match kind {
                         |decl|::TypeParameterKind::Const { type_reference } -> resolve_annotation(source, roots, owner, type_reference, resolved),
                         |decl|::TypeParameterKind::Value { type_reference } -> resolve_annotation(source, roots, owner, type_reference, resolved),
-                        _ -> {}
-                    };
+    |decl|::TypeParameterKind::Type -> {},
+    |decl|::TypeParameterKind::SomeType -> {},
+    |decl|::TypeParameterKind::Proposition { .. } -> {},
+    |decl|::TypeParameterKind::Machine -> {},
+    |decl|::TypeParameterKind::InferredMachine -> {}
+};
                     resolve_alias_parameters(source, roots, parameters, owner, offset + 1, resolved)
                 }
             }
@@ -644,8 +679,10 @@ machine resolve_roots_with_stack(
                             )
                     };
                 },
-                _ -> {}
-            };
+    |parser|::Root::Capability { .. } -> {},
+    |parser|::Root::Package { .. } -> {},
+    |parser|::Root::Use { .. } -> {}
+};
             resolve_roots_with_stack(
                 source,
                 roots,
@@ -2445,21 +2482,23 @@ public machine complete_deferred_bodies(
                     false -> false,
                     true -> resolved.symbol_kind[slot] == |rside|::KIND_CONFORMANCE
                 };
-                match {
-                    used > roots.members.length -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0),
-                    requested(resolved, raw_id) ->
-                        match root_entry {
+                match (used > roots.members.length) {
+    true -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0),
+    false -> match (requested(resolved, raw_id)) {
+    true -> match root_entry {
                             |parser|::Root::Machine { declaration } -> resume_machine(source, roots, @roots.members[..used], resolved, raw_id, declaration),
                             _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0)
                         },
-                    conformance ->
-                        match root_entry {
+    false -> match (conformance) {
+    true -> match root_entry {
                             |parser|::Root::Conformance { declaration } ->
                                 resolve_members(source, roots, @roots.members[..used], MemberPass::Resume, resolved, declaration, raw_id, 0),
                             _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0)
                         },
-                    _ -> {}
-                };
+    false -> {}
+}
+}
+};
                 resume(source, roots, symbols, resolved, index + 1)
             }
         }

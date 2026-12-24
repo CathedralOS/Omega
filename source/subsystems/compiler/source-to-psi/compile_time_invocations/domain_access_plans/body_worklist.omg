@@ -686,27 +686,30 @@ machine scan_transition_targets_loop(
         false -> {},
         true -> {
             let target_entry: |demanded|::TransitionTargetRecord = transition_targets[targets_start + target_offset];
-            match target_entry.kind {
-                1u8 -> { // |demanded|::TRANSITION_TARGET_VALUE
+            match target_entry.kind == 1u8 {
+                true -> { // |demanded|::TRANSITION_TARGET_VALUE
                     push_work_item(worklist, work_count, |demanded|::WORK_KIND_EXPRESSION, target_entry.value_expr);
                 },
-                2u8 -> { // |demanded|::TRANSITION_TARGET_NAMED
-                    match target_entry.stmt_args_start <= statement_arg_pool.length && target_entry.stmt_args_length <= statement_arg_pool.length - target_entry.stmt_args_start {
-                        true -> {
-                            push_work_slice_reverse_loop(
-                                statement_arg_pool,
-                                target_entry.stmt_args_start,
-                                target_entry.stmt_args_length,
-                                target_entry.stmt_args_length,
-                                |demanded|::WORK_KIND_EXPRESSION,
-                                worklist,
-                                work_count
-                            );
+                false ->
+                    match target_entry.kind == 2u8 {
+                        true -> { // |demanded|::TRANSITION_TARGET_NAMED
+                            match target_entry.stmt_args_start <= statement_arg_pool.length && target_entry.stmt_args_length <= statement_arg_pool.length - target_entry.stmt_args_start {
+                                true -> {
+                                    push_work_slice_reverse_loop(
+                                        statement_arg_pool,
+                                        target_entry.stmt_args_start,
+                                        target_entry.stmt_args_length,
+                                        target_entry.stmt_args_length,
+                                        |demanded|::WORK_KIND_EXPRESSION,
+                                        worklist,
+                                        work_count
+                                    );
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
-                    };
-                },
-                _ -> {}
+                    }
             };
             scan_transition_targets_loop(transition_targets, targets_start, targets_length, target_offset + 1u64, statement_arg_pool, worklist, work_count)
         }

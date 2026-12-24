@@ -101,11 +101,25 @@ const UNARY_OPERATOR_BYTE_UNKNOWN: u8 = 0u8;
 public machine unary_operator_byte(
     op: u8
 ) -> u8 {
+<<<<<<< Updated upstream
     match op {
         0u8 -> 126u8,
         1u8 -> 33u8,
         2u8 -> 36u8,
         _ -> UNARY_OPERATOR_BYTE_UNKNOWN
+=======
+    match op == 0u8 {
+        true -> 126u8,
+        false ->
+            match op == 1u8 {
+                true -> 33u8,
+                false ->
+                    match op == 2u8 {
+                        true -> 36u8,
+                        false -> 0u8
+                    }
+            }
+>>>>>>> Stashed changes
     }
 }
 
