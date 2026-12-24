@@ -494,17 +494,14 @@ public machine test_target_exit_abi_model_binding_and_syscalls(
     let phys_id: [u8; 32] = make_digest(0x41u8);
     let other_id: [u8; 32] = make_digest(0x42u8);
 
-    mutable exit_abi: |re|::TargetExitAbi = |re|::TargetExitAbi {
+    let exit_abi: |re|::TargetExitAbi = |re|::TargetExitAbi {
         target: linux_x64,
         physical_model_identity: phys_id,
         has_preservation: true,
         preservation_kind: |re|::FRAME_ABI_SYSTEM_V_AMD64,
-        preservation_slot: 1u64,
-        system_call_count: 2u64,
-        ..
+        preservation_slot: 1u64
     };
-    exit_abi.system_call_keys[0u64] = 101u32;
-    exit_abi.system_call_keys[1u64] = 202u32;
+    let sys_keys: [u32; 2] = [101u32, 202u32];
 
     let p_ok: |re|::OptPreservationSlot = |re|::target_exit_abi_preservation_slot(@exit_abi, @phys_id, 4u64);
     let p_bad_model: |re|::OptPreservationSlot = |re|::target_exit_abi_preservation_slot(@exit_abi, @other_id, 4u64);
@@ -512,9 +509,9 @@ public machine test_target_exit_abi_model_binding_and_syscalls(
 
     require_true(p_ok.some && p_ok.kind == |re|::FRAME_ABI_SYSTEM_V_AMD64 && p_ok.slot == 1u64);
     require_true(!p_bad_model.some && !p_oob.some);
-    require_true(|re|::target_exit_abi_allows_system_call(@exit_abi, 101u32));
-    require_true(|re|::target_exit_abi_allows_system_call(@exit_abi, 202u32));
-    require_true(!|re|::target_exit_abi_allows_system_call(@exit_abi, 303u32));
+    require_true(|re|::target_exit_abi_allows_system_call_slice(@sys_keys[..], 101u32));
+    require_true(|re|::target_exit_abi_allows_system_call_slice(@sys_keys[..], 202u32));
+    require_true(!|re|::target_exit_abi_allows_system_call_slice(@sys_keys[..], 303u32));
 }
 
 public machine test_alpha_physical_register_model_and_allocation_window(

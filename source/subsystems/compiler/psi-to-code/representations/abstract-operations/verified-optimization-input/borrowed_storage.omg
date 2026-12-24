@@ -50,11 +50,6 @@ public data AdmittedBorrowedStorageSummary [copy] {
     sealed_digest: u64;
 }
 
-public data BorrowedStorageScratch {
-    result_types: [u64; 64];
-    roots: [u64; 128];
-}
-
 machine is_reading_borrow(
     access: u8
 ) -> bool8 {
@@ -589,27 +584,6 @@ public machine admit_borrowed_storage_from_plan_slice(
             }
         }
     }
-}
-
-public machine admit_borrowed_storage_from_plan(
-    types: @[StructuralTypeEntry],
-    boundaries: @[PlanBoundaryEntry],
-    boundary_params: @[BoundaryStructuralParam],
-    functions: @[PlanFunctionStorageEntry],
-    owned_param_types: @[u64],
-    mat_result_types: @[u64],
-    scratch: @mutable BorrowedStorageScratch
-) -> AdmittedBorrowedStorageSummary {
-    admit_borrowed_storage_from_plan_slice(
-        types,
-        boundaries,
-        boundary_params,
-        functions,
-        owned_param_types,
-        mat_result_types,
-        @mutable scratch.result_types[..],
-        @mutable scratch.roots[..]
-    )
 }
 
 machine maybe_collect_result_referents_and_results(
