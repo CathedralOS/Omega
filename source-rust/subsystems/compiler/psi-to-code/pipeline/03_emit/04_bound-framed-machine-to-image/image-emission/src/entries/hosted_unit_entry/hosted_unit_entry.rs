@@ -254,7 +254,7 @@ pub(crate) fn unique_region(
         |region| {
             (
                 region.origin,
-                region.symbol.as_str(),
+                region.symbol.as_ref(),
                 region.section_offset,
                 region.byte_count,
             )

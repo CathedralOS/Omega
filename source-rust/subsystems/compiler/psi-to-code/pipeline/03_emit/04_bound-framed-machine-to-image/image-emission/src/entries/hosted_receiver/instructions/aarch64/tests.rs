@@ -186,14 +186,14 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
     let mut header_syms = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         ram_syms.push(final_image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: format!("ram_{index}"),
+            name: format!("ram_{index}").into(),
             section: FinalImageSection::Bss,
             offset: ram_offsets[index] as usize,
             size: row.contents.len(),
             kind: SymbolKind::Object,
         }));
         header_syms.push(final_image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: format!("hdr_{index}"),
+            name: format!("hdr_{index}").into(),
             section: FinalImageSection::Bss,
             offset: header_offsets[index] as usize,
             size: row.observation_header.len(),
@@ -203,7 +203,7 @@ fn windows_arm64_hosted_receiver_emits_valid_pe_imports_thunks_and_rejects_mutat
     let mut import_syms = Vec::new();
     for locator in &encoded_entry.imports {
         let handle = final_image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: native_object::normalized_foreign_import_symbol_name(locator),
+            name: native_object::normalized_foreign_import_symbol_name(locator).into(),
             section: FinalImageSection::None,
             offset: 0,
             size: 0,
@@ -561,7 +561,7 @@ fn windows_x86_64_and_unix_arm64_hosted_receivers_stay_valid() {
     let mut import_syms = Vec::new();
     for locator in &encoded.imports {
         let handle = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: native_object::normalized_foreign_import_symbol_name(locator),
+            name: native_object::normalized_foreign_import_symbol_name(locator).into(),
             section: FinalImageSection::None,
             offset: 0,
             size: 0,

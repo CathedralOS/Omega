@@ -235,7 +235,7 @@ impl<'artifact> PreparedExecutablePublication<'artifact> {
         let output = artifact.image().output();
         // Reject directory separators or traversal components so publication
         // only names a single local filename within the caller's target directory.
-        if Path::new(&output.file_name).components().count() != 1 {
+        if Path::new(output.file_name.as_ref()).components().count() != 1 {
             return Err("native artifact supplied a non-local output filename".to_owned());
         }
         Ok(Self {
@@ -307,7 +307,7 @@ pub struct PreparedDynamicElfPublication<'artifact> {
 impl<'artifact> PreparedDynamicElfPublication<'artifact> {
     pub fn new(artifact: &'artifact RetainedDynamicElfArtifact) -> Result<Self, String> {
         let output = artifact.image().output();
-        if Path::new(&output.file_name).components().count() != 1 {
+        if Path::new(output.file_name.as_ref()).components().count() != 1 {
             return Err("dynamic ELF artifact supplied a non-local output filename".to_owned());
         }
         Ok(Self {

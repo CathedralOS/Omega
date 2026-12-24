@@ -1,5 +1,7 @@
 // Places and replays classified `.text` executable-region inventories with BLAKE3 digests and state-footprint commitments.
 
+use std::sync::Arc;
+
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::region_extent::{ExtentKind, PlacedGap, PlacedRegion, Region};
 use crate::{FinalImage, FinalImageLayout};
@@ -16,7 +18,8 @@ const TEXT: ExtentKind = ExtentKind {
     name: "executable",
     noun: "text",
     whole: "text ",
-    exceeds: |length| format!("exceeds .text size {length}"),
+    exceeds_prefix: "exceeds .text size ",
+    exceeds_suffix: "",
     preceding: "a preceding .text region",
     extent_domain: b"omega.final-executable-text.blake3.v1\0",
     region_domain: b"omega.placed-executable-region-bytes.blake3.v1\0",
@@ -37,7 +40,7 @@ pub struct FinalExecutableRegion {
     pub origin: FinalExecutableRegionOrigin,
     pub section_offset: usize, // Byte offset within `.text`.
     pub byte_count: usize,     // Must be non-zero and lie within `.text`.
-    pub symbol: String,
+    pub symbol: Arc<str>,
     pub footprint: Option<calling_conventions::StateFootprintEvidence>, // Present on import thunks and checked wrappers.
     pub entry_effects: Option<calling_conventions::StateEffectsEvidence>,
 }
@@ -50,7 +53,7 @@ pub struct PlacedExecutableRegion {
     pub byte_count: usize,
     pub byte_digest: PlacedExecutableRegionBytesDigest, // Domain-separated BLAKE3 digest over the placed slice.
     pub byte_report_fingerprint: u64, // FNV-1a fingerprint for concise report display.
-    pub symbol: String,
+    pub symbol: Arc<str>,
     pub footprint: Option<calling_conventions::StateFootprintEvidence>,
     pub entry_effects: Option<calling_conventions::StateEffectsEvidence>,
 }

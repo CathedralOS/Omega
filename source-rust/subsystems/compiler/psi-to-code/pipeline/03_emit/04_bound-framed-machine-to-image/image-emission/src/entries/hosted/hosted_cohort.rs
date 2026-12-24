@@ -329,7 +329,7 @@ pub(crate) fn validate(
         let name = native_object::object_symbol_name(object, import_symbol);
         let mut thunks = output.executable_regions.regions.iter().filter(|region| {
             region.origin == image::FinalExecutableRegionOrigin::ImportThunk
-                && region.symbol == name
+                && region.symbol.as_ref() == name
         });
         let thunk = thunks
             .next()

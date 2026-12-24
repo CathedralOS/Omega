@@ -137,7 +137,7 @@ fn installed_import_thunks_enter_the_executable_region_inventory() {
         FinalExecutableRegionOrigin::ImportThunk
     );
     assert_eq!(image.executable_regions[0].byte_count, 12);
-    assert_eq!(image.executable_regions[0].symbol, "_write");
+    assert_eq!(image.executable_regions[0].symbol.as_ref(), "_write");
     let footprint = image.executable_regions[0]
         .footprint
         .as_ref()
@@ -219,7 +219,10 @@ fn normalized_macho_locator_emits_exact_raw_load_and_bind_bytes() {
         .expect("normalized Mach-O import");
 
     assert_eq!(imports.thunks.len(), 1);
-    assert_eq!(imports.thunks[0].symbol, "unrelated diagnostic label");
+    assert_eq!(
+        imports.thunks[0].symbol.as_ref(),
+        "unrelated diagnostic label"
+    );
     assert_eq!(imports.thunks[0].bind_symbol, bind_symbol);
     assert_eq!(imports.thunks[0].library, install_name);
     assert_eq!(imports.thunks[0].dylib_ordinal, 2);
@@ -362,7 +365,7 @@ fn excessive_dylib_ordinals_reject_before_image_mutation() {
     let mut image = crate::test_support::image(NativeTarget::macos_arm64(), Default::default());
     for index in 0..15 {
         let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: format!("diagnostic-{index}"),
+            name: format!("diagnostic-{index}").into(),
             kind: SymbolKind::Import,
             ..FinalImageSymbol::default()
         });
@@ -485,7 +488,7 @@ fn import_pairing_rejects_empty_symbol_and_x86_64_thunk_address_overflow() {
         0x1000,
     )
     .expect("place executable extent");
-    exec_empty.regions[0].symbol.clear();
+    exec_empty.regions[0].symbol = "".into();
     let mut data_empty = image::place_data_extent(
         &data,
         vec![image::FinalDataRegion {
@@ -498,7 +501,7 @@ fn import_pairing_rejects_empty_symbol_and_x86_64_thunk_address_overflow() {
         "initialized-data",
     )
     .expect("place data extent");
-    data_empty.regions[0].symbol.clear();
+    data_empty.regions[0].symbol = "".into();
     let err = super::validate_macho_import_binding_pairing(
         &text,
         &exec_empty,

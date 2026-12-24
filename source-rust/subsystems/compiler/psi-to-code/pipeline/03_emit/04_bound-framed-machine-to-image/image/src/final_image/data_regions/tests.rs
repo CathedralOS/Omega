@@ -15,7 +15,7 @@ fn region(
     origin: FinalDataRegionOrigin,
     section_offset: usize,
     byte_count: usize,
-    symbol: impl Into<String>,
+    symbol: impl Into<std::sync::Arc<str>>,
 ) -> FinalDataRegion {
     FinalDataRegion {
         origin,
@@ -463,7 +463,7 @@ fn substitute_placed_data_identity_bound(
         }
         Field::SubstitutedRegionSymbol => inventory.regions[0].symbol = "forged".into(),
         Field::SubstitutedBindingSlotSymbol => inventory.regions[1].symbol = "_exit".into(),
-        Field::ErasedRegionSymbol => inventory.regions[0].symbol.clear(),
+        Field::ErasedRegionSymbol => inventory.regions[0].symbol = "".into(),
         Field::NamedAnonymousPaddingRow => inventory.regions[2].symbol = "pad".into(),
     }
     reidentify(inventory);

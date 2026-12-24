@@ -132,7 +132,7 @@ mod tests {
         assert_eq!(image.symbol_table.symbols.len(), 1);
         assert_eq!(image.symbol_table.imports.len(), 0);
         assert_eq!(image.executable_regions.len(), 1);
-        assert_eq!(image.executable_regions[0].symbol, "main");
+        assert_eq!(image.executable_regions[0].symbol.as_ref(), "main");
         assert_eq!(image.relocation_table.relocations.len(), 0);
     }
 }

@@ -69,7 +69,7 @@ fn installed_import_thunks_enter_the_executable_region_inventory() {
             FinalExecutableRegionOrigin::ImportThunk
         );
         assert_eq!(image.executable_regions[0].byte_count, expected_bytes);
-        assert_eq!(image.executable_regions[0].symbol, "ExitProcess");
+        assert_eq!(image.executable_regions[0].symbol.as_ref(), "ExitProcess");
         assert!(image.executable_regions[0].footprint.is_some());
     }
 }
@@ -189,7 +189,7 @@ fn lookup_and_address_tables_start_on_eight_byte_boundaries() {
     for libraries in 1..=3usize {
         let thunks = (0..libraries)
             .map(|index| PeImportThunk {
-                symbol: format!("import{index}"),
+                symbol: format!("import{index}").into(),
                 library: format!("library{index}.dll").into_bytes(),
                 lookup: super::PeImportLookup::ByOrdinal(1),
                 text_offset: index * 12,
@@ -277,13 +277,13 @@ fn no_host_target_emits_no_import_directory() {
 fn hosted_target_still_builds_a_directory() {
     let thunks = vec![
         PeImportThunk {
-            symbol: "ExitProcess".to_owned(),
+            symbol: "ExitProcess".into(),
             library: b"KERNEL32.dll".to_vec(),
             lookup: super::PeImportLookup::ByName(b"ExitProcess".to_vec()),
             text_offset: 0,
         },
         PeImportThunk {
-            symbol: "GetStdHandle".to_owned(),
+            symbol: "GetStdHandle".into(),
             library: b"KERNEL32.dll".to_vec(),
             lookup: super::PeImportLookup::ByName(b"GetStdHandle".to_vec()),
             text_offset: 6,
@@ -300,7 +300,7 @@ fn hosted_target_still_builds_a_directory() {
 #[test]
 fn binding_carried_library_beats_the_catalog() {
     let thunks = vec![PeImportThunk {
-        symbol: "abs".to_owned(),
+        symbol: "abs".into(),
         library: b"msvcrt.dll".to_vec(),
         lookup: super::PeImportLookup::ByName(b"abs".to_vec()),
         text_offset: 0,
@@ -335,7 +335,7 @@ fn image_with_normalized_import(
     let mut image =
         FinalImage::with_capacity(target, Default::default(), Handle::invalid(), 1, 1, 0);
     let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: format!("__omega_foreign_import_{:x}", locator.identity_digest()),
+        name: format!("__omega_foreign_import_{:x}", locator.identity_digest()).into(),
         kind: native_object::SymbolKind::Import,
         ..FinalImageSymbol::default()
     });
@@ -472,7 +472,7 @@ fn locator_mutation_changes_pe_import_bytes_and_target_drift_rejects_before_inst
 #[test]
 fn build_import_table_rejects_rva_overflow() {
     let thunks = vec![PeImportThunk {
-        symbol: "ExitProcess".to_owned(),
+        symbol: "ExitProcess".into(),
         library: b"KERNEL32.dll".to_vec(),
         lookup: super::PeImportLookup::ByName(b"ExitProcess".to_vec()),
         text_offset: 0,

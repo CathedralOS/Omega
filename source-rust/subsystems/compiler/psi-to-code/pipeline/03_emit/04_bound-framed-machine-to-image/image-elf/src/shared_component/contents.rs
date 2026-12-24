@@ -434,7 +434,7 @@ fn emit_shared_entries(
             got,
         )?;
         let symbol = relocated.symbol_table.symbols.insert(FinalImageSymbol {
-            name: format!("__omega_component_import_{index}"),
+            name: format!("__omega_component_import_{index}").into(),
             section: FinalImageSection::Text,
             offset: procedure,
             size: 16,

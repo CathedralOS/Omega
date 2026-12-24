@@ -84,7 +84,7 @@ impl Default for FinalImageSymbolTable {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalImageSymbol {
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub section: FinalImageSection, // `None` for unresolved imports until a container writer installs a thunk in `.text`.
     pub offset: usize,              // Byte offset within `section`.
     pub size: usize,                // Byte extent within `section`.
@@ -96,7 +96,7 @@ pub type FinalImageSymbolHandle = Handle<FinalImageSymbol>;
 impl Default for FinalImageSymbol {
     fn default() -> Self {
         Self {
-            name: String::new(),
+            name: std::sync::Arc::from(""),
             section: FinalImageSection::None,
             offset: 0,
             size: 0,

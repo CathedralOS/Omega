@@ -140,7 +140,7 @@ impl FinalImage {
         format: &str,
         symbol_handle: FinalImageSymbolHandle,
     ) -> Result<usize, Diagnostic> {
-        let symbol_name = self.symbol_table.symbols.get(symbol_handle).name.as_str();
+        let symbol_name = self.symbol_table.symbols.get(symbol_handle).name.as_ref();
         let isa = SlotThunkIsa::try_of(self.target.architecture).ok_or_else(|| {
             thunk_error(format, symbol_name, "does not support native slot thunks")
         })?;
@@ -241,7 +241,7 @@ impl FinalImage {
             region.origin == FinalExecutableRegionOrigin::ImportThunk
                 && region.section_offset == text_offset
                 && region.byte_count == byte_count
-                && region.symbol == symbol
+                && region.symbol.as_ref() == symbol
         };
         // Binary-search when `executable_regions` is sorted by offset, then
         // fall back to a reverse scan because freshly installed thunks sit at

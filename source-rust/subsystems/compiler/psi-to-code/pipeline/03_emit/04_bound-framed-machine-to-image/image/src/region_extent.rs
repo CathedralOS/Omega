@@ -65,7 +65,8 @@ pub(crate) struct ExtentKind {
     /// Qualifies the whole-extent digest and fingerprint in replay diagnostics.
     pub(crate) whole: &'static str,
     /// How placement words a region that runs past the extent of this length.
-    pub(crate) exceeds: fn(usize) -> String,
+    pub(crate) exceeds_prefix: &'static str,
+    pub(crate) exceeds_suffix: &'static str,
     /// The earlier region placement names when two regions overlap.
     pub(crate) preceding: &'static str,
     pub(crate) extent_domain: &'static [u8],
@@ -168,8 +169,10 @@ impl ExtentKind {
                 .ok_or_else(|| region("range overflows"))?;
             if end > bytes.len() {
                 return Err(region(&format!(
-                    "[{start}..{end}) {}",
-                    (self.exceeds)(bytes.len())
+                    "[{start}..{end}) {}{}{}",
+                    self.exceeds_prefix,
+                    bytes.len(),
+                    self.exceeds_suffix,
                 )));
             }
             if start < cursor {

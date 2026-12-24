@@ -87,7 +87,7 @@ fn object_kind_text_symbols_place_as_read_only_data_beside_code() {
     let origins = image
         .executable_regions
         .iter()
-        .map(|region| (region.symbol.as_str(), region.origin))
+        .map(|region| (region.symbol.as_ref(), region.origin))
         .collect::<Vec<_>>();
     assert_eq!(
         origins,
@@ -119,7 +119,7 @@ fn executable_extent_uses_resolved_bytes_and_preserves_placement_refusals() {
         origin: FinalExecutableRegionOrigin::CompilerFunction,
         section_offset: 2,
         byte_count: 2,
-        symbol: "resolved".to_owned(),
+        symbol: "resolved".into(),
         footprint: None,
         entry_effects: None,
     };

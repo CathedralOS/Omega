@@ -121,7 +121,7 @@ fn publish_executable(
             Some(target::MachoPlatform::Macos)
         }
         Some(platform @ (target::MachoPlatform::Ios | target::MachoPlatform::IosSimulator))
-            if intent.is_some() && output.format != "macho-dylib" =>
+            if intent.is_some() && output.format.as_ref() != "macho-dylib" =>
         {
             Some(platform)
         }
@@ -156,7 +156,7 @@ fn publish_executable(
         package_publication = Some(receipt);
         output_path
     } else {
-        let output_path = build_dir.join(&output.file_name);
+        let output_path = build_dir.join(output.file_name.as_ref());
         component_receipts = publish_flat_native_files(
             &output_path,
             &output.bytes,
@@ -220,7 +220,7 @@ fn publish_dynamic_elf(
             build_dir.display()
         )
     })?;
-    let output_path = build_dir.join(&output.file_name);
+    let output_path = build_dir.join(output.file_name.as_ref());
     let receipts = publish_flat_native_files(
         &output_path,
         &output.bytes,
