@@ -1620,6 +1620,7 @@ public data CallSite [copy] {
     callee: |rel|::PageHandle;
     receiver: |rel|::PageHandle;
     target_is_static: bool8;
+    is_runtime_invoke: bool8;
     machine_arguments: |rel|::PageHandleSpan;
     arguments: |rel|::PageHandleSpan;
     arity: u32;
@@ -1684,6 +1685,72 @@ public machine prepare_value_call(
                 _ -> {
                     prepared.calls[site].target = |pside|::CallTarget::Value { symbol: symbol, signature: signature };
                     prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                }
+            };
+        }
+    }
+}
+
+// Runtime `invoke callee(args)` calls always dispatch dynamically through
+// the callee value, never a static machine or builtin target.
+public machine prepare_runtime_invoke_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    site: u64,
+    call: CallSite,
+    raw_callee_sym: u32,
+    start: u64,
+    end: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires site < |pside|::MAX_PREPARED_EXPRS {
+    let head: u64 = call.callee.arena_index as u64;
+    transition head == 0u64 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > typed.expr_types.length || site >= typed.expr_types.length {
+        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, start, end, raw_callee_sym),
+        false -> {
+            let callee_is_name: bool8 = tables.expressions.nodes[head - 1u64] in |exprs|::ExpressionNode::Name;
+            let callee_kind: u8 = match callee_is_name && raw_callee_sym != |rside|::SYMBOL_NONE && ((raw_callee_sym - 1u32) as u64) < (resolved.symbol_count as u64)
+                    && ((raw_callee_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS {
+                true -> resolved.symbol_kind[(raw_callee_sym - 1u32) as u64],
+                false -> 0u8
+            };
+            let is_named_value_binding: bool8 = callee_is_name && (callee_kind == |rside|::KIND_PARAMETER || callee_kind == |rside|::KIND_LOCAL
+                || callee_kind == |rside|::KIND_PATTERN_BINDING);
+            let is_named_static_target: bool8 = callee_is_name && (callee_kind == |rside|::KIND_MACHINE || callee_kind == |rside|::KIND_STATE
+                || callee_kind == |rside|::KIND_BUILTIN_FUNCTION || callee_kind == |rside|::KIND_GENERIC_PARAM || callee_kind == |rside|::KIND_MATHEMATICAL_DEFINITION
+                || callee_kind == |rside|::KIND_REQUIREMENT_SELECTION);
+            match {
+                is_named_static_target -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, start, end, raw_callee_sym),
+                is_named_value_binding && call.machine_arguments.count == 0u32 -> {
+                    let sym_ty: u32 = match raw_callee_sym > 0u32 && (raw_callee_sym as u64) <= typed.sym_types.length {
+                        true -> typed.sym_types[(raw_callee_sym - 1u32) as u64],
+                        false -> |tside|::TYPE_NONE
+                    };
+                    let signature: u32 = resolve_callable_machine_type(typed, sym_ty, 8u64);
+                    match signature == |tside|::TYPE_NONE {
+                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, start, end, raw_callee_sym),
+                        false -> prepare_value_call(resolved, typed, site, call, raw_callee_sym, signature, start, end, prepared)
+                    }
+                },
+                _ -> {
+                    let signature: u32 = resolve_callable_machine_type(typed, typed.expr_types[head - 1u64], 8u64);
+                    let binding_sym: u32 = match is_named_value_binding {
+                        true -> raw_callee_sym,
+                        false -> 0u32
+                    };
+                    match {
+                        signature == |tside|::TYPE_NONE || call.receiver.arena_index != 0u32 || call.lifetime_count != 0u32 || call.evidence_count != 0u32 ->
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, start, end, binding_sym),
+                        call.arity != |tside|::type_data_b(@typed.pool, signature) ->
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, start, end, binding_sym),
+                        typed.expr_types[site] != |tside|::type_data_c(@typed.pool, signature) ->
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, start, end, binding_sym),
+                        _ -> {
+                            prepared.calls[site].target = |pside|::CallTarget::Value { symbol: binding_sym, signature: signature };
+                            prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                        }
+                    }
                 }
             };
         }

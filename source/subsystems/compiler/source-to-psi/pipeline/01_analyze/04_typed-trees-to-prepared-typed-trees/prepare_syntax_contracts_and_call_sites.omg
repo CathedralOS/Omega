@@ -526,6 +526,8 @@ public machine prepare_call_expression(
         false -> 0u8
     };
     transition {
+        call_value.is_runtime_invoke ->
+            |ps_cc|::prepare_runtime_invoke_call(tables, resolved, typed, expr_slot, call_value, raw_callee_sym, span_start, span_end, prepared),
         callee_sym == |rside|::SYMBOL_NONE -> {},
         callee_kind == |rside|::KIND_BUILTIN_FUNCTION && (|rside|::layout_builtin(resolved, callee_sym) || |rside|::root_builtin_named(resolved, callee_sym, "address_of")) -> {
             let symbol: u64 = callee_sym as u64;

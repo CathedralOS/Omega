@@ -560,7 +560,7 @@ public machine finish_prep_expr(
                             let span_start: u64 = expr_span_start(tables, expr_slot);
                             let span_end: u64 = expr_span_end(tables, expr_slot);
                             match {
-                                require_const && ((caller != 0 && !|rside|::layout_builtin(resolved, resolved.expr_syms[expr_slot])) || |rside|::is_selection(resolved.call_routes[expr_slot])) ->
+                                require_const && (value.is_runtime_invoke || (caller != 0 && !|rside|::layout_builtin(resolved, resolved.expr_syms[expr_slot])) || |rside|::is_selection(resolved.call_routes[expr_slot])) ->
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, work.destination_symbol),
                                 // The worklist prepares operands normally. Proof intrinsics
                                 // in contracts do not demand a runtime body.
@@ -578,6 +578,7 @@ public machine finish_prep_expr(
                                             callee: value.callee,
                                             receiver: value.receiver,
                                             target_is_static: value.target_is_static,
+                                            is_runtime_invoke: value.is_runtime_invoke,
                                             machine_arguments: |ps_cc|::written_arguments(tables, value),
                                             arguments: value.arguments,
                                             arity: value.arguments.count,

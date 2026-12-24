@@ -5604,3 +5604,120 @@ public machine test_nested_generic_state_enters_itself_while_plain_state_enters_
     let local_res: |call_sites|::EnteredMachineResult = |ps_cc|::resolve_entered_machine(@resolved, local_sym);
     require_ok(!local_res.found && local_res.machine_symbol == 0u64);
 }
+
+public trait RuntimeInvokePrepareTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_prepare_runtime_invoke_expression_callee_and_reject_static_invoke()
+    satisfies RuntimeInvokePrepareTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let get_inc_name: u32 = |rside|::intern_name(@mutable resolved.names, "get_inc");
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+    let step_name: u32 = |rside|::intern_name(@mutable resolved.names, "step");
+    let get_inc_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, get_inc_name, true, 0u32, 0u64, 7u64);
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 1u32, 8u64, 12u64);
+    let step_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, main_sym, step_name, false, 0u32, 13u64, 17u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_U64);
+    let get_inc_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, fn_ty);
+    require_ok(get_inc_sym > 0u32 && (get_inc_sym as u64) <= typed.sym_types.length && step_sym > 0u32 && (step_sym as u64) <= typed.sym_types.length);
+    typed.sym_types[(get_inc_sym - 1u32) as u64] = get_inc_ty;
+    typed.sym_types[(step_sym - 1u32) as u64] = fn_ty;
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    // Expr 0: Name(get_inc), Expr 1: Call get_inc() [static, arity 0], Expr 2: literal 10,
+    // Expr 3: invoke (get_inc())(10) [runtime invoke, arity 1]
+    // Expr 4: Name(step), Expr 5: invoke step(10) [named local runtime invoke, arity 1]
+    // Expr 6: invoke get_inc() [invalid runtime invoke on static machine name]
+    tables.expressions.nodes[0] = make_name_node();
+    resolved.expr_syms[0] = get_inc_sym;
+    typed.expr_types[0] = get_inc_ty;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0u64),.. })
+    };
+    resolved.expr_syms[1] = get_inc_sym;
+    typed.expr_types[1] = fn_ty;
+    tables.expressions.nodes[2] = make_uint_node(@mutable tables.expressions, 10u64);
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    tables.expressions.expression_handles[0] = make_handle(2u64);
+    tables.expressions.handle_count = 1u32;
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(1u64),
+                arguments: make_span(0u64, 1u64),
+                is_runtime_invoke: true,
+                ..
+            }
+        )
+    };
+    typed.expr_types[3] = |tside|::TYPE_U64;
+    tables.expressions.nodes[4] = make_name_node();
+    resolved.expr_syms[4] = step_sym;
+    typed.expr_types[4] = fn_ty;
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(4u64),
+                arguments: make_span(0u64, 1u64),
+                is_runtime_invoke: true,
+                ..
+            }
+        )
+    };
+    typed.expr_types[5] = |tside|::TYPE_U64;
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0u64), is_runtime_invoke: true,.. })
+    };
+    typed.expr_types[6] = fn_ty;
+    tables.expressions.count = 7u64;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(3u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(5u64) };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(6u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handles[2] = make_handle(2u64);
+    tables.statements.count = 3u32;
+    tables.statements.handle_count = 3u32;
+
+    let get_inc_decl: |machines|::Machine = |machines|::Machine { .. };
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+
+    // Positive: invoke (get_inc())(10) binds inner get_inc() statically and outer call as Value(0, fn_ty);
+    // invoke step(10) binds as Value(step_sym, fn_ty).
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, get_inc_decl, get_inc_sym, 0u32, @mutable prepared);
+    let get_inc_spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, get_inc_sym);
+    require_ok(get_inc_spec != |pside|::SPEC_NONE);
+    let good_main: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 2u64), .. };
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, good_main, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::machine_spec(prepared.calls[1]) == get_inc_spec);
+    match prepared.calls[3].target {
+        |pside|::CallTarget::Value { symbol, signature } -> require_ok(symbol == 0u32 && signature == fn_ty),
+        _ -> require_ok(false)
+    };
+    match prepared.calls[5].target {
+        |pside|::CallTarget::Value { symbol, signature } -> require_ok(symbol == step_sym && signature == fn_ty),
+        _ -> require_ok(false)
+    };
+
+    // Negative: runtime invoke on static machine name fails closed.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, get_inc_decl, get_inc_sym, 0u32, @mutable prepared);
+    let bad_main: |machines|::Machine = |machines|::Machine { statements: make_span(2u64, 1u64), .. };
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, bad_main, main_sym, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
