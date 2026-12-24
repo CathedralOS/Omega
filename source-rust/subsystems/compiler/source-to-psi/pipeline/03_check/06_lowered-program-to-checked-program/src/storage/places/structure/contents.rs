@@ -1028,18 +1028,26 @@ impl<'a> Storage<'a> {
                     seen_entry_places.insert(slot);
                 }
             }
-            // Drop any `owner_places` entry already pushed by `push_formal_clause_owners`
-            // (for `entry` block, check directly via `owners` small list if needed).
+            // Drop any `owner_places` entry already pushed by `push_formal_clause_owners`.
             if owners.iter().any(|(b, _)| *b != entry) {
-                owner_places.retain(|(block, place)| {
-                    if *block == entry {
-                        return true;
+                let mut formal_non_entry: Vec<(BlockId, ExactPlaceId)> = owners
+                    .iter()
+                    .filter(|(block, _)| *block != entry)
+                    .filter_map(|(block, owner)| {
+                        self.interned(tables, owner, concerns)
+                            .ok()
+                            .flatten()
+                            .map(|exact| (*block, exact))
+                    })
+                    .collect();
+                if !formal_non_entry.is_empty() {
+                    if formal_non_entry.len() > 1 && !formal_non_entry.is_sorted() {
+                        formal_non_entry.sort_unstable();
                     }
-                    let Ok(owner) = lineage(self.machine, &tables.places, *place) else {
-                        return true;
-                    };
-                    !owners.iter().any(|(b, o)| b == block && o == &owner)
-                });
+                    owner_places.retain(|&(block, place)| {
+                        block == entry || formal_non_entry.binary_search(&(block, place)).is_err()
+                    });
+                }
             }
         }
         if owner_places.len() > 1 {
@@ -1181,6 +1189,45 @@ impl<'a> Storage<'a> {
                 && !self.plan.type_clauses.has_subtree(formal.structural_type)
             {
                 continue;
+            }
+            if direct_entry_eligible
+                && uncovered_entry_owners.is_empty()
+                && terminal_psi::structural_access_covers(
+                    formal.access,
+                    terminal_psi::StructuralAccess::SharedBorrow,
+                )
+                && self
+                    .boundaries
+                    .entry
+                    .get(index(place.get()))
+                    .is_some_and(Option::is_some)
+            {
+                let mut cursor = place;
+                let mut depth = 0usize;
+                let mut direct_path = true;
+                for _ in 0..tables.places.len() {
+                    let Some(place_row) = tables.places.get(cursor) else {
+                        direct_path = false;
+                        break;
+                    };
+                    match place_row.origin {
+                        terminal_check_tables::bindings::PlaceOrigin::Root(_) => break,
+                        terminal_check_tables::bindings::PlaceOrigin::Projection {
+                            parent,
+                            segment,
+                        } => {
+                            if matches!(segment, Segment::Case(_) | Segment::Referent) {
+                                direct_path = false;
+                                break;
+                            }
+                            depth += 1;
+                            cursor = parent;
+                        }
+                    }
+                }
+                if direct_path && depth > 0 {
+                    continue;
+                }
             }
             let leaf = lineage(self.machine, &tables.places, place)?;
             if direct_entry_eligible

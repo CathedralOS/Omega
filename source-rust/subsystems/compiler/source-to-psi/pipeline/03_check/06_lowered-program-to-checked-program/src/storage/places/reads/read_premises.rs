@@ -1568,7 +1568,9 @@ impl<'a> Storage<'a> {
                         if field.relevance.is_erased() {
                             continue;
                         }
-                        if let StructuralFieldType::Structural(field_ty) = field.field_type {
+                        if let StructuralFieldType::Structural(field_ty) = field.field_type
+                            && (has_projected_quals || self.plan.type_clauses.has_subtree(field_ty))
+                        {
                             field_place.segments.push(Segment::Field(field.id));
                             self.collect_payload_field_premises(
                                 references,
@@ -1701,25 +1703,27 @@ impl<'a> Storage<'a> {
             return Ok(());
         }
         active_types.push(data);
-        for clause in self.clauses_of(data, edge_concerns)? {
-            let mut held = Held {
-                point: None,
-                storage: self,
-                references,
-                tables,
-                place: owner,
-                block: block_id,
-                up_to: usize::MAX,
-                concerns: edge_concerns,
-                recast_bounds: None,
-            };
-            match crate::substitute(clause, &mut held) {
-                Ok(Proposition::Truth | Proposition::Falsehood) => {}
-                Ok(premise) => premises.push((edge_id, owner.clone(), premise)),
-                Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
-                Err(crate::Unbound::Refused(refused)) => {
-                    active_types.pop();
-                    return Err(refused);
+        if self.plan.type_clauses.has_direct(data) {
+            for clause in self.clauses_of(data, edge_concerns)? {
+                let mut held = Held {
+                    point: None,
+                    storage: self,
+                    references,
+                    tables,
+                    place: owner,
+                    block: block_id,
+                    up_to: usize::MAX,
+                    concerns: edge_concerns,
+                    recast_bounds: None,
+                };
+                match crate::substitute(clause, &mut held) {
+                    Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                    Ok(premise) => premises.push((edge_id, owner.clone(), premise)),
+                    Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
+                    Err(crate::Unbound::Refused(refused)) => {
+                        active_types.pop();
+                        return Err(refused);
+                    }
                 }
             }
         }
@@ -1756,7 +1760,9 @@ impl<'a> Storage<'a> {
                 if field.relevance.is_erased() {
                     continue;
                 }
-                if let StructuralFieldType::Structural(nested) = field.field_type {
+                if let StructuralFieldType::Structural(nested) = field.field_type
+                    && (has_projected_quals || self.plan.type_clauses.has_subtree(nested))
+                {
                     owner.segments.push(Segment::Field(field.id));
                     let result = self.collect_payload_field_premises(
                         references,
