@@ -59,4 +59,5 @@ machine build(
     _ = builder.tests.group::<|type_tests|::PolicyBoundaryTests::run>();
     _ = builder.tests.group::<|type_tests|::PlainCallComparisonTests::run>();
     _ = builder.tests.group::<|type_tests|::CorePrimitiveAnalyzeTests::run>();
+    _ = builder.tests.group::<|type_tests|::FixedBoolBuiltinTests::run>();
 }

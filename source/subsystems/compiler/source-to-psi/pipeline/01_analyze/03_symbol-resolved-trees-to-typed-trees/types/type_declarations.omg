@@ -239,8 +239,8 @@ machine builtin_type_id_for_name(
                         first == 65u8 && len == 11u64 && bytes_eq_lit(spelling, "AtomicUsize") -> |tside|::TYPE_U64,
                         first == 65u8 && len == 11u64 && bytes_eq_lit(spelling, "AtomicIsize") -> |tside|::TYPE_I64,
                         first == 65u8 && len == 13u64 && bytes_eq_lit(spelling, "AtomicAddress") -> |tside|::TYPE_ADDRESS,
-                        // Fast decimal carrier fallback (`u*` / `i*` only).
-                        first == 117u8 || first == 105u8 -> decimal_carrier_type(spelling, typed),
+                        // Fast decimal carrier fallback (`u*` / `i*` / `bool*`).
+                        first == 117u8 || first == 105u8 || first == 98u8 -> decimal_carrier_type(spelling, typed),
                         _ -> |tside|::TYPE_NONE
                     }
                 }
