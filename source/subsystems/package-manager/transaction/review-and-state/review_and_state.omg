@@ -73,15 +73,6 @@ public machine assemble_source_review(
     |srr|::assemble_source_review(rows, text_pool, has_accepted_lock, output_path, document_byte_limit, document_out, report_out)
 }
 
-public machine prepare_change_decisions(
-    rows: @[|trs|::TargetReviewRow; 8],
-    count: u64,
-    resume: bool8,
-    byte_limit: u64
-) -> |trs|::DecisionsOutcome {
-    |trs|::prepare_change_decisions(rows, count, resume, byte_limit)
-}
-
 public machine prepare_change_decisions_in_slice(
     rows: @[|trs|::TargetReviewRow],
     count: u64,

@@ -199,15 +199,6 @@ public machine prepare_change_decisions_in_slice(
     }
 }
 
-public machine prepare_change_decisions(
-    rows: @[TargetReviewRow; 8],
-    count: u64,
-    resume: bool8,
-    byte_limit: u64
-) -> DecisionsOutcome {
-    prepare_change_decisions_in_slice(@rows[..], count, resume, byte_limit)
-}
-
 machine source_diff_budget_slice_loop(
     rows: @[SourceDiffPatchRow],
     count: u64,
@@ -261,15 +252,6 @@ public machine budget_source_diff_document_in_slice(
             },
         false -> source_diff_budget_slice_loop(rows, count, 0u64, byte_limit, header_bytes, 0u64, 0u64)
     }
-}
-
-public machine budget_source_diff_document(
-    header_bytes: u64,
-    rows: @[SourceDiffPatchRow; 8],
-    count: u64,
-    byte_limit: u64
-) -> SourceDiffBudgetOutcome {
-    budget_source_diff_document_in_slice(header_bytes, @rows[..], count, byte_limit)
 }
 
 // Mirrors `old_sources.rs::recover` baseline custody routing and post-check.
