@@ -143,7 +143,7 @@
 1 source-rust/subsystems/compiler/psi-to-code/driver/request.rs
 11 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/execution_scope.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/scalar-applications/src/completed.rs
-6 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/abstract_lowering/operations/loop_fusion.rs
+2 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/abstract_lowering/operations/loop_fusion.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/abstract_lowering/operations/operations.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/abstract_lowering/operations/storage/atomic_events.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/abstract_lowering/selected_input/native.rs
