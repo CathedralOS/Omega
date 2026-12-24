@@ -821,6 +821,21 @@ pub fn direct_write_frame_dependencies(
 /// Omitting a summary keeps the ceiling and grants no precision. A
 /// bodyless header cannot invent an empty or narrowed write promise.
 pub fn validate_write_frames(module: &terminal_psi::TerminalModule) -> Result<(), WriteFrameError> {
+    validate_write_frames_inner(module, None)
+}
+
+/// Like [`validate_write_frames`], reusing prebuilt module indices and shared
+/// borrowed-storage rows from `analyses` instead of re-adapting the module.
+pub fn validate_write_frames_with_analyses(
+    analyses: &crate::module_analyses::ModuleAnalyses<'_>,
+) -> Result<(), WriteFrameError> {
+    validate_write_frames_inner(analyses.module(), Some(analyses))
+}
+
+fn validate_write_frames_inner(
+    module: &terminal_psi::TerminalModule,
+    analyses: Option<&crate::module_analyses::ModuleAnalyses<'_>>,
+) -> Result<(), WriteFrameError> {
     if module
         .execution
         .declaration_contracts
@@ -841,7 +856,7 @@ pub fn validate_write_frames(module: &terminal_psi::TerminalModule) -> Result<()
     }
     let inferred = derive_write_frames(
         module,
-        None,
+        analyses,
         &|machine| machine.contract.published_writes.is_some(),
         &|error| {
             let machine = error.machine();

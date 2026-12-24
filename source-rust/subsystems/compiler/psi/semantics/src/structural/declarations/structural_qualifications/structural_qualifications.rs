@@ -785,6 +785,31 @@ pub fn validate_generic_shape_with_memberships_all(
     )
 }
 
+/// Like [`validate_generic_shape_with_memberships_all`], reusing prebuilt
+/// indices and shared descriptor rows from `analyses`.
+pub fn validate_generic_shape_with_memberships_all_with_analyses(
+    analyses: &crate::ModuleAnalyses<'_>,
+    memberships: &crate::membership_facts::BodyMemberships<'_>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    private_helpers: &[MachineId],
+    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+) -> Result<(), Vec<StructuralQualificationError>> {
+    let module = memberships.module();
+    if let Err(error) = validate_access_policies(module) {
+        return Err(vec![error]);
+    }
+    let rows = DescriptorRowSource::of(analyses);
+    validate_shape_from_facts_all(
+        &rows,
+        memberships.facts(),
+        static_parameters,
+        source_witnesses,
+        private_helpers,
+        review_members,
+    )
+}
+
 fn validate_shape_from_facts(
     rows: &DescriptorRowSource<'_, '_>,
     facts: &crate::membership_facts::MembershipFacts,

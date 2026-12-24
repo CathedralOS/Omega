@@ -296,6 +296,112 @@ impl PreparedFlowTable {
     }
 }
 
+type ResultCallEntry = (PlaceId, Option<(DescriptorPosition, usize)>);
+
+#[derive(Default)]
+struct ResultCallIndexTable {
+    rows: Vec<(MachineId, Box<[ResultCallEntry]>)>,
+    slots: Option<Box<[u32]>>,
+}
+
+impl ResultCallIndexTable {
+    fn find_row_position(&self, identity: MachineId) -> Option<usize> {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (machine_id_hash(identity) as usize) & mask;
+            loop {
+                let entry_slot = slots[slot_position];
+                if entry_slot == EMPTY_SLOT {
+                    return None;
+                }
+                let row_position = entry_slot as usize;
+                if self.rows[row_position].0 == identity {
+                    return Some(row_position);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        } else {
+            self.rows
+                .iter()
+                .position(|(candidate, _)| *candidate == identity)
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, (identity, _)) in self.rows.iter().enumerate() {
+            let mut slot_position = (machine_id_hash(*identity) as usize) & mask;
+            while slots[slot_position] != EMPTY_SLOT {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = u32::try_from(row_position)
+                .ok()
+                .filter(|&slot| slot != EMPTY_SLOT)
+                .expect("result call index exceeded u32 limit");
+        }
+        self.slots = Some(slots);
+    }
+
+    pub(super) fn get_or_build(
+        &mut self,
+        identity: MachineId,
+        machine: &DescriptorMachine,
+    ) -> &[ResultCallEntry] {
+        if let Some(pos) = self.find_row_position(identity) {
+            return &self.rows[pos].1;
+        }
+        let mut raw: Vec<(PlaceId, DescriptorPosition, usize)> = Vec::new();
+        for (position, maybe_calls) in machine.calls.iter() {
+            let Some(calls) = maybe_calls else {
+                continue;
+            };
+            for (call_index, call) in calls.iter().enumerate() {
+                if let Some(location) = &call.result
+                    && location.path.is_empty()
+                {
+                    raw.push((location.root, *position, call_index));
+                }
+            }
+        }
+        if raw.len() > 1 && !raw.is_sorted_by_key(|&(place, _, _)| place) {
+            raw.sort_unstable_by_key(|&(place, _, _)| place);
+        }
+        let mut entries: Vec<ResultCallEntry> = Vec::with_capacity(raw.len());
+        for (place, position, call_index) in raw {
+            if let Some((last_place, last_entry)) = entries.last_mut()
+                && *last_place == place
+            {
+                *last_entry = None;
+            } else {
+                entries.push((place, Some((position, call_index))));
+            }
+        }
+        let row_position = self.rows.len();
+        self.rows.push((identity, entries.into_boxed_slice()));
+        if let Some(slots) = &mut self.slots {
+            if self.rows.len() * 2 >= slots.len() {
+                let next_count = slots.len() * 2;
+                self.rebuild_slots(next_count);
+            } else {
+                let mask = slots.len() - 1;
+                let mut slot_position = (machine_id_hash(identity) as usize) & mask;
+                while slots[slot_position] != EMPTY_SLOT {
+                    slot_position = (slot_position + 1) & mask;
+                }
+                slots[slot_position] = u32::try_from(row_position)
+                    .ok()
+                    .filter(|&slot| slot != EMPTY_SLOT)
+                    .expect("result call index exceeded u32 limit");
+            }
+        } else if self.rows.len() > ANALYSIS_MACHINE_TABLE_INLINE_LIMIT {
+            let initial_count = (self.rows.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_count);
+        }
+        &self.rows[row_position].1
+    }
+}
+
 pub struct DescriptorAnalysis<'a> {
     pub(super) dataflow: DescriptorDataflow<'a>,
     nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
@@ -306,6 +412,7 @@ pub struct DescriptorAnalysis<'a> {
     )>, // Only populated when `slot_kind.tracks_references()` and the module has package sites.
     storage_queries: StorageQueries, // Cleared alongside snapshots by `release_storage_snapshots`.
     flows: PreparedFlowTable,
+    result_calls: ResultCallIndexTable,
 }
 
 pub type DescriptorSourceObservations = crate::descriptors::descriptor_results::FlatIdMap<
@@ -463,6 +570,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            result_calls: ResultCallIndexTable::default(),
         }
     }
 
@@ -509,6 +617,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            result_calls: ResultCallIndexTable::default(),
         }
     }
 
@@ -549,6 +658,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            result_calls: ResultCallIndexTable::default(),
         }
     }
 
@@ -648,6 +758,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            result_calls: ResultCallIndexTable::default(),
         }
     }
 
@@ -667,6 +778,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            result_calls: ResultCallIndexTable::default(),
         }
     }
 
@@ -686,6 +798,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            result_calls: ResultCallIndexTable::default(),
         }
     }
 
@@ -703,6 +816,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            result_calls: ResultCallIndexTable::default(),
         }
     }
 
@@ -796,6 +910,7 @@ impl<'a> DescriptorAnalysis<'a> {
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: PreparedFlowTable::default(),
+            result_calls: ResultCallIndexTable::default(),
         }
     }
 

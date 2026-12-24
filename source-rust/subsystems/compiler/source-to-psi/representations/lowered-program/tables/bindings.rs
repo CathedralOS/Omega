@@ -50,7 +50,7 @@ impl Children {
             }
             Self::One(existing) => {
                 let existing = *existing;
-                let mut vec = Vec::with_capacity(2);
+                let mut vec = Vec::with_capacity(4);
                 if index == 0 {
                     vec.push(child);
                     vec.push(existing);
@@ -64,7 +64,13 @@ impl Children {
                 }
                 *self = Self::Many(Box::new(vec));
             }
-            Self::Many(children) => children.insert(index, child),
+            Self::Many(children) => {
+                let end = children.len();
+                children.push(child);
+                if index < end {
+                    children[index..].rotate_right(1);
+                }
+            }
         }
     }
 
@@ -123,7 +129,8 @@ pub struct PlaceRow {
 }
 
 impl PlaceRow {
-    fn child_position(
+    #[inline]
+    fn child_position_in_table(
         &self,
         places: &IdTable<ExactPlaceId, PlaceRow>,
         segment: Segment,
@@ -143,12 +150,34 @@ impl PlaceRow {
             std::cmp::Ordering::Equal => return Ok(slice.len() - 1),
             std::cmp::Ordering::Greater => {}
         }
+        if slice.len() == 1 {
+            return Err(0);
+        }
+        if slice.len() == 2 {
+            let first_segment = match places.get(slice[0]).map(|row| row.origin) {
+                Some(PlaceOrigin::Projection { segment, .. }) => Some(segment),
+                _ => None,
+            };
+            return match first_segment.cmp(&Some(segment)) {
+                std::cmp::Ordering::Less => Err(1),
+                std::cmp::Ordering::Equal => Ok(0),
+                std::cmp::Ordering::Greater => Err(0),
+            };
+        }
         slice[..slice.len() - 1].binary_search_by_key(&Some(segment), |child| {
             match places.get(*child)?.origin {
                 PlaceOrigin::Projection { segment, .. } => Some(segment),
                 PlaceOrigin::Root(_) => None,
             }
         })
+    }
+
+    fn child_position(
+        &self,
+        places: &IdTable<ExactPlaceId, PlaceRow>,
+        segment: Segment,
+    ) -> Result<usize, usize> {
+        self.child_position_in_table(places, segment)
     }
 
     pub fn child(
@@ -253,6 +282,21 @@ pub fn intern_projection(
         detail: "place is past the end of this machine".to_owned(),
         obligation: None,
     };
+    if let Some(table) = places.get_mut_if_unique() {
+        let row = table.get(parent).ok_or_else(missing)?;
+        return match row.child_position_in_table(table, segment) {
+            Ok(position) => Ok(row.children[position]),
+            Err(position) => {
+                let child = table.push(PlaceRow {
+                    origin: PlaceOrigin::Projection { parent, segment },
+                    children: Children::Empty,
+                });
+                let children = &mut table.get_mut(parent).ok_or_else(missing)?.children;
+                children.insert(position, child);
+                Ok(child)
+            }
+        };
+    }
     let row = places.get(parent).ok_or_else(missing)?;
     match row.child_position(places, segment) {
         Ok(position) => Ok(row.children[position]),

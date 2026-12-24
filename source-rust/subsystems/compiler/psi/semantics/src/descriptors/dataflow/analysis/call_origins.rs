@@ -17,27 +17,50 @@ impl DescriptorAnalysis<'_> {
                 } => detail,
                 _ => "caller descriptor snapshots could not be reconstructed",
             })?;
+        let (position, call) = {
+            let machine = self
+                .dataflow
+                .machine(identity)
+                .ok_or("caller descriptor graph is absent")?;
+            if machine.calls.len() > 8 {
+                let entries = self.result_calls.get_or_build(identity, machine);
+                let found = entries
+                    .binary_search_by_key(&result, |&(place, _)| place)
+                    .ok()
+                    .map(|idx| entries[idx].1)
+                    .ok_or("descriptor result has no producing call")?
+                    .ok_or("descriptor result has multiple producing calls")?;
+                let calls = machine
+                    .calls
+                    .get(&found.0)
+                    .and_then(Option::as_ref)
+                    .ok_or("descriptor result has no producing call")?;
+                (found.0, &calls[found.1])
+            } else {
+                let mut calls = machine.known_invocations().filter(|(_, call)| {
+                    call.result
+                        .as_ref()
+                        .is_some_and(|location| location.root == result && location.path.is_empty())
+                });
+                let (position, call) = calls
+                    .next()
+                    .ok_or("descriptor result has no producing call")?;
+                if calls.next().is_some() {
+                    return Err("descriptor result has multiple producing calls");
+                }
+                (*position, call)
+            }
+        };
         let machine = self
             .dataflow
             .machine(identity)
             .ok_or("caller descriptor graph is absent")?;
-        let mut calls = machine.known_invocations().filter(|(_, call)| {
-            call.result
-                .as_ref()
-                .is_some_and(|location| *location == DescriptorLocation::whole(result))
-        });
-        let (position, call) = calls
-            .next()
-            .ok_or("descriptor result has no producing call")?;
-        if calls.next().is_some() {
-            return Err("descriptor result has multiple producing calls");
-        }
         if call.argument_contents.iter().any(Option::is_none) {
             return Err("descriptor call has an unresolved argument contents coordinate");
         }
         let before = self
             .dataflow
-            .invocation_state(identity, *position, call.owner)
+            .invocation_state(identity, position, call.owner)
             .ok_or("descriptor call has no reachable pre-call snapshot")?;
         let summary = self
             .dataflow
@@ -71,6 +94,14 @@ impl DescriptorAnalysis<'_> {
         };
         let requested = |path: &[DescriptorPathSegment]| {
             views.is_none_or(|inventory| {
+                if path.is_empty()
+                    && inventory
+                        .sorted_slot_indices
+                        .first()
+                        .is_some_and(|&index| inventory.slots[index as usize].is_empty())
+                {
+                    return true;
+                }
                 inventory
                     .sorted_slot_indices
                     .binary_search_by(|&index| inventory.slots[index as usize].as_slice().cmp(path))
