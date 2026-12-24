@@ -2645,7 +2645,7 @@ machine forwarded_callback(
                     |exprs|::ExpressionNode::Call { value } -> {
                         let binder: u32 = name(tables, resolved, value.callee);
                         match |static_args|::caller_binder(resolved, owner, binder) && value.receiver.arena_index == 0 && value.evidence_arguments.count == 0
-                                && written_arguments(tables, value).count == 0 && parameters(tables, resolved, owner, value.arguments, value.arguments.count) {
+                                && written_arguments(tables, @value).count == 0 && parameters(tables, resolved, owner, value.arguments, value.arguments.count) {
                             true -> binder,
                             false -> 0
                         }
@@ -2800,7 +2800,7 @@ data CallSite [copy] {
 // the same span to schedule constant expressions and to bind the callee.
 machine written_arguments(
     tables: @|trees|::SyntaxTreeTables,
-    call: |exprs|::TableCallExpression
+    call: @|exprs|::TableCallExpression
 ) -> |rel|::PageHandleSpan {
     let head: u64 = call.callee.arena_index as u64;
     transition {
@@ -4353,7 +4353,7 @@ machine finish_prep_expr(
                                             callee: value.callee,
                                             receiver: value.receiver,
                                             target_is_static: value.target_is_static,
-                                            machine_arguments: written_arguments(tables, value),
+                                            machine_arguments: written_arguments(tables, @value),
                                             arguments: value.arguments,
                                             arity: value.arguments.count,
                                             lifetime_count: value.lifetime_arguments.count,
@@ -4921,7 +4921,7 @@ machine expand_selection(
     typed: @|tside|::TypedSyntaxSideTable,
     expr_slot: u64,
     generation: u32,
-    call: |exprs|::TableCallExpression,
+    call: @|exprs|::TableCallExpression,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires expr_slot < typed.selection_ids.length && expr_slot < tables.expressions.nodes.length {
@@ -5391,7 +5391,7 @@ machine expand_expr_node_work(
                     }
             };
         },
-        |exprs|::ExpressionNode::Call { value } -> expand_call_expr(caller, tables, resolved, typed, expr_slot, work, value, prepared),
+        |exprs|::ExpressionNode::Call { value } -> expand_call_expr(caller, tables, resolved, typed, expr_slot, work, @value, prepared),
         |exprs|::ExpressionNode::Membership { expression } -> {
             push_finish(work, prepared);
             let indices: |rel|::PageHandleSpan = expression.domain_arguments;
@@ -6426,7 +6426,7 @@ machine prepare_proof_subjects(
                                 used > tables.expressions.expression_handles.length || (call.arguments.count > 0 && call.arguments.start.generation != value.generation) || call.receiver.arena_index != 0 || call.evidence_arguments.count != 0 || call.lifetime_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
                                     false,
                                 owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal ->
-                                    subjects(tables, resolved, typed, value.generation, target, call, prepared),
+                                    subjects(tables, resolved, typed, value.generation, target, @call, prepared),
                                 owner == first + (|builtin|::CORE_STRICT as u64) && call.machine_arguments.count == 0 -> {
                                     push_span(SPAN_EXPRESSIONS, call.arguments, used, false, prepared);
                                     true
@@ -6446,7 +6446,7 @@ machine prepare_proof_subjects(
         typed: @|tside|::TypedSyntaxSideTable,
         generation: u32,
         target: u64,
-        call: |exprs|::TableCallExpression,
+        call: @|exprs|::TableCallExpression,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> bool8 {
         let head: u64 = call.callee.arena_index as u64;
@@ -7742,7 +7742,7 @@ machine expand_call_expr(
     typed: @|tside|::TypedSyntaxSideTable,
     expr_slot: u64,
     work: |pside|::PreparedWorkItem,
-    value: |exprs|::TableCallExpression,
+    value: @|exprs|::TableCallExpression,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires expr_slot < resolved.call_routes.length && expr_slot < typed.selection_ids.length {

@@ -683,24 +683,11 @@ machine retain_spellings(
             match {
                 index >= token_len -> index == token_len,
                 index == 0u64 && |string_pool|::copy_source_bytes(pool, source) -> {
-                    let summary: DirectSummary = retain_spellings_direct(
-                        source.length,
-                        @stream.kinds[0u64..token_len],
-                        @stream.starts[0u64..token_len + 1u64],
-                        token_len,
-                        0u64,
-                        0u64,
-                        0u32,
-                        @mutable pool.entries[..],
-                        @SPELLING_TOKEN_CLASS
-                    );
-                    transition summary.ok && summary.count <= 204800u64 {
-                        true -> {
-                            |string_pool|::finish_direct(pool, summary.count, summary.last_start);
-                            true
-                        },
-                        false -> false
-                    }
+                    pool.last_start = pool.epoch;
+                    pool.epoch = |string_pool|::DIRECT_FULL_SOURCE_EPOCH;
+                    pool.count = 0u64;
+                    pool.length = source.length;
+                    true
                 },
                 _ -> retain_spellings_loop(source, stream, token_len, index, stream.starts[index], pool, @SPELLING_TOKEN_CLASS)
             }
