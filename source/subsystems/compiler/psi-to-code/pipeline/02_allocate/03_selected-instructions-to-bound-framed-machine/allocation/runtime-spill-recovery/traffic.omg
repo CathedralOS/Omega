@@ -2,9 +2,6 @@
 // block-level allocation traffic measurement.
 // Mirrors `allocation/traffic.rs` and `allocation/traffic/schedule.rs` 1:1.
 
-public const TRAFFIC_MAX_WINDOW: u64 = 256u64;
-public const TRAFFIC_MAX_STATES: u64 = 513u64;
-
 public const TRAFFIC_INST_OTHER: u8 = 0u8;
 public const TRAFFIC_INST_DIRECT_FRAME: u8 = 1u8;
 public const TRAFFIC_INST_SPILL_FRAME_ADDR: u8 = 2u8;
@@ -71,13 +68,6 @@ data IndirectTransferMatch [copy] {
     matched: bool8;
     writes: bool8;
     bytes: u64;
-}
-
-public data TrafficDpWorkspace {
-    slots: [u32; 256];
-    current: [TrafficEntry; 513];
-    next: [TrafficEntry; 513];
-    window_requests: [SpillRequest; 257];
 }
 
 machine sat_add_u64(
@@ -522,16 +512,6 @@ public machine minimum_spill_traffic_slice(
     }
 }
 
-// Mirrors `traffic/schedule.rs::minimum` 1:1 over the fixed 256-request workspace.
-public machine minimum_spill_traffic(
-    requests: @[SpillRequest],
-    request_count: u64,
-    ws: @mutable TrafficDpWorkspace
-) -> TrafficOptimumResult
-    reaches none {
-    minimum_spill_traffic_slice(requests, request_count, @mutable ws.slots[..], @mutable ws.current[..], @mutable ws.next[..])
-}
-
 machine count_window_stores_loop(
     requests: @[SpillRequest],
     request_count: u64,
@@ -765,28 +745,6 @@ public machine measure_block_traffic_slice(
         0u64
     );
     finish_traffic_window_slice(speculative, totals, slots, current, next, @window_requests[..], @mutable window_len, @mutable window_overflowed);
-}
-
-// Mirrors `traffic.rs::measure_block` 1:1 over the fixed 256-request workspace.
-public machine measure_block_traffic(
-    insts: @[TrafficInstruction],
-    inst_count: u64,
-    speculative: bool8,
-    totals: @mutable TrafficTotals,
-    ws: @mutable TrafficDpWorkspace
-)
-    requires inst_count <= insts.length
-    reaches none {
-    measure_block_traffic_slice(
-        insts,
-        inst_count,
-        speculative,
-        totals,
-        @mutable ws.slots[..],
-        @mutable ws.current[..],
-        @mutable ws.next[..],
-        @mutable ws.window_requests[0u64..TRAFFIC_MAX_WINDOW]
-    );
 }
 
 // Mirrors `traffic.rs::candidate_bytes` 1:1.

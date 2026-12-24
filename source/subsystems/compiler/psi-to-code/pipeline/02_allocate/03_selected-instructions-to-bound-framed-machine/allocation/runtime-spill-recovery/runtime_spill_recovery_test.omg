@@ -149,7 +149,8 @@ public machine test_spill_widths_and_established_stores()
         }
     ];
     mutable stores: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let s_res: |cb|::OptU64 = |u|::collect_established_stores(@accesses[..], 5u64, 10u32, @mutable stores[..]);
+    mutable est_scratch: [|u|::OpPlace; 8];
+    let s_res: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(@accesses[..], 5u64, 10u32, @mutable stores[..], @mutable est_scratch[..]);
     require_true(s_res.some && s_res.value == 2u64);
     require_true(stores[0u64] == 15u32 && stores[1u64] == 40u32);
     require_true(|u|::contains_u32(@stores[..], 2u64, 15u32));
@@ -596,7 +597,9 @@ machine exhaustive_4_loop(
 }
 
 machine verify_all_4_request_patterns_loop(
-    ws: @mutable |tr|::TrafficDpWorkspace,
+    slots: @mutable [u32],
+    current: @mutable [|tr|::TrafficEntry],
+    next: @mutable [|tr|::TrafficEntry],
     pattern: u64
 ) -> bool8
     requires pattern <= 256u64
@@ -621,14 +624,14 @@ machine verify_all_4_request_patterns_loop(
                     writes: ((pattern >> 6u64) & 2u64) != 0u64
                 }
             ];
-            let dp_res: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic(@reqs[..], 4u64, ws);
+            let dp_res: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic_slice(@reqs[..], 4u64, slots, current, next);
             let ex_res: |tr|::TrafficOptimumResult = exhaustive_4_loop(
                 @reqs[..],
                 0u64,
                 |tr|::TrafficOptimumResult { supported: false, stores: 0u64, reloads: 0u64 }
             );
             match dp_res.supported && dp_res.stores == ex_res.stores && dp_res.reloads == ex_res.reloads {
-                true -> verify_all_4_request_patterns_loop(ws, pattern + 1u64),
+                true -> verify_all_4_request_patterns_loop(slots, current, next, pattern + 1u64),
                 _ -> false
             }
         },
@@ -654,17 +657,32 @@ machine fill_read_requests_loop(
 public machine test_traffic_dp_writeback_and_block_measurement()
     satisfies RuntimeSpillRecoveryTests::run
     crashes? Trap {
-    mutable ws: |tr|::TrafficDpWorkspace;
+    mutable slots_256: [u32; 256];
+    mutable cur_513: [|tr|::TrafficEntry; 513];
+    mutable next_513: [|tr|::TrafficEntry; 513];
+    mutable win_reqs: [|tr|::SpillRequest; 16];
 
     // 1. Exhaustive verification of DP against brute-force oracle on all 256 2-slot 4-request traces.
-    require_true(verify_all_4_request_patterns_loop(@mutable ws, 0u64));
+    require_true(verify_all_4_request_patterns_loop(@mutable slots_256[..], @mutable cur_513[..], @mutable next_513[..], 0u64));
 
-    // 2. Oversized 257-request window is rejected; 256-request window succeeds (1 reload, 0 stores).
+    // 2. Undersized 256-slot scratch rejects 257-request window; 256-request window succeeds (1 reload, 0 stores).
     mutable big_reqs: [|tr|::SpillRequest; 257];
     fill_read_requests_loop(@mutable big_reqs[..], 0u64);
-    let ok256: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic(@big_reqs[0u64..256u64], 256u64, @mutable ws);
+    let ok256: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic_slice(
+        @big_reqs[0u64..256u64],
+        256u64,
+        @mutable slots_256[..],
+        @mutable cur_513[..],
+        @mutable next_513[..]
+    );
     require_true(ok256.supported && ok256.stores == 0u64 && ok256.reloads == 1u64);
-    let bad257: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic(@big_reqs[..], 257u64, @mutable ws);
+    let bad257: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic_slice(
+        @big_reqs[..],
+        257u64,
+        @mutable slots_256[..],
+        @mutable cur_513[..],
+        @mutable next_513[..]
+    );
     require_true(!bad257.supported);
 
     // 3. `calls_break_carry_and_nonspill_slots_only_contribute_frame_bytes`
@@ -723,7 +741,16 @@ public machine test_traffic_dp_writeback_and_block_measurement()
         }
     ];
     mutable totals1: |tr|::TrafficTotals = |tr|::zero_traffic_totals();
-    |tr|::measure_block_traffic(@block1[..], 4u64, false, @mutable totals1, @mutable ws);
+    |tr|::measure_block_traffic_slice(
+        @block1[..],
+        4u64,
+        false,
+        @mutable totals1,
+        @mutable slots_256[..],
+        @mutable cur_513[..],
+        @mutable next_513[..],
+        @mutable win_reqs[..]
+    );
     require_true(totals1.spill_bytes == 16u64 && totals1.frame_bytes == 20u64 && totals1.windows == 2u64);
     require_true(totals1.model_stores == 1u64 && totals1.model_reloads == 1u64);
     require_true(totals1.opt_stores == 1u64 && totals1.opt_reloads == 1u64);
@@ -772,7 +799,16 @@ public machine test_traffic_dp_writeback_and_block_measurement()
     };
     let block2: [|tr|::TrafficInstruction; 4] = [addr_inst, packed_match, addr_inst, packed_mismatch];
     mutable totals2: |tr|::TrafficTotals = |tr|::zero_traffic_totals();
-    |tr|::measure_block_traffic(@block2[..], 4u64, false, @mutable totals2, @mutable ws);
+    |tr|::measure_block_traffic_slice(
+        @block2[..],
+        4u64,
+        false,
+        @mutable totals2,
+        @mutable slots_256[..],
+        @mutable cur_513[..],
+        @mutable next_513[..],
+        @mutable win_reqs[..]
+    );
     require_true(totals2.unresolved == 1u64 && totals2.spill_bytes == 32u64 && totals2.spill_reloads == 1u64 && totals2.windows == 0u64);
     require_true(!|tr|::candidate_spill_bytes(totals2).valid);
 }
@@ -801,13 +837,26 @@ machine fill_establishing_rows_loop(
 public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_frontier()
     satisfies RuntimeSpillRecoveryTests::run
     crashes? Trap {
-    // 1. Exceeding the 32 establishing (operation_id, place_id) pair limit fails closed (some == false).
+    // 1. Exceeding the caller scratch (32 entries) fails closed (some == false).
     mutable overflow_rows: [|u|::MemoryAccessRow; 33];
     fill_establishing_rows_loop(@mutable overflow_rows[..], 0u64);
     mutable overflow_stores: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let ok_32: |cb|::OptU64 = |u|::collect_established_stores(@overflow_rows[0u64..32u64], 32u64, 10u32, @mutable overflow_stores[..]);
+    mutable est_32: [|u|::OpPlace; 32];
+    let ok_32: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(
+        @overflow_rows[0u64..32u64],
+        32u64,
+        10u32,
+        @mutable overflow_stores[..],
+        @mutable est_32[..]
+    );
     require_true(ok_32.some && ok_32.value == 0u64);
-    let fail_33: |cb|::OptU64 = |u|::collect_established_stores(@overflow_rows[..], 33u64, 10u32, @mutable overflow_stores[..]);
+    let fail_33: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(
+        @overflow_rows[..],
+        33u64,
+        10u32,
+        @mutable overflow_stores[..],
+        @mutable est_32[..]
+    );
     require_true(!fail_33.some);
 
     // 1b. Scratch-backed `collect_established_stores_with_scratch` lifts the 32-pair cap and fails closed on short scratch.
@@ -1557,11 +1606,6 @@ public machine test_traffic_dp_unbounded_slices()
     );
     require_true(opt_260.supported && opt_260.stores == 130u64 && opt_260.reloads == 0u64);
 
-    // Legacy 256-request workspace fails closed on 260 requests.
-    mutable legacy_ws: |tr|::TrafficDpWorkspace;
-    let legacy_opt: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic(@reqs_260[..], 260u64, @mutable legacy_ws);
-    require_true(!legacy_opt.supported);
-
     // Fail-closed on undersized caller slices (`slots` 259 < 260, `current` 260 < 261, `next` 260 < 261).
     let bad_slots: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic_slice(
         @reqs_260[..],
@@ -1588,7 +1632,7 @@ public machine test_traffic_dp_unbounded_slices()
     );
     require_true(!bad_next.supported);
 
-    // 2. 270 distinct slots (> TRAFFIC_MAX_WINDOW = 256 AND 541 states > TRAFFIC_MAX_STATES = 513).
+    // 2. 270 distinct slots (541 states).
     mutable reqs_270: [|tr|::SpillRequest; 270];
     fill_distinct_reads_270(@mutable reqs_270[..], 0u64);
     let opt_270: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic_slice(
@@ -1608,7 +1652,7 @@ public machine test_traffic_dp_unbounded_slices()
     );
     require_true(!bad_540.supported);
 
-    // 3. Block-level measurement over 260 direct i64 spill instructions via slice entrypoint vs legacy cap.
+    // 3. Block-level measurement over 260 direct i64 spill instructions via slice entrypoint.
     mutable insts_260: [|tr|::TrafficInstruction; 260];
     fill_block_insts_260(@mutable insts_260[..], 0u64);
     mutable win_260: [|tr|::SpillRequest; 260];
@@ -1628,12 +1672,6 @@ public machine test_traffic_dp_unbounded_slices()
     require_true(slice_totals.spill_stores == 130u64 && slice_totals.spill_reloads == 130u64 && slice_totals.spill_bytes == 2080u64);
     require_true(slice_totals.model_stores == 130u64 && slice_totals.model_reloads == 130u64);
     require_true(slice_totals.opt_stores == 130u64 && slice_totals.opt_reloads == 0u64);
-
-    // Legacy 256-request workspace marks the 260-instruction window unsupported.
-    mutable legacy_totals: |tr|::TrafficTotals = |tr|::zero_traffic_totals();
-    |tr|::measure_block_traffic(@insts_260[..], 260u64, false, @mutable legacy_totals, @mutable legacy_ws);
-    require_true(legacy_totals.windows == 1u64 && legacy_totals.unsupported == 1u64);
-    require_true(legacy_totals.opt_stores == 0u64 && legacy_totals.opt_reloads == 0u64);
 
     // Undersized `window_requests` slice (259 < 260) marks the window unsupported.
     mutable small_win_totals: |tr|::TrafficTotals = |tr|::zero_traffic_totals();

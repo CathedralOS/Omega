@@ -5,9 +5,6 @@
 // State 0 is empty; each distinct slot k gets two states: clean (1 + 2*k) and
 // dirty (2 + 2*k). Block boundaries and calls flush any dirty carried value.
 
-public const MAX_SCHEDULE_REQUESTS: u64 = 256u64;
-public const MAX_SCHEDULE_STATES: u64 = 513u64;
-
 public data SpillRequest [copy] {
     slot: u32;
     writes: bool8;
@@ -341,23 +338,6 @@ public machine minimum_spill_traffic_with_scratch(
                     }
                 }
             }
-        }
-    }
-}
-
-// 1:1 port of `schedule::minimum`.
-public machine minimum_spill_traffic(
-    requests: @[SpillRequest],
-    request_count: u64
-) -> MinimumTrafficResult
-    requires request_count <= requests.length {
-    match request_count > MAX_SCHEDULE_REQUESTS {
-        true -> MinimumTrafficResult { supported: false, optimum: zero_traffic() },
-        false -> {
-            mutable slots: [u32; 256];
-            mutable dp_a: [StateEntry; 513];
-            mutable dp_b: [StateEntry; 513];
-            minimum_spill_traffic_with_scratch(requests, request_count, @mutable slots[..], @mutable dp_a[..], @mutable dp_b[..])
         }
     }
 }
