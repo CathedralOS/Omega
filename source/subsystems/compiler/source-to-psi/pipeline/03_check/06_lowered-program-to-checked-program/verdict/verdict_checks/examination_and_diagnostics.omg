@@ -4320,6 +4320,46 @@ machine find_machine_info_step(
     }
 }
 
+machine find_machine_info(
+    machines: @[ProofMachineBodyInfo],
+    machine_id: u64
+) -> MachineInfoLookup {
+    transition {
+        machines.length == 0u64 -> find_machine_info_step(machines, machine_id, 0u64),
+        machines[0u64].machine_id == machine_id -> MachineInfoLookup { found: true, info: machines[0u64] },
+        machine_id > 1u64 && machine_id <= machines.length && machines[machine_id - 1u64].machine_id == machine_id
+            && machines[machine_id - 2u64].machine_id < machine_id -> MachineInfoLookup { found: true, info: machines[machine_id - 1u64] },
+        _ -> {
+            let pos: u64 = lower_bound(machines, machine_id, 0u64, machines.length);
+            transition pos < machines.length && machines[pos].machine_id == machine_id {
+                true -> MachineInfoLookup { found: true, info: machines[pos] },
+                false -> find_machine_info_step(machines, machine_id, 0u64)
+            }
+        }
+    }
+
+    machine lower_bound(
+        rows: @[ProofMachineBodyInfo],
+        target: u64,
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end, end <= rows.length
+        terminates by end - start {
+        transition start == end {
+            true -> start,
+            false -> {
+                let middle: u64 = start + (end - start) / 2u64;
+                transition {
+                    middle >= end -> end,
+                    rows[middle].machine_id < target -> lower_bound(rows, target, middle + 1u64, end),
+                    _ -> lower_bound(rows, target, start, middle)
+                }
+            }
+        }
+    }
+}
+
 machine callable_error_result(
     error_code: u8
 ) -> AcceptProofCallablesResult {
@@ -4377,7 +4417,7 @@ machine accept_headers_step(
                             accept_headers_step(bodies, headers, machines, already_recorded_members, header_index + 1u64, updated_count, fresh_out, fresh_count)
                     },
                 true -> {
-                    let body_lookup: MachineInfoLookup = find_machine_info_step(machines, assoc.machine_id, 0u64);
+                    let body_lookup: MachineInfoLookup = find_machine_info(machines, assoc.machine_id);
                     match body_lookup.found && body_lookup.info.has_declaration {
                         false -> HeadersUpdateState {
                                 ok: false,

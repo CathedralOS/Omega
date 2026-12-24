@@ -466,6 +466,51 @@ machine find_machine_index_loop(
     }
 }
 
+machine find_machine_index(
+    machines: @[MachineFunctionSpec],
+    machine_count: u64,
+    machine_id: u64
+) -> u64 {
+    let limit: u64 = match machine_count < machines.length {
+        true -> machine_count,
+        false -> machines.length
+    };
+    transition {
+        limit == 0u64 -> machines.length,
+        machines[0u64].machine_id == machine_id -> 0u64,
+        machine_id > 1u64 && machine_id <= limit && machines[machine_id - 1u64].machine_id == machine_id
+            && machines[machine_id - 2u64].machine_id < machine_id -> machine_id - 1u64,
+        _ -> {
+            let pos: u64 = lower_bound(machines, machine_id, 0u64, limit);
+            transition pos < limit && machines[pos].machine_id == machine_id {
+                true -> pos,
+                false -> find_machine_index_loop(machines, machine_count, machine_id, 0u64)
+            }
+        }
+    }
+
+    machine lower_bound(
+        rows: @[MachineFunctionSpec],
+        target: u64,
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end, end <= rows.length
+        terminates by end - start {
+        transition start == end {
+            true -> start,
+            false -> {
+                let middle: u64 = start + (end - start) / 2u64;
+                transition {
+                    middle >= end -> end,
+                    rows[middle].machine_id < target -> lower_bound(rows, target, middle + 1u64, end),
+                    _ -> lower_bound(rows, target, start, middle)
+                }
+            }
+        }
+    }
+}
+
 machine u64_in_slice8_loop(
     items: @[u64],
     count: u64,
@@ -544,7 +589,7 @@ machine step_mutual_reach(
             match u64_in_slice8_loop(@reached_ids[..], rlen, mid, 0u64) {
                 true -> true,
                 false -> {
-                    let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
+                    let m_idx: u64 = find_machine_index(machines, machine_count, mid);
                     match m_idx < machines.length {
                         false -> true,
                         true -> {
@@ -709,7 +754,7 @@ machine step_reaches_origin(
             match u64_in_slice8_loop(reached_ids, reached_len, mid, 0u64) {
                 false -> true,
                 true -> {
-                    let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
+                    let m_idx: u64 = find_machine_index(machines, machine_count, mid);
                     match m_idx < machines.length {
                         false -> true,
                         true -> {
@@ -825,7 +870,7 @@ machine step_filter_mutual_group(
                             match reach.found {
                                 false -> true,
                                 true -> {
-                                    let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
+                                    let m_idx: u64 = find_machine_index(machines, machine_count, mid);
                                     match m_idx < machines.length && machines[m_idx].is_template {
                                         true -> {
                                             $status = fn_err_mutual_generic();
@@ -1048,7 +1093,7 @@ machine validate_mutual_laws_loop(
                 },
                 false -> {}
             };
-            let m_idx: u64 = find_machine_index_loop(machines, machine_count, entry.machine_id, 0u64);
+            let m_idx: u64 = find_machine_index(machines, machine_count, entry.machine_id);
             match m_idx < machines.length && machines[m_idx].ensures_count == 1u64 && !machines[m_idx].satisfies_requirement {
                 false -> {
                     $status = fn_err_mutual_bad_law();
