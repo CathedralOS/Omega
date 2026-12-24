@@ -1,12 +1,12 @@
-use {application_test_groups}/product_pages.omg;
+use {application_test_groups}/admission/product_pages.omg;
 // The command has admitted, discovered and reported the test plan.
 // Own only the captures and the lifetime of their storage here.
-use {application_test_groups}/roster.omg;
+use {application_test_groups}/planning/roster.omg;
 use project_build/planning/activation.omg;
 use project_build/planning/bound_product.omg as bound;
 use project_build/inputs/build_sources.omg;
-use {application_test_groups}/entries.omg as test_entries;
-use {application_test_groups}/results.omg as outcomes;
+use {application_test_groups}/planning/entries.omg as test_entries;
+use {application_test_groups}/reporting/results.omg as outcomes;
 use {build_planning}/observations.omg as limits;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;

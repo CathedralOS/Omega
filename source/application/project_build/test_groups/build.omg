@@ -1,13 +1,13 @@
-use results_test.omg as reports;
-use roster_test.omg as roster;
-use adapter_plan_test.omg as adapters;
-use engine_results_test.omg as verdicts;
-use stream_expectations_test.omg as streams;
-use preflight_test.omg as engines;
-use comparison_diagnostic_test.omg as comparison;
-use counts_test.omg as counts;
+use reporting/results_test.omg as reports;
+use planning/roster_test.omg as roster;
+use planning/adapter_plan_test.omg as adapters;
+use reporting/engine_results_test.omg as verdicts;
+use reporting/stream_expectations_test.omg as streams;
+use planning/preflight_test.omg as engines;
+use reporting/comparison_diagnostic_test.omg as comparison;
+use reporting/counts_test.omg as counts;
 use {omega}/build/dependency.omg;
-use admission_test.omg as tests;
+use admission/admission_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan

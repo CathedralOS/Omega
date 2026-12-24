@@ -1,6 +1,6 @@
-use adapter_plan.omg;
-use preflight.omg;
-use roster.omg;
+use planning/adapter_plan.omg;
+use planning/preflight.omg;
+use planning/roster.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {compiler_driver_product_declarations}/product_declarations.omg as declarations;
 use {compiler_facade}/test_discovery.omg as tests;

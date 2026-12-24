@@ -1,9 +1,9 @@
 // One result per invocation, in roster order. Keep symbols and verdicts,
 // never views of reusable output buffers. The command supplies the report
 // and resolves names while the checked Product is still live.
-use comparison_diagnostic.omg as diagnostic;
-use engine_plan.omg;
-use engine_results.omg as engines;
+use reporting/comparison_diagnostic.omg as diagnostic;
+use planning/engine_plan.omg;
+use reporting/engine_results.omg as engines;
 use {compiler_facade}/test_discovery.omg;
 
 public data Pass [copy] {

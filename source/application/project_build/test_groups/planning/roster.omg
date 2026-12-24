@@ -1,9 +1,9 @@
 // Preflight freezes each registration's engine choice and its range of
 // tests in source order. Both runners consume only the prepared prefix.
 // Empty and skipped registrations retain their original report ordinals.
-use counts.omg;
-use comparison_diagnostic.omg as diagnostic;
-use engine_plan.omg;
+use reporting/counts.omg;
+use reporting/comparison_diagnostic.omg as diagnostic;
+use planning/engine_plan.omg;
 use {compiler_facade}/test_discovery.omg;
 
 public data Test [copy] {

@@ -3,9 +3,9 @@ use {build_evaluation_host_results}/group_streams.omg as streams;
 use {omega_interpreter}/engine.omg;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {build_registered_tests_observations}/plan_and_wasm.omg as plan;
-use stream_expectations.omg as expectations;
-use comparison_diagnostic.omg as diagnostic;
-use comparison_diagnostic_test.omg as messages;
+use reporting/stream_expectations.omg as expectations;
+use reporting/comparison_diagnostic.omg as diagnostic;
+use reporting/comparison_diagnostic_test.omg as messages;
 
 public trait StreamExpectationTests {
     machine run()

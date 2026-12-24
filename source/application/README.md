@@ -84,15 +84,15 @@ activation together. Only the parent contributes tests to this run.
 [Group imports](project_build/entry/product/group_imports.omg) assign a file
 slot to each returned registration in execution order. The first distinct
 file is the Product entry. Each further local file gets one slot even if
-several registrations use it. [Product pages](project_build/test_groups/product_pages.omg)
+several registrations use it. [Product pages](project_build/test_groups/admission/product_pages.omg)
 reads the syntax, bindings and checked facts for an additional file without
 replacing the entry page.
 
 [The scheduler](project_build/testing/test_schedule.omg) receives that Product, the
 typed pages and the selected registrations. It calls
-[admission and discovery](project_build/test_groups/entries.omg), then
-[preflight](project_build/test_groups/preflight.omg) freezes one
-[roster](project_build/test_groups/roster.omg) in registration and source
+[admission and discovery](project_build/test_groups/planning/entries.omg), then
+[preflight](project_build/test_groups/planning/preflight.omg) freezes one
+[roster](project_build/test_groups/planning/roster.omg) in registration and source
 order. Each registration stores the end of its range and the engines to run.
 A refusal clears the plan. Empty groups keep a zero-length range.
 
@@ -108,22 +108,22 @@ buffers, asks the roster for the next test and records the verdict.
 An unavailable engine leaves its test in the roster. When no engine can
 run, the runner records an incomplete result without publishing an artifact
 and continues to the next test. A failed test blocks build publication.
-The [report](project_build/test_groups/results.omg) retains one row per test,
+The [report](project_build/test_groups/reporting/results.omg) retains one row per test,
 including its group ordinal, symbol and engine verdict.
 [Result reporting](project_build/testing/test_report.omg) checks the runner's totals,
 resolves names and writes each row before the command reuses the checked
 Product workspace. Discovery failures go directly to the same reporter
 before either runner starts.
-[Registered sources](project_build/test_groups/registered_sources.omg) uses
+[Registered sources](project_build/test_groups/admission/registered_sources.omg) uses
 each test symbol to recover its checked file for publication. Two files may
 declare the same machine name. The selected requirement and test symbol
 must still match on that file.
 
-For `build --tests`, [engine planning](project_build/test_groups/engine_plan.omg)
+For `build --tests`, [engine planning](project_build/test_groups/planning/engine_plan.omg)
 translates Build policies to the scheduler and chooses engines for the target.
-[Native admission](project_build/test_groups/native_admission.omg) checks a direct
+[Native admission](project_build/test_groups/admission/native_admission.omg) checks a direct
 entry without invoking Psi. The [native launcher](project_build/native/native_test.omg)
-emits, runs and removes one executable. [Result assessment](project_build/test_groups/engine_results.omg)
+emits, runs and removes one executable. [Result assessment](project_build/test_groups/reporting/engine_results.omg)
 requires every started engine to pass its own expectations. With
 `--compare-tests` both observations must also agree. Private filesystems and
 fixture adapters remain unsupported here.

@@ -1,8 +1,8 @@
 // A disabled engine has no observation. An optional engine may be
 // unavailable before startup, but a started test must always finish.
-use engine_plan.omg;
-use stream_expectations.omg as expectations;
-use comparison_diagnostic.omg as diagnostic;
+use planning/engine_plan.omg;
+use reporting/stream_expectations.omg as expectations;
+use reporting/comparison_diagnostic.omg as diagnostic;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {omega_interpreter}/engine.omg;

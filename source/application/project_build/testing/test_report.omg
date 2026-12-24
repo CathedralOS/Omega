@@ -1,16 +1,16 @@
 // Build and run share one reporting path. Discovery failures end planning.
 // Once a runner finishes, resolve its rows while the checked Product is live.
-use {application_test_groups}/comparison_diagnostic.omg;
-use {application_test_groups}/counts.omg;
+use {application_test_groups}/reporting/comparison_diagnostic.omg;
+use {application_test_groups}/reporting/counts.omg;
 use project_build/diagnostics/source_diagnostics.omg as diagnostics;
 use {system}/console/stderr.omg as err;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {application_test_groups}/results.omg as outcomes;
-use {application_test_groups}/preflight.omg;
+use {application_test_groups}/reporting/results.omg as outcomes;
+use {application_test_groups}/planning/preflight.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {build_entry}/activation/returned_groups.omg as registrations;
 use {backend_target}/target_profile.omg as targets;
-use {application_test_groups}/entries.omg as test_entries;
+use {application_test_groups}/planning/entries.omg as test_entries;
 use project_build/testing/test_notes.omg;
 
 public data Outcome [copy] {

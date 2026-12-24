@@ -1,7 +1,7 @@
 use {omega_source_text}/source_text.omg as text;
-use roster.omg;
-use preflight.omg as policy;
-use engine_plan.omg;
+use planning/roster.omg;
+use planning/preflight.omg as policy;
+use planning/engine_plan.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/group_engines.omg as engines;
