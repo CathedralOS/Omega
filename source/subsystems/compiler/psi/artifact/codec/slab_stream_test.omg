@@ -1,0 +1,233 @@
+use slab_stream.omg as stream;
+use {omega_arena}/flat_slab.omg as slab;
+use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {wire}/hashes/digest_encoder.omg as de;
+
+public trait SlabStreamTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool8
+)
+    crashes? Trap
+    ensures cond {
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine write_section_frame(
+    enc: @mutable |de|::DomainDigestEncoder,
+    section_id: u32,
+    vocabulary_marker: u16,
+    stream_offset: u64,
+    payload: @[u8],
+    out_frame: @mutable [u8]
+) -> u64
+    requires payload.length <= 1048576u64
+    crashes? Trap
+    ensures result <= out_frame.length && result >= |stream|::PSI_SECTION_FRAME_HEADER_BYTES {
+    let rem: u64 = payload.length & 7u64;
+    let pad: u64 = match rem == 0u64 {
+        true -> 0u64,
+        false -> 8u64 - rem
+    };
+    let total: u64 = |stream|::PSI_SECTION_FRAME_HEADER_BYTES + payload.length + pad;
+    transition total > out_frame.length || total < |stream|::PSI_SECTION_FRAME_HEADER_BYTES {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(|slab|::slab_writer_open(total, out_frame.length).code == |slab|::SLAB_OK);
+            let digest: [u8; 32] = |stream|::compute_section_digest(enc, section_id, vocabulary_marker, stream_offset, payload);
+            mutable writer: |slab|::FlatSlabWriter = |slab|::slab_writer_new(total);
+            let header: |slab|::SlabHeader = |slab|::SlabHeader {
+                magic: |stream|::PSI_SECTION_STREAM_MAGIC,
+                format_marker: |stream|::PSI_SECTION_STREAM_FORMAT,
+                vocabulary_marker: vocabulary_marker,
+                row_count: section_id
+            };
+            require_ok(|slab|::slab_write_header(@mutable writer, out_frame, header).code == |slab|::SLAB_OK);
+            require_ok(|slab|::slab_write_u64(@mutable writer, out_frame, payload.length).code == |slab|::SLAB_OK);
+            require_ok(|slab|::slab_write_u64(@mutable writer, out_frame, stream_offset).code == |slab|::SLAB_OK);
+            require_ok(|slab|::slab_write_bytes(@mutable writer, out_frame, @digest[..]).code == |slab|::SLAB_OK);
+            require_ok(|slab|::slab_write_bytes(@mutable writer, out_frame, payload).code == |slab|::SLAB_OK);
+            write_zeros(@mutable writer, out_frame, pad);
+            require_ok(|slab|::slab_writer_finish(@writer).code == |slab|::SLAB_OK);
+            total
+        }
+    }
+
+    machine write_zeros(
+        writer: @mutable |slab|::FlatSlabWriter,
+        out_frame: @mutable [u8],
+        remaining: u64
+    )
+        crashes? Trap
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let zero: [u8; 1] = [0u8];
+                require_ok(|slab|::slab_write_bytes(writer, out_frame, @zero[..]).code == |slab|::SLAB_OK);
+                write_zeros(writer, out_frame, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine sample_machines(
+) -> [|sec6|::MachineSummary; 2] {
+    [
+        |sec6|::MachineSummary {
+            decl_id: 3u64,
+            reaches_mask: 5u64,
+            write_frame: 12u64,
+            ret_lo: -4i64,
+            ret_hi: 9i64,
+            abi_hash: 101u64,
+            crashes_mask: |sec6|::CRASH_ROUTE_TRAP,
+            flags: |sec6|::MACHINE_FLAG_CAN_RETURN_NORMALLY | |sec6|::MACHINE_FLAG_IS_PUBLIC,
+            frame_bytes: 64u32,
+            code_offset: 16u32
+        },
+        |sec6|::MachineSummary {
+            decl_id: 11u64,
+            reaches_mask: 1u64,
+            write_frame: 0u64,
+            ret_lo: 0i64,
+            ret_hi: 42i64,
+            abi_hash: 202u64,
+            crashes_mask: 0u32,
+            flags: |sec6|::MACHINE_FLAG_SUMMARIZED,
+            frame_bytes: 32u32,
+            code_offset: 80u32
+        }
+    ]
+}
+
+machine sample_semantic(
+) -> |loading|::TerminalPsiIdentity {
+    mutable fp: [u8; 32];
+    fp[0u64] = 9u8;
+    |loading|::TerminalPsiIdentity {
+        vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
+        program_fingerprint: fp
+    }
+}
+
+machine sample_content_sha(
+) -> [u8; 32] {
+    mutable sha: [u8; 32];
+    sha[0u64] = 7u8;
+    sha
+}
+
+public machine test_streamed_aligned_machines_round_trip_and_refusals()
+    satisfies SlabStreamTests::run
+    crashes? Trap {
+    mutable enc: |de|::DomainDigestEncoder;
+    let machines: [|sec6|::MachineSummary; 2] = sample_machines();
+    let semantic: |loading|::TerminalPsiIdentity = sample_semantic();
+    let content_sha: [u8; 32] = sample_content_sha();
+    mutable slab_buf: [u8; 320];
+    let encoded: |sec6|::AlignedMachineSummaryEncodeResult = |sec6|::encode_aligned_machine_summaries(
+        @mutable enc,
+        semantic,
+        content_sha,
+        @machines[..],
+        @mutable slab_buf[..]
+    );
+    require_ok(encoded.status == |sec6|::SUMMARY_OK && encoded.written_bytes == 256u64);
+    let slab_len: u64 = encoded.written_bytes;
+
+    // Wrap the 256-byte PSIALN\0\0 slab inside a PSISECT\0 frame at offset 64.
+    mutable frame: [u8; 384];
+    let frame_len: u64 = write_section_frame(@mutable enc, 6u32, |loading|::CURRENT_VOCABULARY_MARKER, 64u64, @slab_buf[..slab_len], @mutable frame[..]);
+    require_ok(frame_len == 320u64);
+    let padded_len: u64 = 321u64;
+
+    // Positive: open zero-copy, read individual rows, verify order.
+    let view: |stream|::AlignedMachineSlabView = |stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..frame_len]);
+    require_ok(view.status == |stream|::STREAM_OK);
+    require_ok(view.header.machine_count == 2u32);
+    require_ok(view.table_start == 192u64 && view.table_end == 320u64);
+    require_ok(view.section.section_id == 6u32 && view.section.stream_offset == 64u64);
+    let row0: |stream|::AlignedMachineRowRead = |stream|::read_aligned_machine_row_at(@frame[..frame_len], @view, 0u64);
+    let row1: |stream|::AlignedMachineRowRead = |stream|::read_aligned_machine_row_at(@frame[..frame_len], @view, 1u64);
+    require_ok(row0.status == |stream|::STREAM_OK && row0.record.decl_id == 3u64 && row0.record.ret_lo == -4i64 && row0.record.ret_hi == 9i64);
+    require_ok(row1.status == |stream|::STREAM_OK && row1.record.decl_id == 11u64 && row1.record.ret_lo == 0i64 && row1.record.ret_hi == 42i64);
+    require_ok(|stream|::verify_aligned_machine_slab_order(@frame[..frame_len], @view) == |stream|::STREAM_OK);
+    require_ok(|stream|::read_aligned_machine_row_at(@frame[..frame_len], @view, 2u64).status == |stream|::STREAM_ERR_INDEX_OUT_OF_RANGE);
+
+    // Negative: wrong section ID, wrong offset, trailing byte, corrupted magic,
+    // corrupted format, zero vocabulary, corrupted BLAKE3 digest, corrupted ABI hash.
+    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 5u32, @frame[..frame_len]).status == |stream|::STREAM_ERR_SECTION_MISMATCH);
+    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 72u64, 6u32, @frame[..frame_len]).status == |stream|::STREAM_ERR_OFFSET_MISMATCH);
+    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..padded_len]).status == |stream|::STREAM_ERR_TRAILING_BYTES);
+
+    frame[0u64] = 88u8;
+    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..frame_len]).status == |stream|::STREAM_ERR_BAD_MAGIC);
+    frame[0u64] = 80u8;
+
+    frame[8u64] = 2u8;
+    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..frame_len]).status == |stream|::STREAM_ERR_BAD_FORMAT);
+    frame[8u64] = 1u8;
+
+    let saved_vocab: u8 = frame[10u64];
+    let saved_vocab_hi: u8 = frame[11u64];
+    frame[10u64] = 0u8;
+    frame[11u64] = 0u8;
+    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..frame_len]).status == |stream|::STREAM_ERR_BAD_VOCABULARY);
+    frame[10u64] = saved_vocab;
+    frame[11u64] = saved_vocab_hi;
+
+    frame[32u64] = frame[32u64] ^ 1u8;
+    require_ok(|stream|::open_streamed_aligned_machines(@mutable enc, 64u64, 6u32, @frame[..frame_len]).status == |stream|::STREAM_ERR_DIGEST_MISMATCH);
+    frame[32u64] = frame[32u64] ^ 1u8;
+
+    // Non-zero padding refusal on unaligned payload length.
+    let odd_payload: [u8; 3] = [1u8, 2u8, 3u8];
+    let odd_len: u64 = write_section_frame(@mutable enc, 7u32, 1u16, 0u64, @odd_payload[..], @mutable frame[..]);
+    require_ok(odd_len == 72u64);
+    require_ok(|stream|::open_section_frame(@mutable enc, 0u64, 7u32, @frame[..odd_len]).status == |stream|::STREAM_OK);
+    frame[odd_len - 1u64] = 1u8;
+    require_ok(|stream|::open_section_frame(@mutable enc, 0u64, 7u32, @frame[..odd_len]).status == |stream|::STREAM_ERR_BAD_PADDING);
+
+    // Corrupt PSIALN\0\0 ABI hash and out-of-order decl_id refusal.
+    slab_buf[48u64] = slab_buf[48u64] ^ 1u8;
+    require_ok(|stream|::open_aligned_machine_slab(@mutable enc, @slab_buf[..slab_len]).status == |stream|::STREAM_ERR_DIGEST_MISMATCH);
+    slab_buf[48u64] = slab_buf[48u64] ^ 1u8;
+
+    let mut_view: |stream|::AlignedMachineSlabView = |stream|::open_aligned_machine_slab(@mutable enc, @slab_buf[..slab_len]);
+    require_ok(mut_view.status == |stream|::STREAM_OK);
+    // Rewrite second row decl_id to equal first row (3) via forged ABI hash.
+    slab_buf[192u64] = 3u8;
+    let new_abi: [u8; 32] = |sec6|::compute_aligned_table_abi_hash(@mutable enc, @slab_buf[128u64..256u64]);
+    copy_digest(@mutable slab_buf[48u64..80u64], @new_abi, 0u64);
+    let dup_view: |stream|::AlignedMachineSlabView = |stream|::open_aligned_machine_slab(@mutable enc, @slab_buf[..slab_len]);
+    require_ok(dup_view.status == |stream|::STREAM_OK);
+    require_ok(|stream|::verify_aligned_machine_slab_order(@slab_buf[..slab_len], @dup_view) == |stream|::STREAM_ERR_ORDER_OR_DUPLICATE);
+
+    machine copy_digest(
+        dst: @mutable [u8],
+        src: @[u8; 32],
+        index: u64
+    )
+        requires dst.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
+            true -> {
+                dst[index] = src[index];
+                copy_digest(dst, src, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}

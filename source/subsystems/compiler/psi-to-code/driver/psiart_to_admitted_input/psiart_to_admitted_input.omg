@@ -12,6 +12,8 @@ use {native_machine_forms}/entry.omg as publication;
 use {native_machine_forms}/literals.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/slab_stream.omg;
+use {wire}/hashes/digest_encoder.omg as de;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -1896,4 +1898,38 @@ public machine inspect_saved_program(
             }
         }
     }
+}
+
+// Zero-copy `AlignedSlabCursor` access to streamed `PSISECT\0` + `PSIALN\0\0`
+// machine summaries so Native 00 reads individual 64-byte rows directly from
+// the immutable frame without materializing a whole-program summary array.
+public machine open_native_machine_summary_stream(
+    enc: @mutable |de|::DomainDigestEncoder,
+    expected_stream_offset: u64,
+    expected_section_id: u32,
+    frame: @[u8]
+) -> |slab_stream|::AlignedMachineSlabView {
+    |slab_stream|::open_streamed_aligned_machines(enc, expected_stream_offset, expected_section_id, frame)
+}
+
+public machine open_native_machine_summary_slab(
+    enc: @mutable |de|::DomainDigestEncoder,
+    encoded: @[u8]
+) -> |slab_stream|::AlignedMachineSlabView {
+    |slab_stream|::open_aligned_machine_slab(enc, encoded)
+}
+
+public machine read_native_machine_summary_at(
+    bytes: @[u8],
+    view: @|slab_stream|::AlignedMachineSlabView,
+    machine_index: u64
+) -> |slab_stream|::AlignedMachineRowRead {
+    |slab_stream|::read_aligned_machine_row_at(bytes, view, machine_index)
+}
+
+public machine verify_native_machine_summary_stream(
+    bytes: @[u8],
+    view: @|slab_stream|::AlignedMachineSlabView
+) -> u8 {
+    |slab_stream|::verify_aligned_machine_slab_order(bytes, view)
 }

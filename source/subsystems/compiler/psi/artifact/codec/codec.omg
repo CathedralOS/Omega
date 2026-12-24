@@ -1,11 +1,13 @@
 // Entry point for `psi/artifact/codec`.
 // Directory map:
 // - `envelope.omg`: artifact envelope framing and digests
+// - `slab_stream.omg`: zero-copy `AlignedSlabCursor` reader for `PSISECT\0` frames and `PSIALN\0\0` machine slabs
 // - `integer_evidence.omg`, `measured_index_evidence.omg`, `subslice_evidence.omg`: proof evidence codecs
 // - `inspection/`: module inspection helpers
 // - `publication/`: canonical publication, closed modules, entry receipts, and section encoders
 
 use envelope.omg as env;
+use slab_stream.omg as stream;
 use inspection/module_inspection.omg as mi;
 use integer_evidence.omg as integer;
 use measured_index_evidence.omg as measured;
@@ -22,10 +24,12 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
+use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_publication_records}/published_entry.omg as publication;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_semantics_structural_projections}/primitive_place.omg as place;
 use {wire}/codec_bytes.omg as bytes;
+use {wire}/hashes/digest_encoder.omg as de;
 
 // 1. envelope.omg
 public machine envelope_is_resource_refusal(
@@ -271,4 +275,51 @@ public machine attach_application_roots_into(
     out_summary: @mutable |er|::AttachedApplicationRootsSummary
 ) -> u8 {
     |er|::attach_application_roots_into(custody, view, artifact_ok, artifact_error, artifact_meta, callback_roots, out_roots, out_summary)
+}
+
+// 9. slab_stream.omg
+public machine open_section_frame(
+    enc: @mutable |de|::DomainDigestEncoder,
+    expected_stream_offset: u64,
+    expected_section_id: u32,
+    frame: @[u8]
+) -> |stream|::SectionFrameView {
+    |stream|::open_section_frame(enc, expected_stream_offset, expected_section_id, frame)
+}
+
+public machine open_aligned_machine_slab(
+    enc: @mutable |de|::DomainDigestEncoder,
+    encoded: @[u8]
+) -> |stream|::AlignedMachineSlabView {
+    |stream|::open_aligned_machine_slab(enc, encoded)
+}
+
+public machine open_streamed_aligned_machines(
+    enc: @mutable |de|::DomainDigestEncoder,
+    expected_stream_offset: u64,
+    expected_section_id: u32,
+    frame: @[u8]
+) -> |stream|::AlignedMachineSlabView {
+    |stream|::open_streamed_aligned_machines(enc, expected_stream_offset, expected_section_id, frame)
+}
+
+public machine read_aligned_machine_row_at(
+    bytes: @[u8],
+    view: @|stream|::AlignedMachineSlabView,
+    machine_index: u64
+) -> |stream|::AlignedMachineRowRead {
+    |stream|::read_aligned_machine_row_at(bytes, view, machine_index)
+}
+
+public machine verify_aligned_machine_slab_order(
+    bytes: @[u8],
+    view: @|stream|::AlignedMachineSlabView
+) -> u8 {
+    |stream|::verify_aligned_machine_slab_order(bytes, view)
+}
+
+public machine aligned_machine_summary_is_valid(
+    record: |sec6|::MachineSummary
+) -> bool8 {
+    |sec6|::machine_summary_valid(record)
 }
