@@ -50,7 +50,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
             }
-            MachineSource::Item(item_handle) => {
+            MachineSource::Item(_) => {
                 if let Some(machine_decl) = self.context.machine_decl(self.source) {
                     for param in self
                         .context
@@ -64,40 +64,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if names.is_empty() && !self.spec_type_args.is_empty() {
                     // Nested machine inside a generic enclosing machine inherits its parent's
                     // type parameters when specialized.
-                    fn contains_nested(
-                        syntax: &syntax_trees::SyntaxTrees,
-                        machine: &syntax_trees::item::Machine,
-                        target: syntax_trees::item::ItemHandle,
-                    ) -> bool {
-                        for nested in machine.nested_machines.handles() {
-                            if nested == target {
-                                return true;
-                            }
-                            if let syntax_trees::item::Item::Machine(nested_decl) =
-                                syntax.items.item(nested)
-                                && contains_nested(syntax, nested_decl, target)
-                            {
-                                return true;
-                            }
+                    if let Some(enclosing) = self.context.enclosing_machine_parameters(self.source)
+                    {
+                        for param in self.context.syntax.items.type_parameters(enclosing) {
+                            names.push(param);
                         }
-                        false
-                    }
-                    for &top_handle in self.context.syntax.root_item_handles() {
-                        if let syntax_trees::item::Item::Machine(parent_decl) =
-                            self.context.syntax.items.item(top_handle)
-                            && !parent_decl.type_parameters.is_empty()
-                            && contains_nested(self.context.syntax, parent_decl, item_handle)
-                        {
-                            for param in self
-                                .context
-                                .syntax
-                                .items
-                                .type_parameters(parent_decl.type_parameters)
-                            {
-                                names.push(param);
-                            }
-                            return names;
-                        }
+                        return names;
                     }
                 }
             }

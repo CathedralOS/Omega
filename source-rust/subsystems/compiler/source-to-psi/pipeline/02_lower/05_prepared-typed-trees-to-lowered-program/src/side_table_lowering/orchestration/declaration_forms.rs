@@ -2381,6 +2381,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
             let mut boundary_items = Vec::new();
             let mut nested_in_conformance = Vec::new();
             for &root_item in &input.syntax.roots.items {
+                context.bind_root_machine(root_item);
                 declarations::index_item_tree(
                     &mut context,
                     root_item,

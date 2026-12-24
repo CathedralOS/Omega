@@ -1377,23 +1377,17 @@ fn specialized_protocol(
                 if signature.name.as_str(syntax) != method || signature.type_parameters.len() != 1 {
                     return None;
                 }
-                syntax.root_item_handles().iter().find_map(|&item| {
-                    let syntax_trees::item::Item::Trait(definition) = syntax.root_item(item) else {
-                        return None;
-                    };
-                    if definition.name.as_str(syntax) != owner
-                        || !syntax
-                            .items
-                            .state_signatures(definition.machines)
-                            .contains(&handle)
-                    {
-                        return None;
-                    }
-                    Some((
-                        handle,
-                        context.resolved.item_symbol(context.dense_index, item)?,
-                    ))
-                })
+                let item = context.trait_for_state_signature(handle)?;
+                let syntax_trees::item::Item::Trait(definition) = syntax.root_item(item) else {
+                    return None;
+                };
+                if definition.name.as_str(syntax) != owner {
+                    return None;
+                }
+                Some((
+                    handle,
+                    context.resolved.item_symbol(context.dense_index, item)?,
+                ))
             });
     let (handle, symbol) = signatures.next()?;
     if signatures.next().is_some() {

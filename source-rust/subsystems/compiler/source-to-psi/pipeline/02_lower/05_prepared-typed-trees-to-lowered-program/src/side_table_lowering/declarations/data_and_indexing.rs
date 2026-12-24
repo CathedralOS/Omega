@@ -280,6 +280,7 @@ pub(in super::super) fn index_item_tree(
             let trait_generic =
                 (!trait_def.type_parameters.is_empty()).then_some(trait_def.type_parameters);
             for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+                context.bind_trait_state_signature(sig_handle, item_handle);
                 let state_sig = context.syntax.items.state_signature(sig_handle);
                 if let Some(default_body) = state_sig.default_body {
                     let child_generic = (!state_sig.type_parameters.is_empty())

@@ -68,6 +68,8 @@ pub struct BuildPreludeDeclarations {
     pub(super) symbol_item_map: FlatFnvMap<u32, ItemHandle>,
     pub(super) conformance_member_map: FlatFnvMap<u32, (ItemHandle, usize)>,
     pub(super) enclosing_parameter_map: FlatFnvMap<usize, arena::HandleSpan<TypeParameter>>,
+    pub(super) trait_by_state_signature_map: FlatFnvMap<(u32, u32), ItemHandle>,
+    pub(super) root_machine_by_source_name_map: FlatFnvMap<(u32, u64), ItemHandle>,
     pub(super) domain_bindings: Vec<(u32, ItemHandle)>,
     pub(super) callable_signature_bindings: Vec<(u32, StateSignatureHandle)>,
     pub(super) prefix_root_data_items: Vec<(u32, ItemHandle)>,
@@ -313,6 +315,7 @@ impl BuildPreludeDeclarations {
         let mut prefix_root_boundary_items = Vec::new();
         let mut prefix_root_nested_in_conformance = Vec::new();
         for &item_handle in &prefix_root_handles {
+            context.bind_root_machine(item_handle);
             index_item_tree(
                 &mut context,
                 item_handle,
@@ -631,6 +634,8 @@ impl BuildPreludeDeclarations {
         let symbol_item_map = context.take_symbol_item_map();
         let conformance_member_map = context.take_conformance_member_map();
         let enclosing_parameter_map = context.take_enclosing_parameter_map();
+        let trait_by_state_signature_map = context.take_trait_by_state_signature_map();
+        let root_machine_by_source_name_map = context.take_root_machine_by_source_name_map();
 
         drop(context);
 
@@ -648,6 +653,8 @@ impl BuildPreludeDeclarations {
             symbol_item_map,
             conformance_member_map,
             enclosing_parameter_map,
+            trait_by_state_signature_map,
+            root_machine_by_source_name_map,
             domain_bindings,
             callable_signature_bindings,
             prefix_root_data_items,

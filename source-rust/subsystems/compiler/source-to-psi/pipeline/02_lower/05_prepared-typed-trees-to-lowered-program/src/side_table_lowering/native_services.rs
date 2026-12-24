@@ -324,6 +324,7 @@ impl DeclaredBoundaryMethod {
     ) -> Result<Vec<Self>, &'static str> {
         let mut visited = Vec::new();
         let mut methods = Vec::new();
+        let mut trait_by_symbol = None;
         Self::collect_with_parents(
             syntax,
             dense_index,
@@ -332,6 +333,7 @@ impl DeclaredBoundaryMethod {
             definition,
             owner,
             definition,
+            &mut trait_by_symbol,
             &mut visited,
             &mut methods,
         )?;
@@ -347,6 +349,7 @@ impl DeclaredBoundaryMethod {
         slot_definition: &syntax_trees::item::TraitDefinition,
         owner: SymbolId,
         definition: &syntax_trees::item::TraitDefinition,
+        trait_by_symbol: &mut Option<arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>>,
         visited: &mut Vec<SymbolId>,
         methods: &mut Vec<Self>,
     ) -> Result<(), &'static str> {
@@ -375,22 +378,30 @@ impl DeclaredBoundaryMethod {
                 methods.push(method);
             }
         }
-        for &parent in syntax
+        let parents = syntax
             .type_references
-            .type_reference_handles(definition.parents)
-        {
+            .type_reference_handles(definition.parents);
+        if parents.is_empty() {
+            return Ok(());
+        }
+        let trait_index = trait_by_symbol.get_or_insert_with(|| {
+            let mut map = arena::FlatFnvMap::new();
+            for &handle in syntax.root_item_handles() {
+                if matches!(syntax.root_item(handle), syntax_trees::item::Item::Trait(_))
+                    && let Some(symbol) = resolved.item_symbol(dense_index, handle)
+                    && !map.contains_key(symbol.raw())
+                {
+                    map.insert(symbol.raw(), handle);
+                }
+            }
+            map
+        });
+        let mut parent_handles = Vec::with_capacity(parents.len());
+        for &parent in parents {
             let Some(parent_symbol) = resolved.type_symbol(dense_index, parent) else {
                 continue;
             };
-            let Some(parent_definition) = syntax.root_item_handles().iter().find_map(|&handle| {
-                if resolved.item_symbol(dense_index, handle) != Some(parent_symbol) {
-                    return None;
-                }
-                match syntax.root_item(handle) {
-                    syntax_trees::item::Item::Trait(trait_def) => Some(trait_def),
-                    _ => None,
-                }
-            }) else {
+            let Some(&parent_handle) = trait_index.get(parent_symbol.raw()) else {
                 continue;
             };
             if resolved
@@ -400,6 +411,14 @@ impl DeclaredBoundaryMethod {
             {
                 continue;
             }
+            parent_handles.push((parent_symbol, parent_handle));
+        }
+        for (parent_symbol, parent_handle) in parent_handles {
+            let syntax_trees::item::Item::Trait(parent_definition) =
+                syntax.root_item(parent_handle)
+            else {
+                continue;
+            };
             let (next_slot_owner, next_slot_def) = if parent_definition.is_boundary {
                 (parent_symbol, parent_definition)
             } else {
@@ -413,6 +432,7 @@ impl DeclaredBoundaryMethod {
                 next_slot_def,
                 parent_symbol,
                 parent_definition,
+                trait_by_symbol,
                 visited,
                 methods,
             )?;

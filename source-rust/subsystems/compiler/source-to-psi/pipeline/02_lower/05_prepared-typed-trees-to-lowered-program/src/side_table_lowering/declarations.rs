@@ -239,6 +239,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
         nested_in_conformance.extend_from_slice(&snapshot.prefix_root_nested_in_conformance);
 
         for &item_handle in &root_items[snapshot.prefix_root_count()..] {
+            context.bind_root_machine(item_handle);
             index_item_tree(
                 context,
                 item_handle,
@@ -271,6 +272,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
         skipped_data_symbols = snapshot.skipped_data_symbols.clone();
     } else {
         for &item_handle in &root_items {
+            context.bind_root_machine(item_handle);
             index_item_tree(
                 context,
                 item_handle,

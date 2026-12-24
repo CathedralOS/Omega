@@ -737,22 +737,7 @@ impl<'a> SideTableContext<'a> {
                             .or_else(|| {
                                 let target_name = call.target.as_str(self.syntax);
                                 let target_src = call.target.source_span().source_id;
-                                self.syntax.root_item_handles().iter().copied().find_map(
-                                    |item_handle| {
-                                        let syntax_trees::item::Item::Machine(machine) =
-                                            self.syntax.items.item(item_handle)
-                                        else {
-                                            return None;
-                                        };
-                                        (machine.name.as_str(self.syntax) == target_name
-                                            && machine.name.source_span().source_id == target_src)
-                                            .then(|| {
-                                                self.resolved
-                                                    .item_symbol(self.dense_index, item_handle)
-                                            })
-                                            .flatten()
-                                    },
-                                )
+                                self.root_machine_symbol_in_source(target_src, target_name)
                             })
                         && let Some(callee_machine) = self
                             .selected_machine_id(callee_sym)

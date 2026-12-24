@@ -281,15 +281,11 @@ impl<'a> SideTableContext<'a> {
             let sig_handle = self.boundary_method?;
             let mut found = None;
             let mut offset = 0usize;
-            if let Some(trait_def) = self.syntax.root_item_handles().iter().find_map(|&item| {
-                let Item::Trait(trait_def) = self.syntax.items.item(item) else {
-                    return None;
-                };
-                self.syntax
-                    .items
-                    .state_signatures(trait_def.machines)
-                    .contains(&sig_handle)
-                    .then_some(trait_def)
+            if let Some(trait_def) = self.trait_for_state_signature(sig_handle).and_then(|item| {
+                match self.syntax.items.item(item) {
+                    Item::Trait(trait_def) => Some(trait_def),
+                    _ => None,
+                }
             }) {
                 let trait_params = self.syntax.items.type_parameters(trait_def.type_parameters);
                 if let Some(idx) = lookup_in(trait_params) {
