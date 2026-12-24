@@ -71,7 +71,7 @@ impl<'a> EntryOrigins<'a> {
                 {
                     return Err(Error::PrivateEntryRecipeConflict {
                         identity: row.0,
-                        detail: conflicting_recipes(prior, row),
+                        detail: conflicting_recipes(prior, row).into(),
                     });
                 }
                 if prior.5.is_none() {

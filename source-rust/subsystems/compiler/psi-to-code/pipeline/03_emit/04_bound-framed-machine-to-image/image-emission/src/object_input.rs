@@ -13,7 +13,7 @@ use std::sync::Arc;
 pub(crate) struct ObjectEmissionInput {
     publication: published_object::ObjectPublication,
     sections: Arc<published_object::FunctionObjectSections>,
-    pub termination: Result<(), String>, // Pre-formatted physical termination check result from `publication.emission_facts()`.
+    pub termination: Result<(), Arc<str>>, // Pre-formatted physical termination check result from `publication.emission_facts()`.
 }
 
 impl ObjectEmissionInput {
@@ -26,7 +26,9 @@ impl ObjectEmissionInput {
             .physical
             .termination
             .clone()
-            .map_err(|detail| Error::PhysicalSourceObservation(detail).to_string());
+            .map_err(|detail| {
+                Arc::from(Error::PhysicalSourceObservation(detail.into()).to_string())
+            });
         Self {
             publication,
             sections,

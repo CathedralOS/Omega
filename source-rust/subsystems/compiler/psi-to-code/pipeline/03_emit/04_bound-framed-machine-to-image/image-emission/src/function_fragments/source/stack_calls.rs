@@ -86,8 +86,11 @@ pub(in crate::function_fragments) fn stack_calls_indexed(
     for call in &selected.calls {
         if let NativeCallTarget::Callable { callee, contract } = call.call.target {
             use terminal_semantics::callable_values::CallableInvocationTarget;
-            let site = crate::callable_calls::call_site(call.owner)
-                .map_err(|detail| Error::CallableInvocation { detail })?;
+            let site = crate::callable_calls::call_site(call.owner).map_err(|detail| {
+                Error::CallableInvocation {
+                    detail: detail.into(),
+                }
+            })?;
             let Some(invocation) = callable_invocations.site(machine, site) else {
                 if callable_invocations
                     .reached_machines

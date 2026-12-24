@@ -139,7 +139,7 @@ pub(crate) fn entry_plan(
         body.physical_facts()
             .entry_cpu
             .require(body.entry, inbound.state.preemption)
-            .map_err(Error::PhysicalSourceObservation)?
+            .map_err(|detail| Error::PhysicalSourceObservation(detail.into()))?
             .effects()
             .clone(),
         inbound,
