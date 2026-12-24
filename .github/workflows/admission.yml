@@ -2,7 +2,7 @@ name: Admission
 
 # Admission stays light and compiles nothing: heavy checks run on the LAN VMs,
 # never on a GitHub runner (AGENTS.md#heavy-checks-run-on-the-lan-vms).
-# It checks the shared specification, compiler inputs, CLI examples and integration fixtures.
+# Checks run directly against GitHub metadata/diff APIs with zero repo checkout.
 on:
   pull_request:
     branches: [main]
@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -26,7 +27,7 @@ concurrency:
 jobs:
   admission:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - name: Check PR title and metadata
         if: github.event_name == 'pull_request'
@@ -66,86 +67,73 @@ jobs:
           fi
 
           exit "$failed"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: github.event_name != 'pull_request' || github.event.action != 'edited'
-        with:
-          persist-credentials: false
-      - name: Require the shared Omega specification and Wasm target library packages
-        if: github.event_name != 'pull_request' || github.event.action != 'edited'
-        run: |
-          compgen -G "$GITHUB_WORKSPACE/wiki/spec/*/*.md" > /dev/null || { echo "::error::The repository specification is missing"; exit 1; }
-          compgen -G "$GITHUB_WORKSPACE/wiki/spec/build/*.md" > /dev/null || { echo "::error::The Wasm build specification docs are missing"; exit 1; }
-          for target in wasm32_wasi wasm32_freestanding wasm32_wasi_p2 wasm64_wasi wasm64_freestanding; do
-            test -f "$GITHUB_WORKSPACE/source/library/system/calling/platforms/wasm/${target}/calling.omg" || { echo "::error::Missing library calling policy for ${target}"; exit 1; }
-            test -f "$GITHUB_WORKSPACE/source/library/system/entry/platforms/wasm/${target}/entry.omg" || { echo "::error::Missing library entry contract for ${target}"; exit 1; }
-          done
-      - name: Cache Omega release binary
-        if: github.event_name != 'pull_request' || github.event.action != 'edited'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/omega-release
-          key: omega-release-v0.1.0-alpha.8-f52c3b4e070b66ba
-      - name: Check installed core, hosted compiler Build registrations, and supplier reachability
-        if: github.event_name != 'pull_request' || github.event.action != 'edited'
+      - name: Check PR diff for deprecated omega run flags
+        if: github.event_name == 'pull_request' && github.event.action != 'edited'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          release_dir="$RUNNER_TEMP/omega-release"
-          omega_bin="$release_dir/omega-0.1.0-alpha.8-x86_64-unknown-linux-gnu/bin/omega"
-          if [ ! -x "$omega_bin" ]; then
-            mkdir -p "$release_dir"
-            curl -fsSL -o "$release_dir/omega.tar.gz" \
-              "https://github.com/CathedralOS/Omega/releases/download/v0.1.0-alpha.8/omega-0.1.0-alpha.8-x86_64-unknown-linux-gnu.tar.gz"
-            printf '%s  %s\n' \
-              "f52c3b4e070b66ba72a7e63f2650ede63f59f8e4557ce711fe68d85e7fd86e35" \
-              "$release_dir/omega.tar.gz" | sha256sum -c -
-            tar -xzf "$release_dir/omega.tar.gz" -C "$release_dir"
-            rm -f "$release_dir/omega.tar.gz"
-          fi
-          (
-            "$omega_bin" build \
-              --build-dir "$RUNNER_TEMP/construct-tests" \
-              tests/bootstrap/independent/construct/tests_cli/build.omg
-            "$RUNNER_TEMP/construct-tests/omega-program"
-          ) > "$RUNNER_TEMP/construct-tests.log" 2>&1 &
-          construct_pid=$!
-          (
-            "$omega_bin" build \
-              --build-dir "$RUNNER_TEMP/route-tests" \
-              tests/bootstrap/route/tests_cli/build.omg
-            "$RUNNER_TEMP/route-tests/omega-program"
-          ) > "$RUNNER_TEMP/route-tests.log" 2>&1 &
-          route_pid=$!
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
 
-          construct_status=0
-          wait "$construct_pid" || construct_status=$?
-          route_status=0
-          wait "$route_pid" || route_status=$?
+          repo = os.environ["GITHUB_REPOSITORY"]
+          pr = os.environ["PR_NUMBER"]
+          out = subprocess.check_output(
+              ["gh", "api", "--paginate", f"repos/{repo}/pulls/{pr}/files"],
+              text=True,
+          )
+          # --paginate concatenates JSON arrays across pages
+          files = []
+          dec = json.JSONDecoder()
+          pos = 0
+          while pos < len(out):
+              while pos < len(out) and out[pos].isspace():
+                  pos += 1
+              if pos >= len(out):
+                  break
+              chunk, pos = dec.raw_decode(out, pos)
+              files.extend(chunk)
 
-          echo "::group::construct/tests_cli"
-          cat "$RUNNER_TEMP/construct-tests.log"
-          echo "::endgroup::"
-          echo "::group::route/tests_cli"
-          cat "$RUNNER_TEMP/route-tests.log"
-          echo "::endgroup::"
+          run_flag_re = re.compile(
+              r"omega\s+run\s+(?:[^`\s]+\s+)*--(both|engine)(?:[^A-Za-z0-9_-]|$)"
+          )
+          test_flag_re = re.compile(r'"--(both|engine)"')
+          failed = False
 
-          if [ "$construct_status" -ne 0 ]; then
-            echo "::error::construct/tests_cli failed with exit code $construct_status"
-          fi
-          if [ "$route_status" -ne 0 ]; then
-            echo "::error::route/tests_cli failed with exit code $route_status"
-          fi
-          [ "$construct_status" -eq 0 ] && [ "$route_status" -eq 0 ]
-      - name: Check Omega run examples and integration fixtures
-        if: github.event_name != 'pull_request' || github.event.action != 'edited'
+          for entry in files:
+              name = entry.get("filename", "")
+              patch = entry.get("patch") or ""
+              check_run = name.endswith((".md", ".omg")) or (
+                  name.startswith(".github/workflows/") and name.endswith(".yml")
+              )
+              check_test = name.startswith("source-rust/application/tests/")
+              if not (check_run or check_test):
+                  continue
+              for line in patch.splitlines():
+                  if not line.startswith("+") or line.startswith("+++"):
+                      continue
+                  content = line[1:]
+                  if check_run and run_flag_re.search(content):
+                      print(f"::error file={name}::Deprecated omega run flag: {content}")
+                      failed = True
+                  if check_test and test_flag_re.search(content):
+                      print(f"::error file={name}::Deprecated --both/--engine test flag: {content}")
+                      failed = True
+
+          if failed:
+              print("::error::Use omega run for interpretation and omega build --compare-tests for registered test comparisons.")
+              sys.exit(1)
+          PY
+      - name: Verify shared specification and Wasm target library paths on main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
         run: |
-          refuse_matches() {
-            if git grep -nI -E "$@"; then
-              echo "::error::Use omega run for interpretation and omega build --compare-tests for registered test comparisons."
-              exit 1
-            else
-              test "$?" -eq 1
-            fi
-          }
-          refuse_matches -e 'omega[[:space:]]+run[[:space:]]+([^`[:space:]]+[[:space:]]+)*--(both|engine)([^[:alnum:]_-]|$)' -- \
-            '*.md' '*.omg' '.github/workflows/*.yml'
-          refuse_matches -e '"--(both|engine)"' -- source-rust/application/tests
+          set -euo pipefail
+          for target in wasm32_wasi wasm32_freestanding wasm32_wasi_p2 wasm64_wasi wasm64_freestanding; do
+            gh api "repos/${GITHUB_REPOSITORY}/contents/source/library/system/calling/platforms/wasm/${target}/calling.omg?ref=${SHA}" --silent
+            gh api "repos/${GITHUB_REPOSITORY}/contents/source/library/system/entry/platforms/wasm/${target}/entry.omg?ref=${SHA}" --silent
+          done
+          gh api "repos/${GITHUB_REPOSITORY}/contents/wiki/spec/build?ref=${SHA}" --jq 'map(select(.name | endswith(".md"))) | length' | grep -Eq '^[1-9]'
