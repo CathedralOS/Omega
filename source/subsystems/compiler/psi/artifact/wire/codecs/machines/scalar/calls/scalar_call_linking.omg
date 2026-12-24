@@ -17,6 +17,7 @@ use codecs/structural/structural_operation_encode.omg as structural;
 
 public machine forwards_result(
     block: |scalar|::ScalarBlock,
+    record_results: @|scalar|::RecordResultPool,
     ops: @[|scalar|::ScalarOperation],
     op: |scalar|::ScalarOperation,
     index: u64
@@ -31,7 +32,10 @@ public machine forwards_result(
                 |scalar|::ScalarExit::Return { edge, value } -> op.kind == |scalar|::SCALAR_CALL && value == op.result.id,
                 |scalar|::ScalarExit::ReturnUnit { edge } -> op.kind == |scalar|::UNIT_CALL,
                 |scalar|::ScalarExit::ReturnStructural { edge, source } ->
-                    op.kind == |scalar|::SCALAR_CALL && op.record_result.storage != 0 && source == op.record_result.place,
+                    op.kind == |scalar|::SCALAR_CALL && |scalar|::get_record_result(record_results, op.record_result_slot).storage != 0 && source == |scalar|::get_record_result(
+                        record_results,
+                        op.record_result_slot
+                    ).place,
                 _ -> false
             }
     }
@@ -256,7 +260,7 @@ public machine call_at(
         !caller.ok || !callee.ok || block >= |scalar|::MAX_BLOCKS -> false,
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
-        recursive && !forwards_result(table.rows[block], ops, ops[op_index], op_index) -> false,
+        recursive && !forwards_result(table.rows[block], @table.record_results, ops, ops[op_index], op_index) -> false,
         !call_result(ops[op_index], @callee) -> false,
         ops[op_index].has_binding && !|callbacks|::matches(@|callbacks|::get_selection(@table.selections, ops[op_index].selection_slot), @callee) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
@@ -265,7 +269,8 @@ public machine call_at(
             false,
         !|frames|::covers_call(@table.records, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
             false,
-        !matching_record_results(@caller.layout, ops[op_index].record_result, @callee.layout, callee.record_result) -> false,
+        !matching_record_results(@caller.layout, |scalar|::get_record_result(@table.record_results, ops[op_index].record_result_slot), @callee.layout, callee.record_result) ->
+            false,
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
             false,
         ops[op_index].requirements.count != callee.requirements.count -> false,

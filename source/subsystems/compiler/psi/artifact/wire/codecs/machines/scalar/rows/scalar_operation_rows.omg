@@ -123,7 +123,7 @@ public machine read_operations(
                         (result.scalar_type.tag == |places|::SCALAR_CALLABLE) != (op.kind == |scalar|::SELECT_MACHINE) -> false,
                         !kind.ok || (op.kind != |scalar|::CALL_MACHINE && unit != unit_operation(op.kind)) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) ->
                             false,
-                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !(match op.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, pos, @mutable op, locals, @mutable table.literals[..], @mutable table.literal_count), false -> read_operands(bytes, pos, @mutable table.routes, @mutable op, site, @mutable table.records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, pos, 0) ->
+                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !(match op.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, pos, @mutable op, locals, @mutable table.literals[..], @mutable table.literal_count), false -> read_operands(bytes, pos, @mutable table.routes, @mutable table.runtime_indices, @mutable table.record_results, @mutable op, site, @mutable table.records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, pos, 0) ->
                             false,
                         !call && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.result.scalar_type.qualifications != 0 -> false,
                         !|obligations|::retain(locals, @mutable table.domains, @mutable op) -> false,
@@ -167,7 +167,10 @@ public machine admit_operation(
             };
             let op_domain: |obligations|::Obligation = |obligations|::get_domain(@table.domains, op.domain_slot);
             body.has_data_obligations = body.has_data_obligations || |obligations|::pending(@op_domain);
-            body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
+            body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || |scalar|::get_runtime_index(
+                @table.runtime_indices,
+                op.runtime_index_slot
+            ).obligation != 0;
             body.has_indirect_call = body.has_indirect_call || boundary || op.kind == |scalar|::CALL_MACHINE;
             body.has_opaque_local_write = body.has_opaque_local_write || op.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || op.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
             let op_routes: |crash_routes|::RoutePredicates = |crash_routes|::get_route(@table.routes, op.route_slot);
@@ -208,6 +211,8 @@ public machine read_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     routes: @mutable |crash_routes|::RoutePool,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    record_results: @mutable |scalar|::RecordResultPool,
     op: @mutable |scalar|::ScalarOperation,
     site: |scalar|::CallSite,
     records: @mutable |inputs|::Table,
@@ -265,8 +270,11 @@ public machine read_operands(
                                                 true -> {
                                                     op.constant = target.view_stride;
                                                     op.constant_high = target.view_field_count;
-                                                    op.runtime_index = |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, .. };
-                                                    idx_val != 0 && obl_id != 0 && |byte_views|::view_copy_fields_match(
+                                                    |scalar|::alloc_runtime_index(
+                                                        runtime_indices,
+                                                        @mutable op.runtime_index_slot,
+                                                        |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, .. }
+                                                    ) && idx_val != 0 && obl_id != 0 && |byte_views|::view_copy_fields_match(
                                                         locals,
                                                         layout,
                                                         target,
@@ -277,8 +285,11 @@ public machine read_operands(
                                                 false -> {
                                                     op.constant = target.fields_per_element;
                                                     op.constant_high = 0;
-                                                    op.runtime_index = |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, extent: target.extent, .. };
-                                                    idx_val != 0 && obl_id != 0 && target.extent != 0 && target.fields_per_element > 0
+                                                    |scalar|::alloc_runtime_index(
+                                                        runtime_indices,
+                                                        @mutable op.runtime_index_slot,
+                                                        |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, extent: target.extent, .. }
+                                                    ) && idx_val != 0 && obl_id != 0 && target.extent != 0 && target.fields_per_element > 0
                                                 }
                                             }
                                         },
@@ -317,16 +328,16 @@ public machine read_operands(
             source.ok && |local_records|::finish_reference(locals, op.left, false)
         },
         op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
-            let ok: bool8 = |projections|::read_scalar_projection(bytes, pos, op, locals, layout, entry);
+            let ok: bool8 = |projections|::read_scalar_projection(bytes, pos, op, locals, layout, entry, runtime_indices);
             locals.ordered = locals.ordered || (ok && op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !entry && !locals.closed);
             ok
         },
         op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || op.kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE ->
-            |byte_views|::subslice(bytes, pos, op, locals, produced),
+            |byte_views|::subslice(bytes, pos, op, locals, produced, runtime_indices),
         op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW ->
-            |byte_views|::establish_byte_view(bytes, pos, op, locals, produced, layout, entry, records),
+            |byte_views|::establish_byte_view(bytes, pos, op, locals, produced, layout, entry, records, runtime_indices),
         op.kind == |structural|::OP_ELEMENT_VIEW_WRITE ->
-            locals.open_reference == 0 && |element_views|::write_element_view(bytes, pos, op, locals) && (!|local_records|::has_open_views(locals)
+            locals.open_reference == 0 && |element_views|::write_element_view(bytes, pos, op, locals, runtime_indices) && (!|local_records|::has_open_views(locals)
                 || (|local_records|::is_open_view(locals, op.left) && !|local_records|::has_child_view(locals, op.left, false)) || !|local_records|::open_view_aliases(
                 locals,
                 op.left,
@@ -334,8 +345,8 @@ public machine read_operands(
             )),
         |local_records|::has_open_views(locals) && locals.open_reference == 0 && (op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) ->
             match op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE {
-                true -> |element_views|::read_byte_predicate(bytes, pos, op, locals),
-                false -> |element_views|::read_collection(bytes, pos, op, locals)
+                true -> |element_views|::read_byte_predicate(bytes, pos, op, locals, runtime_indices),
+                false -> |element_views|::read_collection(bytes, pos, op, locals, runtime_indices)
             } && (op.left == 0 || (|local_records|::is_open_view(locals, op.left) && !|local_records|::has_child_view(locals, op.left, true))
                 || !|local_records|::open_view_aliases(locals, op.left, true)),
         (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && ((storage_operation(op.kind) && !|call_operands|::returns_record(op.kind)) || (unit_operation(op.kind) && op.kind != |scalar|::UNIT_CALL)) ->
@@ -371,10 +382,10 @@ public machine read_operands(
                                 },
                                 false -> {}
                             };
-                            op.record_result = record;
                             op.result.scalar_type = |field_layout|::result_carrier(layout, record);
                             op.kind = |scalar|::SCALAR_CALL;
-                            home.live && record.storage != 0 && (home.case_count == 0 || |local_records|::bind_sum(locals, place))
+                            |scalar|::alloc_record_result(record_results, @mutable op.record_result_slot, record) && home.live && record.storage != 0
+                                && (home.case_count == 0 || |local_records|::bind_sum(locals, place))
                         }
                     }
                 }
@@ -401,9 +412,9 @@ public machine read_operands(
         },
         |scalar|::direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR ->
             |call_operands|::call_operands(bytes, pos, routes, op, site, records, arguments, locals, entry),
-        op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE -> |element_views|::read_byte_predicate(bytes, pos, op, locals),
+        op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE -> |element_views|::read_byte_predicate(bytes, pos, op, locals, runtime_indices),
         op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
-            |element_views|::read_collection(bytes, pos, op, locals),
+            |element_views|::read_collection(bytes, pos, op, locals, runtime_indices),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> |projections|::read_membership(bytes, pos, op, locals),
         op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE -> {
             locals.ordered = true;
@@ -491,8 +502,11 @@ public machine read_operands(
                                 || !|local_records|::open_view_aliases(locals, source_id, true));
                             op.constant = src_home.view_stride;
                             op.constant_high = home.count;
-                            op.runtime_index = |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, .. };
-                            idx_val != 0 && obl_id != 0 && readable_view && src_home.view_stride > 0 && src_home.view_stride <= 512 && home.live
+                            |scalar|::alloc_runtime_index(
+                                runtime_indices,
+                                @mutable op.runtime_index_slot,
+                                |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, .. }
+                            ) && idx_val != 0 && obl_id != 0 && readable_view && src_home.view_stride > 0 && src_home.view_stride <= 512 && home.live
                                 && !home.byte_view && home.referent == 0 && home.extent == 0 && home.case_count == 0 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
                                 && home.storage != 0 && home.storage == src_home.element_storage && home.count == src_home.view_field_count && home.count > 0
                                 && |byte_views|::view_copy_fields_match(locals, layout, src_home, op.left, 0)
@@ -593,7 +607,7 @@ public machine read_operands(
             }
         },
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || |scalar|::storage_observation(op.kind) -> {
-            let ok: bool8 = |projections|::read_scalar_projection(bytes, pos, op, locals, layout, entry);
+            let ok: bool8 = |projections|::read_scalar_projection(bytes, pos, op, locals, layout, entry, runtime_indices);
             transition {
                 !ok || op.kind != |structural|::OP_STORAGE_ADDRESS -> ok,
                 _ -> |byte_views|::mark_address(locals, layout, records, op.left, entry)

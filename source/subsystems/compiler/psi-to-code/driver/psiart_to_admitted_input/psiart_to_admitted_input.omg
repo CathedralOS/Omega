@@ -354,7 +354,8 @@ machine supports_call(
     target: u8,
     types: @|value_types|::ValueTypeTable,
     arguments: @[u64],
-    op: |scalar_body|::ScalarOperation
+    op: |scalar_body|::ScalarOperation,
+    rec_res: |inputs|::RecordResult
 ) -> bool8 {
     let alpha_target: bool8 = target == |abstract_ir|::TARGET_ARCH_ALPHA;
     match op.external {
@@ -362,10 +363,10 @@ machine supports_call(
         |scalar_body|::ExternalCall::Import { .. } -> !alpha_target && op.callee == 0,
         |scalar_body|::ExternalCall::AlphaReadByte ->
             alpha_target && op.callee == 0 && op.kind == |scalar_body|::SCALAR_CALL && op.argument_count == 0 && op.record_arguments.count == 0
-                && op.record_result.count == 0 && |scalar_body|::same_type(op.result.scalar_type, |scalar_body|::signed_type(32)),
+                && rec_res.count == 0 && |scalar_body|::same_type(op.result.scalar_type, |scalar_body|::signed_type(32)),
         |scalar_body|::ExternalCall::AlphaWriteByte ->
             alpha_target && op.callee == 0 && op.kind == |scalar_body|::UNIT_CALL && op.argument_count == 1 && op.record_arguments.count == 0
-                && op.record_result.count == 0 && op.argument_start < arguments.length && |scalar_body|::same_type(
+                && rec_res.count == 0 && op.argument_start < arguments.length && |scalar_body|::same_type(
                 |value_types|::get(types, arguments[op.argument_start]),
                 |scalar_body|::unsigned_type(8)
             )
@@ -375,6 +376,8 @@ machine supports_call(
 machine lower_one_scalar_op(
     types: @|value_types|::ValueTypeTable,
     records: @|inputs|::Table,
+    runtime_indices: @|scalar_body|::RuntimeIndexPool,
+    record_results: @|scalar_body|::RecordResultPool,
     literals: @[u8],
     external_imports: @|publication|::ExternalImportTable,
     arguments: @[u64],
@@ -398,6 +401,7 @@ machine lower_one_scalar_op(
                 arguments,
                 locals,
                 op,
+                |scalar_body|::get_runtime_index(runtime_indices, op.runtime_index_slot),
                 mapped_result_type,
                 in_entry_chain,
                 dest_cursor,
@@ -530,7 +534,8 @@ machine lower_one_scalar_op(
             let arg_count: u64 = |dense_values|::arity(records, op.record_arguments) +| op.argument_count;
             let start: u64 = out_input.arguments.count;
             transition {
-                !supports_call(out_input.target_arch, types, arguments, op) -> failed_scalar_op(dest_cursor),
+                !supports_call(out_input.target_arch, types, arguments, op, |scalar_body|::get_record_result(record_results, op.record_result_slot)) ->
+                    failed_scalar_op(dest_cursor),
                 arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
                 dest_cursor >= OP_CAPACITY || start > out_input.arguments.values.length || arg_count > out_input.arguments.values.length - start || arg_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS ->
                     failed_scalar_op(dest_cursor),
@@ -584,7 +589,8 @@ machine lower_one_scalar_op(
                                 true -> mapped_result_type,
                                 false -> |abstract_ir|::SCALAR_TYPE_UNIT
                             };
-                            transition op.record_result.count <= 0xffffffffu64 {
+                            let rec_res: |inputs|::RecordResult = |scalar_body|::get_record_result(record_results, op.record_result_slot);
+                            transition rec_res.count <= 0xffffffffu64 {
                                 false -> failed_scalar_op(dest_cursor),
                                 true -> {
                                     out_input.operations[emit_at] = |abstract_ir|::AdmittedOpInput {
@@ -593,7 +599,7 @@ machine lower_one_scalar_op(
                                             false -> |abstract_ir|::ADMIT_OP_CALL_MACHINE
                                         },
                                         result_value_id: res_id,
-                                        result_field_count: op.record_result.count as u32,
+                                        result_field_count: rec_res.count as u32,
                                         result_scalar_type: res_ty,
                                         register_class: |abstract_ir|::REG_CLASS_GPR64,
                                         call_target_id: ext_idx,
@@ -601,13 +607,7 @@ machine lower_one_scalar_op(
                                         ..
                                     };
                                     mutable next: u64 = emit_at + 1u64;
-                                    let bound: bool8 = |record_fields|::bind_result(
-                                        locals,
-                                        op.record_result,
-                                        res_id,
-                                        @mutable out_input.operations[..],
-                                        @mutable next
-                                    );
+                                    let bound: bool8 = |record_fields|::bind_result(locals, rec_res, res_id, @mutable out_input.operations[..], @mutable next);
                                     ScalarOpEmitOutcome { ok: bound, next_dest: next }
                                 }
                             }
@@ -657,6 +657,8 @@ machine bind_checked_integer(
 machine translate_scalar_ops(
     types: @|value_types|::ValueTypeTable,
     proofs: @|scalar_body|::ProofWordPool,
+    runtime_indices: @|scalar_body|::RuntimeIndexPool,
+    record_results: @|scalar_body|::RecordResultPool,
     machine_id: u64,
     ops: @[|scalar_body|::ScalarOperation],
     records: @|inputs|::Table,
@@ -680,6 +682,8 @@ machine translate_scalar_ops(
             let step: ScalarOpEmitOutcome = lower_one_scalar_op(
                 types,
                 records,
+                runtime_indices,
+                record_results,
                 literals,
                 external_imports,
                 arguments,
@@ -701,6 +705,8 @@ machine translate_scalar_ops(
                     translate_scalar_ops(
                         types,
                         proofs,
+                        runtime_indices,
+                        record_results,
                         machine_id,
                         ops,
                         records,
@@ -1200,6 +1206,8 @@ machine translate_blocks(
                     let ops_out: ScalarOpEmitOutcome = translate_scalar_ops(
                         types,
                         @blocks_table.proofs,
+                        @blocks_table.runtime_indices,
+                        @blocks_table.record_results,
                         machine_id,
                         ops,
                         @blocks_table.records,
@@ -1478,6 +1486,7 @@ machine translate_machines(
                             @summary.blocks.transfers[first_block..first_block + block_count]
                         ) || fields > scratch.locals.incoming.length || !|value_types|::reset_and_index(
                             @mutable scratch.types,
+                            @summary.blocks.record_results,
                             prev_type_limit,
                             @scratch.locals.layout.fields[..],
                             @scratch.locals.incoming[..fields],

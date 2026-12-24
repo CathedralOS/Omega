@@ -216,14 +216,14 @@ public machine route_permits(
                 fact.value == 0 || index >= ops.length -> false,
                 _ -> {
                     let test: |scalar|::ScalarOperation = ops[index];
-                    let left: bool8 = observes(ops, index, test.left, route.subject);
+                    let left: bool8 = observes(@table.runtime_indices, ops, index, test.left, route.subject);
                     let other: u64 = match left {
                         true -> test.right,
                         false -> test.left
                     };
                     let literal: u64 = producer(ops, index, other);
                     let relation: u8 = |range_evidence|::edge_relation(test.kind, fact.expected);
-                    (left || observes(ops, index, test.right, route.subject)) && literal < index && ops[literal].kind == |scalar|::INTEGER_CONSTANT
+                    (left || observes(@table.runtime_indices, ops, index, test.right, route.subject)) && literal < index && ops[literal].kind == |scalar|::INTEGER_CONSTANT
                         && ops[literal].constant == route.bits && |scalar|::same_type(ops[literal].result.scalar_type, |crash_routes|::carrier(route))
                         && relation == route.relation && (relation == |proposition|::EQUAL || route.upper == (left == fact.expected))
                 }
@@ -232,6 +232,7 @@ public machine route_permits(
     }
 
     machine observes(
+        runtime_indices: @|scalar|::RuntimeIndexPool,
         ops: @[|scalar|::ScalarOperation],
         end: u64,
         value: u64,
@@ -245,7 +246,7 @@ public machine route_permits(
                     false -> false,
                     true -> {
                         let read: |scalar|::ScalarOperation = ops[index];
-                        let subscript: |scalar|::RuntimeIndex = read.runtime_index;
+                        let subscript: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, read.runtime_index_slot);
                         first == 0 && read.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && read.left == place && subscript.field == 0
                             && subscript.value == id && subscript.extent == count && |scalar|::same_type(subscript.carrier, |scalar|::unsigned_type(width))
                     }
@@ -317,7 +318,7 @@ public machine proves_dispatch_arrival(
                     true -> count,
                     false -> ops.length +| 1
                 },
-            ops[i].runtime_index.obligation != 0 -> ops.length +| 1,
+            ops[i].runtime_index_slot != 0 -> ops.length +| 1,
             ops[i].obligation == 0 -> checked_sites(ops, prior, i + 1, last, count),
             ops[i].obligation <= last || !|leaf_checks|::native_checked_integer(ops[i].kind) -> ops.length +| 1,
             _ -> checked_sites(ops, prior, i + 1, ops[i].obligation, count +| 1)

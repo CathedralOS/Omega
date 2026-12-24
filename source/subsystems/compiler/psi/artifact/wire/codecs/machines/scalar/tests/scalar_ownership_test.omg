@@ -662,6 +662,7 @@ public machine test_reference_edge_moves_one_local_loan_without_exporting_its_or
 public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     satisfies ScalarOwnershipTests::run
     crashes? Trap {
+    mutable rt_pool: |body|::RuntimeIndexPool;
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.case_count = 4;
@@ -713,12 +714,12 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     mutable read: |body|::ScalarOperation;
     read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
     read.result.scalar_type = layout.fields[1];
-    |fixtures|::require_true(|body|::read_scalar_projection(@bytes[..], @mutable pos, @mutable read, @locals, @layout, false));
+    |fixtures|::require_true(|body|::read_scalar_projection(@bytes[..], @mutable pos, @mutable read, @locals, @layout, false, @mutable rt_pool));
     |fixtures|::require_true(pos.offset == bytes.length && read.left == 1 && read.constant == 1);
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
     read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
     pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@bytes[..], @mutable pos, @mutable read, @locals, @layout, false));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@bytes[..], @mutable pos, @mutable read, @locals, @layout, false, @mutable rt_pool));
     |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 23, true) == locals.scalars.length);
     |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 14, false) == locals.scalars.length);
     |fixtures|::require_true(|homes|::field_position(@locals, 2, @path, 23, true) == 1);
@@ -835,7 +836,9 @@ public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
     table.records.rows[0].via = 3;
     |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
     table.records.rows[0].via = 0;
-    ops[2].record_result.place = 2;
+    table.record_results.count = 1;
+    table.record_results.rows[0].place = 2;
+    ops[2].record_result_slot = 1u16;
     |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
 }
 

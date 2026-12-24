@@ -78,7 +78,8 @@ public machine read_scalar_projection(
     op: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
     layout: @|scalar|::FieldLayout,
-    entry: bool8
+    entry: bool8,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool
 ) -> bool8 {
     let store: bool8 = op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
     let observe: bool8 = |scalar|::storage_observation(op.kind);
@@ -188,25 +189,28 @@ public machine read_scalar_projection(
                             pos.offset = reader.offset;
                             op.left = place;
                             op.right = stored.value;
-                            op.runtime_index = |scalar|::RuntimeIndex {
-                                value: value,
-                                outer_value: outer_value,
-                                outer_obligation: outer_obligation,
-                                outer_extent: outer_extent,
-                                inner_extent: inner_extent,
-                                obligation: obligation,
-                                extent: match {
-                                    is_2d -> inner_extent,
-                                    prefix_len == 0 -> home.extent,
-                                    _ -> member.width
-                                },
-                                field: match prefix_len == 0 {
-                                    true -> 0,
-                                    false -> member.first +| 1
-                                },
-                                ..
-                            };
-                            true
+                            |scalar|::alloc_runtime_index(
+                                runtime_indices,
+                                @mutable op.runtime_index_slot,
+                                |scalar|::RuntimeIndex {
+                                    value: value,
+                                    outer_value: outer_value,
+                                    outer_obligation: outer_obligation,
+                                    outer_extent: outer_extent,
+                                    inner_extent: inner_extent,
+                                    obligation: obligation,
+                                    extent: match {
+                                        is_2d -> inner_extent,
+                                        prefix_len == 0 -> home.extent,
+                                        _ -> member.width
+                                    },
+                                    field: match prefix_len == 0 {
+                                        true -> 0,
+                                        false -> member.first +| 1
+                                    },
+                                    ..
+                                }
+                            )
                         }
                     }
                 },
@@ -217,25 +221,28 @@ public machine read_scalar_projection(
                 _ -> {
                     pos.offset = reader.offset;
                     op.left = place;
-                    op.runtime_index = |scalar|::RuntimeIndex {
-                        value: value,
-                        outer_value: outer_value,
-                        outer_obligation: outer_obligation,
-                        outer_extent: outer_extent,
-                        inner_extent: inner_extent,
-                        obligation: obligation,
-                        extent: match {
-                            is_2d -> inner_extent,
-                            prefix_len == 0 -> home.extent,
-                            _ -> member.width
-                        },
-                        field: match prefix_len == 0 {
-                            true -> 0,
-                            false -> member.first +| 1
-                        },
-                        ..
-                    };
-                    true
+                    |scalar|::alloc_runtime_index(
+                        runtime_indices,
+                        @mutable op.runtime_index_slot,
+                        |scalar|::RuntimeIndex {
+                            value: value,
+                            outer_value: outer_value,
+                            outer_obligation: outer_obligation,
+                            outer_extent: outer_extent,
+                            inner_extent: inner_extent,
+                            obligation: obligation,
+                            extent: match {
+                                is_2d -> inner_extent,
+                                prefix_len == 0 -> home.extent,
+                                _ -> member.width
+                            },
+                            field: match prefix_len == 0 {
+                                true -> 0,
+                                false -> member.first +| 1
+                            },
+                            ..
+                        }
+                    )
                 }
             }
         },

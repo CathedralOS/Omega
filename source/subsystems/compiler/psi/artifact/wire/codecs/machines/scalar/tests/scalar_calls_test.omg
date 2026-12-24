@@ -284,6 +284,7 @@ public machine test_forwarded_reference_origins_use_checked_argument_order()
 public machine test_write_only_loans_allow_replacement_without_read_access()
     satisfies ScalarCallsTests::run
     crashes? Trap {
+    mutable rt_pool: |body|::RuntimeIndexPool;
     let write: u8 = |tags|::ACCESS_WRITE_ONLY_BORROW;
     let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
     let exclusive: u8 = |tags|::ACCESS_MUTABLE_BORROW;
@@ -343,15 +344,15 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
     mutable op: |body|::ScalarOperation;
     op.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
     op.result.scalar_type = layout.fields[0];
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..13], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..13], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
     pos.offset = 0;
     op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
     locals.slots[1].access = shared;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
     pos.offset = 0;
     op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
     locals.slots[1].access = write;
-    |fixtures|::require_true(|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
     |fixtures|::require_true(op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.left == 2 && op.right == 9 && pos.offset == wire.length);
     // A write-only record reference can be reborrowed at a call,
     // but a scalar store must not reinterpret its first field.
@@ -359,12 +360,12 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
     locals.slots[1].origin = 1;
     pos.offset = 0;
     op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
     |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 2, true));
     |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 2, false));
     pos.offset = 0;
     op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
 }
 
 public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
@@ -455,7 +456,9 @@ public machine test_call_compares_all_structural_result_fields_in_declaration_or
     callee.record_result = |inputs|::RecordResult { place: 1, storage: 7, first: 0, count: 2, .. };
     mutable ops: [|body|::ScalarOperation; 1];
     ops[0].kind = |body|::SCALAR_CALL;
-    ops[0].record_result = |inputs|::RecordResult { place: 5, storage: 7, first: 2, count: 2, .. };
+    blocks.record_results.count = 1;
+    blocks.record_results.rows[0] = |inputs|::RecordResult { place: 5, storage: 7, first: 2, count: 2, .. };
+    ops[0].record_result_slot = 1u16;
     ops[0].result.scalar_type = |body|::unit_result_type();
     mutable args: [u64; 1];
     mutable params: [|body|::ScalarValue; 1];
@@ -466,7 +469,7 @@ public machine test_call_compares_all_structural_result_fields_in_declaration_or
     callee.record_result.count = 1;
     |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
     callee.record_result.count = 2;
-    ops[0].record_result.first = 63;
+    blocks.record_results.rows[0].first = 63;
     |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
 }
 
@@ -948,6 +951,7 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     mutable ops: [|body|::ScalarOperation; 2];
     ops[0].kind = |body|::UNIT_CALL;
     ops[1].kind = |structural|::OP_RELEASE_REFERENCE;
+    mutable rr_pool_c: |body|::RecordResultPool;
     let unit_block: |body|::ScalarBlock = |body|::ScalarBlock {
         id: 1,
         first_param: 0,
@@ -956,12 +960,14 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
         op_count: 2,
         exit: |body|::ScalarExit::ReturnUnit { edge: 1 }
     };
-    |fixtures|::require_true(|call_linking|::forwards_result(unit_block, @ops[..], ops[0], 0));
+    |fixtures|::require_true(|call_linking|::forwards_result(unit_block, @rr_pool_c, @ops[..], ops[0], 0));
     ops[1].kind = |body|::INTEGER_CONSTANT;
-    |fixtures|::require_true(!|call_linking|::forwards_result(unit_block, @ops[..], ops[0], 0));
+    |fixtures|::require_true(!|call_linking|::forwards_result(unit_block, @rr_pool_c, @ops[..], ops[0], 0));
 
     ops[0].kind = |body|::SCALAR_CALL;
-    ops[0].record_result = |inputs|::RecordResult { place: 4, storage: 9, .. };
+    rr_pool_c.count = 1;
+    rr_pool_c.rows[0] = |inputs|::RecordResult { place: 4, storage: 9, .. };
+    ops[0].record_result_slot = 1u16;
     ops[1].kind = |structural|::OP_RELEASE_REFERENCE;
     let struct_block: |body|::ScalarBlock = |body|::ScalarBlock {
         id: 2,
@@ -971,7 +977,7 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
         op_count: 2,
         exit: |body|::ScalarExit::ReturnStructural { edge: 2, source: 4 }
     };
-    |fixtures|::require_true(|call_linking|::forwards_result(struct_block, @ops[..], ops[0], 0));
+    |fixtures|::require_true(|call_linking|::forwards_result(struct_block, @rr_pool_c, @ops[..], ops[0], 0));
     let wrong_source: |body|::ScalarBlock = |body|::ScalarBlock {
         id: 3,
         first_param: 0,
@@ -980,7 +986,7 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
         op_count: 2,
         exit: |body|::ScalarExit::ReturnStructural { edge: 3, source: 5 }
     };
-    |fixtures|::require_true(!|call_linking|::forwards_result(wrong_source, @ops[..], ops[0], 0));
+    |fixtures|::require_true(!|call_linking|::forwards_result(wrong_source, @rr_pool_c, @ops[..], ops[0], 0));
 }
 
 public machine test_flattened_fields_are_independent_of_place_count()

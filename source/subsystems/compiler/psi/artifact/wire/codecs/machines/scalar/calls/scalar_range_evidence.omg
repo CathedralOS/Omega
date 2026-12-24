@@ -114,8 +114,9 @@ machine projected_range(
         remaining == 0 -> accumulated,
         remaining > body.layout.fields.length -> |ranges|::ScalarInterval { .. },
         _ -> {
-            let position: u64 = match op.runtime_index.field != 0 {
-                true -> (op.runtime_index.field - 1) +| (remaining - 1),
+            let rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, op.runtime_index_slot);
+            let position: u64 = match rt_idx.field != 0 {
+                true -> (rt_idx.field - 1) +| (remaining - 1),
                 false -> op.constant
             };
             let term: |conditions|::Term = |field_sources|::source(table, body, arguments, prior, op.left, position, block);
@@ -146,15 +147,16 @@ public machine result_interval(
 ) -> |ranges|::ScalarInterval {
     // A fixed array projection names a scalar initializer just like a
     // record field. A dynamic index carries a value ID instead.
+    let index: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, op.runtime_index_slot);
     let projected: bool8 = op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-        && (op.runtime_index.field != 0 || (op.runtime_index.value == 0 && op.left != 0 && op.left <= body.layout.array_elements.length && body.layout.array_elements[op.left - 1].tag != 0)));
+        && (index.field != 0 || (index.value == 0 && op.left != 0 && op.left <= body.layout.array_elements.length && body.layout.array_elements[op.left - 1].tag != 0)));
     let ty: |scalar|::ScalarType = op.result.scalar_type;
     transition {
         op.kind == |scalar|::INTEGER_CONSTANT -> literal_range(op.constant, ty),
         projected -> {
             let slot: u64 = |scalar|::operation_block(table, body, prior.length, body.block_count);
-            let count: u64 = match op.runtime_index.field != 0 {
-                true -> op.runtime_index.extent,
+            let count: u64 = match index.field != 0 {
+                true -> index.extent,
                 false -> 1
             };
             let span: |ranges|::ScalarInterval = projected_range(
@@ -169,7 +171,6 @@ public machine result_interval(
                 count,
                 |ranges|::ScalarInterval { .. }
             );
-            let index: |scalar|::RuntimeIndex = op.runtime_index;
             let known: |ranges|::ScalarInterval = match {
                 index.field == 0 || index.carrier.signed -> span,
                 _ -> {

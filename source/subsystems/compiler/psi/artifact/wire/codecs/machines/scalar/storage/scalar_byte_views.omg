@@ -118,7 +118,8 @@ public machine subslice(
     pos: @mutable |cursor|::Cursor,
     op: @mutable |scalar|::ScalarOperation,
     locals: @mutable |local_records|::Locals,
-    produced: @|result_wire|::DecodeOperationResult
+    produced: @|result_wire|::DecodeOperationResult,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     mutable source: |operands|::StructuralArgument;
@@ -177,14 +178,17 @@ public machine subslice(
                     op.left = result;
                     op.right = place;
                     op.constant = stride;
-                    op.runtime_index = |scalar|::RuntimeIndex {
-                        value: start.value,
-                        end: end.value,
-                        measurement: length.value,
-                        obligation: obligation.value,
-                        ..
-                    };
-                    true
+                    |scalar|::alloc_runtime_index(
+                        runtime_indices,
+                        @mutable op.runtime_index_slot,
+                        |scalar|::RuntimeIndex {
+                            value: start.value,
+                            end: end.value,
+                            measurement: length.value,
+                            obligation: obligation.value,
+                            ..
+                        }
+                    )
                 }
             }
         }
@@ -202,7 +206,8 @@ public machine establish_byte_view(
     produced: @|result_wire|::DecodeOperationResult,
     layout: @|scalar|::FieldLayout,
     entry: bool8,
-    records: @mutable |inputs|::Table
+    records: @mutable |inputs|::Table,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool
 ) -> bool8 {
     let writable: bool8 = op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
     let expected_access: u8 = match writable {
@@ -248,8 +253,9 @@ public machine establish_byte_view(
                     op.left = result;
                     op.right = place;
                     op.constant = member.width;
-                    op.runtime_index.field = member.first +| 1;
-                    true
+                    mutable rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, op.runtime_index_slot);
+                    rt_idx.field = member.first +| 1;
+                    |scalar|::alloc_runtime_index(runtime_indices, @mutable op.runtime_index_slot, rt_idx)
                 }
             }
         },
@@ -294,8 +300,9 @@ public machine establish_byte_view(
                                     op.left = result;
                                     op.right = place;
                                     op.constant = array.extent;
-                                    op.runtime_index.field = 1;
-                                    true
+                                    mutable rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, op.runtime_index_slot);
+                                    rt_idx.field = 1;
+                                    |scalar|::alloc_runtime_index(runtime_indices, @mutable op.runtime_index_slot, rt_idx)
                                 }
                             }
                         }
