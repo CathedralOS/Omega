@@ -415,6 +415,8 @@ public machine selection_request(
                     |requests|::boundary_acceptance(typed, occurrence, prepare, @mutable catalog.requests.service_names),
                 |requests|::Requirement::RepresentationSelection ->
                     |requests|::representation_selection(typed, occurrence, prepare, @mutable catalog.requests.service_names),
+                |requests|::Requirement::ServiceAudit -> |requests|::service_audit(typed, occurrence, prepare, @mutable catalog.requests.service_names),
+                |requests|::Requirement::ServiceExclusion -> |requests|::service_exclusion(typed, occurrence, prepare, @mutable catalog.requests.service_names),
                 |requests|::Requirement::UnsafeAtom { atom } ->
                     match prepare {
                         true -> |requests|::Request::PrepareUnsafe { occurrence: occurrence, atom: atom },
