@@ -75,17 +75,22 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
         };
         let mut before = Vec::new();
         let mut after = Vec::new();
-        materialize(
+        let mut owned_registers = None;
+        let result = materialize(
             instruction,
             registers,
+            &mut owned_registers,
             &occurrences,
             &occurrences.instructions[0],
             copy_rows,
             &mut copies,
             &mut before,
             &mut after,
-        )
-        .map(|()| (before, after))
+        );
+        if let Some(updated) = owned_registers {
+            *registers = updated;
+        }
+        result.map(|_| (before, after))
     };
     let original = call.clone();
     let (before, after) = rewrite(&mut call, &mut registers).unwrap();
@@ -159,9 +164,11 @@ fn repeated_float_scratch_argument_gets_independent_fixed_views() {
     let mut registers = vec![scratch.clone()];
     let mut before = Vec::new();
     let mut after = Vec::new();
+    let mut owned_registers = None;
     materialize(
         &mut call,
-        &mut registers,
+        &registers,
+        &mut owned_registers,
         &occurrences,
         &occurrences.instructions[0],
         CopyRows {
@@ -180,6 +187,9 @@ fn repeated_float_scratch_argument_gets_independent_fixed_views() {
         &mut after,
     )
     .unwrap();
+    if let Some(updated) = owned_registers {
+        registers = updated;
+    }
     assert_eq!(registers[0], scratch);
     assert!(after.is_empty());
     assert_eq!(before.len(), 2);

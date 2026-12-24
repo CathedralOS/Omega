@@ -97,6 +97,18 @@ impl CompactFlows {
     pub(crate) fn get(&self, index: usize) -> Option<&crate::liveness::compute::FunctionFlow> {
         self.0.get(index).map(std::sync::Arc::as_ref)
     }
+
+    pub(crate) fn into_snapshot(self) -> selected_analysis_facts::CompactFlowSnapshot {
+        selected_analysis_facts::CompactFlowSnapshot::new(std::sync::Arc::new(self.0))
+    }
+
+    pub(crate) fn from_snapshot(
+        snapshot: selected_analysis_facts::CompactFlowSnapshot,
+    ) -> Option<Self> {
+        snapshot
+            .downcast::<std::sync::Arc<[std::sync::Arc<crate::liveness::compute::FunctionFlow>]>>()
+            .map(|flows| Self(std::sync::Arc::clone(&flows)))
+    }
 }
 
 /// Compute and stage validated live ranges directly from compact bitset
@@ -230,12 +242,19 @@ impl StagedOptimizedLiveRanges {
         drop(liveness);
     }
 
-    pub(crate) fn into_parts(self) -> (StagedOptimizedLiveness, ValidatedLiveRanges) {
-        (self.liveness, self.ranges)
+    pub(crate) fn into_parts_with_flows(
+        self,
+    ) -> (
+        StagedOptimizedLiveness,
+        ValidatedLiveRanges,
+        Option<CompactFlows>,
+    ) {
+        (self.liveness, self.ranges, self.compact_flows)
     }
-    pub(crate) fn from_published(
+    pub(crate) fn from_published_with_flows(
         liveness: StagedOptimizedLiveness,
         ranges: ValidatedLiveRanges,
+        compact_flows: Option<CompactFlows>,
     ) -> Self {
         let custody = StagedOptimizedLiveRangeCustodyReceipt {
             core: liveness.custody().core(),
@@ -244,7 +263,7 @@ impl StagedOptimizedLiveRanges {
             liveness,
             ranges,
             custody,
-            compact_flows: None,
+            compact_flows,
         }
     }
     staged_producer_accessors!(
