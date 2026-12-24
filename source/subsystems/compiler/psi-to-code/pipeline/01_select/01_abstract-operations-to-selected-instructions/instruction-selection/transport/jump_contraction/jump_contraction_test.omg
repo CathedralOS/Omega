@@ -448,8 +448,19 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
             def_is_eligible_source: false
         }
     ];
+    mutable fixed_sources: [|ffv|::FixedSourceEntry; 8];
+    mutable aliases: [|ffv|::FixedAliasEntry; 8];
     mutable rewrites: [|ffv|::ForwardRewrite; 4];
-    let rewrite_count: u64 = |ffv|::forward_fixed_views_in_block(0u32, true, true, @insts[..], @mutable vregs[..], @mutable rewrites[..]);
+    let rewrite_count: u64 = |ffv|::forward_fixed_views_in_block_with_scratch(
+        0u32,
+        true,
+        true,
+        @insts[..],
+        @mutable vregs[..],
+        @mutable fixed_sources[..],
+        @mutable aliases[..],
+        @mutable rewrites[..]
+    );
     require_true(rewrite_count == 1u64);
     require_true(rewrites[0u64].inst_index == 2u32 && rewrites[0u64].old_source_register == 1u32 && rewrites[0u64].new_source_register == 0u32);
     require_true(rewrites[0u64].copy_inst_index == 0u32);
@@ -461,24 +472,60 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
     vregs[0u64].total_uses = 1u32;
     vregs[0u64].max_non_term_use_index = 0u32;
     vregs[1u64].total_uses = 1u32;
-    let blocked_count: u64 = |ffv|::forward_fixed_views_in_block(0u32, true, true, @blocked_insts[..], @mutable vregs[..], @mutable rewrites[..]);
+    let blocked_count: u64 = |ffv|::forward_fixed_views_in_block_with_scratch(
+        0u32,
+        true,
+        true,
+        @blocked_insts[..],
+        @mutable vregs[..],
+        @mutable fixed_sources[..],
+        @mutable aliases[..],
+        @mutable rewrites[..]
+    );
     require_true(blocked_count == 0u64);
 
     // Zero-mask entry view must NOT seed a source.
     mutable zero_mask_vregs: [|ffv|::ForwardVregInfo; 4] = vregs;
     zero_mask_vregs[0u64].entry_fixed_mask = 0u64;
-    require_true(|ffv|::forward_fixed_views_in_block(0u32, true, true, @insts[..], @mutable zero_mask_vregs[..], @mutable rewrites[..]) == 0u64);
+    require_true(|ffv|::forward_fixed_views_in_block_with_scratch(
+        0u32,
+        true,
+        true,
+        @insts[..],
+        @mutable zero_mask_vregs[..],
+        @mutable fixed_sources[..],
+        @mutable aliases[..],
+        @mutable rewrites[..]
+    ) == 0u64);
 
     // Out-of-bounds single_fixed_use_inst (>= instructions.length) must block forwarding.
     mutable oob_use_vregs: [|ffv|::ForwardVregInfo; 4] = vregs;
     oob_use_vregs[2u64].single_fixed_use_inst = 10u32;
-    require_true(|ffv|::forward_fixed_views_in_block(0u32, true, true, @insts[..], @mutable oob_use_vregs[..], @mutable rewrites[..]) == 0u64);
+    require_true(|ffv|::forward_fixed_views_in_block_with_scratch(
+        0u32,
+        true,
+        true,
+        @insts[..],
+        @mutable oob_use_vregs[..],
+        @mutable fixed_sources[..],
+        @mutable aliases[..],
+        @mutable rewrites[..]
+    ) == 0u64);
 
     // Intervening instruction with out-of-bounds def_register must fail closed (block forwarding).
     mutable oob_def_insts: [|ffv|::ForwardInstRow; 4] = insts;
     oob_def_insts[1u64].def_register = 99u32;
     mutable oob_def_vregs: [|ffv|::ForwardVregInfo; 4] = vregs;
-    require_true(|ffv|::forward_fixed_views_in_block(0u32, true, true, @oob_def_insts[..], @mutable oob_def_vregs[..], @mutable rewrites[..]) == 0u64);
+    require_true(|ffv|::forward_fixed_views_in_block_with_scratch(
+        0u32,
+        true,
+        true,
+        @oob_def_insts[..],
+        @mutable oob_def_vregs[..],
+        @mutable fixed_sources[..],
+        @mutable aliases[..],
+        @mutable rewrites[..]
+    ) == 0u64);
 
     // Entry-defined registers cannot be deleted as single-def dead copies.
     mutable dead_v1: |ffv|::ForwardVregInfo = vregs[1u64];
@@ -516,10 +563,28 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
     let fresh_insts: [|ffv|::ForwardInstRow; 4] = [fresh_def_row, insts[0u64], insts[2u64], insts[3u64]];
     mutable fresh_ok_vregs: [|ffv|::ForwardVregInfo; 4] = def_vregs;
     fresh_ok_vregs[0u64].is_entry_defined = false;
-    require_true(|ffv|::forward_fixed_views_in_block(0u32, false, false, @fresh_insts[..], @mutable fresh_ok_vregs[..], @mutable rewrites[..]) == 1u64);
+    require_true(|ffv|::forward_fixed_views_in_block_with_scratch(
+        0u32,
+        false,
+        false,
+        @fresh_insts[..],
+        @mutable fresh_ok_vregs[..],
+        @mutable fixed_sources[..],
+        @mutable aliases[..],
+        @mutable rewrites[..]
+    ) == 1u64);
     mutable fresh_entry_vregs: [|ffv|::ForwardVregInfo; 4] = def_vregs;
     fresh_entry_vregs[0u64].is_entry_defined = true;
-    require_true(|ffv|::forward_fixed_views_in_block(0u32, false, false, @fresh_insts[..], @mutable fresh_entry_vregs[..], @mutable rewrites[..]) == 0u64);
+    require_true(|ffv|::forward_fixed_views_in_block_with_scratch(
+        0u32,
+        false,
+        false,
+        @fresh_insts[..],
+        @mutable fresh_entry_vregs[..],
+        @mutable fixed_sources[..],
+        @mutable aliases[..],
+        @mutable rewrites[..]
+    ) == 0u64);
 
     // Settlement prefix-sum map after removing instruction 0 and instruction 2.
     let removed: [bool8; 4] = [true, false, true, false];

@@ -485,16 +485,6 @@ public machine is_range_covered_into(
     }
 }
 
-public machine is_range_covered(
-    written: @[WrittenByteRange],
-    slot_id: u32,
-    start_offset: u32,
-    end_offset: u32
-) -> bool8 {
-    mutable clipped: [ClippedInterval; 16];
-    is_range_covered_into(written, slot_id, start_offset, end_offset, @mutable clipped[..])
-}
-
 public data LocalForwardingPrecheck [copy] {
     should_run: bool8;
     needs_zero_extension_analysis: bool8;
