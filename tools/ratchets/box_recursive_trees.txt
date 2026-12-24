@@ -3,8 +3,7 @@
 # Counts may only fall: use dense arena handles into a flat Arena<T>.
 # Written by `./target/release/xtask check-rules --update-box-recursive-trees`.
 1 source-rust/subsystems/compiler/build/build-time/invocations.rs
-2 source-rust/subsystems/compiler/build/build-time/scalars/demand.rs
-1 source-rust/subsystems/compiler/build/build-time/scalars/scopes.rs
+1 source-rust/subsystems/compiler/build/build-time/scalars/demand.rs
 1 source-rust/subsystems/compiler/build/evaluation/authority/consent/requests.rs
 1 source-rust/subsystems/compiler/build/evaluation/evaluation.rs
 1 source-rust/subsystems/compiler/build/inputs/build_execution/execution_inputs.rs
@@ -52,17 +51,16 @@
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/layout/geometry.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/placed/src/lib.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/internal.rs
-5 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/encoding/encoding.rs
+4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/encoding/encoding.rs
 3 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/fragments/control_flow.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/fragments/functions.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/fragments/origins.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions.rs
-8 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions/exit_requirements.rs
+4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/functions/exit_requirements.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/layout.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/relaxation_record.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence/src/value_ranges.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/operation-operands/src/structural_stores.rs
-2 source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/src/instructions.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/admission/allocator_availability/views.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/legality/containers.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_segment_homes/domains.rs
@@ -72,7 +70,6 @@
 35 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/operations/values.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/publication.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/selected_form_encoding.rs
-2 source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/register_vocabulary.rs
 18 source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/form_effects/mod.rs
 14 source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/machine_effects/machine_effects.rs
 23 source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/form_effects/mod.rs
