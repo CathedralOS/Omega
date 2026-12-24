@@ -814,14 +814,30 @@ public machine guarded_range(
     id: u64,
     initial: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
+    guarded_range_span(table, body.first_block, body.block_count, body.entry_block, prior, arguments, block, id, initial)
+}
+
+public machine guarded_range_span(
+    table: @|scalar|::ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
+    entry_block: u64,
+    prior: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    block: u64,
+    id: u64,
+    initial: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
     transition id == 0 || !initial.valid {
         true -> initial,
-        false -> walk(table, body, prior, arguments, block, id, initial, |scalar|::BooleanGuard { .. }, body.block_count)
+        false -> walk(table, first_block, block_count, entry_block, prior, arguments, block, id, initial, |scalar|::BooleanGuard { .. }, block_count)
     }
 
     machine walk(
         table: @|scalar|::ScalarBlocks,
-        body: @|scalar|::ScalarBodyResult,
+        first_block: u64,
+        block_count: u64,
+        entry_block: u64,
         prior: @[|scalar|::ScalarOperation],
         arguments: @[u64],
         block: u64,
@@ -832,10 +848,10 @@ public machine guarded_range(
     ) -> |ranges|::ScalarInterval
         terminates by remaining {
         transition {
-            remaining == 0 || block >= |scalar|::MAX_BLOCKS || table.rows[block].id == body.entry_block -> current,
+            remaining == 0 || block >= |scalar|::MAX_BLOCKS || table.rows[block].id == entry_block -> current,
             _ -> {
                 let row: |scalar|::ScalarBlock = table.rows[block];
-                let from: u64 = |crash_guards|::unique_predecessor(table, body, row.id);
+                let from: u64 = |crash_guards|::unique_predecessor_span(table, first_block, block_count, row.id);
                 transition from < |scalar|::MAX_BLOCKS {
                     false -> current,
                     true -> {
@@ -853,7 +869,7 @@ public machine guarded_range(
                             supplied.value != 0 -> supplied,
                             _ -> wanted
                         };
-                        walk(table, body, prior, arguments, from, id, narrowed, next, remaining - 1)
+                        walk(table, first_block, block_count, entry_block, prior, arguments, from, id, narrowed, next, remaining - 1)
                     }
                 }
             }

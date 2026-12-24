@@ -1055,12 +1055,21 @@ public machine block_index(
     body: @ScalarBodyResult,
     id: u64,
     remaining: u64
+) -> u64 {
+    block_index_span(table, body.first_block, id, remaining)
+}
+
+public machine block_index_span(
+    table: @ScalarBlocks,
+    first_block: u64,
+    id: u64,
+    remaining: u64
 ) -> u64
     terminates by remaining {
     transition {
-        body.first_block > MAX_BLOCKS || remaining == 0 || remaining > MAX_BLOCKS - body.first_block -> MAX_BLOCKS,
-        table.rows[body.first_block + remaining - 1].id == id -> (body.first_block + remaining - 1),
-        _ -> block_index(table, body, id, remaining - 1)
+        first_block > MAX_BLOCKS || remaining == 0 || remaining > MAX_BLOCKS - first_block -> MAX_BLOCKS,
+        table.rows[first_block + remaining - 1].id == id -> (first_block + remaining - 1),
+        _ -> block_index_span(table, first_block, id, remaining - 1)
     }
 }
 
@@ -1146,6 +1155,18 @@ public machine impossible_crash_guard(
     target: u64
 ) -> BooleanGuard {
     |crash_guards|::impossible_crash_guard(table, body, ops, target)
+}
+
+public machine impossible_crash_guard_span(
+    table: @ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
+    entry_block: u64,
+    operation_count: u64,
+    ops: @[ScalarOperation],
+    target: u64
+) -> BooleanGuard {
+    |crash_guards|::impossible_crash_guard_span(table, first_block, block_count, entry_block, operation_count, ops, target)
 }
 
 public machine declared_crash(
@@ -1651,6 +1672,20 @@ public machine guarded_range(
     initial: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
     |range_evidence|::guarded_range(table, body, prior, arguments, block, id, initial)
+}
+
+public machine guarded_range_span(
+    table: @ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
+    entry_block: u64,
+    prior: @[ScalarOperation],
+    arguments: @[u64],
+    block: u64,
+    id: u64,
+    initial: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    |range_evidence|::guarded_range_span(table, first_block, block_count, entry_block, prior, arguments, block, id, initial)
 }
 
 public machine term_range(
