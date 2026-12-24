@@ -15,6 +15,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {wire}/record_views.omg as views;
 use {backend_target}/target_profile.omg as targets;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const MAX_MEMBERS: u64 = 4096u64;
 public const MAX_RETAINED_MEMBERS: u64 = 32u64;
@@ -198,7 +199,7 @@ public machine collect(
     expected: @[u8],
     workspace: @mutable Workspace
 ) -> Result
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
     blocks? collect_range(host, 0, host.registrations.count, profile, expected, workspace)
@@ -215,7 +216,7 @@ public machine collect_one(
     expected: @[u8],
     workspace: @mutable Workspace
 ) -> Result
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
     blocks? collect_range(host, slot, slot +| 1, profile, expected, workspace)
@@ -229,7 +230,7 @@ machine collect_range(
     expected: @[u8],
     workspace: @mutable Workspace
 ) -> Result
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
     workspace.batch.count = 0;

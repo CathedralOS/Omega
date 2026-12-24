@@ -24,6 +24,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/record_views.omg as views;
@@ -32,6 +33,9 @@ const MAX_EDIT_SOURCE_BYTES: u64 = 65536u64;
 const MAX_POOL_BYTES: u64 = 65536u64;
 const MAX_IMPORT_ALIASES: u64 = 64u64;
 const MAX_ROOT_GIT_EDGES: u64 = 16u64;
+const STATEMENT_SCRATCH_BYTES: u64 = 8192u64;
+const MANUAL_CURRENT_BYTES: u64 = 2048u64;
+const EDGES_POOL_BYTES: u64 = 8192u64;
 
 public data BuildEditResult [copy] {
     case Ready(changed: bool8, expected_sha256: [u8; 32], replacement_length: u64);
@@ -76,13 +80,145 @@ data EditWorkspace {
     parsed: |syntax|::ParsedText;
     before: TranslatedBuild;
     after: TranslatedBuild;
-    statement_scratch: [u8; 8192];
-    inserted_scratch: [u8; MAX_EDIT_SOURCE_BYTES];
-    replacement_buf: [u8; MAX_EDIT_SOURCE_BYTES];
-    working_source: [u8; MAX_EDIT_SOURCE_BYTES];
-    manual_current_buf: [u8; 2048];
     edges: [|accepted_graph|::RootGitEdge; MAX_ROOT_GIT_EDGES];
-    edges_pool: [u8; 8192];
+}
+
+data EditBuffers [linear] {
+    statement_scratch: |db|::DynamicBuffer<u8>;
+    inserted_scratch: |db|::DynamicBuffer<u8>;
+    replacement_buf: |db|::DynamicBuffer<u8>;
+    working_source: |db|::DynamicBuffer<u8>;
+    manual_current_buf: |db|::DynamicBuffer<u8>;
+    edges_pool: |db|::DynamicBuffer<u8>;
+}
+
+data EditBuffersOutcome {
+    case Ok(buffers: EditBuffers);
+    case Failed;
+}
+
+machine allocate_bytes_buffer(
+    initial_length: u64
+) -> |db|::CreateOutcome<u8>
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<u8>(initial_length) {
+        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u8>::Failed,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<u8>(move buffer, initial_length) {
+                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<u8>::Ok { buffer: move sized },
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u8>(move unchanged);
+                    |db|::CreateOutcome::<u8>::Failed
+                }
+            }
+    }
+}
+
+machine release_edit_buffers(
+    buffers: EditBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        statement_scratch,
+        inserted_scratch,
+        replacement_buf,
+        working_source,
+        manual_current_buf,
+        edges_pool
+    } = move buffers;
+    |db|::release::<u8>(move edges_pool);
+    |db|::release::<u8>(move manual_current_buf);
+    |db|::release::<u8>(move working_source);
+    |db|::release::<u8>(move replacement_buf);
+    |db|::release::<u8>(move inserted_scratch);
+    |db|::release::<u8>(move statement_scratch);
+}
+
+machine allocate_edit_buffers(
+) -> EditBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition allocate_bytes_buffer(STATEMENT_SCRATCH_BYTES) {
+        |db|::CreateOutcome::Failed -> EditBuffersOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as statement_scratch } -> {
+            transition allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u8>(move statement_scratch);
+                    EditBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as inserted_scratch } -> {
+                    allocate_edit_buffers_mid(move statement_scratch, move inserted_scratch)
+                }
+            }
+        }
+    }
+}
+
+machine allocate_edit_buffers_mid(
+    statement_scratch: |db|::DynamicBuffer<u8>,
+    inserted_scratch: |db|::DynamicBuffer<u8>
+) -> EditBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<u8>(move inserted_scratch);
+            |db|::release::<u8>(move statement_scratch);
+            EditBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as replacement_buf } -> {
+            transition allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u8>(move replacement_buf);
+                    |db|::release::<u8>(move inserted_scratch);
+                    |db|::release::<u8>(move statement_scratch);
+                    EditBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as working_source } -> {
+                    allocate_edit_buffers_tail(move statement_scratch, move inserted_scratch, move replacement_buf, move working_source)
+                }
+            }
+        }
+    }
+}
+
+machine allocate_edit_buffers_tail(
+    statement_scratch: |db|::DynamicBuffer<u8>,
+    inserted_scratch: |db|::DynamicBuffer<u8>,
+    replacement_buf: |db|::DynamicBuffer<u8>,
+    working_source: |db|::DynamicBuffer<u8>
+) -> EditBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition allocate_bytes_buffer(MANUAL_CURRENT_BYTES) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<u8>(move working_source);
+            |db|::release::<u8>(move replacement_buf);
+            |db|::release::<u8>(move inserted_scratch);
+            |db|::release::<u8>(move statement_scratch);
+            EditBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as manual_current_buf } -> {
+            transition allocate_bytes_buffer(EDGES_POOL_BYTES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u8>(move manual_current_buf);
+                    |db|::release::<u8>(move working_source);
+                    |db|::release::<u8>(move replacement_buf);
+                    |db|::release::<u8>(move inserted_scratch);
+                    |db|::release::<u8>(move statement_scratch);
+                    EditBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as edges_pool } ->
+                    EditBuffersOutcome::Ok {
+                        buffers: EditBuffers {
+                            statement_scratch: move statement_scratch,
+                            inserted_scratch: move inserted_scratch,
+                            replacement_buf: move replacement_buf,
+                            working_source: move working_source,
+                            manual_current_buf: move manual_current_buf,
+                            edges_pool: move edges_pool
+                        }
+                    }
+            }
+        }
+    }
 }
 
 data SpanLookup [copy] {
@@ -898,6 +1034,7 @@ machine plan_install_in_workspace(
     request_bytes: @[u8],
     request: @|edit|::DependencyRequest,
     work: @mutable EditWorkspace,
+    bufs: @mutable EditBuffers,
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8]
 ) -> BuildEditResult
@@ -915,6 +1052,7 @@ machine plan_install_in_workspace(
                 selection_kind: request.selection_kind,
                 selection_package: request.selection_package
             };
+            let edges_pool_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.edges_pool);
             let norm_ok: bool8 = match !needs_head_default {
                 true -> true,
                 false -> {
@@ -922,16 +1060,16 @@ machine plan_install_in_workspace(
                     let primary_src: @[u8] = slice_arg(request_bytes, request.primary);
                     let sel_src: @[u8] = slice_arg(request_bytes, request.selection_package);
                     let head_src: @[u8] = "HEAD";
-                    match alias_src.length <= 2048u64 && primary_src.length <= 4096u64 && sel_src.length <= 2048u64 && alias_src.length + primary_src.length + sel_src.length + head_src.length <= work.edges_pool.length {
+                    match alias_src.length <= 2048u64 && primary_src.length <= 4096u64 && sel_src.length <= 2048u64 && alias_src.length + primary_src.length + sel_src.length + head_src.length <= edges_pool_mut.length {
                         false -> false,
                         true -> {
-                            let a_span: |views|::FieldSpan = append_to_edges_pool(@mutable work.edges_pool[..], 0u64, alias_src);
+                            let a_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, 0u64, alias_src);
                             let u1: u64 = alias_src.length;
-                            let p_span: |views|::FieldSpan = append_to_edges_pool(@mutable work.edges_pool[..], u1, primary_src);
+                            let p_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, u1, primary_src);
                             let u2: u64 = u1 + primary_src.length;
-                            let r_span: |views|::FieldSpan = append_to_edges_pool(@mutable work.edges_pool[..], u2, head_src);
+                            let r_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, u2, head_src);
                             let u3: u64 = u2 + head_src.length;
-                            let s_span: |views|::FieldSpan = append_to_edges_pool(@mutable work.edges_pool[..], u3, sel_src);
+                            let s_span: |views|::FieldSpan = append_to_edges_pool(edges_pool_mut, u3, sel_src);
                             normalized_req.alias = a_span;
                             normalized_req.primary = p_span;
                             normalized_req.revision = r_span;
@@ -943,110 +1081,139 @@ machine plan_install_in_workspace(
             };
             transition !norm_ok {
                 true -> BuildEditResult::Unavailable,
-                false -> {
-                    let effective_req_bytes: @[u8] = match needs_head_default {
-                        true -> @work.edges_pool[..],
-                        false -> request_bytes
-                    };
-                    let proj_err: u8 = parse_and_project(source, @mutable work.parsed, @mutable work.before);
-                    transition {
-                        proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
-                        proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
-                        _ -> {
-                            let rstart: u64 = work.before.receiver_span.start;
-                            let rlen: u64 = work.before.receiver_span.len;
-                            transition rstart <= work.before.pool.length && rlen <= work.before.pool.length - rstart && work.before.alias_count <= work.before.aliases.length {
+                false ->
+                    match needs_head_default {
+                        true ->
+                            finish_plan_install(
+                                source,
+                                |db|::as_slice::<u8>(@bufs.edges_pool),
+                                @normalized_req,
+                                work,
+                                |db|::as_mut_slice::<u8>(@mutable bufs.statement_scratch),
+                                |db|::as_mut_slice::<u8>(@mutable bufs.inserted_scratch),
+                                |db|::as_mut_slice::<u8>(@mutable bufs.replacement_buf),
+                                manual_proposal_out,
+                                replacement_out
+                            ),
+                        false ->
+                            finish_plan_install(
+                                source,
+                                request_bytes,
+                                @normalized_req,
+                                work,
+                                |db|::as_mut_slice::<u8>(@mutable bufs.statement_scratch),
+                                |db|::as_mut_slice::<u8>(@mutable bufs.inserted_scratch),
+                                |db|::as_mut_slice::<u8>(@mutable bufs.replacement_buf),
+                                manual_proposal_out,
+                                replacement_out
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine finish_plan_install(
+    source: @[u8],
+    effective_req_bytes: @[u8],
+    normalized_req: @|edit|::DependencyRequest,
+    work: @mutable EditWorkspace,
+    statement_scratch: @mutable [u8],
+    inserted_scratch: @mutable [u8],
+    replacement_mut: @mutable [u8],
+    manual_proposal_out: @mutable [u8],
+    replacement_out: @mutable [u8]
+) -> BuildEditResult
+    crashes? Trap {
+    let proj_err: u8 = parse_and_project(source, @mutable work.parsed, @mutable work.before);
+    transition {
+        proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
+        proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
+        _ -> {
+            let rstart: u64 = work.before.receiver_span.start;
+            let rlen: u64 = work.before.receiver_span.len;
+            transition rstart <= work.before.pool.length && rlen <= work.before.pool.length - rstart && work.before.alias_count <= work.before.aliases.length {
+                false -> BuildEditResult::Unavailable,
+                true -> {
+                    let receiver: @[u8] = @work.before.pool[rstart..rstart + rlen];
+                    let layout: |edit|::LayoutDiscovery = discover_build_layout(source, @work.parsed, receiver);
+                    let outcome: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
+                        source,
+                        @work.before.pool[..],
+                        @work.before.projected_rows[..],
+                        work.before.projected_count,
+                        receiver,
+                        @work.before.aliases[0u64..work.before.alias_count],
+                        @work.before.pool[..],
+                        layout,
+                        effective_req_bytes,
+                        normalized_req,
+                        statement_scratch,
+                        inserted_scratch,
+                        replacement_mut,
+                        manual_proposal_out
+                    );
+                    transition outcome.status {
+                        |edit|::EditPlanStatus::Unchanged -> {
+                            transition source.length <= replacement_out.length {
                                 false -> BuildEditResult::Unavailable,
                                 true -> {
-                                    let receiver: @[u8] = @work.before.pool[rstart..rstart + rlen];
-                                    let layout: |edit|::LayoutDiscovery = discover_build_layout(source, @work.parsed, receiver);
-                                    let outcome: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
-                                        source,
-                                        @work.before.pool[..],
-                                        @work.before.projected_rows[..],
-                                        work.before.projected_count,
-                                        receiver,
-                                        @work.before.aliases[0u64..work.before.alias_count],
-                                        @work.before.pool[..],
-                                        layout,
-                                        effective_req_bytes,
-                                        @normalized_req,
-                                        @mutable work.statement_scratch[..],
-                                        @mutable work.inserted_scratch[..],
-                                        @mutable work.replacement_buf[..],
-                                        manual_proposal_out
-                                    );
-                                    transition outcome.status {
-                                        |edit|::EditPlanStatus::Unchanged -> {
-                                            transition source.length <= replacement_out.length {
-                                                false -> BuildEditResult::Unavailable,
-                                                true -> {
-                                                    copy_bytes_loop(replacement_out, 0u64, source, 0u64);
-                                                    BuildEditResult::Ready {
-                                                        changed: false,
-                                                        expected_sha256: outcome.expected_sha256,
-                                                        replacement_length: source.length
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        |edit|::EditPlanStatus::Manual { reason } ->
-                                            BuildEditResult::Manual {
-                                                reason: reason,
-                                                proposal_length: outcome.manual_proposal_length
-                                            },
-                                        |edit|::EditPlanStatus::Automatic -> {
-                                            transition outcome.replacement_length <= work.replacement_buf.length {
-                                                false -> BuildEditResult::Unavailable,
-                                                true -> {
-                                                    let after_err: u8 = parse_and_project(
-                                                        @work.replacement_buf[0u64..outcome.replacement_length],
-                                                        @mutable work.parsed,
-                                                        @mutable work.after
-                                                    );
-                                                    let roundtrip_ok: bool8 = after_err == |projection|::PROJ_OK && |edit|::verify_dependency_addition_roundtrip(
-                                                        @work.before.pool[..],
-                                                        @work.before.projected_rows[..],
-                                                        work.before.projected_count,
-                                                        effective_req_bytes,
-                                                        @normalized_req,
-                                                        @work.after.pool[..],
-                                                        @work.after.projected_rows[..],
-                                                        work.after.projected_count
-                                                    );
-                                                    match roundtrip_ok {
-                                                        true -> {
-                                                            transition outcome.replacement_length <= replacement_out.length {
-                                                                false -> BuildEditResult::Unavailable,
-                                                                true -> {
-                                                                    copy_bytes_loop(
-                                                                        replacement_out,
-                                                                        0u64,
-                                                                        @work.replacement_buf[0u64..outcome.replacement_length],
-                                                                        0u64
-                                                                    );
-                                                                    BuildEditResult::Ready {
-                                                                        changed: true,
-                                                                        expected_sha256: outcome.expected_sha256,
-                                                                        replacement_length: outcome.replacement_length
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        false ->
-                                                            BuildEditResult::Manual {
-                                                                reason: |edit|::ManualReason::GeneratedEditRejected,
-                                                                proposal_length: outcome.manual_proposal_length
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        _ -> BuildEditResult::Unavailable
+                                    copy_bytes_loop(replacement_out, 0u64, source, 0u64);
+                                    BuildEditResult::Ready {
+                                        changed: false,
+                                        expected_sha256: outcome.expected_sha256,
+                                        replacement_length: source.length
                                     }
                                 }
                             }
-                        }
+                        },
+                        |edit|::EditPlanStatus::Manual { reason } -> BuildEditResult::Manual {
+                                reason: reason,
+                                proposal_length: outcome.manual_proposal_length
+                            },
+                        |edit|::EditPlanStatus::Automatic -> {
+                            transition outcome.replacement_length <= replacement_mut.length {
+                                false -> BuildEditResult::Unavailable,
+                                true -> {
+                                    let after_err: u8 = parse_and_project(
+                                        @replacement_mut[0u64..outcome.replacement_length],
+                                        @mutable work.parsed,
+                                        @mutable work.after
+                                    );
+                                    let roundtrip_ok: bool8 = after_err == |projection|::PROJ_OK && |edit|::verify_dependency_addition_roundtrip(
+                                        @work.before.pool[..],
+                                        @work.before.projected_rows[..],
+                                        work.before.projected_count,
+                                        effective_req_bytes,
+                                        normalized_req,
+                                        @work.after.pool[..],
+                                        @work.after.projected_rows[..],
+                                        work.after.projected_count
+                                    );
+                                    match roundtrip_ok {
+                                        true -> {
+                                            transition outcome.replacement_length <= replacement_out.length {
+                                                false -> BuildEditResult::Unavailable,
+                                                true -> {
+                                                    copy_bytes_loop(replacement_out, 0u64, @replacement_mut[0u64..outcome.replacement_length], 0u64);
+                                                    BuildEditResult::Ready {
+                                                        changed: true,
+                                                        expected_sha256: outcome.expected_sha256,
+                                                        replacement_length: outcome.replacement_length
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false ->
+                                            BuildEditResult::Manual {
+                                                reason: |edit|::ManualReason::GeneratedEditRejected,
+                                                proposal_length: outcome.manual_proposal_length
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> BuildEditResult::Unavailable
                     }
                 }
             }
@@ -1056,6 +1223,7 @@ machine plan_install_in_workspace(
 
 machine apply_root_git_edges_loop(
     work: @mutable EditWorkspace,
+    bufs: @mutable EditBuffers,
     edge_count: u64,
     edge_index: u64,
     current_source_len: u64,
@@ -1067,128 +1235,135 @@ machine apply_root_git_edges_loop(
 ) -> BuildEditResult
     requires edge_count <= work.edges.length
     requires edge_index <= edge_count
-    requires current_source_len <= work.working_source.length
+    requires current_source_len <= MAX_EDIT_SOURCE_BYTES
     terminates by edge_count - edge_index
     crashes? Trap {
-    transition edge_index < edge_count {
-        false -> {
-            transition current_source_len <= replacement_out.length {
-                false -> BuildEditResult::Unavailable,
-                true -> {
-                    copy_bytes_loop(replacement_out, 0u64, @work.working_source[0u64..current_source_len], 0u64);
-                    BuildEditResult::Ready {
-                        changed: any_changed,
-                        expected_sha256: initial_sha256,
-                        replacement_length: current_source_len
-                    }
-                }
-            }
-        },
+    let working_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.working_source);
+    let replacement_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.replacement_buf);
+    let edges_pool_slice: @[u8] = |db|::as_slice::<u8>(@bufs.edges_pool);
+    transition current_source_len <= working_slice.length {
+        false -> BuildEditResult::Unavailable,
         true -> {
-            let edge: |accepted_graph|::RootGitEdge = work.edges[edge_index];
-            let accepted_req: |edit|::DependencyRequest = |edit|::DependencyRequest {
-                source_kind: |rendering|::SRC_GIT,
-                has_alias: edge.has_alias,
-                alias: edge.alias,
-                primary: edge.repository,
-                revision: edge.revision,
-                selection_kind: match edge.selection_named {
-                    true -> |rendering|::SEL_NAMED,
-                    false -> |rendering|::SEL_ROOT
+            transition edge_index < edge_count {
+                false -> {
+                    transition current_source_len <= replacement_out.length {
+                        false -> BuildEditResult::Unavailable,
+                        true -> {
+                            copy_bytes_loop(replacement_out, 0u64, @working_slice[0u64..current_source_len], 0u64);
+                            BuildEditResult::Ready {
+                                changed: any_changed,
+                                expected_sha256: initial_sha256,
+                                replacement_length: current_source_len
+                            }
+                        }
+                    }
                 },
-                selection_package: edge.selection_package
-            };
-            let proj_err: u8 = parse_and_project(@work.working_source[0u64..current_source_len], @mutable work.parsed, @mutable work.before);
-            transition {
-                proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
-                proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
-                work.before.projected_count > work.before.projected_rows.length -> BuildEditResult::Unavailable,
-                _ -> {
-                    let rev_lookup: SpanLookup = find_matched_git_revision_span(@work.before, @work.edges_pool[..], @accepted_req, 0u64);
-                    let outcome: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
-                        @work.working_source[0u64..current_source_len],
-                        @work.before.pool[..],
-                        @work.before.projected_rows[..],
-                        work.before.projected_count,
-                        edge.purpose_is_product,
-                        @work.edges_pool[..],
-                        @accepted_req,
-                        next_revision,
-                        rev_lookup.found,
-                        rev_lookup.span,
-                        @mutable work.replacement_buf[..],
-                        @mutable work.manual_current_buf[..],
-                        manual_proposal_out
-                    );
-                    transition outcome.status {
-                        |edit|::EditPlanStatus::Unchanged ->
-                            apply_root_git_edges_loop(
-                                work,
-                                edge_count,
-                                edge_index + 1u64,
-                                current_source_len,
-                                any_changed,
-                                initial_sha256,
+                true -> {
+                    let edge: |accepted_graph|::RootGitEdge = work.edges[edge_index];
+                    let accepted_req: |edit|::DependencyRequest = |edit|::DependencyRequest {
+                        source_kind: |rendering|::SRC_GIT,
+                        has_alias: edge.has_alias,
+                        alias: edge.alias,
+                        primary: edge.repository,
+                        revision: edge.revision,
+                        selection_kind: match edge.selection_named {
+                            true -> |rendering|::SEL_NAMED,
+                            false -> |rendering|::SEL_ROOT
+                        },
+                        selection_package: edge.selection_package
+                    };
+                    let proj_err: u8 = parse_and_project(@working_slice[0u64..current_source_len], @mutable work.parsed, @mutable work.before);
+                    transition {
+                        proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
+                        proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
+                        work.before.projected_count > work.before.projected_rows.length -> BuildEditResult::Unavailable,
+                        _ -> {
+                            let rev_lookup: SpanLookup = find_matched_git_revision_span(@work.before, edges_pool_slice, @accepted_req, 0u64);
+                            let outcome: |edit|::EditPlanOutcome = |edit|::plan_git_revision_from_projected(
+                                @working_slice[0u64..current_source_len],
+                                @work.before.pool[..],
+                                @work.before.projected_rows[..],
+                                work.before.projected_count,
+                                edge.purpose_is_product,
+                                edges_pool_slice,
+                                @accepted_req,
                                 next_revision,
-                                manual_proposal_out,
-                                replacement_out
-                            ),
-                        |edit|::EditPlanStatus::Manual { reason } -> BuildEditResult::Manual {
-                                reason: reason,
-                                proposal_length: outcome.manual_proposal_length
-                            },
-                        |edit|::EditPlanStatus::ExpectedGitDependency -> BuildEditResult::ExpectedGitDependency,
-                        |edit|::EditPlanStatus::Automatic -> {
-                            transition outcome.replacement_length <= work.replacement_buf.length && outcome.replacement_length <= work.working_source.length {
-                                false -> BuildEditResult::Unavailable,
-                                true -> {
-                                    let after_err: u8 = parse_and_project(
-                                        @work.replacement_buf[0u64..outcome.replacement_length],
-                                        @mutable work.parsed,
-                                        @mutable work.after
-                                    );
-                                    let roundtrip_ok: bool8 = after_err == |projection|::PROJ_OK && |edit|::verify_git_revision_roundtrip(
-                                        @work.before.pool[..],
-                                        @work.before.projected_rows[..],
-                                        work.before.projected_count,
-                                        outcome.matched_row_index,
-                                        @work.edges_pool[..],
-                                        @accepted_req,
+                                rev_lookup.found,
+                                rev_lookup.span,
+                                replacement_slice,
+                                |db|::as_mut_slice::<u8>(@mutable bufs.manual_current_buf),
+                                manual_proposal_out
+                            );
+                            transition outcome.status {
+                                |edit|::EditPlanStatus::Unchanged ->
+                                    apply_root_git_edges_loop(
+                                        work,
+                                        bufs,
+                                        edge_count,
+                                        edge_index + 1u64,
+                                        current_source_len,
+                                        any_changed,
+                                        initial_sha256,
                                         next_revision,
-                                        @work.after.pool[..],
-                                        @work.after.projected_rows[..],
-                                        work.after.projected_count
-                                    );
-                                    transition !roundtrip_ok {
-                                        true ->
-                                            BuildEditResult::Manual {
-                                                reason: |edit|::ManualReason::GeneratedEditRejected,
-                                                proposal_length: outcome.manual_proposal_length
-                                            },
-                                        false -> {
-                                            copy_bytes_loop(
-                                                @mutable work.working_source[..],
-                                                0u64,
-                                                @work.replacement_buf[0u64..outcome.replacement_length],
-                                                0u64
+                                        manual_proposal_out,
+                                        replacement_out
+                                    ),
+                                |edit|::EditPlanStatus::Manual { reason } ->
+                                    BuildEditResult::Manual {
+                                        reason: reason,
+                                        proposal_length: outcome.manual_proposal_length
+                                    },
+                                |edit|::EditPlanStatus::ExpectedGitDependency -> BuildEditResult::ExpectedGitDependency,
+                                |edit|::EditPlanStatus::Automatic -> {
+                                    transition outcome.replacement_length <= replacement_slice.length && outcome.replacement_length <= working_slice.length
+                                            && outcome.replacement_length <= MAX_EDIT_SOURCE_BYTES {
+                                        false -> BuildEditResult::Unavailable,
+                                        true -> {
+                                            let after_err: u8 = parse_and_project(
+                                                @replacement_slice[0u64..outcome.replacement_length],
+                                                @mutable work.parsed,
+                                                @mutable work.after
                                             );
-                                            apply_root_git_edges_loop(
-                                                work,
-                                                edge_count,
-                                                edge_index + 1u64,
-                                                outcome.replacement_length,
-                                                true,
-                                                initial_sha256,
+                                            let roundtrip_ok: bool8 = after_err == |projection|::PROJ_OK && |edit|::verify_git_revision_roundtrip(
+                                                @work.before.pool[..],
+                                                @work.before.projected_rows[..],
+                                                work.before.projected_count,
+                                                outcome.matched_row_index,
+                                                edges_pool_slice,
+                                                @accepted_req,
                                                 next_revision,
-                                                manual_proposal_out,
-                                                replacement_out
-                                            )
+                                                @work.after.pool[..],
+                                                @work.after.projected_rows[..],
+                                                work.after.projected_count
+                                            );
+                                            transition !roundtrip_ok {
+                                                true ->
+                                                    BuildEditResult::Manual {
+                                                        reason: |edit|::ManualReason::GeneratedEditRejected,
+                                                        proposal_length: outcome.manual_proposal_length
+                                                    },
+                                                false -> {
+                                                    copy_bytes_loop(working_slice, 0u64, @replacement_slice[0u64..outcome.replacement_length], 0u64);
+                                                    apply_root_git_edges_loop(
+                                                        work,
+                                                        bufs,
+                                                        edge_count,
+                                                        edge_index + 1u64,
+                                                        outcome.replacement_length,
+                                                        true,
+                                                        initial_sha256,
+                                                        next_revision,
+                                                        manual_proposal_out,
+                                                        replacement_out
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
-                                }
+                                },
+                                _ -> BuildEditResult::Unavailable
                             }
-                        },
-                        _ -> BuildEditResult::Unavailable
+                        }
                     }
                 }
             }
@@ -1203,18 +1378,21 @@ machine plan_update_revision_in_workspace(
     argument_bytes: @[u8],
     next_revision: @[u8],
     work: @mutable EditWorkspace,
+    bufs: @mutable EditBuffers,
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8]
 ) -> BuildEditResult
     crashes? Trap {
-    transition source.length > work.working_source.length {
+    let working_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.working_source);
+    let edges_pool_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.edges_pool);
+    transition source.length > working_slice.length || source.length > MAX_EDIT_SOURCE_BYTES {
         true -> BuildEditResult::Unavailable,
         false -> {
             let extracted: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
                 lock_bytes,
                 selection_span,
                 argument_bytes,
-                @mutable work.edges_pool[..],
+                edges_pool_slice,
                 @mutable work.edges[..]
             );
             transition {
@@ -1225,9 +1403,10 @@ machine plan_update_revision_in_workspace(
                     BuildEditResult::InvalidAcceptedGraph,
                 _ -> {
                     let initial_digest: [u8; 32] = |rendering|::source_digest(source);
-                    copy_bytes_loop(@mutable work.working_source[..], 0u64, source, 0u64);
+                    copy_bytes_loop(working_slice, 0u64, source, 0u64);
                     apply_root_git_edges_loop(
                         work,
+                        bufs,
                         extracted.edge_count,
                         0u64,
                         source.length,
@@ -1251,10 +1430,29 @@ machine run_install_in_slots(
     replacement_out: @mutable [u8],
     slots: @mutable [EditWorkspace]
 ) -> BuildEditResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition slots.length > 0u64 {
         false -> BuildEditResult::Unavailable,
-        true -> plan_install_in_workspace(source, request_bytes, request, @mutable slots[0u64], manual_proposal_out, replacement_out)
+        true -> {
+            transition allocate_edit_buffers() {
+                EditBuffersOutcome::Failed -> BuildEditResult::Unavailable,
+                EditBuffersOutcome::Ok { buffers as owned_bufs } -> {
+                    mutable bufs: EditBuffers = move owned_bufs;
+                    let result: BuildEditResult = plan_install_in_workspace(
+                        source,
+                        request_bytes,
+                        request,
+                        @mutable slots[0u64],
+                        @mutable bufs,
+                        manual_proposal_out,
+                        replacement_out
+                    );
+                    release_edit_buffers(move bufs);
+                    result
+                }
+            }
+        }
     }
 }
 
@@ -1268,20 +1466,31 @@ machine run_update_revision_in_slots(
     replacement_out: @mutable [u8],
     slots: @mutable [EditWorkspace]
 ) -> BuildEditResult
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition slots.length > 0u64 {
         false -> BuildEditResult::Unavailable,
-        true ->
-            plan_update_revision_in_workspace(
-                source,
-                lock_bytes,
-                selection_span,
-                argument_bytes,
-                next_revision,
-                @mutable slots[0u64],
-                manual_proposal_out,
-                replacement_out
-            )
+        true -> {
+            transition allocate_edit_buffers() {
+                EditBuffersOutcome::Failed -> BuildEditResult::Unavailable,
+                EditBuffersOutcome::Ok { buffers as owned_bufs } -> {
+                    mutable bufs: EditBuffers = move owned_bufs;
+                    let result: BuildEditResult = plan_update_revision_in_workspace(
+                        source,
+                        lock_bytes,
+                        selection_span,
+                        argument_bytes,
+                        next_revision,
+                        @mutable slots[0u64],
+                        @mutable bufs,
+                        manual_proposal_out,
+                        replacement_out
+                    );
+                    release_edit_buffers(move bufs);
+                    result
+                }
+            }
+        }
     }
 }
 

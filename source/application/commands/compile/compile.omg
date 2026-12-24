@@ -61,9 +61,9 @@ public machine list_profiles(
 }
 
 const DUMP_DECL_INITIAL_BYTES: u64 = 65536u64;
+const DUMP_IDS_INITIAL_COUNT: u64 = 1024u64;
 
 data DumpScratch {
-    ids: [|prefix|::IdentitySlot; 1024];
     metadata: |mi|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
 }
@@ -132,6 +132,46 @@ machine emit_psi_dumps_in_slot(
     reaches |process|::StandardError + |vm|::OsPageMemory
     terminates?
     crashes? Trap {
+    transition |db|::allocate::<|prefix|::IdentitySlot>(DUMP_IDS_INITIAL_COUNT) {
+        |db|::CreateOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("omega: could not allocate --dump-* identity buffer");
+            false
+        },
+        |db|::CreateOutcome::Ok { buffer as id_raw } ->
+            match |db|::resize_zeroed::<|prefix|::IdentitySlot>(move id_raw, DUMP_IDS_INITIAL_COUNT) {
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<|prefix|::IdentitySlot>(move unchanged);
+                    |err|::ErrorConsole::write_line("omega: could not allocate --dump-* identity buffer");
+                    false
+                },
+                |db|::GrowOutcome::Ok { buffer as sized_ids } -> {
+                    mutable active_ids: |db|::DynamicBuffer<|prefix|::IdentitySlot> = move sized_ids;
+                    let ok: bool8 = emit_psi_dumps_with_ids(
+                        scope,
+                        artifact,
+                        request,
+                        emission,
+                        slot,
+                        |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable active_ids)
+                    );
+                    |db|::release::<|prefix|::IdentitySlot>(move active_ids);
+                    ok
+                }
+            }
+    }
+}
+
+machine emit_psi_dumps_with_ids(
+    scope: @[u8],
+    artifact: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    emission: @|executable|::Workspace,
+    slot: @mutable DumpScratch,
+    ids: @mutable [|prefix|::IdentitySlot]
+) -> bool8
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
     transition |db|::allocate::<u8>(DUMP_DECL_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: could not allocate --dump-* declaration buffer");
@@ -146,7 +186,7 @@ machine emit_psi_dumps_in_slot(
                 },
                 |db|::GrowOutcome::Ok { buffer as sized } -> {
                     mutable active: |db|::DynamicBuffer<u8> = move sized;
-                    let ok: bool8 = emit_psi_dumps_with_decls(scope, artifact, request, emission, slot, |db|::as_mut_slice::<u8>(@mutable active));
+                    let ok: bool8 = emit_psi_dumps_with_decls(scope, artifact, request, emission, slot, ids, |db|::as_mut_slice::<u8>(@mutable active));
                     |db|::release::<u8>(move active);
                     ok
                 }
@@ -160,12 +200,13 @@ machine emit_psi_dumps_with_decls(
     request: |compile|::ProjectBuildRequest,
     emission: @|executable|::Workspace,
     slot: @mutable DumpScratch,
+    ids: @mutable [|prefix|::IdentitySlot],
     declarations: @mutable [u8]
 ) -> bool8
     reaches |process|::StandardError
     terminates?
     crashes? Trap {
-    match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), @mutable slot.ids[..], declarations, @mutable slot.metadata, @mutable slot.tables) {
+    match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), ids, declarations, @mutable slot.metadata, @mutable slot.tables) {
         |mi|::ModuleInspection::Module { summary } -> {
             write_dump_sections(scope, @summary, request, emission);
             true
