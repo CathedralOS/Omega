@@ -1949,33 +1949,48 @@ pub(super) fn forward_split_store32_to_load64(
     }
     let (has_settlements, settled_blocks) = collect_settled_blocks(function);
     let block_count = function.blocks.len();
-    let mut pred_count: Vec<usize> = vec![0; block_count];
-    let mut single_pred_jump: Vec<Option<usize>> = vec![None; block_count];
+    let has_any_jump = block_count > 1
+        && function
+            .blocks
+            .iter()
+            .any(|block| matches!(block.terminator, SelectedTerminator::Jump { .. }));
+    let mut pred_count: Vec<usize> = if has_any_jump {
+        vec![0; block_count]
+    } else {
+        Vec::new()
+    };
+    let mut single_pred_jump: Vec<Option<usize>> = if has_any_jump {
+        vec![None; block_count]
+    } else {
+        Vec::new()
+    };
     let mut has_any_single_pred_jump = false;
     let mut block_idx_by_id: StampMap<usize> = StampMap::new();
-    for (idx, block) in function.blocks.iter().enumerate() {
-        block_idx_by_id.insert(block.id.0, idx);
-    }
-    for block in &function.blocks {
-        for succ in terminator_successors(&block.terminator) {
-            if let Some(&target_idx) = block_idx_by_id.get(succ.block.0) {
-                pred_count[target_idx] += 1;
+    if has_any_jump {
+        for (idx, block) in function.blocks.iter().enumerate() {
+            block_idx_by_id.insert(block.id.0, idx);
+        }
+        for block in &function.blocks {
+            for succ in terminator_successors(&block.terminator) {
+                if let Some(&target_idx) = block_idx_by_id.get(succ.block.0) {
+                    pred_count[target_idx] += 1;
+                }
             }
         }
-    }
-    for (pred_idx, block) in function.blocks.iter().enumerate() {
-        if let SelectedTerminator::Jump {
-            instruction: jump_inst,
-            successor,
-        } = &block.terminator
-            && !jump_inst.kind.is_call_or_barrier()
-            && let Some(&target_idx) = block_idx_by_id.get(successor.block.0)
-            && target_idx != 0
-            && target_idx != pred_idx
-            && pred_count[target_idx] == 1
-        {
-            single_pred_jump[target_idx] = Some(pred_idx);
-            has_any_single_pred_jump = true;
+        for (pred_idx, block) in function.blocks.iter().enumerate() {
+            if let SelectedTerminator::Jump {
+                instruction: jump_inst,
+                successor,
+            } = &block.terminator
+                && !jump_inst.kind.is_call_or_barrier()
+                && let Some(&target_idx) = block_idx_by_id.get(successor.block.0)
+                && target_idx != 0
+                && target_idx != pred_idx
+                && pred_count[target_idx] == 1
+            {
+                single_pred_jump[target_idx] = Some(pred_idx);
+                has_any_single_pred_jump = true;
+            }
         }
     }
     let mut visit_order: Vec<usize> = Vec::with_capacity(block_count);
@@ -2012,7 +2027,11 @@ pub(super) fn forward_split_store32_to_load64(
         } else {
             Vec::new()
         };
-    let mut is_jump_target_with_single_pred: Vec<bool> = vec![false; block_count];
+    let mut is_jump_target_with_single_pred: Vec<bool> = if has_any_single_pred_jump {
+        vec![false; block_count]
+    } else {
+        Vec::new()
+    };
     if has_any_single_pred_jump {
         for (target_idx, pred_opt) in single_pred_jump.iter().enumerate() {
             if pred_opt.is_some() {
@@ -3542,6 +3561,30 @@ pub(super) fn fold_known_widths(
             .iter()
             .any(|o| o.tied_to.is_some() || o.fixed_view.is_some())
     {
+        return false;
+    }
+
+    // Fast pre-scan: skip all tables and fixpoint rounds when no instruction
+    // is a candidate for redundant extension, mask, or rotate folding.
+    let has_fold_candidate = function.blocks.iter().any(|block| {
+        block.instructions.iter().any(|inst| {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            match inst.kind {
+                SelectedInstructionKind::SignExtendI8
+                | SelectedInstructionKind::SignExtendI16
+                | SelectedInstructionKind::SignExtendI32
+                | SelectedInstructionKind::ZeroExtendU8
+                | SelectedInstructionKind::ZeroExtendU16
+                | SelectedInstructionKind::ZeroExtendU32
+                | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+                | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+                | SelectedInstructionKind::ExtractBitsU64 { shift: 0, .. } => true,
+                SelectedInstructionKind::BitwiseOrI64 => fold_rotates,
+                _ => false,
+            }
+        })
+    });
+    if !has_fold_candidate {
         return false;
     }
 

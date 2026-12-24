@@ -148,9 +148,24 @@ pub(crate) fn fold_edge_transfer_chains(
     let mut removed: Vec<bool> = Vec::new();
     let mut bound: StampSet = StampSet::new();
     let mut settlement_blocks: StampSet = StampSet::new();
+    let mut settlement_term_blocks: Vec<(selected_instructions::SelectedBlockId, usize)> =
+        Vec::with_capacity(function.boundary_settlements.len());
     for settlement in &function.boundary_settlements {
         settlement_blocks.insert(settlement.block.0);
+        settlement_term_blocks.push((settlement.block, settlement.instruction_index as usize));
     }
+    // Pre-index `BlockParameter` vreg indices by target block once (this pass
+    // never adds/removes `virtual_registers`), eliminating the O(B^2 * V) scan.
+    let mut block_param_pairs: Vec<(u32, u32)> = Vec::new();
+    for (index, reg) in function.virtual_registers.iter().enumerate() {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+            block_param_pairs.push((block.0, index as u32));
+        }
+    }
+    if block_param_pairs.len() > 1 {
+        block_param_pairs.sort_unstable_by_key(|&(block_id, _)| block_id);
+    }
+    let mut bypasses: Vec<(usize, usize)> = Vec::new();
     let mut next_inst_id: Option<u32> = None;
     loop {
         index_by_id.clear();
@@ -166,11 +181,8 @@ pub(crate) fn fold_edge_transfer_chains(
                 }
             }
         }
-        enum Action {
-            FoldIntoA(usize, usize, usize),
-            BypassEdgeTransfer(usize, usize),
-        }
-        let mut action = None;
+        bypasses.clear();
+        let mut fold_action: Option<(usize, usize, usize)> = None;
         for (a_idx, a) in function.blocks.iter().enumerate() {
             if matches!(
                 a.origin,
@@ -234,8 +246,11 @@ pub(crate) fn fold_edge_transfer_chains(
                     )
                 })
             {
-                action = Some(Action::BypassEdgeTransfer(a_idx, e_idx));
-                break;
+                bypasses.push((a_idx, e_idx));
+                continue;
+            }
+            if !bypasses.is_empty() || fold_action.is_some() {
+                continue;
             }
             let has_register_binding = e_succ.bindings.iter().any(|binding| {
                 matches!(
@@ -243,10 +258,10 @@ pub(crate) fn fold_edge_transfer_chains(
                     selected_instructions::SelectedValueTransport::Registers { .. }
                 )
             });
-            let a_has_terminator_settlement = function
-                .boundary_settlements
-                .iter()
-                .any(|s| s.block == a.id && (s.instruction_index as usize) >= a.instructions.len());
+            let a_has_terminator_settlement = settlement_blocks.contains(a.id.0)
+                && settlement_term_blocks
+                    .iter()
+                    .any(|&(blk, inst_idx)| blk == a.id && inst_idx >= a.instructions.len());
             let a_work_sinks_across_e_barrier = !a_succ.work.is_empty()
                 && e.instructions.iter().any(instruction_blocks_work_sinking);
             let a_work_all_claimed_by_edges = a_succ.work.iter().all(|settlement| {
@@ -345,41 +360,43 @@ pub(crate) fn fold_edge_transfer_chains(
                     } if argument != parameter && bound.contains(argument.0)
                 )
             });
-            if duplicate_parameter
-                || has_parallel_binding_hazard
-                || function.virtual_registers.iter().enumerate().any(|(index, reg)| {
-                    matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { block, .. } if block == b.id)
-                        && !bound.contains(index as u32)
-                })
-            {
+            let missing_param = if duplicate_parameter || has_parallel_binding_hazard {
+                true
+            } else {
+                let start = block_param_pairs.partition_point(|&(blk, _)| blk < b.id.0);
+                block_param_pairs[start..]
+                    .iter()
+                    .take_while(|&&(blk, _)| blk == b.id.0)
+                    .any(|&(_, param_idx)| !bound.contains(param_idx))
+            };
+            if missing_param {
                 continue;
             }
-            action = Some(Action::FoldIntoA(a_idx, e_idx, b_idx));
-            break;
+            fold_action = Some((a_idx, e_idx, b_idx));
         }
-        let Some(action) = action else {
-            return Ok(());
-        };
-        if let Action::BypassEdgeTransfer(a_idx, e_idx) = action {
-            let e_id = function.blocks[e_idx].id;
-            let (e_provenance, mut new_succ) = let_else_jump(&function.blocks[e_idx].terminator);
-            new_succ.role = SelectedSuccessorRole::Semantic;
-            if let SelectedTerminator::Jump {
-                instruction,
-                successor,
-            } = &mut function.blocks[a_idx].terminator
-            {
-                let a_work = std::mem::take(&mut successor.work);
-                merge_provenance_and_work(&mut instruction.provenance, e_provenance, a_work);
-                *successor = new_succ;
-            }
+        if !bypasses.is_empty() {
             removed.clear();
-            removed.extend(function.blocks.iter().map(|block| block.id == e_id));
+            removed.resize(function.blocks.len(), false);
+            for &(a_idx, e_idx) in &bypasses {
+                let (e_provenance, mut new_succ) =
+                    let_else_jump(&function.blocks[e_idx].terminator);
+                new_succ.role = SelectedSuccessorRole::Semantic;
+                if let SelectedTerminator::Jump {
+                    instruction,
+                    successor,
+                } = &mut function.blocks[a_idx].terminator
+                {
+                    let a_work = std::mem::take(&mut successor.work);
+                    merge_provenance_and_work(&mut instruction.provenance, e_provenance, a_work);
+                    *successor = new_succ;
+                }
+                removed[e_idx] = true;
+            }
             remove_blocks(&mut function.blocks, &removed);
             continue;
         }
-        let Action::FoldIntoA(a_idx, e_idx, b_idx) = action else {
-            unreachable!()
+        let Some((a_idx, e_idx, b_idx)) = fold_action else {
+            return Ok(());
         };
         let first_id = *next_inst_id.get_or_insert_with(|| {
             function
