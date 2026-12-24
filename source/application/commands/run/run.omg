@@ -39,6 +39,7 @@ use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {system}/arguments/arguments.omg as argv;
 use {wire}/record_views.omg as views;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use commands/inspect/inspection_error.omg;
@@ -55,12 +56,28 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use project_build/inputs/slab_views.omg;
 
 public const DEFAULT_PSI_WORK_BUDGET: u64 = |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE;
-const MAX_RUN_ARTIFACT_BYTES: u64 = 8388608u64;
+const RUN_ARTIFACT_INITIAL_BYTES: u64 = 8388608u64;
 
 public data RunScratch {
-    artifact_bytes: [u8; 8388608];
     runtime: |activation|::InterpreterWorkspace;
     verify_scratch: |executable|::SavedVerifyScratch;
+}
+
+machine allocate_bytes_buffer(
+    initial_length: u64
+) -> |db|::CreateOutcome<u8>
+    reaches |vmem|::OsPageMemory {
+    transition |db|::allocate::<u8>(initial_length) {
+        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u8>::Failed,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<u8>(move buffer, initial_length) {
+                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<u8>::Ok { buffer: move sized },
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u8>(move unchanged);
+                    |db|::CreateOutcome::<u8>::Failed
+                }
+            }
+    }
 }
 
 machine present_execution_exit(
@@ -282,7 +299,8 @@ machine run_in_scratch(
     has_trusted_artifact: bool8,
     trusted_arg_index: u64,
     options: |invocation|::RunOptions,
-    scratch: @mutable RunScratch
+    scratch: @mutable RunScratch,
+    artifact_bytes: @mutable [u8]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
@@ -293,7 +311,7 @@ machine run_in_scratch(
             |run_policy|::RUN_FAILURE_EXIT
         },
         false ->
-            match blocks? |saved|::read_artifact(path, @mutable scratch.artifact_bytes[..], has_max_bytes, max_bytes) {
+            match blocks? |saved|::read_artifact(path, artifact_bytes, has_max_bytes, max_bytes) {
                 |saved|::Result::Failed { reason } -> {
                     |err|::ErrorConsole::write_line("compilation failed");
                     |err|::ErrorConsole::write("  error: cannot read Psi artifact ");
@@ -304,8 +322,8 @@ machine run_in_scratch(
                 },
                 |saved|::Result::Ok { length } -> {
                     let caller_size_ok: bool8 = |run_policy|::check_artifact_read_size(has_max_bytes, max_bytes, length) in |run_policy|::ArtifactReadStatus::WithinLimit;
-                    let buffer_size_ok: bool8 = |report_metrics|::artifact_bytes_within_limit(length, length, true, MAX_RUN_ARTIFACT_BYTES);
-                    transition caller_size_ok && buffer_size_ok && length <= MAX_RUN_ARTIFACT_BYTES {
+                    let buffer_size_ok: bool8 = |report_metrics|::artifact_bytes_within_limit(length, length, true, artifact_bytes.length);
+                    transition caller_size_ok && buffer_size_ok && length <= artifact_bytes.length {
                         false -> {
                             |err|::ErrorConsole::write_line("compilation failed");
                             |err|::ErrorConsole::write_line("  error: saved Psi exceeds workspace buffer capacity");
@@ -322,7 +340,7 @@ machine run_in_scratch(
                                 false -> base_limits
                             };
                             match |mi|::read_for_execution(
-                                    @scratch.artifact_bytes[0u64..length],
+                                    @artifact_bytes[0u64..length],
                                     limits,
                                     @mutable scratch.runtime.identities[..],
                                     @mutable scratch.runtime.dec_scratch[..],
@@ -338,8 +356,8 @@ machine run_in_scratch(
                                             sem_start,
                                             sem_len,
                                             length,
-                                            MAX_RUN_ARTIFACT_BYTES
-                                        ) && sem_start <= MAX_RUN_ARTIFACT_BYTES && sem_len <= MAX_RUN_ARTIFACT_BYTES - sem_start {
+                                            artifact_bytes.length
+                                        ) && sem_start <= artifact_bytes.length && sem_len <= artifact_bytes.length - sem_start {
                                         false -> {
                                             |err|::ErrorConsole::write_line("compilation failed");
                                             |err|::ErrorConsole::write_line("  error: unmatched proof obligation seal or malformed semantic section");
@@ -370,7 +388,7 @@ machine run_in_scratch(
                                                 },
                                                 manifest_len > 64u64 || (has_trusted_artifact && manifest_len != 64u64) ->
                                                     execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
-                                                manifest_len == 64u64 && !|engine|::verify_trusted_manifest(@scratch.artifact_bytes[..length], @summary, @hex[..64u64]) ->
+                                                manifest_len == 64u64 && !|engine|::verify_trusted_manifest(@artifact_bytes[..length], @summary, @hex[..64u64]) ->
                                                     execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
                                                 _ -> {
                                                     let budget: u64 = |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, true);
@@ -380,7 +398,7 @@ machine run_in_scratch(
                                                         false -> {
                                                             let contained_run: bool8 = saved_route in |run_policy|::SavedProgramRoute::Contained;
                                                             match |executable|::verify_saved_for_execution(
-                                                                    @scratch.artifact_bytes[..length],
+                                                                    @artifact_bytes[..length],
                                                                     limits,
                                                                     target,
                                                                     contained_run,
@@ -394,7 +412,7 @@ machine run_in_scratch(
                                                                 |executable|::SavedExecutionCheck::Admitted -> {
                                                                     scratch.runtime.vm.cpu_observations = cpu_observations(target, contained_run);
                                                                     let event: |engine|::RunEvent = |engine|::execute_artifact(
-                                                                        @scratch.artifact_bytes[..length],
+                                                                        @artifact_bytes[..length],
                                                                         limits,
                                                                         @hex[..manifest_len],
                                                                         |targets|::profile_target_name(target),
@@ -436,7 +454,8 @@ machine run_in_scratch_slots(
     has_trusted_artifact: bool8,
     trusted_arg_index: u64,
     options: |invocation|::RunOptions,
-    slots: @mutable [RunScratch]
+    slots: @mutable [RunScratch],
+    artifact_bytes: @mutable [u8]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
@@ -446,7 +465,42 @@ machine run_in_scratch_slots(
             |err|::ErrorConsole::write_line("Psi execution FAILED: execution workspace initialization failed");
             |run_policy|::RUN_FAILURE_EXIT
         },
-        true -> blocks? run_in_scratch(path, has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options, @mutable slots[0u64])
+        true -> blocks? run_in_scratch(path, has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options, @mutable slots[0u64], artifact_bytes)
+    }
+}
+
+machine run_artifact_with_buffer(
+    path: @[u8],
+    has_max_bytes: bool8,
+    max_bytes: u64,
+    has_trusted_artifact: bool8,
+    trusted_arg_index: u64,
+    options: |invocation|::RunOptions,
+    slots: @mutable [RunScratch]
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates? {
+    transition allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
+        |db|::CreateOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+            |run_policy|::RUN_FAILURE_EXIT
+        },
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+            let code: i32 = blocks? run_in_scratch_slots(
+                path,
+                has_max_bytes,
+                max_bytes,
+                has_trusted_artifact,
+                trusted_arg_index,
+                options,
+                slots,
+                |db|::as_mut_slice::<u8>(@mutable active)
+            );
+            |db|::release::<u8>(move active);
+            code
+        }
     }
 }
 
@@ -476,7 +530,7 @@ public machine run_artifact(
             transition |vm_pages|::allocate_zeroed::<RunScratch>(1u64) {
                 |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
                     mutable storage: |vm_pages|::PageBuffer<RunScratch> = move owned;
-                    let exit_code: i32 = blocks? run_in_scratch_slots(
+                    let exit_code: i32 = blocks? run_artifact_with_buffer(
                         path,
                         has_max_bytes,
                         max_bytes,
@@ -575,6 +629,7 @@ machine compile_and_run(
     options: |invocation|::RunOptions,
     tests: bool8,
     scratch: @mutable SourceRunScratch,
+    artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
@@ -629,6 +684,7 @@ machine compile_and_run(
                                 options,
                                 tests,
                                 scratch,
+                                artifact_bytes,
                                 frontend_workspace,
                                 @mutable slabs
                             );
@@ -688,10 +744,10 @@ machine compile_and_run(
                                                 target,
                                                 frontend_workspace,
                                                 @mutable scratch.publication_workspace,
-                                                @mutable scratch.execution.artifact_bytes[..]
+                                                artifact_bytes
                                             )
                                     };
-                                    blocks? execute_source(published, target, budget, options.outputs_arg_index, @mutable scratch.execution)
+                                    blocks? execute_source(published, target, budget, options.outputs_arg_index, @mutable scratch.execution, artifact_bytes)
                                 }
                             }
                         }
@@ -706,7 +762,8 @@ machine run_cli_entry(
     target: u8,
     budget: u64,
     options: |invocation|::RunOptions,
-    scratch: @mutable SourceRunScratch
+    scratch: @mutable SourceRunScratch,
+    artifact_bytes: @mutable [u8]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
@@ -731,11 +788,11 @@ machine run_cli_entry(
                         target,
                         @scratch.bound.checked,
                         @mutable scratch.publication_workspace,
-                        @mutable scratch.execution.artifact_bytes[..]
+                        artifact_bytes
                     )
             };
             transition {
-                !published.ok || published.written == 0 || published.written > scratch.execution.artifact_bytes.length || published.entry_machine_id != scratch.bound.machine_id ->
+                !published.ok || published.written == 0 || published.written > artifact_bytes.length || published.entry_machine_id != scratch.bound.machine_id ->
                     source_failure("could not compile the selected CLI entry to checked Psi"),
                 _ -> {
                     let count: u64 = end -| first;
@@ -751,7 +808,7 @@ machine run_cli_entry(
                         _ -> {
                             scratch.execution.runtime.vm.cpu_observations = cpu_observations(target, false);
                             let event: |engine|::RunEvent = |engine|::execute_linux_cli_compilation(
-                                @scratch.execution.artifact_bytes[..published.written],
+                                @artifact_bytes[..published.written],
                                 published.fingerprint,
                                 published.entry_machine_id,
                                 |targets|::profile_target_name(target),
@@ -778,18 +835,19 @@ machine execute_source(
     target: u8,
     budget: u64,
     outputs_arg_index: u64,
-    scratch: @mutable RunScratch
+    scratch: @mutable RunScratch,
+    artifact_bytes: @mutable [u8]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     transition {
-        !published.ok || published.written == 0 || published.written > MAX_RUN_ARTIFACT_BYTES ->
+        !published.ok || published.written == 0 || published.written > artifact_bytes.length ->
             source_failure("could not compile the selected program entry to checked Psi"),
         _ -> {
             scratch.runtime.vm.cpu_observations = cpu_observations(target, false);
             let event: |engine|::RunEvent = |engine|::execute_compilation(
-                @scratch.artifact_bytes[..published.written],
+                @artifact_bytes[..published.written],
                 published.fingerprint,
                 published.entry_machine_id,
                 |targets|::profile_target_name(target),
@@ -813,6 +871,7 @@ machine run_source_with_workspaces(
     options: |invocation|::RunOptions,
     tests: bool8,
     scratch: @mutable SourceRunScratch,
+    artifact_bytes: @mutable [u8],
     workspaces: @mutable [|frontend|::Stage06Workspace]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
@@ -855,6 +914,7 @@ machine run_source_with_workspaces(
                                                         options,
                                                         tests,
                                                         scratch,
+                                                        artifact_bytes,
                                                         frontend_workspace
                                                     ),
                                                 false -> source_failure("invalid source length")
@@ -894,6 +954,7 @@ machine run_build_with_slabs(
     options: |invocation|::RunOptions,
     tests: bool8,
     scratch: @mutable SourceRunScratch,
+    artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |slab_views|::ProjectSlabs
 ) -> i32
@@ -924,7 +985,7 @@ machine run_build_with_slabs(
                 @mutable slabs.root,
                 frontend_workspace,
                 @mutable scratch.publication_workspace,
-                @mutable scratch.execution.artifact_bytes[..],
+                artifact_bytes,
                 @mutable scratch.execution.runtime,
                 |project|::SourceCommand::Run,
                 display_path,
@@ -954,7 +1015,7 @@ machine run_build_with_slabs(
                         inventory,
                         @mutable scratch.execution.runtime,
                         @mutable scratch.publication_workspace,
-                        @mutable scratch.execution.artifact_bytes[..],
+                        artifact_bytes,
                         @mutable scratch.children,
                         @mutable scratch.child,
                         slabs,
@@ -994,7 +1055,7 @@ machine run_build_with_slabs(
                         false -> |run_policy|::compile_failure_exit_status(true, false),
                         true -> {
                             transition scratch.bound.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
-                                true -> blocks? run_cli_entry(target, budget, options, scratch),
+                                true -> blocks? run_cli_entry(target, budget, options, scratch, artifact_bytes),
                                 false -> {
                                     let published: |frontend|::ApplicationPublication = |executable|::publish_bound_application(
                                         @scratch.bound.checked,
@@ -1002,9 +1063,9 @@ machine run_build_with_slabs(
                                         |bound|::name(@scratch.bound),
                                         scratch.bound.machine_id,
                                         @mutable scratch.publication_workspace,
-                                        @mutable scratch.execution.artifact_bytes[..]
+                                        artifact_bytes
                                     );
-                                    blocks? execute_source(published, target, budget, options.outputs_arg_index, @mutable scratch.execution)
+                                    blocks? execute_source(published, target, budget, options.outputs_arg_index, @mutable scratch.execution, artifact_bytes)
                                 }
                             }
                         }
@@ -1022,7 +1083,8 @@ machine run_source_in_slots(
     budget: u64,
     options: |invocation|::RunOptions,
     tests: bool8,
-    slots: @mutable [SourceRunScratch]
+    slots: @mutable [SourceRunScratch],
+    artifact_bytes: @mutable [u8]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
@@ -1044,12 +1106,41 @@ machine run_source_in_slots(
                         options,
                         tests,
                         @mutable slots[0],
+                        artifact_bytes,
                         |vm_pages|::as_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06)
                     );
                     |page_slabs|::release_stage06(move stage06);
                     code
                 }
             }
+        }
+    }
+}
+
+machine run_source_with_buffer(
+    inventory: @|capture|::Inventory,
+    path: @[u8],
+    target: u8,
+    budget: u64,
+    options: |invocation|::RunOptions,
+    tests: bool8,
+    slots: @mutable [SourceRunScratch]
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
+        |db|::CreateOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+            |run_policy|::RUN_FAILURE_EXIT
+        },
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+            let code: i32 = blocks? run_source_in_slots(inventory, path, target, budget, options, tests, slots, |db|::as_mut_slice::<u8>(@mutable active));
+            |db|::release::<u8>(move active);
+            code
         }
     }
 }
@@ -1094,7 +1185,7 @@ public machine run_source(
                                 true -> |test_schedule|::resolve_test_work_budget(options.has_work_budget, options.work_budget),
                                 false -> |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, false)
                             };
-                            let exit_code: i32 = blocks? run_source_in_slots(
+                            let exit_code: i32 = blocks? run_source_with_buffer(
                                 inventory,
                                 path,
                                 run_target(options.target_arg_index),
