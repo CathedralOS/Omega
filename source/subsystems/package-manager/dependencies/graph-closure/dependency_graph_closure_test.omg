@@ -3,10 +3,16 @@
 use closure_and_pins.omg as cg;
 
 public data ClosureTestBufs {
-    nodes: [|cg|::ClosureNode; |cg|::MAX_CLOSURE_NODES];
-    edges: [|cg|::ClosureEdge; |cg|::MAX_CLOSURE_EDGES];
-    cycle_out: [u32; |cg|::MAX_CYCLE_KEYS];
-    reach_out: [u32; |cg|::MAX_CLOSURE_NODES];
+    nodes: [|cg|::ClosureNode; 66];
+    edges: [|cg|::ClosureEdge; 66];
+    resolved_targets: [u64; 66];
+    reachable: [bool8; 66];
+    queue: [u64; 66];
+    color: [u8; 66];
+    stack_node: [u64; 66];
+    stack_edge: [u64; 66];
+    cycle_out: [u32; 67];
+    reach_out: [u32; 66];
     pins: [|cg|::GitPinRecord; 4];
     accepted_keys: [u32; 8];
     update_keys: [u32; 4];
@@ -39,6 +45,51 @@ machine require_true(
             crash Trap;
         }
     }
+}
+
+machine validate_bufs(
+    bufs: @mutable ClosureTestBufs,
+    root_key: u32,
+    root_role: u8,
+    node_count: u64,
+    edge_count: u64
+) -> |cg|::ClosureValidationResult
+    requires node_count <= 66u64 && edge_count <= 66u64 {
+    |cg|::validate_package_closure_slices(
+        root_key,
+        root_role,
+        @bufs.nodes[..],
+        node_count,
+        @bufs.edges[0u64..edge_count],
+        @mutable bufs.resolved_targets[..],
+        @mutable bufs.reachable[..],
+        @mutable bufs.queue[..],
+        @mutable bufs.color[..],
+        @mutable bufs.stack_node[..],
+        @mutable bufs.stack_edge[..],
+        @mutable bufs.cycle_out[..]
+    )
+}
+
+machine reachable_bufs(
+    bufs: @mutable ClosureTestBufs,
+    root_key: u32,
+    node_count: u64,
+    edge_count: u64,
+    purpose_filter: u8
+) -> u64
+    requires node_count <= 66u64 && edge_count <= 66u64 {
+    |cg|::reachable_packages_slices(
+        root_key,
+        @bufs.nodes[..],
+        node_count,
+        @bufs.edges[0u64..edge_count],
+        purpose_filter,
+        @mutable bufs.resolved_targets[..],
+        @mutable bufs.reachable[..],
+        @mutable bufs.queue[..],
+        @mutable bufs.reach_out[..]
+    )
 }
 
 // Test 1: Closure validation (valid DAG, all 8 error flags, exact cycle extraction, purpose-filtered reachability).
@@ -92,18 +143,11 @@ public machine test_closure_validation_cycle_and_reachability(
         edges_len: 0u64
     };
 
-    let ok: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1u32,
-        |cg|::ROLE_APPLICATION,
-        @bufs.nodes[..],
-        4u64,
-        @bufs.edges[0u64..3u64],
-        @mutable bufs.cycle_out
-    );
+    let ok: |cg|::ClosureValidationResult = validate_bufs(bufs, 1u32, |cg|::ROLE_APPLICATION, 4u64, 3u64);
     require_true(ok.error_mask == 0u32 && ok.cycle_len == 0u64);
 
     // Product-only reachability from root(1): [1, 2, 4] (excludes Build-only 3!)
-    let r_prod: u64 = |cg|::reachable_packages(1u32, @bufs.nodes[..], 4u64, @bufs.edges[0u64..3u64], |cg|::PURPOSE_PRODUCT, @mutable bufs.reach_out);
+    let r_prod: u64 = reachable_bufs(bufs, 1u32, 4u64, 3u64, |cg|::PURPOSE_PRODUCT);
     require_true(r_prod == 3u64 && bufs.reach_out[0u64] == 1u32 && bufs.reach_out[1u64] == 2u32 && bufs.reach_out[2u64] == 4u32);
 
     // Invalid root role (Workspace), duplicate package (node 4 == key 3 same res), conflicting resolution (node 5 == key 2 diff res),
@@ -134,14 +178,7 @@ public machine test_closure_validation_cycle_and_reachability(
         edges_len: 1u64
     };
 
-    let bad: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1u32,
-        |cg|::ROLE_WORKSPACE,
-        @bufs.nodes[..],
-        7u64,
-        @bufs.edges[0u64..4u64],
-        @mutable bufs.cycle_out
-    );
+    let bad: |cg|::ClosureValidationResult = validate_bufs(bufs, 1u32, |cg|::ROLE_WORKSPACE, 7u64, 4u64);
     let expected_bits: u32 = |cg|::ERR_BIT_INVALID_ROOT_ROLE | |cg|::ERR_BIT_DUPLICATE_PACKAGE | |cg|::ERR_BIT_CONFLICTING_RESOLUTION | |cg|::ERR_BIT_DUPLICATE_ALIAS | |cg|::ERR_BIT_MISSING_TARGET | |cg|::ERR_BIT_UNREACHABLE_PACKAGE;
     require_true((bad.error_mask & expected_bits) == expected_bits);
 
@@ -182,14 +219,7 @@ public machine test_closure_validation_cycle_and_reachability(
         edges_start: 2u64,
         edges_len: 1u64
     };
-    let cyc: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1u32,
-        |cg|::ROLE_PACKAGE,
-        @bufs.nodes[..],
-        3u64,
-        @bufs.edges[0u64..3u64],
-        @mutable bufs.cycle_out
-    );
+    let cyc: |cg|::ClosureValidationResult = validate_bufs(bufs, 1u32, |cg|::ROLE_PACKAGE, 3u64, 3u64);
     require_true((cyc.error_mask & |cg|::ERR_BIT_DEPENDENCY_CYCLE) != 0u32);
     require_true(cyc.cycle_len == 3u64 && bufs.cycle_out[0u64] == 2u32 && bufs.cycle_out[1u64] == 3u32 && bufs.cycle_out[2u64] == 2u32);
 
@@ -236,25 +266,11 @@ public machine test_closure_validation_cycle_and_reachability(
         edges_start: 0u64,
         edges_len: 0u64
     };
-    let unsorted_unique_ok: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1u32,
-        |cg|::ROLE_PACKAGE,
-        @bufs.nodes[..],
-        4u64,
-        @bufs.edges[0u64..3u64],
-        @mutable bufs.cycle_out
-    );
+    let unsorted_unique_ok: |cg|::ClosureValidationResult = validate_bufs(bufs, 1u32, |cg|::ROLE_PACKAGE, 4u64, 3u64);
     require_true(unsorted_unique_ok.error_mask == 0u32);
 
     bufs.edges[2u64].alias_id = 30u32;
-    let unsorted_dup_err: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1u32,
-        |cg|::ROLE_PACKAGE,
-        @bufs.nodes[..],
-        4u64,
-        @bufs.edges[0u64..3u64],
-        @mutable bufs.cycle_out
-    );
+    let unsorted_dup_err: |cg|::ClosureValidationResult = validate_bufs(bufs, 1u32, |cg|::ROLE_PACKAGE, 4u64, 3u64);
     require_true((unsorted_dup_err.error_mask & |cg|::ERR_BIT_DUPLICATE_ALIAS) != 0u32);
 }
 
@@ -610,19 +626,12 @@ public machine test_unsorted_node_reachability_returns_sorted_keys(
         edges_len: 0u64
     };
 
-    let count: u64 = |cg|::reachable_packages(30u32, @bufs.nodes[..], 4u64, @bufs.edges[0u64..2u64], |cg|::PURPOSE_PRODUCT, @mutable bufs.reach_out);
+    let count: u64 = reachable_bufs(bufs, 30u32, 4u64, 2u64, |cg|::PURPOSE_PRODUCT);
     require_true(count == 3u64 && bufs.reach_out[0u64] == 10u32 && bufs.reach_out[1u64] == 20u32 && bufs.reach_out[2u64] == 30u32);
 
-    // Unknown root_role, unknown edge purpose, and out-of-bounds node edge slice fail closed in validate_package_closure.
+    // Unknown root_role, unknown edge purpose, and out-of-bounds node edge slice fail closed in validate_package_closure_slices.
     bufs.edges[0u64].purpose = 99u8;
-    let bad_purpose: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        30u32,
-        |cg|::ROLE_PACKAGE,
-        @bufs.nodes[..],
-        4u64,
-        @bufs.edges[0u64..2u64],
-        @mutable bufs.cycle_out
-    );
+    let bad_purpose: |cg|::ClosureValidationResult = validate_bufs(bufs, 30u32, |cg|::ROLE_PACKAGE, 4u64, 2u64);
     require_true((bad_purpose.error_mask & |cg|::ERR_BIT_MISSING_TARGET) != 0u32);
     bufs.edges[0u64].purpose = |cg|::PURPOSE_PRODUCT;
 
@@ -632,14 +641,7 @@ public machine test_unsorted_node_reachability_returns_sorted_keys(
         edges_start: 0u64,
         edges_len: 0u64
     };
-    let bad_role: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        10u32,
-        99u8,
-        @bufs.nodes[..],
-        1u64,
-        @bufs.edges[0u64..1u64],
-        @mutable bufs.cycle_out
-    );
+    let bad_role: |cg|::ClosureValidationResult = validate_bufs(bufs, 10u32, 99u8, 1u64, 1u64);
     require_true((bad_role.error_mask & |cg|::ERR_BIT_INVALID_ROOT_ROLE) != 0u32);
 
     bufs.nodes[0u64] = |cg|::ClosureNode {
@@ -648,14 +650,7 @@ public machine test_unsorted_node_reachability_returns_sorted_keys(
         edges_start: 10u64,
         edges_len: 1u64
     };
-    let bad_edges: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        10u32,
-        |cg|::ROLE_PACKAGE,
-        @bufs.nodes[..],
-        1u64,
-        @bufs.edges[0u64..1u64],
-        @mutable bufs.cycle_out
-    );
+    let bad_edges: |cg|::ClosureValidationResult = validate_bufs(bufs, 10u32, |cg|::ROLE_PACKAGE, 1u64, 1u64);
     require_true((bad_edges.error_mask & |cg|::ERR_BIT_MISSING_TARGET) != 0u32);
 }
 
@@ -665,26 +660,12 @@ public machine test_long_dependency_chain(
     satisfies DependencyGraphClosureTests::run
     crashes? Trap {
     fill(bufs, 0);
-    let result: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1,
-        |cg|::ROLE_APPLICATION,
-        @bufs.nodes[..66],
-        66,
-        @bufs.edges[..65],
-        @mutable bufs.cycle_out
-    );
+    let result: |cg|::ClosureValidationResult = validate_bufs(bufs, 1, |cg|::ROLE_APPLICATION, 66, 65);
     require_true(result.error_mask == 0 && result.cycle_len == 0);
-    let count: u64 = |cg|::reachable_packages(1, @bufs.nodes[..66], 66, @bufs.edges[..65], |cg|::PURPOSE_PRODUCT, @mutable bufs.reach_out);
+    let count: u64 = reachable_bufs(bufs, 1, 66, 65, |cg|::PURPOSE_PRODUCT);
     require_true(count == 66 && bufs.reach_out[65] == 66);
     bufs.edges[64].target_key = 1;
-    let cyclic: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1,
-        |cg|::ROLE_APPLICATION,
-        @bufs.nodes[..65],
-        65,
-        @bufs.edges[..65],
-        @mutable bufs.cycle_out
-    );
+    let cyclic: |cg|::ClosureValidationResult = validate_bufs(bufs, 1, |cg|::ROLE_APPLICATION, 65, 65);
     require_true(cyclic.error_mask == |cg|::ERR_BIT_DEPENDENCY_CYCLE && cyclic.cycle_len == 66);
     require_true(bufs.cycle_out[0] == 1 && bufs.cycle_out[64] == 65 && bufs.cycle_out[65] == 1);
 
@@ -854,14 +835,7 @@ public machine test_shared_edge_slice_dag_and_duplicate_reachability(
     crashes? Trap {
     // 8-node transitive DAG sharing 7 edge slots: total edge visits = 28, pops = 8 -> 36 DFS steps (> 8*2 + 7 + 1 = 24).
     fill_shared_dag(bufs, 0u64);
-    let shared_dag: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1u32,
-        |cg|::ROLE_APPLICATION,
-        @bufs.nodes[..],
-        8u64,
-        @bufs.edges[0u64..7u64],
-        @mutable bufs.cycle_out
-    );
+    let shared_dag: |cg|::ClosureValidationResult = validate_bufs(bufs, 1u32, |cg|::ROLE_APPLICATION, 8u64, 7u64);
     require_true(shared_dag.error_mask == 0u32 && shared_dag.cycle_len == 0u64);
 
     // Adding a back-edge from node 8 -> node 6 still detects the exact cycle [6, 7, 8, 6].
@@ -873,14 +847,7 @@ public machine test_shared_edge_slice_dag_and_duplicate_reachability(
     };
     bufs.nodes[7u64].edges_start = 7u64;
     bufs.nodes[7u64].edges_len = 1u64;
-    let shared_cycle: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1u32,
-        |cg|::ROLE_APPLICATION,
-        @bufs.nodes[..],
-        8u64,
-        @bufs.edges[0u64..8u64],
-        @mutable bufs.cycle_out
-    );
+    let shared_cycle: |cg|::ClosureValidationResult = validate_bufs(bufs, 1u32, |cg|::ROLE_APPLICATION, 8u64, 8u64);
     require_true(shared_cycle.error_mask == |cg|::ERR_BIT_DEPENDENCY_CYCLE);
     require_true(shared_cycle.cycle_len == 4u64 && bufs.cycle_out[0u64] == 6u32 && bufs.cycle_out[1u64] == 7u32 && bufs.cycle_out[2u64] == 8u32
         && bufs.cycle_out[3u64] == 6u32);
@@ -910,14 +877,7 @@ public machine test_shared_edge_slice_dag_and_duplicate_reachability(
         edges_start: 0u64,
         edges_len: 0u64
     };
-    let dup_reachable: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1u32,
-        |cg|::ROLE_PACKAGE,
-        @bufs.nodes[..],
-        3u64,
-        @bufs.edges[0u64..1u64],
-        @mutable bufs.cycle_out
-    );
+    let dup_reachable: |cg|::ClosureValidationResult = validate_bufs(bufs, 1u32, |cg|::ROLE_PACKAGE, 3u64, 1u64);
     require_true(dup_reachable.error_mask == |cg|::ERR_BIT_DUPLICATE_PACKAGE && dup_reachable.cycle_len == 0u64);
 
     // Adding a genuinely unreachable unique node sets both ERR_BIT_DUPLICATE_PACKAGE and ERR_BIT_UNREACHABLE_PACKAGE.
@@ -927,14 +887,7 @@ public machine test_shared_edge_slice_dag_and_duplicate_reachability(
         edges_start: 0u64,
         edges_len: 0u64
     };
-    let dup_plus_unreachable: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
-        1u32,
-        |cg|::ROLE_PACKAGE,
-        @bufs.nodes[..],
-        4u64,
-        @bufs.edges[0u64..1u64],
-        @mutable bufs.cycle_out
-    );
+    let dup_plus_unreachable: |cg|::ClosureValidationResult = validate_bufs(bufs, 1u32, |cg|::ROLE_PACKAGE, 4u64, 1u64);
     require_true(dup_plus_unreachable.error_mask == (|cg|::ERR_BIT_DUPLICATE_PACKAGE | |cg|::ERR_BIT_UNREACHABLE_PACKAGE));
 
     machine fill_shared_dag(
