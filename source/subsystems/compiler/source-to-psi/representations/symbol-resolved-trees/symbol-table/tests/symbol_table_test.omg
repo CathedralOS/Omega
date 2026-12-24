@@ -675,9 +675,22 @@ public machine test_wired_all_symbol_table_entrypoints(
     let bc_sel: |side|::BuildCallResult = |ste|::symt_build_call_from_member("select_provider");
     require_true(bc_sel.found && bc_sel.call_kind == |side|::BUILD_CALL_SELECT_PROVIDER);
     require_true(|ste|::symt_build_call_selection_operation(bc_sel.call_kind).found);
-    let bc_unsup: |side|::BuildCallResult = |ste|::symt_build_call_from_member("await_provider");
-    require_true(bc_unsup.found && bc_unsup.call_kind == |side|::BUILD_CALL_UNSUPPORTED);
-    require_true(!|ste|::symt_build_call_selection_operation(bc_unsup.call_kind).found);
+    let bc_await: |side|::BuildCallResult = |ste|::symt_build_call_from_member("await_provider");
+    require_true(bc_await.found && bc_await.call_kind == |side|::BUILD_CALL_AWAIT_PROVIDER);
+    require_true(|ste|::symt_build_call_selection_operation(bc_await.call_kind).found);
+    let bc_export: |side|::BuildCallResult = |ste|::symt_build_call_from_member("export_provider");
+    require_true(bc_export.found && bc_export.call_kind == |side|::BUILD_CALL_EXPORT_PROVIDER);
+    require_true(|ste|::symt_build_call_selection_operation(bc_export.call_kind).found);
+    let bc_unsafe: |side|::BuildCallResult = |ste|::symt_build_call_from_member("enable_unsafe");
+    require_true(bc_unsafe.found && bc_unsafe.call_kind == |side|::BUILD_CALL_ENABLE_UNSAFE);
+    require_true(|ste|::symt_build_call_selection_operation(bc_unsafe.call_kind).found);
+    let bc_crash: |side|::BuildCallResult = |ste|::symt_build_call_from_member("exclude_crash");
+    require_true(bc_crash.found && bc_crash.call_kind == |side|::BUILD_CALL_EXCLUDE_CRASH);
+    require_true(!|ste|::symt_build_call_selection_operation(bc_crash.call_kind).found);
+    let bc_phys: |side|::BuildCallResult = |ste|::symt_build_call_from_member("exclude_physical_authority");
+    require_true(bc_phys.found && bc_phys.call_kind == |side|::BUILD_CALL_EXCLUDE_PHYSICAL_AUTHORITY);
+    require_true(!|ste|::symt_build_call_selection_operation(bc_phys.call_kind).found);
+    require_true(!|ste|::symt_build_call_selection_operation(|side|::BUILD_CALL_UNSUPPORTED).found);
     require_true(!|ste|::symt_build_call_from_member("unknown_member").found);
 }
 

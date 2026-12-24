@@ -396,6 +396,11 @@ public data SyntaxExtent [copy] {
     case Rows(rows: SyntaxRows);
 }
 
+const SEEDED_SNAP_CAP: u64 = 512u64;
+const SEEDED_PDK_SNAP_CAP: u64 = 128u64;
+const SEEDED_OWNER_SNAP_CAP: u64 = 32u64;
+const SEEDED_EPOCH_MASK: u64 = 281474976710655u64; // (1 << 48) - 1
+
 public data ResolvedSyntaxSideTable {
     expression_extent: ExpressionExtent;
     syntax_extent: SyntaxExtent;
@@ -409,11 +414,32 @@ public data ResolvedSyntaxSideTable {
     indexed_file_alias_count: u64;
     has_file_selection: bool8;
     seeded_intact: bool8;
+    seeded_snap_valid: bool8;
     seeded_symbol_count: u32;
     seeded_name_count: u32;
     seeded_name_byte_len: u32;
     seeded_first_fixed_core: u32;
     seeded_boundary_trait_slot: u32;
+    seeded_name_snap_len: u32;
+    seeded_pn_snap_len: u32;
+    seeded_pdk_snap_len: u32;
+    seeded_bloom_snap_len: u32;
+    seeded_child_snap_len: u32;
+    seeded_name_bkt: [u16; SEEDED_SNAP_CAP];
+    seeded_name_low: [u64; SEEDED_SNAP_CAP];
+    seeded_pn_bkt: [u16; SEEDED_SNAP_CAP];
+    seeded_pn_low: [u64; SEEDED_SNAP_CAP];
+    seeded_pn_last: [u32; SEEDED_SNAP_CAP];
+    seeded_pdk_bkt: [u16; SEEDED_PDK_SNAP_CAP];
+    seeded_pdk_low: [u64; SEEDED_PDK_SNAP_CAP];
+    seeded_bloom_slot: [u16; SEEDED_OWNER_SNAP_CAP];
+    seeded_bloom_val: [u64; SEEDED_OWNER_SNAP_CAP];
+    seeded_child_slot: [u16; SEEDED_OWNER_SNAP_CAP];
+    seeded_child_first: [u32; SEEDED_OWNER_SNAP_CAP];
+    seeded_child_last: [u32; SEEDED_OWNER_SNAP_CAP];
+    seeded_pn_next: [u32; SEEDED_SNAP_CAP];
+    seeded_pn_prev: [u32; SEEDED_SNAP_CAP];
+    seeded_child_next: [u32; SEEDED_SNAP_CAP];
     // Owner of the selected Product entry and its same-instance paths.
     // Anonymous and Build batches have no Product package.
     product_package: |provenance|::PackageKeyIdentity;
@@ -1275,6 +1301,10 @@ public machine intern_name(
     }
 }
 
+const KIND_BITS_TYPE: u32 = 6960u32;
+const KIND_BITS_VALUE: u32 = 586780u32;
+const KIND_BITS_VALUE_OR_TYPE: u32 = KIND_BITS_VALUE | KIND_BITS_TYPE;
+
 public machine kind_in_namespace(
     kind: u8,
     namespace_mask: u32
@@ -1283,39 +1313,394 @@ public machine kind_in_namespace(
         false -> false,
         true -> {
             let bit: u32 = 1u32 << (kind as u32);
-            let allowed_type: u32 = match (namespace_mask & NS_TYPE) != 0u32 {
-                true -> 6960u32,
-                false -> 0u32
-            };
-            let allowed_value: u32 = match (namespace_mask & NS_VALUE) != 0u32 {
-                true -> 586780u32,
-                false -> 0u32
-            };
-            let allowed_domain: u32 = match (namespace_mask & NS_DOMAIN) != 0u32 {
-                true -> 128u32,
-                false -> 0u32
-            };
-            let allowed_math: u32 = match (namespace_mask & NS_MATHEMATICAL) != 0u32 {
-                true -> 6291456u32,
-                false -> 0u32
-            };
-            let allowed_builtin: u32 = match (namespace_mask & NS_BUILTIN_FUNCTION) != 0u32 {
-                true -> 16777216u32,
-                false -> 0u32
-            };
-            let allowed_conf: u32 = match (namespace_mask & NS_CONFORMANCE) != 0u32 {
-                true -> 33554432u32,
-                false -> 0u32
-            };
-            let allowed_measure: u32 = match (namespace_mask & NS_MEASURE) != 0u32 {
-                true -> 67108864u32,
-                false -> 0u32
-            };
-            let allowed_const: u32 = match (namespace_mask & NS_CONSTANT) != 0u32 {
-                true -> 1024u32,
-                false -> 0u32
-            };
-            (bit & (allowed_type | allowed_value | allowed_domain | allowed_math | allowed_builtin | allowed_conf | allowed_measure | allowed_const)) != 0u32
+            transition {
+                namespace_mask == (NS_VALUE | NS_TYPE) -> (bit & KIND_BITS_VALUE_OR_TYPE) != 0u32,
+                namespace_mask == NS_VALUE -> (bit & KIND_BITS_VALUE) != 0u32,
+                namespace_mask == NS_TYPE -> (bit & KIND_BITS_TYPE) != 0u32,
+                _ -> {
+                    let allowed_type: u32 = match (namespace_mask & NS_TYPE) != 0u32 {
+                        true -> 6960u32,
+                        false -> 0u32
+                    };
+                    let allowed_value: u32 = match (namespace_mask & NS_VALUE) != 0u32 {
+                        true -> 586780u32,
+                        false -> 0u32
+                    };
+                    let allowed_domain: u32 = match (namespace_mask & NS_DOMAIN) != 0u32 {
+                        true -> 128u32,
+                        false -> 0u32
+                    };
+                    let allowed_math: u32 = match (namespace_mask & NS_MATHEMATICAL) != 0u32 {
+                        true -> 6291456u32,
+                        false -> 0u32
+                    };
+                    let allowed_builtin: u32 = match (namespace_mask & NS_BUILTIN_FUNCTION) != 0u32 {
+                        true -> 16777216u32,
+                        false -> 0u32
+                    };
+                    let allowed_conf: u32 = match (namespace_mask & NS_CONFORMANCE) != 0u32 {
+                        true -> 33554432u32,
+                        false -> 0u32
+                    };
+                    let allowed_measure: u32 = match (namespace_mask & NS_MEASURE) != 0u32 {
+                        true -> 67108864u32,
+                        false -> 0u32
+                    };
+                    let allowed_const: u32 = match (namespace_mask & NS_CONSTANT) != 0u32 {
+                        true -> 1024u32,
+                        false -> 0u32
+                    };
+                    (bit & (allowed_type | allowed_value | allowed_domain | allowed_math | allowed_builtin | allowed_conf | allowed_measure | allowed_const)) != 0u32
+                }
+            }
+        }
+    }
+}
+
+// Fast single-call resolver for plain unqualified source-backed value/type
+// identifiers (`x`, `p`, `BASE_OFFSET`, `make_pair`, etc.). Collapses the
+// multi-module intern -> candidate -> lexical_candidate -> bloom -> probe ->
+// overloaded call chain into one direct hot path. Returns `SYMBOL_NONE` on
+// any miss, wide index, qualified name, overload, or non-inheritable boundary
+// so the caller falls through cleanly to the full resolver.
+public machine resolve_source_value_fast(
+    source: @[u8],
+    scope_symbol: u32,
+    start: u64,
+    end: u64,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    resolve_source_in_kind_fast(source, scope_symbol, start, end, KIND_BITS_VALUE_OR_TYPE, true, true, resolved)
+}
+
+public machine resolve_source_type_fast(
+    source: @[u8],
+    scope_symbol: u32,
+    start: u64,
+    end: u64,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    transition scope_symbol > 0u32 && (scope_symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(scope_symbol - 1u32) as u64] == KIND_DATA {
+        true -> SYMBOL_NONE,
+        false -> resolve_source_in_kind_fast(source, scope_symbol, start, end, KIND_BITS_TYPE, false, false, resolved)
+    }
+}
+
+machine resolve_source_in_kind_fast(
+    source: @[u8],
+    scope_symbol: u32,
+    start: u64,
+    end: u64,
+    kind_bits: u32,
+    allow_runtime: bool8,
+    check_overload: bool8,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    transition {
+        start >= end || end > source.length -> SYMBOL_NONE,
+        source[start] == 124u8 -> SYMBOL_NONE,
+        resolved.symbol_index_wide || resolved.non_inheritable_data_value_param_count != 0u64 -> SYMBOL_NONE,
+        resolved.indexed_symbol_count != resolved.symbol_count || resolved.symbol_count == 0u32 || (resolved.symbol_count as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
+        resolved.names.indexed_count != resolved.names.count || resolved.names.indexed_byte_len != resolved.names.byte_len || (resolved.names.count as u64) > MAX_NAMES ->
+            SYMBOL_NONE,
+        _ -> resolve_text_fast(@source[start..end], scope_symbol, kind_bits, allow_runtime, check_overload, resolved)
+    }
+
+    machine resolve_text_fast(
+        text: @[u8],
+        scope_symbol: u32,
+        kind_bits: u32,
+        allow_runtime: bool8,
+        check_overload: bool8,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> u32
+        requires !resolved.symbol_index_wide && (resolved.symbol_count as u64) <= MAX_SYMBOLS && (resolved.names.count as u64) <= MAX_NAMES {
+        let size: u64 = text.length;
+        transition size == 0u64 || size > 65535u64 {
+            true -> SYMBOL_NONE,
+            false -> {
+                let seed: u64 = size *% 5871781006564002453u64;
+                let hash_raw: u64 = match {
+                    size >= 8u64 -> {
+                        let first: u64 = |byte_obs|::load_u64_le(text, 0u64);
+                        let last: u64 = |byte_obs|::load_u64_le(text, size - 8u64);
+                        match size <= 16u64 {
+                            true -> ((first +% last) ^ seed) *% 11400714819323198487u64,
+                            false -> hash_name_bytes(text) as u64
+                        }
+                    },
+                    size >= 4u64 -> {
+                        let first: u64 = |byte_obs|::load_u32_le(text, 0u64) as u64;
+                        let last: u64 = |byte_obs|::load_u32_le(text, size - 4u64) as u64;
+                        ((first | (last << 32u64)) ^ seed) *% 11400714819323198487u64
+                    },
+                    _ -> {
+                        let packed: u64 = (text[0u64] as u64) | ((text[size / 2u64] as u64) << 8u64) | ((text[size - 1u64] as u64) << 16u64);
+                        (packed ^ seed) *% 11400714819323198487u64
+                    }
+                };
+                let hash: u32 = match size > 16u64 {
+                    true -> hash_raw as u32,
+                    false -> (mix_u64(hash_raw) & 4294967295u64) as u32
+                };
+                let name_count: u64 = resolved.names.count as u64;
+                let name_epoch: u64 = resolved.names.epoch as u64;
+                let name_mask: u64 = match resolved.names.index_wide {
+                    true -> NAME_HASH_MASK,
+                    false -> SMALL_NAME_HASH_MASK
+                };
+                let name_cap: u64 = match resolved.names.index_wide {
+                    true -> NAME_HASH_BUCKETS,
+                    false -> SMALL_NAME_HASH_BUCKETS
+                };
+                let want_name_tag: u64 = (name_epoch << 48u64) | (((hash & 65535u32) as u64) << 32u64) | ((size & 4095u64) << 20u64);
+                let name_id: u32 = find_name_fast(
+                    @resolved.names,
+                    text,
+                    hash,
+                    want_name_tag,
+                    name_epoch,
+                    name_mask,
+                    name_cap,
+                    name_count,
+                    ((hash as u64) & name_mask) & NAME_HASH_MASK,
+                    0u64
+                );
+                transition name_id == 0u32 {
+                    true -> SYMBOL_NONE,
+                    false -> {
+                        let sym_limit: u64 = resolved.symbol_count as u64;
+                        let sym_epoch: u64 = resolved.symbol_epoch as u64;
+                        let bloom_mask: u64 = name_bloom_mask(name_id);
+                        let found: u32 = walk_fast(resolved, scope_symbol, name_id, bloom_mask, sym_epoch, sym_limit, kind_bits, allow_runtime, MAX_WALK_DEPTH);
+                        transition found == SYMBOL_NONE || (check_overload && overloaded(resolved, found)) {
+                            true -> SYMBOL_NONE,
+                            false -> found
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_name_fast(
+        pool: @NamePool,
+        text: @[u8],
+        hash: u32,
+        want_tag: u64,
+        epoch_u64: u64,
+        mask: u64,
+        bucket_cap: u64,
+        limit: u64,
+        bucket: u64,
+        steps: u64
+    ) -> u32
+        requires limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        terminates by NAME_HASH_BUCKETS - steps {
+        transition steps >= bucket_cap {
+            true -> 0u32,
+            false -> {
+                let word: u64 = pool.buckets[bucket];
+                transition (word >> 48u64) != epoch_u64 || (word & NAME_BUCKET_ID_MASK) == 0u64 {
+                    true -> 0u32,
+                    false -> {
+                        let entry: u32 = (word & NAME_BUCKET_ID_MASK) as u32;
+                        let slot: u64 = (entry as u64) - 1u64;
+                        let hit: bool8 = match (word & NAME_BUCKET_TAG_MASK) == want_tag && slot < limit && slot < MAX_NAMES {
+                            false -> false,
+                            true -> name_slot_fast_matches(pool, slot, hash, text)
+                        };
+                        transition hit {
+                            true -> entry,
+                            false ->
+                                find_name_fast(
+                                    pool,
+                                    text,
+                                    hash,
+                                    want_tag,
+                                    epoch_u64,
+                                    mask,
+                                    bucket_cap,
+                                    limit,
+                                    ((bucket + 1u64) & mask) & NAME_HASH_MASK,
+                                    steps + 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine name_slot_fast_matches(
+        pool: @NamePool,
+        slot: u64,
+        hash: u32,
+        text: @[u8]
+    ) -> bool8
+        requires slot < MAX_NAMES {
+        transition pool.hashes[slot] != hash {
+            true -> false,
+            false -> {
+                let start: u64 = pool.starts[slot] as u64;
+                let length: u64 = pool.lengths[slot] as u64;
+                transition length == text.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
+                    false -> false,
+                    true -> bytes_fast_equal(@pool.bytes[start..start + length], text)
+                }
+            }
+        }
+    }
+
+    machine bytes_fast_equal(
+        stored: @[u8],
+        text: @[u8]
+    ) -> bool8
+        requires stored.length == text.length {
+        let size: u64 = stored.length;
+        transition {
+            size >= 8u64 && size <= 16u64 ->
+                |byte_obs|::load_u64_le(stored, 0u64) == |byte_obs|::load_u64_le(text, 0u64) && |byte_obs|::load_u64_le(stored, size - 8u64) == |byte_obs|::load_u64_le(
+                    text,
+                    size - 8u64
+                ),
+            size >= 4u64 && size < 8u64 ->
+                |byte_obs|::load_u32_le(stored, 0u64) == |byte_obs|::load_u32_le(text, 0u64) && |byte_obs|::load_u32_le(stored, size - 4u64) == |byte_obs|::load_u32_le(
+                    text,
+                    size - 4u64
+                ),
+            size > 0u64 && size < 4u64 -> stored[0u64] == text[0u64] && stored[size - 1u64] == text[size - 1u64] && stored[size / 2u64] == text[size / 2u64],
+            _ -> spelling_equals(stored, text)
+        }
+    }
+
+    machine walk_fast(
+        resolved: @ResolvedSyntaxSideTable,
+        current_scope: u32,
+        name_id: u32,
+        bloom_mask: u64,
+        epoch_u64: u64,
+        limit: u64,
+        kind_bits: u32,
+        allow_runtime: bool8,
+        fuel: u64
+    ) -> u32
+        requires name_id != 0u32 && limit <= MAX_SYMBOLS
+        terminates by fuel {
+        transition fuel == 0u64 || current_scope == SYMBOL_NONE {
+            true -> SYMBOL_NONE,
+            false -> {
+                let p_slot: u64 = (current_scope as u64) - 1u64;
+                transition p_slot >= MAX_SYMBOLS {
+                    true -> SYMBOL_NONE,
+                    false -> {
+                        let bloom_hit: bool8 = (resolved.symbol_child_bloom[p_slot] & bloom_mask) == bloom_mask;
+                        let found: u32 = match bloom_hit {
+                            false -> SYMBOL_NONE,
+                            true -> {
+                                let h: u64 = hash_parent_name(current_scope, name_id);
+                                let want_tag: u64 = h & SYMBOL_BUCKET_TAG_MASK;
+                                let bucket: u64 = probe_pn_fast(
+                                    resolved,
+                                    current_scope,
+                                    name_id,
+                                    want_tag,
+                                    epoch_u64,
+                                    (h & SMALL_SYMBOL_HASH_MASK) & SYMBOL_HASH_MASK,
+                                    0u64
+                                );
+                                match bucket < SMALL_SYMBOL_HASH_BUCKETS {
+                                    false -> SYMBOL_NONE,
+                                    true -> pick_rev_fast(resolved, resolved.parent_name_last[bucket], kind_bits, allow_runtime, limit, limit)
+                                }
+                            }
+                        };
+                        transition found != SYMBOL_NONE {
+                            true -> found,
+                            false -> {
+                                let pk: u8 = resolved.symbol_kind[p_slot];
+                                transition pk == KIND_MODULE && resolved.has_file_selection {
+                                    true -> SYMBOL_NONE,
+                                    false -> {
+                                        let next_allow: bool8 = allow_runtime && pk != KIND_MACHINE && pk != KIND_STATE;
+                                        let parent: u32 = resolved.symbol_parent[p_slot];
+                                        walk_fast(resolved, parent, name_id, bloom_mask, epoch_u64, limit, kind_bits, next_allow, fuel - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine probe_pn_fast(
+        resolved: @ResolvedSyntaxSideTable,
+        parent_symbol: u32,
+        name_id: u32,
+        want_tag: u64,
+        epoch_u64: u64,
+        bucket: u64,
+        steps: u64
+    ) -> u64
+        requires bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
+        terminates by SYMBOL_HASH_BUCKETS - steps {
+        transition steps >= SMALL_SYMBOL_HASH_BUCKETS {
+            true -> SYMBOL_HASH_BUCKETS,
+            false -> {
+                let word: u64 = resolved.parent_name_first[bucket];
+                transition (word >> 48u64) != epoch_u64 || (word & SYMBOL_BUCKET_ID_MASK) == 0u64 {
+                    true -> SYMBOL_HASH_BUCKETS,
+                    false -> {
+                        let slot: u64 = (word & SYMBOL_BUCKET_ID_MASK) - 1u64;
+                        transition (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < MAX_SYMBOLS && resolved.symbol_parent[slot] == parent_symbol
+                                && resolved.symbol_name[slot] == name_id {
+                            true -> bucket,
+                            false ->
+                                probe_pn_fast(
+                                    resolved,
+                                    parent_symbol,
+                                    name_id,
+                                    want_tag,
+                                    epoch_u64,
+                                    ((bucket + 1u64) & SMALL_SYMBOL_HASH_MASK) & SYMBOL_HASH_MASK,
+                                    steps + 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine pick_rev_fast(
+        resolved: @ResolvedSyntaxSideTable,
+        cursor: u32,
+        kind_bits: u32,
+        allow_runtime: bool8,
+        limit: u64,
+        fuel: u64
+    ) -> u32
+        requires limit <= MAX_SYMBOLS
+        terminates by fuel {
+        transition cursor == 0u32 || fuel == 0u64 {
+            true -> SYMBOL_NONE,
+            false -> {
+                let slot: u64 = (cursor as u64) - 1u64;
+                transition slot < limit {
+                    false -> SYMBOL_NONE,
+                    true -> {
+                        let kind: u8 = resolved.symbol_kind[slot];
+                        let allowed: bool8 = kind < 32u8 && ((1u32 << (kind as u32)) & kind_bits) != 0u32 && (allow_runtime || (kind != KIND_PARAMETER
+                            && kind != KIND_LOCAL && kind != KIND_PATTERN_BINDING));
+                        transition allowed {
+                            true -> cursor,
+                            false -> pick_rev_fast(resolved, resolved.parent_name_prev[slot], kind_bits, allow_runtime, limit, fuel - 1u64)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -3227,11 +3612,213 @@ public machine record_builtin_seed(
             resolved.seeded_first_fixed_core = resolved.first_fixed_core;
             resolved.seeded_boundary_trait_slot = boundary_trait_slot;
             resolved.seeded_intact = true;
+            capture_seeded_snapshot(resolved);
         },
         false -> {
             resolved.seeded_intact = false;
+            resolved.seeded_snap_valid = false;
         }
     };
+
+    machine capture_seeded_snapshot(
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        let sym_lim: u64 = resolved.seeded_symbol_count as u64;
+        let name_lim: u64 = resolved.seeded_name_count as u64;
+        resolved.seeded_snap_valid = false;
+        transition resolved.names.index_wide || resolved.symbol_index_wide || sym_lim > SEEDED_SNAP_CAP || name_lim > SEEDED_SNAP_CAP || !name_index_fresh(@resolved.names)
+                || !symbol_index_fresh(resolved) {
+            true -> {},
+            false -> {
+                let n_epoch: u64 = resolved.names.epoch as u64;
+                let s_epoch: u64 = resolved.symbol_epoch as u64;
+                let n_len: u64 = snap_name_buckets(resolved, n_epoch, 0u64, 0u64);
+                let pn_len: u64 = snap_pn_buckets(resolved, s_epoch, 0u64, 0u64);
+                let pdk_len: u64 = snap_pdk_buckets(resolved, s_epoch, 0u64, 0u64);
+                let bl_len: u64 = snap_blooms(resolved, 0u64, sym_lim, 0u64);
+                let ch_len: u64 = snap_children(resolved, s_epoch, 0u64, sym_lim, 0u64);
+                match n_len <= SEEDED_SNAP_CAP && pn_len <= SEEDED_SNAP_CAP && pdk_len <= SEEDED_PDK_SNAP_CAP && bl_len <= SEEDED_OWNER_SNAP_CAP
+                        && ch_len <= SEEDED_OWNER_SNAP_CAP {
+                    false -> {},
+                    true -> {
+                        copy_links(resolved, 0u64, sym_lim);
+                        resolved.seeded_name_snap_len = n_len as u32;
+                        resolved.seeded_pn_snap_len = pn_len as u32;
+                        resolved.seeded_pdk_snap_len = pdk_len as u32;
+                        resolved.seeded_bloom_snap_len = bl_len as u32;
+                        resolved.seeded_child_snap_len = ch_len as u32;
+                        resolved.seeded_snap_valid = true;
+                    }
+                };
+            }
+        }
+    }
+
+    machine snap_name_buckets(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        epoch_u64: u64,
+        idx: u64,
+        out_len: u64
+    ) -> u64
+        requires idx <= SMALL_NAME_HASH_BUCKETS
+        terminates by SMALL_NAME_HASH_BUCKETS - idx {
+        transition idx >= SMALL_NAME_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
+            true -> out_len,
+            false -> {
+                let word: u64 = resolved.names.buckets[idx];
+                match (word >> 48u64) == epoch_u64 && (word & NAME_BUCKET_ID_MASK) != 0u64 {
+                    true -> {
+                        match out_len < SEEDED_SNAP_CAP {
+                            true -> {
+                                resolved.seeded_name_bkt[out_len] = idx as u16;
+                                resolved.seeded_name_low[out_len] = word & SEEDED_EPOCH_MASK;
+                            },
+                            false -> {}
+                        };
+                        snap_name_buckets(resolved, epoch_u64, idx + 1u64, out_len + 1u64)
+                    },
+                    false -> snap_name_buckets(resolved, epoch_u64, idx + 1u64, out_len)
+                }
+            }
+        }
+    }
+
+    machine snap_pn_buckets(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        epoch_u64: u64,
+        idx: u64,
+        out_len: u64
+    ) -> u64
+        requires idx <= SMALL_SYMBOL_HASH_BUCKETS
+        terminates by SMALL_SYMBOL_HASH_BUCKETS - idx {
+        transition idx >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
+            true -> out_len,
+            false -> {
+                let word: u64 = resolved.parent_name_first[idx];
+                match (word >> 48u64) == epoch_u64 && (word & SYMBOL_BUCKET_ID_MASK) != 0u64 {
+                    true -> {
+                        match out_len < SEEDED_SNAP_CAP {
+                            true -> {
+                                resolved.seeded_pn_bkt[out_len] = idx as u16;
+                                resolved.seeded_pn_low[out_len] = word & SEEDED_EPOCH_MASK;
+                                resolved.seeded_pn_last[out_len] = resolved.parent_name_last[idx];
+                            },
+                            false -> {}
+                        };
+                        snap_pn_buckets(resolved, epoch_u64, idx + 1u64, out_len + 1u64)
+                    },
+                    false -> snap_pn_buckets(resolved, epoch_u64, idx + 1u64, out_len)
+                }
+            }
+        }
+    }
+
+    machine snap_pdk_buckets(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        epoch_u64: u64,
+        idx: u64,
+        out_len: u64
+    ) -> u64
+        requires idx <= SMALL_SYMBOL_HASH_BUCKETS
+        terminates by SMALL_SYMBOL_HASH_BUCKETS - idx {
+        transition idx >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_PDK_SNAP_CAP {
+            true -> out_len,
+            false -> {
+                let word: u64 = resolved.parent_decl_kind_first[idx];
+                match (word >> 48u64) == epoch_u64 && (word & SYMBOL_BUCKET_ID_MASK) != 0u64 {
+                    true -> {
+                        match out_len < SEEDED_PDK_SNAP_CAP {
+                            true -> {
+                                resolved.seeded_pdk_bkt[out_len] = idx as u16;
+                                resolved.seeded_pdk_low[out_len] = word & SEEDED_EPOCH_MASK;
+                            },
+                            false -> {}
+                        };
+                        snap_pdk_buckets(resolved, epoch_u64, idx + 1u64, out_len + 1u64)
+                    },
+                    false -> snap_pdk_buckets(resolved, epoch_u64, idx + 1u64, out_len)
+                }
+            }
+        }
+    }
+
+    machine snap_blooms(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        slot: u64,
+        limit: u64,
+        out_len: u64
+    ) -> u64
+        requires slot <= limit && limit <= SEEDED_SNAP_CAP
+        terminates by limit - slot {
+        transition slot >= limit || out_len > SEEDED_OWNER_SNAP_CAP {
+            true -> out_len,
+            false -> {
+                let val: u64 = resolved.symbol_child_bloom[slot];
+                match val != 0u64 {
+                    true -> {
+                        match out_len < SEEDED_OWNER_SNAP_CAP {
+                            true -> {
+                                resolved.seeded_bloom_slot[out_len] = slot as u16;
+                                resolved.seeded_bloom_val[out_len] = val;
+                            },
+                            false -> {}
+                        };
+                        snap_blooms(resolved, slot + 1u64, limit, out_len + 1u64)
+                    },
+                    false -> snap_blooms(resolved, slot + 1u64, limit, out_len)
+                }
+            }
+        }
+    }
+
+    machine snap_children(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        epoch_u64: u64,
+        slot: u64,
+        limit: u64,
+        out_len: u64
+    ) -> u64
+        requires slot <= limit && limit <= SEEDED_SNAP_CAP
+        terminates by limit - slot {
+        transition slot >= limit || out_len > SEEDED_OWNER_SNAP_CAP {
+            true -> out_len,
+            false -> {
+                let word: u64 = resolved.parent_child_first[slot];
+                match (word >> 32u64) == epoch_u64 && (word & 4294967295u64) != 0u64 {
+                    true -> {
+                        match out_len < SEEDED_OWNER_SNAP_CAP {
+                            true -> {
+                                resolved.seeded_child_slot[out_len] = slot as u16;
+                                resolved.seeded_child_first[out_len] = (word & 4294967295u64) as u32;
+                                resolved.seeded_child_last[out_len] = resolved.parent_child_last[slot];
+                            },
+                            false -> {}
+                        };
+                        snap_children(resolved, epoch_u64, slot + 1u64, limit, out_len + 1u64)
+                    },
+                    false -> snap_children(resolved, epoch_u64, slot + 1u64, limit, out_len)
+                }
+            }
+        }
+    }
+
+    machine copy_links(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= SEEDED_SNAP_CAP
+        terminates by limit - slot {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                resolved.seeded_pn_next[slot] = resolved.parent_name_next[slot];
+                resolved.seeded_pn_prev[slot] = resolved.parent_name_prev[slot];
+                resolved.seeded_child_next[slot] = resolved.parent_child_next[slot];
+                copy_links(resolved, slot + 1u64, limit)
+            }
+        }
+    }
 }
 
 // Re-inserts the already-seeded builtin name prefix using precomputed `pool.hashes`,
@@ -3372,10 +3959,15 @@ public machine reset_preserving_builtins(
             reset_common_state(resolved);
             resolved.names.byte_len = name_bytes;
             resolved.names.indexed_byte_len = name_bytes;
-            restore_seeded_name_index(@mutable resolved.names, name_limit);
             resolved.symbol_count = sym_limit as u32;
-            resolved.indexed_symbol_count = 0u32;
-            rebuild_symbol_index(resolved);
+            match resolved.seeded_snap_valid && sym_limit <= SEEDED_SNAP_CAP && name_limit <= SEEDED_SNAP_CAP {
+                true -> replay_seeded_snapshot(resolved, name_limit, sym_limit),
+                false -> {
+                    restore_seeded_name_index(@mutable resolved.names, name_limit);
+                    resolved.indexed_symbol_count = 0u32;
+                    rebuild_symbol_index(resolved);
+                }
+            };
             resolved.first_fixed_core = fixed_core;
             match boundary_slot < MAX_SYMBOLS {
                 true -> {
@@ -3386,6 +3978,162 @@ public machine reset_preserving_builtins(
             };
         }
     };
+
+    machine replay_seeded_snapshot(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        name_limit: u64,
+        sym_limit: u64
+    )
+        requires sym_limit <= SEEDED_SNAP_CAP && name_limit <= SEEDED_SNAP_CAP {
+        bump_name_epoch(@mutable resolved.names);
+        resolved.names.index_wide = false;
+        let n_epoch_hi: u64 = (resolved.names.epoch as u64) << 48u64;
+        let n_len: u64 = resolved.seeded_name_snap_len as u64;
+        match n_len <= SEEDED_SNAP_CAP {
+            true -> replay_names(resolved, n_epoch_hi, 0u64, n_len),
+            false -> {}
+        };
+        resolved.names.count = name_limit as u32;
+        resolved.names.indexed_count = name_limit as u32;
+
+        bump_symbol_epoch(resolved);
+        resolved.symbol_index_wide = false;
+        let s_epoch: u64 = resolved.symbol_epoch as u64;
+        let s_epoch_hi48: u64 = s_epoch << 48u64;
+        let s_epoch_hi32: u64 = s_epoch << 32u64;
+        let pn_len: u64 = resolved.seeded_pn_snap_len as u64;
+        match pn_len <= SEEDED_SNAP_CAP {
+            true -> replay_pn(resolved, s_epoch_hi48, 0u64, pn_len),
+            false -> {}
+        };
+        let pdk_len: u64 = resolved.seeded_pdk_snap_len as u64;
+        match pdk_len <= SEEDED_PDK_SNAP_CAP {
+            true -> replay_pdk(resolved, s_epoch_hi48, 0u64, pdk_len),
+            false -> {}
+        };
+        clear_u64_rows(@mutable resolved.symbol_child_bloom[..], sym_limit);
+        let bl_len: u64 = resolved.seeded_bloom_snap_len as u64;
+        match bl_len <= SEEDED_OWNER_SNAP_CAP {
+            true -> replay_blooms(resolved, 0u64, bl_len),
+            false -> {}
+        };
+        let ch_len: u64 = resolved.seeded_child_snap_len as u64;
+        match ch_len <= SEEDED_OWNER_SNAP_CAP {
+            true -> replay_children(resolved, s_epoch_hi32, 0u64, ch_len),
+            false -> {}
+        };
+        restore_links(resolved, 0u64, sym_limit);
+        resolved.indexed_symbol_count = sym_limit as u32;
+    }
+
+    machine replay_names(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        epoch_hi: u64,
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= SEEDED_SNAP_CAP
+        terminates by limit - idx {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                let bkt: u64 = resolved.seeded_name_bkt[idx] as u64;
+                resolved.names.buckets[bkt] = epoch_hi | resolved.seeded_name_low[idx];
+                replay_names(resolved, epoch_hi, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine replay_pn(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        epoch_hi: u64,
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= SEEDED_SNAP_CAP
+        terminates by limit - idx {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                let bkt: u64 = resolved.seeded_pn_bkt[idx] as u64;
+                resolved.parent_name_first[bkt] = epoch_hi | resolved.seeded_pn_low[idx];
+                resolved.parent_name_last[bkt] = resolved.seeded_pn_last[idx];
+                replay_pn(resolved, epoch_hi, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine replay_pdk(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        epoch_hi: u64,
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= SEEDED_PDK_SNAP_CAP
+        terminates by limit - idx {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                let bkt: u64 = resolved.seeded_pdk_bkt[idx] as u64;
+                resolved.parent_decl_kind_first[bkt] = epoch_hi | resolved.seeded_pdk_low[idx];
+                replay_pdk(resolved, epoch_hi, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine replay_blooms(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= SEEDED_OWNER_SNAP_CAP
+        terminates by limit - idx {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                let slot: u64 = resolved.seeded_bloom_slot[idx] as u64;
+                resolved.symbol_child_bloom[slot] = resolved.seeded_bloom_val[idx];
+                replay_blooms(resolved, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine replay_children(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        epoch_hi32: u64,
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= SEEDED_OWNER_SNAP_CAP
+        terminates by limit - idx {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                let slot: u64 = resolved.seeded_child_slot[idx] as u64;
+                resolved.parent_child_first[slot] = epoch_hi32 | (resolved.seeded_child_first[idx] as u64);
+                resolved.parent_child_last[slot] = resolved.seeded_child_last[idx];
+                replay_children(resolved, epoch_hi32, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine restore_links(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= SEEDED_SNAP_CAP
+        terminates by limit - slot {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                resolved.parent_name_next[slot] = resolved.seeded_pn_next[slot];
+                resolved.parent_name_prev[slot] = resolved.seeded_pn_prev[slot];
+                resolved.parent_child_next[slot] = resolved.seeded_child_next[slot];
+                restore_links(resolved, slot + 1u64, limit)
+            }
+        }
+    }
 }
 
 public machine init_side_table(
@@ -3572,12 +4320,23 @@ public machine clear_u32_rows(
 )
     requires end <= rows.length
     terminates by end {
-    transition end > 0 {
-        false -> {},
-        true -> {
-            rows[end - 1] = 0;
-            clear_u32_rows(rows, end - 1)
-        }
+    transition {
+        end >= 8u64 -> {
+            rows[end - 1u64] = 0u32;
+            rows[end - 2u64] = 0u32;
+            rows[end - 3u64] = 0u32;
+            rows[end - 4u64] = 0u32;
+            rows[end - 5u64] = 0u32;
+            rows[end - 6u64] = 0u32;
+            rows[end - 7u64] = 0u32;
+            rows[end - 8u64] = 0u32;
+            clear_u32_rows(rows, end - 8u64)
+        },
+        end > 0u64 -> {
+            rows[end - 1u64] = 0u32;
+            clear_u32_rows(rows, end - 1u64)
+        },
+        _ -> {}
     }
 }
 
@@ -3587,12 +4346,23 @@ public machine clear_u64_rows(
 )
     requires end <= rows.length
     terminates by end {
-    transition end > 0 {
-        false -> {},
-        true -> {
-            rows[end - 1] = 0;
-            clear_u64_rows(rows, end - 1)
-        }
+    transition {
+        end >= 8u64 -> {
+            rows[end - 1u64] = 0u64;
+            rows[end - 2u64] = 0u64;
+            rows[end - 3u64] = 0u64;
+            rows[end - 4u64] = 0u64;
+            rows[end - 5u64] = 0u64;
+            rows[end - 6u64] = 0u64;
+            rows[end - 7u64] = 0u64;
+            rows[end - 8u64] = 0u64;
+            clear_u64_rows(rows, end - 8u64)
+        },
+        end > 0u64 -> {
+            rows[end - 1u64] = 0u64;
+            clear_u64_rows(rows, end - 1u64)
+        },
+        _ -> {}
     }
 }
 
@@ -3601,14 +4371,12 @@ public machine clear_u64_rows(
 public machine clear_ids(
     ids: @mutable [u32],
     count: u64
-) -> bool8
-    terminates by count {
-    transition {
-        count == 0 -> true,
-        count > ids.length -> false,
-        _ -> {
-            ids[count - 1] = 0;
-            clear_ids(ids, count - 1)
+) -> bool8 {
+    transition count > ids.length {
+        true -> false,
+        false -> {
+            clear_u32_rows(ids, count);
+            true
         }
     }
 }
@@ -3659,15 +4427,35 @@ public machine clear_expressions(
     )
         requires count <= MAX_EXPR_SYMS
         terminates by count {
-        transition count != 0 {
-            true -> {
-                let slot: u64 = count - 1;
+        transition {
+            count >= 4u64 -> {
+                let s0: u64 = count - 1u64;
+                let s1: u64 = count - 2u64;
+                let s2: u64 = count - 3u64;
+                let s3: u64 = count - 4u64;
+                let empty_route: CallRoute = CallRoute { kind: CALL_ORDINARY, operation: 0 };
+                resolved.result_owner[s0] = SYMBOL_NONE;
+                resolved.result_owner[s1] = SYMBOL_NONE;
+                resolved.result_owner[s2] = SYMBOL_NONE;
+                resolved.result_owner[s3] = SYMBOL_NONE;
+                resolved.expr_syms[s0] = SYMBOL_NONE;
+                resolved.expr_syms[s1] = SYMBOL_NONE;
+                resolved.expr_syms[s2] = SYMBOL_NONE;
+                resolved.expr_syms[s3] = SYMBOL_NONE;
+                resolved.call_routes[s0] = empty_route;
+                resolved.call_routes[s1] = empty_route;
+                resolved.call_routes[s2] = empty_route;
+                resolved.call_routes[s3] = empty_route;
+                clear_rows(resolved, s3)
+            },
+            count != 0u64 -> {
+                let slot: u64 = count - 1u64;
                 resolved.result_owner[slot] = SYMBOL_NONE;
                 resolved.expr_syms[slot] = SYMBOL_NONE;
                 resolved.call_routes[slot] = CallRoute { kind: CALL_ORDINARY, operation: 0 };
                 clear_rows(resolved, slot)
             },
-            false -> {}
+            _ -> {}
         }
     }
 }
@@ -3705,6 +4493,7 @@ public machine layout_builtin(
 
 // --- BuildCall & CoreObservation parity (`symbol-resolved-trees/side_table.rs`) ---
 
+// @Volatile: discriminants mirror `BuildCall` in `symbol-resolved-trees/side_table.rs`.
 public const BUILD_CALL_BIND: u8 = 0u8;
 public const BUILD_CALL_SERVICE: u8 = 1u8;
 public const BUILD_CALL_SELECT_PROVIDER: u8 = 2u8;
@@ -3713,10 +4502,14 @@ public const BUILD_CALL_EXPORT_NATIVE: u8 = 4u8;
 public const BUILD_CALL_SELECT_REPRESENTATION: u8 = 5u8;
 public const BUILD_CALL_ACCEPT_BOUNDARY: u8 = 6u8;
 public const BUILD_CALL_EXCLUDE_SERVICE: u8 = 7u8;
-public const BUILD_CALL_ENABLE_UNSAFE: u8 = 8u8;
-public const BUILD_CALL_REQUIRE_WIRE_COMPATIBILITY: u8 = 9u8;
-public const BUILD_CALL_AUDIT_SERVICE: u8 = 10u8;
-public const BUILD_CALL_UNSUPPORTED: u8 = 11u8;
+public const BUILD_CALL_EXCLUDE_CRASH: u8 = 8u8;
+public const BUILD_CALL_EXCLUDE_PHYSICAL_AUTHORITY: u8 = 9u8;
+public const BUILD_CALL_ENABLE_UNSAFE: u8 = 10u8;
+public const BUILD_CALL_REQUIRE_WIRE_COMPATIBILITY: u8 = 11u8;
+public const BUILD_CALL_AUDIT_SERVICE: u8 = 12u8;
+public const BUILD_CALL_AWAIT_PROVIDER: u8 = 13u8;
+public const BUILD_CALL_EXPORT_PROVIDER: u8 = 14u8;
+public const BUILD_CALL_UNSUPPORTED: u8 = 15u8;
 
 public data BuildCallResult [copy] {
     found: bool8;
@@ -3805,14 +4598,19 @@ public machine build_call_from_member(
         spelling_equals(member_name, "select_representation") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_REPRESENTATION },
         spelling_equals(member_name, "accept_boundary") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ACCEPT_BOUNDARY },
         spelling_equals(member_name, "exclude_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXCLUDE_SERVICE },
+        spelling_equals(member_name, "exclude_crash") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXCLUDE_CRASH },
+        spelling_equals(member_name, "exclude_physical_authority") -> BuildCallResult {
+                found: true,
+                call_kind: BUILD_CALL_EXCLUDE_PHYSICAL_AUTHORITY
+            },
         spelling_equals(member_name, "enable_unsafe") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ENABLE_UNSAFE },
         spelling_equals(member_name, "require_wire_compatibility") -> BuildCallResult {
                 found: true,
                 call_kind: BUILD_CALL_REQUIRE_WIRE_COMPATIBILITY
             },
         spelling_equals(member_name, "audit_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_AUDIT_SERVICE },
-        spelling_equals(member_name, "await_provider") || spelling_equals(member_name, "export_provider") ->
-            BuildCallResult { found: true, call_kind: BUILD_CALL_UNSUPPORTED },
+        spelling_equals(member_name, "await_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_AWAIT_PROVIDER },
+        spelling_equals(member_name, "export_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXPORT_PROVIDER },
         _ -> BuildCallResult { found: false, call_kind: 0u8 }
     }
 }
@@ -3822,22 +4620,28 @@ public machine build_call_selection_operation(
     call_kind: u8
 ) -> |build_ops|::BuildOperationResult
     reaches none {
-    match call_kind {
-        2u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_PROVIDER_SELECTION },
-        3u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_NATIVE_BINDING },
-        4u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_NATIVE_EXPORT },
-        1u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_SERVICE_DESCRIPTION },
-        5u8 -> |build_ops|::BuildOperationResult {
+    transition {
+        call_kind == BUILD_CALL_SELECT_PROVIDER -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_PROVIDER_SELECTION },
+        call_kind == BUILD_CALL_BIND_NATIVE -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_NATIVE_BINDING },
+        call_kind == BUILD_CALL_EXPORT_NATIVE -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_NATIVE_EXPORT },
+        call_kind == BUILD_CALL_SERVICE -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_SERVICE_DESCRIPTION },
+        call_kind == BUILD_CALL_SELECT_REPRESENTATION -> |build_ops|::BuildOperationResult {
                 found: true,
                 op: |build_ops|::BUILD_OP_REPRESENTATION_SELECTION
             },
-        7u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_SERVICE_EXCLUSION },
-        10u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_SERVICE_AUDIT },
-        6u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_BOUNDARY_ACCEPTANCE },
-        9u8 -> |build_ops|::BuildOperationResult {
+        call_kind == BUILD_CALL_EXCLUDE_SERVICE -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_SERVICE_EXCLUSION },
+        call_kind == BUILD_CALL_AUDIT_SERVICE -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_SERVICE_AUDIT },
+        call_kind == BUILD_CALL_ACCEPT_BOUNDARY -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_BOUNDARY_ACCEPTANCE },
+        call_kind == BUILD_CALL_ENABLE_UNSAFE -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_ENABLE_UNSAFE },
+        call_kind == BUILD_CALL_REQUIRE_WIRE_COMPATIBILITY ->
+            |build_ops|::BuildOperationResult {
                 found: true,
                 op: |build_ops|::BUILD_OP_WIRE_COMPATIBILITY_REQUEST
             },
+        call_kind == BUILD_CALL_AWAIT_PROVIDER -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_PROVIDER_READINESS },
+        call_kind == BUILD_CALL_EXPORT_PROVIDER -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_PROVIDER_EXPORT },
+        call_kind == BUILD_CALL_BIND || call_kind == BUILD_CALL_EXCLUDE_CRASH || call_kind == BUILD_CALL_EXCLUDE_PHYSICAL_AUTHORITY || call_kind == BUILD_CALL_UNSUPPORTED ->
+            |build_ops|::BuildOperationResult { found: false, op: 0u8 },
         _ -> |build_ops|::BuildOperationResult { found: false, op: 0u8 }
     }
 }

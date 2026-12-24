@@ -1243,6 +1243,58 @@ machine bind_invocations(
     }
 }
 
+// Fast single-call resolver for plain unqualified source-backed type annotations
+// (`u64`, `bool8`, `Pair`, etc.) before enqueueing `WORK_TYPE`.
+public machine push_type_fast(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    stack: @mutable |primitives|::WorkStack,
+    resolved: @mutable |primitives|::ResolvedSyntaxSideTable
+) {
+    transition handle.arena_index == 0u32 || !|primitives|::is_ok(resolved) {
+        true -> {},
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < tables.type_references.count && slot < |rside|::MAX_TYPE_SYMS {
+                false -> |primitives|::push_work(stack, |primitives|::WORK_TYPE, handle, scope_symbol, resolved),
+                true ->
+                    match tables.type_references.nodes[slot] {
+                        |types|::TypeReferenceNode::Unit -> {},
+                        |types|::TypeReferenceNode::Named { name } if name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1u32 && name.path.start.arena_index > 0u32 -> {
+                            let start_slot: u64 = (name.path.start.arena_index - 1u32) as u64;
+                            let target: u32 = match start_slot < tables.type_references.names.length {
+                                true -> {
+                                    let head: |ids|::Identifier = tables.type_references.names[start_slot];
+                                    match head.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                                        true ->
+                                            |rside|::resolve_source_type_fast(
+                                                source,
+                                                scope_symbol,
+                                                head.source_span.span.start as u64,
+                                                head.source_span.span.end as u64,
+                                                resolved
+                                            ),
+                                        false -> |rside|::SYMBOL_NONE
+                                    }
+                                },
+                                false -> |rside|::SYMBOL_NONE
+                            };
+                            match target != |rside|::SYMBOL_NONE {
+                                true -> {
+                                    resolved.type_syms[slot] = target;
+                                },
+                                false -> |primitives|::push_work(stack, |primitives|::WORK_TYPE, handle, scope_symbol, resolved)
+                            };
+                        },
+                        _ -> |primitives|::push_work(stack, |primitives|::WORK_TYPE, handle, scope_symbol, resolved)
+                    }
+            }
+        }
+    }
+}
+
 public machine enqueue_signature(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1265,7 +1317,7 @@ public machine enqueue_signature(
     );
     let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
     enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, machine_sym, stack, resolved);
-    |primitives|::push_work(stack, |primitives|::WORK_TYPE, declaration.return_type, machine_sym, resolved);
+    push_type_fast(source, tables, declaration.return_type, machine_sym, stack, resolved);
     enqueue_parameters(source, tables, parameters, declaration.parameters, machine_sym, stack, resolved);
     bind_invocations(source, tables, declaration.invokes, 0, declaration.span.span, machine_sym, stack, resolved)
 }
@@ -1318,7 +1370,7 @@ public machine enqueue_parameters(
                 // LIFO worklist reports the first unresolved parameter first.
                 let reverse: u64 = start_slot + (remaining - 1u64);
                 match reverse < parameters.items.length {
-                    true -> |primitives|::push_work(stack, |primitives|::WORK_TYPE, parameters.items[reverse].type_reference, owner, resolved),
+                    true -> push_type_fast(source, tables, parameters.items[reverse].type_reference, owner, stack, resolved),
                     false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                 };
                 |primitives|::bind_runtime_name(
